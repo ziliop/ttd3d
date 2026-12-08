@@ -1,0 +1,185 @@
+#include "TtdGameHud.h"
+
+#include "Engine/Canvas.h"
+#include "Engine/Engine.h"
+#include "TtdGameWorldActor.h"
+#include "TtdPlayerController.h"
+
+void ATtdGameHud::DrawPillSign(
+    const FVector& WorldPos,
+    const FString& Label,
+    const FLinearColor& BgColor,
+    const FLinearColor& BorderColor,
+    const FLinearColor& TextColor)
+{
+    if (!Canvas || !GEngine)
+    {
+        return;
+    }
+    const FVector Screen = Project(WorldPos);
+    if (Screen.Z <= 0.0f)
+    {
+        return;
+    }
+    if (Screen.X < -200.0f || Screen.X > Canvas->SizeX + 200.0f ||
+        Screen.Y < -60.0f || Screen.Y > Canvas->SizeY + 60.0f)
+    {
+        return;
+    }
+
+    UFont* Font = GEngine->GetSmallFont();
+    float TextW = 0.0f;
+    float TextH = 0.0f;
+    GetTextSize(Label, TextW, TextH, Font, 1.0f);
+
+    const float PadX = 6.0f;
+    const float PadY = 3.0f;
+    const float BoxW = TextW + PadX * 2.0f;
+    const float BoxH = TextH + PadY * 2.0f;
+    const float X = Screen.X - BoxW * 0.5f;
+    const float Y = Screen.Y - BoxH * 0.5f;
+
+    DrawRect(BorderColor, X - 1.0f, Y - 1.0f, BoxW + 2.0f, BoxH + 2.0f);
+    DrawRect(BgColor, X, Y, BoxW, BoxH);
+    DrawText(Label, TextColor, X + PadX, Y + PadY, Font, 1.0f, false);
+}
+
+void ATtdGameHud::DrawHUD()
+{
+    Super::DrawHUD();
+
+    ATtdPlayerController* PC = Cast<ATtdPlayerController>(GetOwningPlayerController());
+    ATtdGameWorldActor* WA = PC ? PC->GetWorldActor() : nullptr;
+    if (WA && WA->bConnectToOpenTTD && !WA->IsNativeOpenTTDViewActive())
+    {
+        return;
+    }
+    if (WA && WA->IsNativeOpenTTDViewActive())
+    {
+        UFont* Font = GEngine ? GEngine->GetSmallFont() : nullptr;
+        if (Font)
+        {
+            DrawText(TEXT("LIVE OpenTTD 3D viewport | 1-6: rail | B: build road | V: road axis | R: remove rail | click: inspect/build | more actions in HUD menus"),
+                FLinearColor::White, 24.0f, 20.0f, Font, 1.25f, false);
+            if (!WA->GetLastToastMessage().IsEmpty())
+            {
+                DrawText(WA->GetLastToastMessage(), FLinearColor(1.0f, 0.84f, 0.35f), 24.0f, 50.0f, Font, 1.1f, false);
+            }
+            if (PC && !PC->GetSelectedDescription().IsEmpty())
+            {
+                DrawText(PC->GetSelectedDescription(), FLinearColor(0.80f, 0.90f, 1.0f), 24.0f, 78.0f, Font, 1.0f, false);
+            }
+        }
+        return;
+    }
+    if (WA && !WA->bConnectToOpenTTD)
+    {
+        UFont* Font = GEngine ? GEngine->GetSmallFont() : nullptr;
+        if (Font)
+        {
+            DrawText(TEXT("LEGACY SIMULATION DEMO  |  NOT OPEN TTD GAMEPLAY"),
+                FLinearColor(1.0f, 0.32f, 0.12f), 24.0f, 20.0f, Font, 1.3f, false);
+        }
+    }
+    if (!WA || !WA->bShowFloatingSigns)
+    {
+        return;
+    }
+
+    const auto& Snap = WA->GetSnapshot();
+
+    // 1. Town signs
+    for (const auto& Town : Snap.towns)
+    {
+        const FVector Pos = WA->TileToWorldCenter(Town.tile) + FVector(0.0f, 0.0f, 750.0f);
+        const FString Label = FString::Printf(TEXT("%s (%u)"), *WA->GetTownName(Town.id.value), Town.population);
+        DrawPillSign(
+            Pos,
+            Label,
+            FLinearColor(0.08f, 0.10f, 0.14f, 0.86f),
+            FLinearColor(0.85f, 0.85f, 0.90f, 0.90f),
+            FLinearColor::White);
+    }
+
+    // 2. Industry signs
+    for (const auto& Ind : Snap.industries)
+    {
+        const FVector Pos = WA->TileToWorldCenter(Ind.tile) + FVector(0.0f, 0.0f, 720.0f);
+        DrawPillSign(
+            Pos,
+            WA->GetIndustryName(Ind.output_cargo.value),
+            FLinearColor(0.18f, 0.12f, 0.08f, 0.84f),
+            FLinearColor(0.75f, 0.55f, 0.25f, 0.90f),
+            FLinearColor(1.0f, 0.92f, 0.72f));
+    }
+
+    // 3. Station signs (classic OpenTTD red/blue station banner)
+    for (const auto& St : Snap.stations)
+    {
+        const FVector Pos = WA->TileToWorldCenter(St.tile) + FVector(0.0f, 0.0f, 520.0f);
+        const FString Label = FString::Printf(TEXT("[R] %s"), *WA->GetStationName(St.id.value));
+        DrawPillSign(
+            Pos,
+            Label,
+            FLinearColor(0.62f, 0.12f, 0.12f, 0.92f),
+            FLinearColor(0.95f, 0.82f, 0.35f, 0.95f),
+            FLinearColor::White);
+    }
+
+    // 4. Depot signs
+    for (const auto& Dep : Snap.depots)
+    {
+        const FVector Pos = WA->TileToWorldCenter(Dep.tile) + FVector(0.0f, 0.0f, 560.0f);
+        DrawPillSign(
+            Pos,
+            FString::Printf(TEXT("Train Depot #%u"), Dep.id + 1),
+            FLinearColor(0.14f, 0.28f, 0.18f, 0.88f),
+            FLinearColor(0.45f, 0.75f, 0.50f, 0.90f),
+            FLinearColor::White);
+    }
+
+    // 4b. Road Depot & Company HQ signs
+    for (const auto& RD : Snap.road_depots)
+    {
+        const FVector Pos = WA->TileToWorldCenter(RD.tile) + FVector(0.0f, 0.0f, 460.0f);
+        DrawPillSign(
+            Pos,
+            FString::Printf(TEXT("Road Depot #%u"), RD.id + 1),
+            FLinearColor(0.14f, 0.20f, 0.32f, 0.88f),
+            FLinearColor(0.45f, 0.65f, 0.90f, 0.90f),
+            FLinearColor::White);
+    }
+    for (const auto& Comp : Snap.companies)
+    {
+        if (!Comp.has_hq) continue;
+        const FVector Pos = WA->TileToWorldCenter(Comp.hq_tile) + FVector(0.0f, 0.0f, 920.0f);
+        DrawPillSign(
+            Pos,
+            TEXT("Company HQ"),
+            FLinearColor(0.22f, 0.16f, 0.06f, 0.92f),
+            FLinearColor(0.95f, 0.78f, 0.22f, 0.95f),
+            FLinearColor::White);
+    }
+
+    // 5. Floating +$/-$ money popups
+    for (const auto& Ev : Snap.recent_money_events)
+    {
+        const int64 Age = Snap.current_tick - Ev.tick;
+        if (Age < 0 || Age > 110)
+        {
+            continue;
+        }
+        const float Lift = static_cast<float>(Age) * 10.0f;
+        const FVector Pos = WA->TileToWorldCenter(Ev.tile) + FVector(0.0f, 0.0f, 620.0f + Lift);
+        const bool bGain = (Ev.amount > 0);
+        const FString Text = bGain
+            ? FString::Printf(TEXT("+$%lld"), Ev.amount)
+            : FString::Printf(TEXT("-$%lld"), -Ev.amount);
+        DrawPillSign(
+            Pos,
+            Text,
+            FLinearColor(0.04f, 0.04f, 0.06f, 0.78f),
+            bGain ? FLinearColor(0.20f, 0.92f, 0.35f) : FLinearColor(0.95f, 0.25f, 0.25f),
+            bGain ? FLinearColor(0.35f, 1.0f, 0.45f) : FLinearColor(1.0f, 0.45f, 0.45f));
+    }
+}

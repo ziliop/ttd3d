@@ -1,0 +1,177 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Widgets/SCompoundWidget.h"
+#include "ttd3d_bridge_protocol.h"
+
+class ATtdPlayerController;
+class SVerticalBox;
+
+class STtdHudWidget : public SCompoundWidget
+{
+public:
+    SLATE_BEGIN_ARGS(STtdHudWidget) {}
+        SLATE_ARGUMENT(ATtdPlayerController*, OwnerController)
+    SLATE_END_ARGS()
+
+    void Construct(const FArguments& InArgs);
+
+private:
+    TSharedRef<SWidget> BuildNativeGroupWindow();
+    uint16 GetNativeAutoReplaceGroupId() const;
+    uint8 GetNativeAutoReplaceVehicleType() const;
+    void RefreshNativeFleetFilterCache() const;
+    const TArray<Ttd3dBridge::VehicleRecord>& GetNativeFleetFilteredRows(uint8 VehicleType) const;
+    EVisibility GetClassicHudVisibility() const;
+    EVisibility GetNativeHudVisibility() const;
+    EVisibility GetNativeCompanyHudVisibility() const;
+    EVisibility GetNativeSaveLoadVisibility() const;
+    EVisibility GetNativeFinancesVisibility() const;
+    EVisibility GetNativeTrainListVisibility() const;
+    EVisibility GetNativeRoadVehListVisibility() const;
+    EVisibility GetNativeMapOverviewVisibility() const;
+    EVisibility GetNativeEntityDirectoryVisibility() const;
+    int32 TrainFleetPage = 0;
+    int32 RoadFleetPage = 0;
+    int32 ShipFleetPage = 0;
+    int32 AircraftFleetPage = 0;
+    int32 NativeAircraftOrderPage = 0;
+    int32 NativeConstructionCategory = 0;
+    int32 NativeTrainEnginePage = 0;
+    int32 NativeRoadEnginePage = 0;
+    int32 NativeShipEnginePage = 0;
+    int32 NativeAircraftEnginePage = 0;
+    int32 NativeRefitCargoOption = 0;
+    int32 NativeGameOptionsPage = 0;
+    mutable uint8 NativeNewGameMapX = 8;
+    mutable uint8 NativeNewGameMapY = 8;
+    mutable uint8 NativeNewGameLandscape = 0;
+    mutable uint8 NativeNewGameGenerator = 1;
+    mutable uint8 NativeNewGameSmoothness = 1;
+    mutable uint8 NativeNewGameVariety = 2;
+    mutable uint8 NativeNewGameTowns = 2;
+    mutable uint8 NativeNewGameIndustries = 4;
+    mutable uint8 NativeNewGameAverageHeight = 0;
+    mutable uint8 NativeNewGameRivers = 2;
+    mutable uint8 NativeNewGameTerrainType = 1;
+    mutable uint8 NativeNewGameSeaLakes = 2;
+    mutable uint8 NativeNewGameCustomTerrain = 30;
+    mutable uint8 NativeNewGameCustomSeaLevel = 1;
+    mutable uint16 NativeNewGameCustomTowns = 15;
+    mutable uint16 NativeNewGameCustomIndustries = 25;
+    mutable uint32 NativeNewGameSeed = MAX_uint32;
+    mutable int32 NativeNewGameStartingYear = 1950;
+    mutable bool bNativeNewGameStartingYearInitialized = false;
+    mutable uint8 NativeNewGameSnowCoverage = 50;
+    mutable uint8 NativeNewGameDesertCoverage = 50;
+    mutable uint8 NativeNewGameWaterBorders = 16;
+    mutable uint8 NativeNewGameWaterBorderPreset = 0;
+    mutable bool bNativeNewGameFreeformEdges = true;
+    mutable bool bNativeNewGameWorldOptionsInitialized = false;
+    mutable bool bNativeNewGameSettingsInitialized = false;
+    FText GetNativeStatusText() const;
+    FText GetNativeFinancesText() const;
+    EVisibility GetGameMenuVisibility() const;
+    EVisibility GetOptionsVisibility() const;
+    EVisibility GetTownListVisibility() const;
+    EVisibility GetIndustryListVisibility() const;
+    EVisibility GetRoadVehListVisibility() const;
+    EVisibility GetRoadDepotWindowVisibility() const;
+    EVisibility GetRoadVehWindowVisibility() const;
+    EVisibility GetRailToolbarVisibility() const;
+    EVisibility GetRoadToolbarVisibility() const;
+    EVisibility GetLandscapeToolbarVisibility() const;
+    EVisibility GetFinancesVisibility() const;
+    EVisibility GetTrainListVisibility() const;
+    EVisibility GetDepotWindowVisibility() const;
+    EVisibility GetTrainWindowVisibility() const;
+    EVisibility GetStationWindowVisibility() const;
+
+    FText GetStatusBarText() const;
+    FText GetBottomDateText() const;
+    FText GetBottomStatusText() const;
+    FText GetBottomCashText() const;
+    FText GetRotateButtonText() const;
+    FText GetMenuSubtitleText() const;
+    FText GetCargoButtonText() const;
+    FText GetFinancesText() const;
+    FText GetDepotTitleText() const;
+    FText GetTrainWindowText() const;
+    FText GetShipWindowText() const;
+    const Ttd3dBridge::NativeEntityRecord* GetNativeEntityDirectoryEntry(int32 RowIndex) const;
+    void RefreshNativeEntityDirectoryCache() const;
+    FText GetNativeEntityDirectoryRowText(int32 RowIndex) const;
+    FText GetNativeEntityDirectoryDetailsText() const;
+    int32 GetNativeEntityDirectoryFilteredCount() const;
+    FReply NavigateNativeEntityDirectoryRow(int32 RowIndex);
+    TSharedRef<SWidget> BuildNativeEntityDirectoryWidget();
+    TSharedRef<SWidget> BuildNativeNewsPanel();
+    TSharedRef<SWidget> BuildNativeNewsAlert();
+    void InitializeNativeNewGameWorldOptions();
+    TSharedRef<SWidget> BuildNativeAircraftOverlay();
+    TSharedRef<SWidget> BuildNativeAirportPicker();
+    TSharedRef<SWidget> BuildNativeRailTypePicker();
+    TSharedRef<SWidget> BuildNativeRoadTypePicker();
+    TSharedRef<SWidget> BuildNativeAircraftOrdersWidget();
+    TSharedRef<SWidget> BuildNativeBulkTimetableControls(uint8 VehicleType);
+    TSharedRef<SWidget> BuildNativeCloneControls(TFunction<int32()> SelectedVehicleId);
+    TSharedRef<SWidget> BuildNativeNewGameSettingsWidget();
+    TSharedRef<SWidget> BuildNativeGameMenuButton();
+    TSharedRef<SWidget> BuildHighScoreButton();
+    TSharedRef<SWidget> BuildNativeConstructionPalette();
+    TSharedRef<SVerticalBox> BuildNativeFileRows();
+    TSharedRef<SWidget> BuildNativeFileDialog();
+    TSharedRef<SWidget> BuildNativeScenarioHeightmapButtons();
+    TSharedRef<SWidget> BuildNativeVehicleBreakdownsOption();
+    TSharedRef<SWidget> BuildNativeEconomyInflationOption();
+    TSharedRef<SWidget> BuildNativeDisastersOption();
+    TSharedRef<SWidget> BuildNativeGameOptionsCatalog();
+    TSharedRef<SWidget> BuildOptionsPanel();
+    FText GetNativeRefitCargoText(uint8 VehicleType) const;
+    TArray<Ttd3dBridge::RefitOptionRecord> GetNativeRefitCargoOptions(uint8 VehicleType) const;
+    bool CanNativeRefitVehicle(uint8 VehicleType) const;
+    void CycleNativeRefitCargo(uint8 VehicleType);
+    TSharedRef<SWidget> BuildNativeRefitWidget(uint8 VehicleType);
+    TSharedRef<SWidget> BuildNativeShipOrdersWidget();
+    TSharedRef<SWidget> BuildNativeSkipOrderControls(uint8 VehicleType);
+    TSharedRef<SWidget> BuildNativeConditionalOrderControls(uint8 VehicleType);
+    TSharedRef<SWidget> BuildNativeDepotOrderControls(uint8 VehicleType);
+    FText GetTrainListText() const;
+    FText GetTownListText() const;
+    FText GetIndustryListText() const;
+    FText GetRoadVehListText() const;
+    FText GetRoadDepotTitleText() const;
+    FText GetRoadVehWindowText() const;
+    FText GetStationWindowText() const;
+
+    FSlateColor GetToolButtonColor(uint8 ModeIndex) const;
+    FSlateColor GetSpeedButtonColor(int32 Speed) const;
+    FSlateColor GetRemoveButtonColor() const;
+    FSlateColor GetToggleColor(bool bActive) const;
+
+    TWeakObjectPtr<ATtdPlayerController> OwnerController;
+    TSharedPtr<class SEditableTextBox> NativeSaveNameBox;
+    TSharedPtr<class SEditableTextBox> NativeEntityDirectorySearchBox;
+    mutable TArray<Ttd3dBridge::NativeEntityRecord> NativeEntityDirectoryCache;
+    mutable FString NativeEntityDirectoryCacheSearch;
+    mutable int32 NativeEntityDirectoryCacheKind = -1;
+    mutable int32 NativeEntityDirectoryCacheSort = -1;
+    mutable uint32 NativeEntityDirectoryCacheRevision = UINT32_MAX;
+    mutable uint32 NativeFleetFilterCacheRevision = UINT32_MAX;
+    mutable uint16 NativeFleetFilterCacheGroupId = UINT16_MAX;
+    mutable bool bNativeFleetFilterCacheActive = false;
+    mutable bool bNativeFleetFilterCacheIncludeSubgroups = false;
+    mutable TArray<Ttd3dBridge::VehicleRecord> NativeFilteredTrainRows;
+    mutable TArray<Ttd3dBridge::VehicleRecord> NativeFilteredRoadRows;
+    mutable TArray<Ttd3dBridge::VehicleRecord> NativeFilteredShipRows;
+    mutable TArray<Ttd3dBridge::VehicleRecord> NativeFilteredAircraftRows;
+    TSharedPtr<class SEditableTextBox> NativeTrainNameBox;
+    TSharedPtr<class SEditableTextBox> NativeGroupNameBox;
+    TSharedPtr<class SEditableTextBox> NativeRoadVehicleNameBox;
+    TSharedPtr<class SEditableTextBox> NativeAircraftNameBox;
+    TSharedPtr<class SEditableTextBox> NativeAircraftTimetableBox;
+    TSharedPtr<class SEditableTextBox> NativeBulkTimetableBoxes[4];
+    bool bNativeAutofillPreserveWait[4] = { true, true, true, true };
+    bool bNativeOnTimeApplyToGroup[4] = { false, false, false, false };
+    TSharedPtr<class SEditableTextBox> NativeTimetableStartDateBoxes[4];
+};

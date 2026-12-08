@@ -1,0 +1,258 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/PlayerController.h"
+#include "presentation_3d/NativeNewsAlertQueue.hpp"
+#include "sim_core/Types.hpp"
+#include "ttd3d_bridge_protocol.h"
+#include "TtdPlayerController.generated.h"
+
+class ATtdGameWorldActor;
+class STtdHudWidget;
+class UInstancedStaticMeshComponent;
+class UMaterialInstanceDynamic;
+class UStaticMeshComponent;
+
+struct FTtdNativeNewsAlert
+{
+    Ttd3dBridge::NewsRecord Item{};
+    uint8 DisplayMode = 0;
+};
+
+enum class ETtdToolMode : uint8
+{
+    Inspect = 0,
+    RailNS = 1,
+    RailNE = 2,
+    RailEW = 3,
+    RailNW = 4,
+    AutoRail = 5,
+    Dynamite = 6,
+    Depot = 7,
+    Waypoint = 8,
+    Station = 9,
+    Signal = 10,
+    LowerLand = 11,
+    RaiseLand = 12,
+    LevelLand = 13,
+    PlantTrees = 14,
+    PickOrderStation = 15,
+    BuildRoad = 16,
+    RoadDepot = 17,
+    BusStop = 18,
+    TruckStop = 19,
+    BuildHQ = 20,
+    PickRoadOrder = 21,
+    RailLeft = 22,
+    RailRight = 23,
+    BuyTrain = 24,
+    BuyRoadVehicle = 25,
+    Dock = 26,
+    ShipDepot = 27,
+    BuyShip = 28,
+    BuildAirport = 29,
+    BuyAircraft = 30,
+    TunnelRail = 31,
+    TunnelRoad = 32,
+    BridgeRail = 33,
+    BridgeRoad = 34,
+    FoundTown = 35,
+    BuyLand = 36,
+    BuildCanal = 37,
+    BuildLock = 38,
+    BuildSea = 39,
+    BuildRiver = 40,
+    ConvertRail = 41,
+    ConvertRoad = 42,
+    BuildIndustry = 43,
+};
+
+UCLASS()
+class TTD3DGAME_API ATtdPlayerController : public APlayerController
+{
+    GENERATED_BODY()
+
+public:
+    ATtdPlayerController();
+
+    virtual void BeginPlay() override;
+    virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+    virtual void PlayerTick(float DeltaTime) override;
+
+    void SetToolMode(ETtdToolMode Mode);
+    void OpenNativeSaveLoadDialog(bool bSaving);
+    void OpenNativeFileDialog(uint8 FileType, bool bEditScenario = false);
+    ETtdToolMode GetToolMode() const { return ToolMode; }
+    FString GetToolModeName() const;
+
+    void ToggleRemoveMode() { bRemoveMode = !bRemoveMode; }
+    bool IsRemoveMode() const { return bRemoveMode; }
+
+    void CycleTrainCargo();
+    uint8 GetSelectedCargoSlot() const;
+    FString GetSelectedCargoName() const;
+    void CycleNativeTreeType(int32 Direction);
+    void CycleNativeIndustryType(int32 Direction);
+    void CycleNativeIndustryLayout(int32 Direction);
+    FString GetNativeIndustryTypeLabel() const;
+    FString GetNativeIndustryLayoutLabel() const;
+    uint8 GetNativeTreeTypeForPlant() const;
+    FString GetNativeTreeTypeLabel() const;
+
+    void RotatePlacementFacing();
+    ttd3d::sim::Direction GetPlacementFacing() const { return PlacementFacing; }
+    FString GetPlacementFacingName() const;
+
+    // Floating OpenTTD window toggles
+    bool bShowGameMenu = false;
+    bool bShowHighScoreTable = false;
+    uint8 NativeHighScoreProfile = 3;
+    bool bShowNativeSaveLoadWindow = false;
+    bool bNativeSaveLoadDialogForSaving = true;
+    uint8 NativeFileDialogKind = 0;
+    bool bNativeScenarioEditDialog = false;
+    bool bShowOptionsWindow = false;
+    bool bShowTownListWindow = false;
+    bool bShowIndustryListWindow = false;
+    bool bShowRoadVehListWindow = false;
+    bool bShowAircraftListWindow = false;
+    bool bShowRailToolbar = true;
+    bool bShowRoadToolbar = false;
+    bool bShowLandscapeToolbar = false;
+    bool bShowFinancesWindow = false;
+    bool bShowTrainListWindow = false;
+    bool bShowNativeGroupWindow = false;
+    uint16 SelectedNativeGroupId = UINT16_MAX;
+    uint16 SelectedNativeGroupParentId = UINT16_MAX;
+    bool bNativeFleetGroupFilter = false;
+    bool bNativeFleetIncludeSubgroups = false;
+    int32 NativeGroupPage = 0;
+    uint8 NativeGroupVehicleType = 0;
+    FString NativeGroupName;
+    int32 NativeAutoReplaceFromEngineId = -1;
+    int32 NativeAutoReplaceToEngineId = -1;
+    bool bNativeAutoReplaceWhenOld = false;
+    uint8 NativeAutoReplaceScope = 0; // 0 selected group, 1 all vehicles, 2 ungrouped vehicles.
+    bool bNativeGroupFlagRecursive = false;
+    bool bShowNativeMapWindow = false;
+    bool bShowNativeNewsWindow = false;
+    bool bShowNativeNewsAlert = false;
+    uint8 NativeNewsAlertDisplayMode = 0;
+    uint32 NativeNewsLastMapGeneration = UINT32_MAX;
+    bool bNativeNewsBaselineInitialized = false;
+    float NativeNewsAlertExpiresAt = 0.0f;
+    const Ttd3dBridge::NewsRecord& GetActiveNativeNewsAlert() const { return NativeNewsAlertItem; }
+    bool bShowNativeEntityDirectory = false;
+    bool bShowNativeConstructionWindow = false;
+    uint8 NativeEntityDirectoryKind = 0;
+    int32 NativeEntityDirectoryPage = 0;
+    int32 NativeEntityDirectorySortMode = 0;
+    uint32 SelectedNativeEntityId = UINT32_MAX;
+    uint8 SelectedNativeEntityKind = 0;
+    FString NativeEntityDirectorySearch;
+    int32 NativeMapOverlayMode = 0;
+    int16 NativeTreeTypeSelection = -1; // -1 means OpenTTD random species.
+    bool bShowNativeMapVehicles = true;
+    int32 OpenDepotId = -1;
+    int32 OpenRoadDepotId = -1;
+    int32 OpenTrainId = -1;
+    int32 OpenShipId = -1;
+    int32 OpenAircraftId = -1;
+    int32 SelectedNativeWagonId = -1;
+    int32 SelectedNativeDestinationVehicleId = -1;
+    int32 SelectedNativeOrderIndex = 0;
+    int32 OpenRoadVehId = -1;
+    int32 SelectedNativeTrainEngineId = -1;
+    int32 SelectedNativeRoadEngineId = -1;
+    int32 SelectedNativeShipEngineId = -1;
+    int32 SelectedNativeAircraftEngineId = -1;
+    uint8 SelectedNativeAirportType = 0;
+    uint8 SelectedNativeAirportLayout = 0;
+    uint8 SelectedNativeBridgeType = 0;
+    uint8 SelectedNativeRailType = 0;
+    uint8 SelectedNativeRoadType = 0;
+    uint8 SelectedNativeIndustryType = 0;
+    uint8 SelectedNativeIndustryLayout = 0;
+    int32 OpenStationId = -1;
+
+    void CloseAllWindows();
+    void JumpCameraToTile(ttd3d::sim::TileCoord Tile);
+    bool GetNativeMapViewportOutline(TArray<FVector2D>& OutTilePoints) const;
+    FString GetEstimatedToolCostText() const;
+
+    ttd3d::sim::TileCoord GetHoveredTile() const { return HoveredTile; }
+    bool IsDragging() const { return bDraggingTool; }
+    ttd3d::sim::TileCoord GetDragStartTile() const { return DragStartTile; }
+    FString GetSelectedDescription() const { return SelectedDescription; }
+
+    ATtdGameWorldActor* GetWorldActor() const;
+    void SetNativeOpenTTDViewportMode(bool bEnabled);
+    bool IsNativeOpenTTDViewportMode() const { return bNativeOpenTTDViewportMode; }
+
+protected:
+    void UpdateHoverTile();
+    void HandleOpenTtdHotkeys();
+    void HandleLeftPressed();
+    void HandleLeftReleased();
+    void HandleRightClick();
+
+private:
+    ttd3d::presentation::NativeNewsAlertQueue<FTtdNativeNewsAlert> NativeNewsAlertQueue;
+    TArray<Ttd3dBridge::NewsRecord> NativeNewsKnownItems;
+    Ttd3dBridge::NewsRecord NativeNewsAlertItem{};
+    ETtdToolMode ToolMode = ETtdToolMode::Inspect;
+    bool bRemoveMode = false;
+    uint8 SelectedCargoSlot = 1;  // Coal
+    ttd3d::sim::Direction PlacementFacing = ttd3d::sim::Direction::E;
+
+    ttd3d::sim::TileCoord HoveredTile{};
+    FVector HoveredWorldPoint = FVector::ZeroVector;
+    bool bHasHoverTile = false;
+    bool bDraggingTool = false;
+    bool bNativeOpenTTDViewportMode = false;
+    uint8 NativeRoadAxis = 0;
+    uint8 NativeSignalType = 0;
+    uint8 NativeSignalVariant = 0;
+    float WaypointQuoteElapsed = 0.0f;
+    float WaypointQuoteRetry = 0.0f;
+    ttd3d::sim::TileCoord WaypointQuoteTile{};
+    uint8 WaypointQuoteAxis = 0;
+    uint8 WaypointQuoteCount = 0;
+    float ConversionQuoteElapsed = 0.0f;
+    float ConversionQuoteRetry = 0.0f;
+    ttd3d::sim::TileCoord ConversionQuoteStart{};
+    ttd3d::sim::TileCoord ConversionQuoteEnd{};
+    uint8 ConversionQuoteType = 0;
+    bool bConversionQuoteRoad = false;
+    bool bConversionQuoteDiagonal = false;
+    ttd3d::sim::TileCoord DragStartTile{};
+    FVector2D RightPressMousePos = FVector2D::ZeroVector;
+    FString SelectedDescription = TEXT("Click any Station, Depot, or Train to open its window.");
+
+    UPROPERTY()
+    TObjectPtr<UStaticMeshComponent> HoverCursorMesh;
+
+    UPROPERTY()
+    TObjectPtr<UMaterialInstanceDynamic> HoverCursorMat;
+
+    UPROPERTY()
+    TObjectPtr<UStaticMeshComponent> PlacementGhostMesh;
+
+    UPROPERTY()
+    TObjectPtr<UMaterialInstanceDynamic> PlacementGhostMat;
+
+    UPROPERTY()
+    TObjectPtr<UStaticMeshComponent> FacingArrowMesh;
+
+    UPROPERTY()
+    TObjectPtr<UMaterialInstanceDynamic> FacingArrowMat;
+
+    UPROPERTY()
+    TObjectPtr<UInstancedStaticMeshComponent> DragPreviewInstances;
+
+    UPROPERTY()
+    TObjectPtr<UMaterialInstanceDynamic> DragPreviewMat;
+
+    mutable TWeakObjectPtr<ATtdGameWorldActor> CachedWorldActor;
+    TSharedPtr<STtdHudWidget> HudWidget;
+};

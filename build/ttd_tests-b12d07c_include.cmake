@@ -1,0 +1,5 @@
+if(EXISTS "D:/Projects/ttd3d/build/ttd_tests-b12d07c_tests.cmake")
+  include("D:/Projects/ttd3d/build/ttd_tests-b12d07c_tests.cmake")
+else()
+  add_test(ttd_tests_NOT_BUILT-b12d07c ttd_tests_NOT_BUILT-b12d07c)
+endif()

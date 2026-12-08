@@ -1,0 +1,3 @@
+@echo off
+echo Launching TTD3D Standalone...
+"%~dp0dist\Windows\Ttd3dGame.exe" -windowed -ResX=1600 -ResY=900

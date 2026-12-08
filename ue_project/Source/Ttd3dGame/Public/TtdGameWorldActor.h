@@ -1,0 +1,555 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "HAL/PlatformProcess.h"
+
+#include "presentation_3d/PresentationTypes.hpp"
+#include "presentation_3d/StationPropRenderer.hpp"
+#include "presentation_3d/TerrainMeshBuilder.hpp"
+#include "presentation_3d/TrackMeshBuilder.hpp"
+#include "presentation_3d/TrainViewController.hpp"
+#include "sim_core/SimulationEngine.hpp"
+#include "TtdOpenTTDClient.h"
+
+#include <memory>
+#include <vector>
+
+#include "TtdGameWorldActor.generated.h"
+
+class UInstancedStaticMeshComponent;
+class UProceduralMeshComponent;
+class UStaticMesh;
+
+UCLASS()
+class TTD3DGAME_API ATtdGameWorldActor : public AActor
+{
+    GENERATED_BODY()
+
+public:
+    ATtdGameWorldActor();
+
+    virtual void BeginPlay() override;
+    virtual void Tick(float DeltaTime) override;
+    virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UProceduralMeshComponent> TerrainMeshComponent;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UProceduralMeshComponent> WaterMeshComponent;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UProceduralMeshComponent> FarTerrainMeshComponent;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UProceduralMeshComponent> FarWaterMeshComponent;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UProceduralMeshComponent> TrackMeshComponent;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UProceduralMeshComponent> RoadMeshComponent;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UProceduralMeshComponent> StructureMeshComponent;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> LocomotiveInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> LocomotiveDieselInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> WagonInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> WagonPassengerInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> WagonWoodInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> WagonGoodsInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> WagonTankInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> BusInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> TruckInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> ShipInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> AircraftInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> DepotInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> RoadDepotInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> BusStopInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> TruckStopInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> HqInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> StationPlatformInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> WaypointInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> DockInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> AirportInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> StationPropInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> SignalGreenInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> SignalRedInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> SemaphoreGreenInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> SemaphoreRedInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> TownHouse0Instances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> TownHouse1Instances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> TownHouse2Instances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> TownHouse3Instances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> TownHouse4Instances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> TownHouse5Instances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> StadiumInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> OfficeTowerInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> ChurchInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> ShedPlotInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> TownParkInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> TallFlatsInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> IndustryCoalInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> IndustryWoodInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> IndustryFarmInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> IndustryFactoryInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> IndustrySteelInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> IndustryPowerInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> TreeInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> BroadleafTreeInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> ConiferTreeInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> PalmTreeInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> CactusInstances;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TTD3D|Simulation")
+    int64 WorldSeed = 1337;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TTD3D|Simulation")
+    int32 MapSizeTiles = 48;
+
+    UPROPERTY(Transient, VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|Authority",
+        meta = (ToolTip = "OpenTTD is mandatory unless Unreal is explicitly launched with -TTD3DDemoSimulation."))
+    bool bConnectToOpenTTD = true;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TTD3D|OpenTTD",
+        meta = (FilePathFilter = "exe", ToolTip = "Path to the bridge-enabled OpenTTD 16.0-RC2 executable. TTD3D_OPENTTD_EXE can also set this at runtime."))
+    FString NativeOpenTTDExecutablePath;
+
+    void SetSimSpeed(int32 Multiplier);
+    int32 GetSimSpeed() const { return SimSpeedMultiplier; }
+
+    bool QuickSave();
+    bool QuickLoad();
+    bool StartNativeNewGame(const FTtdOpenTTDNewGameOptions& Options);
+    bool SetNativeVehicleBreakdowns(uint8 Value);
+    bool SetNativeEconomyInflation(bool bEnabled);
+    bool SetNativeDisastersEnabled(bool bEnabled);
+    bool SetNativeGameOption(const FString& Name, int32 Value);
+    bool StartNativeScenarioEditor();
+    bool ReturnNativeToMainMenu();
+    bool IsNativeMainMenu() const { return NativeOpenTTDSnapshot.NativeGameMode == 0; }
+    bool RequestNativeSavegameList();
+    bool RequestNativeFileList(uint8 FileType, uint32 Offset = 0);
+    bool BrowseNativeFileDirectory(uint8 FileType, int32 Index);
+    bool SaveNativeSavegame(const FString& Name);
+    bool LoadNativeSavegame(int32 Index);
+    bool LoadNativeFile(uint8 FileType, int32 Index, bool bEditScenario = false);
+    const TArray<FTtdOpenTTDSavegame>& GetNativeSavegames() const { return NativeSavegames; }
+    const TArray<FTtdOpenTTDSavegame>& GetNativeFiles(uint8 FileType) const;
+    uint32 GetNativeFileOffset(uint8 FileType) const { return FileType <= 2 ? NativeFileOffsets[FileType] : 0; }
+    uint32 GetNativeFileTotalCount(uint8 FileType) const { return FileType <= 2 ? NativeFileTotalCounts[FileType] : 0; }
+    const FString& GetPendingOverwriteSavegameName() const { return PendingOverwriteSavegameName; }
+    void NewGame(int64 NewSeed);
+    bool IsNativeOpenTTDViewActive() const { return bNativeOpenTTDViewActive; }
+    bool IsNativeBridgeConnected() const;
+    bool RequestNativeTown(ttd3d::sim::TileCoord Tile);
+    bool RequestNativeEditorIndustry(ttd3d::sim::TileCoord Tile, uint8 IndustryType, uint8 Layout = 0);
+    bool RequestNativeRail(ttd3d::sim::TileCoord Tile, uint8 Track, bool bRemoveMode, uint8 RailType = 0);
+    bool RequestNativeRailDepot(ttd3d::sim::TileCoord Tile, uint8 Direction, uint8 RailType = 0);
+    bool RequestNativeTunnel(ttd3d::sim::TileCoord Tile, bool bRoad, uint8 RailType = 0, uint8 RoadType = 0);
+    bool RequestNativeBridge(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, bool bRoad, uint8 BridgeType = 0, uint8 RailType = 0, uint8 RoadType = 0);
+    bool RequestNativeBridgeSpec(uint8 BridgeType, bool bRoad);
+    bool RequestNativeBuyTrain(ttd3d::sim::TileCoord DepotTile, uint32 EngineId = UINT32_MAX);
+    bool RequestNativeAttachWagon(uint32 WagonId, uint32 TrainId);
+    bool RequestNativeMoveTrainPart(uint32 VehicleId, uint32 DestinationVehicleId);
+    bool RequestNativeDetachTrainPart(uint32 VehicleId);
+    bool RequestNativeSellTrainPart(uint32 VehicleId);
+    bool RequestNativeRoadDepot(ttd3d::sim::TileCoord Tile, uint8 Direction, uint8 RoadType = 0);
+    bool RequestNativeBuyRoadVehicle(ttd3d::sim::TileCoord DepotTile, uint32 EngineId = UINT32_MAX);
+    bool RequestNativeRoadStop(ttd3d::sim::TileCoord Tile, bool bTruckStop, uint8 Direction, uint8 RoadType = 0);
+    bool RequestNativeDock(ttd3d::sim::TileCoord Tile);
+    bool RequestNativeShipDepot(ttd3d::sim::TileCoord Tile, uint8 Axis);
+    bool RequestNativeBuyShip(ttd3d::sim::TileCoord Tile, uint32 EngineId = UINT32_MAX);
+    bool RequestNativeAirport(ttd3d::sim::TileCoord Tile, uint8 AirportType = 0, uint8 Layout = 0);
+    bool RequestNativeBuyAircraft(ttd3d::sim::TileCoord Tile, uint32 EngineId = UINT32_MAX);
+    bool RequestNativeSellAircraft(uint32 VehicleId);
+    bool RequestNativeSellRoadVehicle(uint32 VehicleId);
+    bool RequestNativeSellShip(uint32 VehicleId);
+    bool RequestNativeCloneVehicle(uint32 VehicleId, bool bShareOrders);
+    bool RequestNativeRefitVehicle(uint32 VehicleId, uint8 CargoType, uint8 Subtype = 0);
+    bool RequestNativeStationOrder(uint32 VehicleId, uint32 StationId, uint8 OrderIndex);
+    bool RequestNativeConditionalOrder(uint32 VehicleId, uint8 OrderIndex);
+    bool RequestNativeNearestDepotOrder(uint32 VehicleId, uint8 OrderIndex);
+    bool RequestNativeVehicleStartStop(uint32 VehicleId);
+    bool RequestNativeTrainReverse(uint32 VehicleId);
+    bool RequestNativeSendTrainToDepot(uint32 VehicleId, bool bService);
+    bool RequestNativeRenameVehicle(uint32 VehicleId, const FString& Name);
+    bool RequestNativeCreateVehicleGroup(uint8 VehicleType, uint16 ParentGroup = UINT16_MAX);
+    bool RequestNativeRenameVehicleGroup(uint16 GroupId, const FString& Name);
+    bool RequestNativeDeleteVehicleGroup(uint16 GroupId);
+    bool RequestNativeAssignVehicleGroup(uint32 VehicleId, uint16 GroupId, bool bAddSharedVehicles = false);
+    bool RequestNativeSetAutoReplace(uint16 GroupId, uint16 FromEngine, uint16 ToEngine, bool bWhenOld);
+    bool RequestNativeSetVehicleGroupFlag(uint16 GroupId, uint8 Flag, bool bValue, bool bRecursive = false);
+    bool RequestNativeSetVehicleGroupParent(uint16 GroupId, uint16 ParentGroupId);
+    bool RequestNativeVehicleClearOrders(uint32 VehicleId);
+    bool RequestNativeMoveVehicleOrder(uint32 VehicleId, uint16 FromIndex, uint16 ToIndex);
+    bool RequestNativeDeleteVehicleOrder(uint32 VehicleId, uint16 OrderIndex);
+    bool RequestNativeSkipToVehicleOrder(uint32 VehicleId, uint16 OrderIndex);
+    bool RequestNativeModifyVehicleOrder(uint32 VehicleId, uint16 OrderIndex, uint8 ModifyFlag, uint16 Data);
+    bool RequestNativeChangeVehicleTimetable(uint32 VehicleId, uint16 OrderIndex, uint8 TimetableFlag, uint16 Data);
+    bool RequestNativeBulkChangeVehicleTimetable(uint32 VehicleId, uint8 TimetableFlag, uint16 Data);
+    bool RequestNativeSetVehicleTimetableAutofill(uint32 VehicleId, bool bEnable, bool bPreserveWaitTime);
+    bool RequestNativeSetVehicleOnTime(uint32 VehicleId, bool bApplyToSharedVehicles = false);
+    bool RequestNativeSetTimetableStart(uint32 VehicleId, int32 Year, uint8 Month, uint8 Day, bool bApplyToSharedVehicles = false);
+    bool RequestNativeSetVehicleOrderRefit(uint32 VehicleId, uint16 OrderIndex, uint8 CargoType);
+    bool RequestNativeRailLine(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 Track, bool bRemoveMode, uint8 RailType = 0);
+    bool RequestNativeSignal(ttd3d::sim::TileCoord Tile, uint8 SignalType, uint8 SignalVariant, bool bRemoveMode);
+    bool RequestNativePause(bool bPause);
+    bool RequestNativeFastForward(bool bEnable);
+    bool RequestNativeRailStation(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 Axis, uint8 TrackCount, bool bRemoveMode, uint8 RailType = 0);
+    bool RequestNativeRailWaypoint(ttd3d::sim::TileCoord Tile, uint8 Axis, uint8 TrackCount = 1, bool bRemoveMode = false, bool bQuoteOnly = false);
+    bool RequestNativeRailWaypointPreview(ttd3d::sim::TileCoord Tile, uint8 Axis, uint8 TrackCount);
+    bool GetNativeRailWaypointPreview(ttd3d::sim::TileCoord Tile, uint8 Axis, uint8 TrackCount, int64& OutCost, bool& bOutPending) const;
+    bool RequestNativeRoad(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 Axis, bool bRemoveMode = false, uint8 RoadType = 0);
+    bool RequestNativeRailConversion(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 RailType, bool bDiagonal);
+    bool RequestNativeRoadConversion(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 RoadType, bool bDiagonal);
+    bool RequestNativeConversionPreview(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, bool bRoad, uint8 Type, bool bDiagonal);
+    bool GetNativeConversionPreview(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, bool bRoad, uint8 Type, bool bDiagonal, int64& OutCost, bool& bOutPending, bool& bOutResolved) const;
+    bool RequestNativeTerraform(ttd3d::sim::TileCoord Tile, uint8 Slope, bool bRaise);
+    bool RequestNativeLevelLand(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, bool bDiagonal);
+    bool RequestNativeLoan(bool bBorrow, bool bMaximum);
+    FString GetNativeTileDescription(ttd3d::sim::TileCoord Tile) const;
+    uint32 GetNativeOpenTTDMapWidth() const { return NativeMapWidth; }
+    uint32 GetNativeOpenTTDMapHeight() const { return NativeMapHeight; }
+    uint8 GetNativeRailTypeForBuild(uint8 PreferredType) const;
+    uint8 GetNativeRoadTypeForBuild(uint8 PreferredType) const;
+    bool RequestNativeMapOverview();
+
+    bool BuildTrackLine(ttd3d::sim::TileCoord TileA, ttd3d::sim::TileCoord TileB, bool bRemoveMode = false);
+    bool BuildSingleTrack(ttd3d::sim::TileCoord Tile, ttd3d::sim::Direction Dir, bool bRemoveMode = false);
+    bool DemolishAtTile(ttd3d::sim::TileCoord Tile);
+    bool DemolishArea(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, bool bDiagonal);
+    bool CycleSignalAtTile(ttd3d::sim::TileCoord Tile, bool bRemoveMode = false);
+    bool BuildStationAtTile(ttd3d::sim::TileCoord Tile);
+    bool BuildDepotAtTile(ttd3d::sim::TileCoord Tile, ttd3d::sim::Direction Facing = ttd3d::sim::Direction::E);
+    bool BuildHqAtTile(ttd3d::sim::TileCoord Tile);
+    bool BuildRoadLine(ttd3d::sim::TileCoord TileA, ttd3d::sim::TileCoord TileB, bool bRemoveMode = false);
+    bool BuildRoadDepotAtTile(ttd3d::sim::TileCoord Tile, ttd3d::sim::Direction Facing = ttd3d::sim::Direction::E);
+    bool BuildBusStopAtTile(ttd3d::sim::TileCoord Tile);
+    bool BuildTruckStopAtTile(ttd3d::sim::TileCoord Tile);
+    bool BuyRoadVehicleAtTile(ttd3d::sim::TileCoord Tile, bool bIsBus, uint8 CargoSlot);
+    bool RaiseLandAtTile(ttd3d::sim::TileCoord Tile);
+    bool LowerLandAtTile(ttd3d::sim::TileCoord Tile);
+    bool LevelLandArea(ttd3d::sim::TileCoord TileA, ttd3d::sim::TileCoord TileB, bool bDiagonal = false);
+    bool BuyLandArea(ttd3d::sim::TileCoord TileA, ttd3d::sim::TileCoord TileB, bool bDiagonal = false, bool bQuoteOnly = false);
+    bool PlantNativeTreeArea(ttd3d::sim::TileCoord TileA, ttd3d::sim::TileCoord TileB, uint8 TreeType = 0xFF, bool bDiagonal = false, bool bQuoteOnly = false);
+    bool BuildNativeWaterLine(ttd3d::sim::TileCoord TileA, ttd3d::sim::TileCoord TileB, uint8 WaterKind = 0, bool bDiagonal = false, bool bQuoteOnly = false);
+    bool BuildNativeLock(ttd3d::sim::TileCoord Tile, bool bQuoteOnly = false);
+    bool PlantTreeAtTile(ttd3d::sim::TileCoord Tile);
+
+    bool BuyLocomotiveAtDepot(uint32 DepotId, uint8 ModelId, uint8 CargoSlot);
+    bool AttachWagonToTrain(uint32 TrainId, uint8 CargoSlot);
+    void ToggleTrainStartStop(uint32 TrainId);
+    void ReverseTrain(uint32 TrainId);
+    void SendTrainToDepot(uint32 TrainId);
+    void SellTrain(uint32 TrainId);
+    void AddStationOrderToTrain(uint32 TrainId, uint32 StationId);
+    void ClearTrainOrders(uint32 TrainId);
+    void ToggleRoadVehicleStartStop(uint32 VehicleId);
+    void AddRoadVehicleOrderAtTile(uint32 VehicleId, ttd3d::sim::TileCoord Tile);
+    void ClearRoadVehicleOrders(uint32 VehicleId);
+    void SellRoadVehicle(uint32 VehicleId);
+    void BorrowOrRepayLoan(int64 Delta);
+
+    int32 FindDepotAtTile(ttd3d::sim::TileCoord Tile) const;
+    int32 FindRoadDepotAtTile(ttd3d::sim::TileCoord Tile) const;
+    int32 FindStationAtTile(ttd3d::sim::TileCoord Tile) const;
+    int32 FindTrainNearTile(ttd3d::sim::TileCoord Tile) const;
+    int32 FindRoadVehicleNearTile(ttd3d::sim::TileCoord Tile) const;
+    int32 GetNewestTrainId() const;
+    int32 GetNewestRoadVehicleId() const;
+
+    void SetSunTimePreset(int32 Preset);
+    int32 GetSunTimePreset() const { return SunTimePreset; }
+    bool bShowFloatingSigns = true;
+    bool bRightHandTraffic = true;
+
+    FString GetTownName(uint32 TownId) const;
+    FString GetStationName(uint32 StationId) const;
+    FString GetIndustryName(uint8 CargoSlot) const;
+    FString DescribeTileEntity(ttd3d::sim::TileCoord Tile) const;
+    FString GetLastToastMessage() const { return LastToastMessage; }
+
+    const ttd3d::sim::RenderSnapshot& GetSnapshot() const { return CachedSnapshot; }
+    const FTtdOpenTTDRegionSnapshot& GetNativeOpenTTDSnapshot() const { return NativeOpenTTDSnapshot; }
+    uint32 GetNativeFleetSnapshotSerial() const { return NativeFleetSnapshotSerial; }
+    const TArray<Ttd3dBridge::RefitOptionRecord>& GetNativeRefitOptions(uint32 VehicleId) const { return NativeRefitOptionsVehicleId == VehicleId ? NativeRefitOptions : EmptyNativeRefitOptions; }
+    const TArray<Ttd3dBridge::NativeEntityRecord>& GetNativeEntityDirectory() const { return NativeEntityDirectory; }
+    bool IsNativeEntityDirectoryComplete() const { return bNativeEntityDirectoryLoaded && NativeEntityDirectory.Num() >= static_cast<int32>(NativeEntityDirectoryTotalCount); }
+    uint32 GetNativeEntityDirectoryRevision() const { return NativeEntityDirectoryRevision; }
+    bool RequestNativeEntityDirectory();
+    const ttd3d::sim::SimulationEngine* GetEngine() const { return Engine.get(); }
+    const ttd3d::presentation::WorldScaleConfig& GetWorldScaleConfig() const { return TrainController.Config(); }
+    ttd3d::sim::TileCoord WorldToTile(const FVector& WorldPos) const;
+    FVector TileToWorldCenter(ttd3d::sim::TileCoord Tile) const;
+    float GetTerrainWorldZ(ttd3d::sim::TileCoord Tile) const;
+    bool IsTileBuildable(ttd3d::sim::TileCoord Tile) const;
+    bool HasRoadAtTile(ttd3d::sim::TileCoord Tile) const;
+    bool HasDepotAtTile(ttd3d::sim::TileCoord Tile) const;
+    bool HasAnyBuildingAtTile(ttd3d::sim::TileCoord Tile) const;
+    bool CanBuildRailOnTile(ttd3d::sim::TileCoord TileA, ttd3d::sim::TileCoord TileB) const;
+    bool CanBuildRoadOnTile(ttd3d::sim::TileCoord Tile) const;
+    void SetToast(const FString& Msg);
+
+    UMaterialInterface* GetGhostMaterial() const;
+    UStaticMesh* GetPreviewMeshForTool(uint8 ToolModeIndex) const;
+
+    static UStaticMesh* BuildProceduralMeshForTest(UObject* Outer, const ttd3d::presentation::MeshData& Data);
+
+protected:
+    void EnsureEnvironmentLighting();
+    void SetupProceduralVisuals();
+    void RebuildTerrainMesh();
+    void RebuildStaticWorldMarkers();
+    void RebuildTrackMeshIfNeeded();
+    void RebuildRoadMeshIfNeeded();
+    void SyncDynamicEntities();
+    void UpdateNativeOpenTTDViewport(float DeltaTime);
+    bool RequestNativeOpenTTDRegion(int32 X, int32 Y, uint32 Width, uint32 Height);
+    void RebuildNativeOpenTTDWorld();
+    void RebuildNativeOverviewTerrain();
+    void SyncNativeOpenTTDVehicles();
+    void SetNativeOpenTTDViewActive();
+    void ReframeNativeOpenTTDCamera();
+    bool TryLaunchNativeOpenTTD();
+
+private:
+    struct FPendingNativeAction
+    {
+        TFunction<bool()> Submit;
+        FString FailureMessage;
+        float WaitedSeconds = 0.0f;
+    };
+
+    bool QueueNativeAction(TFunction<bool()>&& Submit, const FString& SuccessMessage,
+        const FString& FailureMessage = TEXT("OpenTTD could not accept the queued action."));
+    bool SubmitOrQueueNativeAction(TFunction<bool()>&& Submit, const FString& SuccessMessage,
+        const FString& FailureMessage);
+    bool DispatchPendingNativeAction(float DeltaTime);
+    void InvalidateNativeOpenTTDSession(const FString& Reason);
+
+    std::unique_ptr<ttd3d::sim::SimulationEngine> Engine;
+    std::unique_ptr<ttd3d::sim::SimulationRunner> Runner;
+    std::unique_ptr<FTtdOpenTTDClient> NativeOpenTTDClient;
+    FProcHandle NativeOpenTTDProcessHandle;
+    uint32 NativeOpenTTDProcessId = 0;
+    float NativeOpenTTDWindowHideCheckSeconds = 0.0f;
+    FTtdOpenTTDRegionSnapshot NativeOpenTTDSnapshot{};
+    TArray<FTtdOpenTTDSavegame> NativeSavegames;
+    TArray<FTtdOpenTTDSavegame> NativeScenarios;
+    TArray<FTtdOpenTTDSavegame> NativeHeightmaps;
+    uint32 NativeFileOffsets[3]{};
+    uint32 NativeFileTotalCounts[3]{};
+    TArray<Ttd3dBridge::RefitOptionRecord> NativeRefitOptions;
+    TArray<Ttd3dBridge::RefitOptionRecord> EmptyNativeRefitOptions;
+    TArray<Ttd3dBridge::NativeEntityRecord> NativeEntityDirectory;
+    uint32 NativeEntityDirectoryTotalCount = 0;
+    bool bNativeEntityDirectoryRequestPending = false;
+    float NativeEntityDirectoryPendingSeconds = 0.0f;
+    bool bNativeEntityDirectoryLoaded = false;
+    uint32 NativeEntityDirectoryRevision = 0;
+    uint32 NativeRefitOptionsVehicleId = UINT32_MAX;
+    uint32 NativeRefitOptionsRequestedVehicleId = UINT32_MAX;
+    FString PendingNativeSavegameName;
+    FString PendingOverwriteSavegameName;
+    TMap<FIntPoint, FTtdOpenTTDRegionSnapshot> NativeChunkCache;
+    TArray<FPendingNativeAction> PendingNativeActions;
+    ttd3d::sim::TileCoord NativeWaypointPreviewTile{};
+    uint8 NativeWaypointPreviewAxis = 0;
+    uint8 NativeWaypointPreviewTrackCount = 0;
+    int64 NativeWaypointPreviewCost = 0;
+    bool bNativeWaypointPreviewPending = false;
+    bool bNativeWaypointPreviewValid = false;
+    ttd3d::sim::TileCoord NativeConversionPreviewStart{};
+    ttd3d::sim::TileCoord NativeConversionPreviewEnd{};
+    uint8 NativeConversionPreviewType = 0;
+    bool bNativeConversionPreviewRoad = false;
+    bool bNativeConversionPreviewDiagonal = false;
+    int64 NativeConversionPreviewCost = 0;
+    bool bNativeConversionPreviewPending = false;
+    bool bNativeConversionPreviewValid = false;
+    bool bNativeConversionPreviewResolved = false;
+
+    ttd3d::presentation::TerrainMeshBuilder TerrainBuilder{};
+    ttd3d::presentation::TrackMeshBuilder TrackBuilder{};
+    ttd3d::presentation::TrainViewController TrainController{};
+    ttd3d::presentation::StationPropRenderer PropRenderer{};
+
+    ttd3d::sim::RenderSnapshot CachedSnapshot{};
+    ttd3d::presentation::MeshData CachedTerrainMesh{};
+    ttd3d::presentation::MeshData CachedTrackMesh{};
+    ttd3d::presentation::MeshData CachedRoadMesh{};
+    ttd3d::presentation::MeshData NativeTerrainMesh{};
+    ttd3d::presentation::MeshData NativeWaterMesh{};
+    ttd3d::presentation::MeshData NativeFarTerrainMesh{};
+    ttd3d::presentation::MeshData NativeFarWaterMesh{};
+    ttd3d::presentation::MeshData NativeTrackMesh{};
+    ttd3d::presentation::MeshData NativeRoadMesh{};
+    ttd3d::presentation::MeshData NativeStructureMesh{};
+    std::vector<ttd3d::presentation::TrainVisualState> CachedTrainPoses{};
+    std::vector<ttd3d::presentation::PropInstanceData> CachedProps{};
+
+    UPROPERTY()
+    TArray<TObjectPtr<UStaticMesh>> GeneratedMeshes;
+
+    UPROPERTY()
+    TObjectPtr<class UMaterialInterface> CookedVertexColorMat;
+
+    UPROPERTY()
+    TObjectPtr<class UMaterialInterface> CookedTerrainMat;
+
+    UPROPERTY()
+    TObjectPtr<class UMaterialInterface> CookedWaterMat;
+
+    UPROPERTY()
+    TObjectPtr<class UMaterialInterface> CookedRoadMat;
+
+    UPROPERTY()
+    TObjectPtr<class UMaterialInterface> CookedBuildingMat;
+
+    UPROPERTY()
+    TObjectPtr<class UMaterialInterface> CookedVehicleMat;
+
+    UPROPERTY()
+    TObjectPtr<class UMaterialInterface> CookedGhostMat;
+
+    int32 SimSpeedMultiplier = 1;
+    bool bNativeOpenTTDViewActive = false;
+    bool bLoggedNativeOpenTTDSnapshot = false;
+    int32 NativeRegionX = -1;
+    int32 NativeRegionY = -1;
+    int32 NativeFocusChunkX = 0;
+    int32 NativeFocusChunkY = 0;
+    uint32 NativeRegionWidth = 0;
+    uint32 NativeRegionHeight = 0;
+    uint32 NativeMapWidth = 0;
+    uint32 NativeMapHeight = 0;
+    uint32 NativeMapGeneration = 0;
+    uint32 NativeSessionEpoch = 0;
+    bool bNativeRuntimeStateSeen = false;
+    bool bPendingNativeMapReframe = false;
+    bool bNativeInitialOverviewRequested = false;
+    bool bNativeOverviewReframePending = false;
+    bool bNativeInitialOverviewAttemptLogged = false;
+    uint32 NativeTileHash = 0;
+    float NativeConnectRetrySeconds = 0.0f;
+    float NativeConnectElapsedSeconds = 0.0f;
+    float NativeOpenTTDLaunchWaitSeconds = 0.0f;
+    bool bNativeOpenTTDLaunchAttempted = false;
+    bool bNativeOpenTTDLaunchTimeoutReported = false;
+    float NativeRequestIntervalSeconds = 0.0f;
+    bool bNextNativeSnapshotIsFleet = false;
+    bool bHasNativeFleetSnapshot = false;
+    uint32 NativeFleetSnapshotSerial = 0;
+    int32 PendingNativeFileListType = -1;
+    uint32 PendingNativeFileListOffset = 0;
+    float NativeMapRetrySeconds = 0.0f;
+    int32 SunTimePreset = 1;  // 0=Morning, 1=Midday, 2=Golden Hour
+    uint64 LastTopologyVersion = UINT64_MAX;
+    uint64 LastRoadVersion = UINT64_MAX;
+    uint64 LastMapVersion = UINT64_MAX;
+    TSet<FIntPoint> OccupiedTownBuildingTiles;
+    TSet<FIntPoint> BusStopTiles;
+    TSet<FIntPoint> TruckStopTiles;
+    FString LastToastMessage = TEXT("Welcome to TTD3D! Right-drag to pan, Wheel to zoom, A=AutoRail, Q/W/E=Land.");
+    uint8 PendingNewGameMapX = 8;
+    uint8 PendingNewGameMapY = 8;
+    uint8 PendingNewGameLandscape = 0;
+};

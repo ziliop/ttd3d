@@ -1,0 +1,1981 @@
+#include "TtdPlayerController.h"
+
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
+#include "Engine/StaticMesh.h"
+#include "EngineUtils.h"
+#include "InputCoreTypes.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
+#include "presentation_3d/PresentationTypes.hpp"
+#include "TtdCameraPawn.h"
+#include "TtdGameWorldActor.h"
+#include "TtdHudWidget.h"
+#include "Widgets/SWeakWidget.h"
+
+#include <cstring>
+
+namespace
+{
+bool IsSameNativeNewsItem(const Ttd3dBridge::NewsRecord& A, const Ttd3dBridge::NewsRecord& B)
+{
+    return A.year == B.year && A.month == B.month && A.day == B.day && A.type == B.type && A.style == B.style &&
+        A.ref1_tile == B.ref1_tile && A.ref2_tile == B.ref2_tile && std::strcmp(A.headline, B.headline) == 0;
+}
+}
+
+ATtdPlayerController::ATtdPlayerController()
+{
+    bShowMouseCursor = true;
+    bEnableClickEvents = true;
+    bEnableMouseOverEvents = true;
+}
+
+void ATtdPlayerController::BeginPlay()
+{
+    Super::BeginPlay();
+
+    bShowMouseCursor = true;
+    FInputModeGameAndUI InputMode;
+    InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+    InputMode.SetHideCursorDuringCapture(false);
+    SetInputMode(InputMode);
+
+    if (UWorld* World = GetWorld())
+    {
+        UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+        UStaticMesh* Cone = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cone.Cone"));
+        UMaterialInterface* GhostBase = LoadObject<UMaterialInterface>(
+            nullptr, TEXT("/Game/Materials/M_TtdGhost.M_TtdGhost"));
+        if (!GhostBase)
+        {
+            GhostBase = LoadObject<UMaterialInterface>(
+                nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+        }
+
+        HoverCursorMesh = NewObject<UStaticMeshComponent>(this, TEXT("HoverCursorMesh"));
+        if (HoverCursorMesh)
+        {
+            HoverCursorMesh->RegisterComponentWithWorld(World);
+            HoverCursorMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            HoverCursorMesh->SetCastShadow(false);
+            if (Cube) HoverCursorMesh->SetStaticMesh(Cube);
+            if (GhostBase)
+            {
+                HoverCursorMat = UMaterialInstanceDynamic::Create(GhostBase, this);
+                if (HoverCursorMat)
+                {
+                    HoverCursorMat->SetVectorParameterValue(TEXT("GhostColor"), FLinearColor(0.15f, 0.95f, 0.45f, 1.0f));
+                    HoverCursorMat->SetScalarParameterValue(TEXT("GhostOpacity"), 0.55f);
+                    HoverCursorMat->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.15f, 0.95f, 0.45f));
+                    HoverCursorMesh->SetMaterial(0, HoverCursorMat);
+                }
+            }
+            HoverCursorMesh->SetWorldScale3D(FVector(15.8f, 15.8f, 0.14f));
+            HoverCursorMesh->SetVisibility(false);
+        }
+
+        PlacementGhostMesh = NewObject<UStaticMeshComponent>(this, TEXT("PlacementGhostMesh"));
+        if (PlacementGhostMesh)
+        {
+            PlacementGhostMesh->RegisterComponentWithWorld(World);
+            PlacementGhostMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            PlacementGhostMesh->SetCastShadow(true);
+            if (GhostBase)
+            {
+                PlacementGhostMat = UMaterialInstanceDynamic::Create(GhostBase, this);
+                if (PlacementGhostMat)
+                {
+                    PlacementGhostMat->SetVectorParameterValue(TEXT("GhostColor"), FLinearColor(0.18f, 0.95f, 0.48f, 1.0f));
+                    PlacementGhostMat->SetScalarParameterValue(TEXT("GhostOpacity"), 0.68f);
+                }
+            }
+            PlacementGhostMesh->SetVisibility(false);
+        }
+
+        FacingArrowMesh = NewObject<UStaticMeshComponent>(this, TEXT("FacingArrowMesh"));
+        if (FacingArrowMesh)
+        {
+            FacingArrowMesh->RegisterComponentWithWorld(World);
+            FacingArrowMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            FacingArrowMesh->SetCastShadow(false);
+            if (Cone) FacingArrowMesh->SetStaticMesh(Cone);
+            if (GhostBase)
+            {
+                FacingArrowMat = UMaterialInstanceDynamic::Create(GhostBase, this);
+                if (FacingArrowMat)
+                {
+                    FacingArrowMat->SetVectorParameterValue(TEXT("GhostColor"), FLinearColor(1.0f, 0.85f, 0.15f, 1.0f));
+                    FacingArrowMat->SetScalarParameterValue(TEXT("GhostOpacity"), 0.85f);
+                    FacingArrowMesh->SetMaterial(0, FacingArrowMat);
+                }
+            }
+            FacingArrowMesh->SetWorldScale3D(FVector(2.2f, 2.2f, 3.8f));
+            FacingArrowMesh->SetVisibility(false);
+        }
+
+        DragPreviewInstances = NewObject<UInstancedStaticMeshComponent>(this, TEXT("DragPreviewInstances"));
+        if (DragPreviewInstances)
+        {
+            DragPreviewInstances->RegisterComponentWithWorld(World);
+            DragPreviewInstances->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            DragPreviewInstances->SetCastShadow(false);
+            if (Cube) DragPreviewInstances->SetStaticMesh(Cube);
+            if (GhostBase)
+            {
+                DragPreviewMat = UMaterialInstanceDynamic::Create(GhostBase, this);
+                if (DragPreviewMat)
+                {
+                    DragPreviewMat->SetVectorParameterValue(TEXT("GhostColor"), FLinearColor(0.20f, 0.78f, 1.0f, 1.0f));
+                    DragPreviewMat->SetScalarParameterValue(TEXT("GhostOpacity"), 0.42f);
+                    DragPreviewInstances->SetMaterial(0, DragPreviewMat);
+                }
+            }
+            DragPreviewInstances->SetVisibility(false);
+        }
+    }
+
+    if (GEngine && GEngine->GameViewport && !HudWidget.IsValid())
+    {
+        HudWidget = SNew(STtdHudWidget).OwnerController(this);
+        GEngine->GameViewport->AddViewportWidgetContent(
+            SNew(SWeakWidget).PossiblyNullContent(HudWidget.ToSharedRef()),
+            10);
+    }
+
+    if (ATtdGameWorldActor* WA = GetWorldActor())
+    {
+        if (WA->bConnectToOpenTTD)
+        {
+            // Select the native HUD immediately. Waiting for the bridge before
+            // switching UI exposes the legacy simulator's fake date and cash
+            // while OpenTTD is still connecting.
+            SetNativeOpenTTDViewportMode(true);
+        }
+        if (ATtdCameraPawn* Cam = Cast<ATtdCameraPawn>(GetPawn()))
+        {
+            if (!WA->bConnectToOpenTTD)
+            {
+                const auto& Towns = WA->GetSnapshot().towns;
+                if (!Towns.empty())
+                {
+                    Cam->CenterOnWorldLocation(WA->TileToWorldCenter(Towns[0].tile));
+                }
+            }
+        }
+    }
+}
+
+void ATtdPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+    if (GEngine && GEngine->GameViewport && HudWidget.IsValid())
+    {
+        GEngine->GameViewport->RemoveViewportWidgetContent(HudWidget.ToSharedRef());
+        HudWidget.Reset();
+    }
+    Super::EndPlay(EndPlayReason);
+}
+
+void ATtdPlayerController::PlayerTick(float DeltaTime)
+{
+    Super::PlayerTick(DeltaTime);
+
+    if (ATtdGameWorldActor* WorldActor = GetWorldActor(); WorldActor && WorldActor->IsNativeOpenTTDViewActive())
+    {
+        const auto& Snapshot = WorldActor->GetNativeOpenTTDSnapshot();
+        if (Snapshot.MapGeneration != 0 && Snapshot.MapGeneration != NativeNewsLastMapGeneration)
+        {
+            NativeNewsLastMapGeneration = Snapshot.MapGeneration;
+            NativeNewsKnownItems = Snapshot.News;
+            bNativeNewsBaselineInitialized = true;
+            bShowNativeNewsAlert = false;
+            NativeNewsAlertQueue.Clear();
+            NativeNewsAlertItem = {};
+        }
+        else if (Snapshot.MapGeneration != 0)
+        {
+            if (!bNativeNewsBaselineInitialized)
+            {
+                NativeNewsKnownItems = Snapshot.News;
+                bNativeNewsBaselineInitialized = true;
+            }
+            else
+            {
+                bool bFeedChanged = Snapshot.News.Num() != NativeNewsKnownItems.Num();
+                for (int32 Index = 0; !bFeedChanged && Index < Snapshot.News.Num(); ++Index)
+                    bFeedChanged = !IsSameNativeNewsItem(Snapshot.News[Index], NativeNewsKnownItems[Index]);
+                if (bFeedChanged)
+                {
+                    static const TCHAR* DisplaySettings[] = {
+                        TEXT("news_display.arrival_player"), TEXT("news_display.arrival_other"), TEXT("news_display.accident"),
+                        TEXT("news_display.accident_other"), TEXT("news_display.company_info"), TEXT("news_display.open"),
+                        TEXT("news_display.close"), TEXT("news_display.economy"), TEXT("news_display.production_player"),
+                        TEXT("news_display.production_other"), TEXT("news_display.production_nobody"), TEXT("news_display.advice"),
+                        TEXT("news_display.new_vehicles"), TEXT("news_display.acceptance"), TEXT("news_display.subsidies"),
+                        TEXT("news_display.general")
+                    };
+                    std::vector<FTtdNativeNewsAlert> NewItems;
+                    TArray<uint8> MatchedPreviousItems;
+                    MatchedPreviousItems.SetNumZeroed(NativeNewsKnownItems.Num());
+                    for (const auto& Item : Snapshot.News) // OpenTTD publishes newest first.
+                    {
+                        bool bWasPresent = false;
+                        for (int32 PreviousIndex = 0; PreviousIndex < NativeNewsKnownItems.Num(); ++PreviousIndex)
+                        {
+                            if (MatchedPreviousItems[PreviousIndex] == 0 &&
+                                IsSameNativeNewsItem(Item, NativeNewsKnownItems[PreviousIndex]))
+                            {
+                                MatchedPreviousItems[PreviousIndex] = 1;
+                                bWasPresent = true;
+                                break;
+                            }
+                        }
+                        if (bWasPresent) continue;
+                        const FString SettingName = Item.type < UE_ARRAY_COUNT(DisplaySettings)
+                            ? DisplaySettings[Item.type] : DisplaySettings[UE_ARRAY_COUNT(DisplaySettings) - 1];
+                        const auto* DisplayOption = Snapshot.GameOptions.FindByPredicate([&SettingName](const auto& Option)
+                        {
+                            return FString(UTF8_TO_TCHAR(Option.name)) == SettingName;
+                        });
+                        const uint8 DisplayMode = DisplayOption
+                            ? static_cast<uint8>(FMath::Clamp(DisplayOption->value, 0, 2)) : 0;
+                        if (DisplayMode == 0) continue;
+                        FTtdNativeNewsAlert Alert;
+                        Alert.Item = Item;
+                        Alert.DisplayMode = DisplayMode;
+                        NewItems.push_back(Alert);
+                    }
+                    // Reverse newest-first records so the alert card presents every
+                    // intervening event in the same oldest-to-newest order as the
+                    // native newspaper queue.
+                    NativeNewsAlertQueue.AppendNewestFirst(NewItems);
+
+                    // Keep a bounded baseline matching the current native feed;
+                    // items that age out cannot be rediscovered and replayed.
+                    NativeNewsKnownItems = Snapshot.News;
+                }
+            }
+        }
+        if (bShowNativeNewsAlert && bShowNativeNewsWindow)
+        {
+            // The history overlay temporarily covers the transient card. Pause
+            // its lifetime so queued headlines are not silently consumed while
+            // the player is reading the archive.
+            NativeNewsAlertExpiresAt += DeltaTime;
+        }
+        else if (bShowNativeNewsAlert && GetWorld() && GetWorld()->GetTimeSeconds() >= NativeNewsAlertExpiresAt)
+        {
+            bShowNativeNewsAlert = false;
+        }
+        if (!bShowNativeNewsAlert && !NativeNewsAlertQueue.IsEmpty())
+        {
+            FTtdNativeNewsAlert Alert;
+            if (NativeNewsAlertQueue.TryPop(Alert))
+            {
+                NativeNewsAlertItem = Alert.Item;
+                NativeNewsAlertDisplayMode = Alert.DisplayMode;
+                bShowNativeNewsAlert = true;
+                NativeNewsAlertExpiresAt = GetWorld()
+                    ? GetWorld()->GetTimeSeconds() + (Alert.DisplayMode == 2 ? 20.0f : 8.0f) : 0.0f;
+            }
+        }
+    }
+
+    UpdateHoverTile();
+    if (ToolMode == ETtdToolMode::Waypoint && bDraggingTool && !bRemoveMode && bHasHoverTile)
+    {
+        ATtdGameWorldActor* Actor = GetWorldActor();
+        if (Actor && Actor->IsNativeOpenTTDViewActive())
+        {
+            const auto* Rail = Actor->GetNativeOpenTTDSnapshot().Tiles.FindByPredicate([this](const auto& T) { return T.x == DragStartTile.x && T.y == DragStartTile.y; });
+            if (Rail && (Rail->rail_track_bits == 1 || Rail->rail_track_bits == 2))
+            {
+                const uint8 Axis = Rail->rail_track_bits == 1 ? 0 : 1;
+                const bool bAligned = Axis == 0 ? HoveredTile.x == DragStartTile.x : HoveredTile.y == DragStartTile.y;
+                const int32 Count = Axis == 0 ? FMath::Abs(HoveredTile.y - DragStartTile.y) + 1 : FMath::Abs(HoveredTile.x - DragStartTile.x) + 1;
+                if (bAligned && Count <= 64)
+                {
+                    ttd3d::sim::TileCoord Start = DragStartTile;
+                    if (Axis == 0) Start.y = FMath::Min(HoveredTile.y, DragStartTile.y); else Start.x = FMath::Min(HoveredTile.x, DragStartTile.x);
+                    if (WaypointQuoteTile.x != Start.x || WaypointQuoteTile.y != Start.y || WaypointQuoteAxis != Axis || WaypointQuoteCount != Count)
+                    {
+                        WaypointQuoteTile = Start; WaypointQuoteAxis = Axis; WaypointQuoteCount = static_cast<uint8>(Count);
+                        WaypointQuoteElapsed = 0.0f; WaypointQuoteRetry = 0.0f;
+                    }
+                    WaypointQuoteElapsed += DeltaTime; WaypointQuoteRetry -= DeltaTime;
+                    int64 Cost = 0; bool bPending = false;
+                    if (WaypointQuoteElapsed >= 0.3f && WaypointQuoteRetry <= 0.0f && !Actor->GetNativeRailWaypointPreview(Start, Axis, static_cast<uint8>(Count), Cost, bPending) && !bPending)
+                    {
+                        Actor->RequestNativeRailWaypointPreview(Start, Axis, static_cast<uint8>(Count));
+                        WaypointQuoteRetry = 0.2f;
+                    }
+                }
+            }
+        }
+    }
+    ATtdGameWorldActor* ConversionActor = GetWorldActor();
+    if ((ToolMode == ETtdToolMode::ConvertRail || ToolMode == ETtdToolMode::ConvertRoad) &&
+        ConversionActor && ConversionActor->IsNativeOpenTTDViewActive() && bDraggingTool && bHasHoverTile)
+    {
+        const bool bRoad = ToolMode == ETtdToolMode::ConvertRoad;
+        const uint8 Type = bRoad ? SelectedNativeRoadType : SelectedNativeRailType;
+        const bool bDiagonal = IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl);
+        if (ConversionQuoteStart.x != DragStartTile.x || ConversionQuoteStart.y != DragStartTile.y ||
+            ConversionQuoteEnd.x != HoveredTile.x || ConversionQuoteEnd.y != HoveredTile.y ||
+            ConversionQuoteType != Type || bConversionQuoteRoad != bRoad || bConversionQuoteDiagonal != bDiagonal)
+        {
+            ConversionQuoteStart = DragStartTile;
+            ConversionQuoteEnd = HoveredTile;
+            ConversionQuoteType = Type;
+            bConversionQuoteRoad = bRoad;
+            bConversionQuoteDiagonal = bDiagonal;
+            ConversionQuoteElapsed = 0.0f;
+            ConversionQuoteRetry = 0.0f;
+        }
+        ConversionQuoteElapsed += DeltaTime;
+        ConversionQuoteRetry -= DeltaTime;
+        int64 Cost = 0;
+        bool bPending = false;
+        bool bResolved = false;
+        if (ConversionQuoteElapsed >= 0.3f && ConversionQuoteRetry <= 0.0f &&
+            !ConversionActor->GetNativeConversionPreview(ConversionQuoteStart, ConversionQuoteEnd, bRoad, Type, bDiagonal, Cost, bPending, bResolved) && !bPending && !bResolved)
+        {
+            ConversionActor->RequestNativeConversionPreview(ConversionQuoteStart, ConversionQuoteEnd, bRoad, Type, bDiagonal);
+            ConversionQuoteRetry = 0.2f;
+        }
+    }
+
+    HandleOpenTtdHotkeys();
+
+    if (WasInputKeyJustPressed(EKeys::LeftMouseButton))
+    {
+        HandleLeftPressed();
+    }
+    if (WasInputKeyJustReleased(EKeys::LeftMouseButton))
+    {
+        HandleLeftReleased();
+    }
+    if (WasInputKeyJustPressed(EKeys::RightMouseButton))
+    {
+        GetMousePosition(RightPressMousePos.X, RightPressMousePos.Y);
+    }
+    if (WasInputKeyJustReleased(EKeys::RightMouseButton))
+    {
+        FVector2D ReleasePos = FVector2D::ZeroVector;
+        GetMousePosition(ReleasePos.X, ReleasePos.Y);
+        if (FVector2D::Distance(RightPressMousePos, ReleasePos) < 6.0f)
+        {
+            HandleRightClick();
+        }
+    }
+}
+
+ATtdGameWorldActor* ATtdPlayerController::GetWorldActor() const
+{
+    if (CachedWorldActor.IsValid())
+    {
+        return CachedWorldActor.Get();
+    }
+    if (UWorld* World = GetWorld())
+    {
+        for (TActorIterator<ATtdGameWorldActor> It(World); It; ++It)
+        {
+            CachedWorldActor = *It;
+            return *It;
+        }
+    }
+    return nullptr;
+}
+
+void ATtdPlayerController::OpenNativeSaveLoadDialog(bool bSaving)
+{
+    bNativeScenarioEditDialog = false;
+    bNativeSaveLoadDialogForSaving = bSaving;
+    const ATtdGameWorldActor* WorldActor = GetWorldActor();
+    NativeFileDialogKind = bSaving && WorldActor && !WorldActor->GetNativeOpenTTDSnapshot().bCompanyValid ? 1 : 0;
+    bShowGameMenu = false;
+    bShowNativeSaveLoadWindow = true;
+    if (ATtdGameWorldActor* MutableWorldActor = GetWorldActor()) MutableWorldActor->RequestNativeFileList(NativeFileDialogKind);
+}
+
+void ATtdPlayerController::OpenNativeFileDialog(uint8 FileType, bool bEditScenario)
+{
+    if (FileType < 1 || FileType > 2) return;
+    if (bEditScenario && FileType != 1) return;
+    NativeFileDialogKind = FileType;
+    bNativeScenarioEditDialog = bEditScenario;
+    bNativeSaveLoadDialogForSaving = false;
+    bShowGameMenu = false;
+    bShowNativeSaveLoadWindow = true;
+    if (ATtdGameWorldActor* WorldActor = GetWorldActor()) WorldActor->RequestNativeFileList(FileType);
+}
+
+void ATtdPlayerController::SetNativeOpenTTDViewportMode(bool bEnabled)
+{
+    bNativeOpenTTDViewportMode = bEnabled;
+    if (HudWidget.IsValid())
+    {
+        HudWidget->SetVisibility(EVisibility::Visible);
+    }
+    if (bEnabled)
+    {
+        CloseAllWindows();
+        bRemoveMode = false;
+        if (HoverCursorMesh) HoverCursorMesh->SetVisibility(false);
+        if (PlacementGhostMesh) PlacementGhostMesh->SetVisibility(false);
+        if (FacingArrowMesh) FacingArrowMesh->SetVisibility(false);
+        if (DragPreviewInstances) DragPreviewInstances->SetVisibility(false);
+        if (ATtdGameWorldActor* WA = GetWorldActor())
+        {
+            if (ATtdCameraPawn* Cam = Cast<ATtdCameraPawn>(GetPawn()))
+            {
+                const float TileSize = WA->GetWorldScaleConfig().tile_size_cm;
+                Cam->SetMapBounds(WA->GetNativeOpenTTDMapWidth() * TileSize, WA->GetNativeOpenTTDMapHeight() * TileSize);
+            }
+        }
+    }
+}
+
+void ATtdPlayerController::SetToolMode(ETtdToolMode Mode)
+{
+    ToolMode = Mode;
+    bDraggingTool = false;
+    if (Mode >= ETtdToolMode::RailNS && Mode <= ETtdToolMode::Signal)
+    {
+        bShowRailToolbar = true;
+    }
+    else if (Mode >= ETtdToolMode::BuildRoad && Mode <= ETtdToolMode::TruckStop)
+    {
+        bShowRoadToolbar = true;
+    }
+    else if (Mode == ETtdToolMode::Dock || Mode == ETtdToolMode::ShipDepot || Mode == ETtdToolMode::BuyShip ||
+        Mode == ETtdToolMode::BuildAirport || Mode == ETtdToolMode::BuyAircraft)
+    {
+        bShowRoadToolbar = true;
+    }
+    else if (Mode >= ETtdToolMode::LowerLand && Mode <= ETtdToolMode::PlantTrees)
+    {
+        bShowLandscapeToolbar = true;
+    }
+}
+
+void ATtdPlayerController::CloseAllWindows()
+{
+    bShowNativeNewsWindow = false;
+    bShowGameMenu = false;
+    bShowOptionsWindow = false;
+    bShowTownListWindow = false;
+    bShowIndustryListWindow = false;
+    bShowRoadVehListWindow = false;
+    bShowAircraftListWindow = false;
+    bShowNativeConstructionWindow = false;
+    bShowRailToolbar = false;
+    bShowRoadToolbar = false;
+    bShowLandscapeToolbar = false;
+    bShowFinancesWindow = false;
+    bShowTrainListWindow = false;
+    OpenDepotId = -1;
+    OpenRoadDepotId = -1;
+    OpenTrainId = -1;
+    bShowNativeGroupWindow = false;
+    SelectedNativeGroupId = UINT16_MAX;
+    SelectedNativeGroupParentId = UINT16_MAX;
+    bNativeFleetGroupFilter = false;
+    bNativeFleetIncludeSubgroups = false;
+    NativeGroupPage = 0;
+    NativeGroupVehicleType = 0;
+    NativeGroupName.Reset();
+    NativeAutoReplaceFromEngineId = -1;
+    NativeAutoReplaceToEngineId = -1;
+    bNativeAutoReplaceWhenOld = false;
+    NativeAutoReplaceScope = 0;
+    bNativeGroupFlagRecursive = false;
+    OpenRoadVehId = -1;
+    OpenStationId = -1;
+    bDraggingTool = false;
+    ToolMode = ETtdToolMode::Inspect;
+}
+
+void ATtdPlayerController::JumpCameraToTile(ttd3d::sim::TileCoord Tile)
+{
+    ATtdGameWorldActor* WorldActor = GetWorldActor();
+    if (!WorldActor) return;
+    if (ATtdCameraPawn* Cam = Cast<ATtdCameraPawn>(GetPawn()))
+    {
+        Cam->CenterOnWorldLocation(WorldActor->TileToWorldCenter(Tile));
+    }
+}
+
+bool ATtdPlayerController::GetNativeMapViewportOutline(TArray<FVector2D>& OutTilePoints) const
+{
+    OutTilePoints.Reset();
+    const ATtdGameWorldActor* WorldActor = GetWorldActor();
+    if (!WorldActor) return false;
+
+    const auto& Scale = WorldActor->GetWorldScaleConfig();
+    const float TileSize = Scale.tile_size_cm;
+    const uint32 MapWidth = WorldActor->GetNativeOpenTTDMapWidth();
+    const uint32 MapHeight = WorldActor->GetNativeOpenTTDMapHeight();
+    const auto& Overview = WorldActor->GetNativeOpenTTDSnapshot().MapOverview;
+    if (TileSize <= KINDA_SMALL_NUMBER || MapWidth == 0 || MapHeight == 0 ||
+        Overview.Num() != Ttd3dBridge::MAP_OVERVIEW_CELLS) return false;
+
+    int32 ViewportWidth = 0;
+    int32 ViewportHeight = 0;
+    GetViewportSize(ViewportWidth, ViewportHeight);
+    if (ViewportWidth <= 0 || ViewportHeight <= 0) return false;
+
+    const FVector2D ViewportCorners[] = {
+        FVector2D(0.0, 0.0), FVector2D(ViewportWidth, 0.0),
+        FVector2D(ViewportWidth, ViewportHeight), FVector2D(0.0, ViewportHeight),
+    };
+    for (const FVector2D& ScreenPoint : ViewportCorners)
+    {
+        FVector RayOrigin;
+        FVector RayDirection;
+        if (!DeprojectScreenPositionToWorld(ScreenPoint.X, ScreenPoint.Y, RayOrigin, RayDirection))
+        {
+            OutTilePoints.Reset();
+            return false;
+        }
+
+        // Downward rays converge against the sampled native elevation surface. Rays above
+        // the horizon extend to a map-sized far boundary and are clipped by the minimap.
+        double Distance = 0.0;
+        if (RayDirection.Z < -KINDA_SMALL_NUMBER)
+        {
+            Distance = -RayOrigin.Z / RayDirection.Z;
+            if (Distance < 0.0)
+            {
+                OutTilePoints.Reset();
+                return false;
+            }
+
+            // Refine the plane hit against bilinearly interpolated native tile heights.
+            for (int32 Iteration = 0; Iteration < 5; ++Iteration)
+            {
+                const FVector Hit = RayOrigin + RayDirection * Distance;
+                const double GridX = FMath::Clamp(
+                    static_cast<double>(Hit.X / TileSize / MapWidth * Ttd3dBridge::MAP_OVERVIEW_SIDE) - 0.5,
+                    0.0, static_cast<double>(Ttd3dBridge::MAP_OVERVIEW_SIDE - 1));
+                const double GridY = FMath::Clamp(
+                    static_cast<double>(Hit.Y / TileSize / MapHeight * Ttd3dBridge::MAP_OVERVIEW_SIDE) - 0.5,
+                    0.0, static_cast<double>(Ttd3dBridge::MAP_OVERVIEW_SIDE - 1));
+                const int32 X0 = FMath::FloorToInt(GridX);
+                const int32 Y0 = FMath::FloorToInt(GridY);
+                const int32 X1 = FMath::Min(X0 + 1, static_cast<int32>(Ttd3dBridge::MAP_OVERVIEW_SIDE - 1));
+                const int32 Y1 = FMath::Min(Y0 + 1, static_cast<int32>(Ttd3dBridge::MAP_OVERVIEW_SIDE - 1));
+                const double AlphaX = GridX - X0;
+                const double AlphaY = GridY - Y0;
+                const auto Elevation = [&Overview](int32 X, int32 Y)
+                {
+                    return static_cast<double>(Overview[Y * Ttd3dBridge::MAP_OVERVIEW_SIDE + X].elevation_quarters) * 0.25;
+                };
+                const double North = FMath::Lerp(Elevation(X0, Y0), Elevation(X1, Y0), AlphaX);
+                const double South = FMath::Lerp(Elevation(X0, Y1), Elevation(X1, Y1), AlphaX);
+                const double GroundZ = FMath::Lerp(North, South, AlphaY) * Scale.height_step_cm;
+                const double RefinedDistance = (GroundZ - RayOrigin.Z) / RayDirection.Z;
+                if (!FMath::IsFinite(RefinedDistance) || RefinedDistance < 0.0) break;
+                Distance = RefinedDistance;
+            }
+        }
+        else
+        {
+            const float HorizontalRayLength = FVector2D(RayDirection.X, RayDirection.Y).Length();
+            if (HorizontalRayLength <= KINDA_SMALL_NUMBER)
+            {
+                OutTilePoints.Reset();
+                return false;
+            }
+            const double MapDiagonalCm = FMath::Sqrt(
+                FMath::Square(static_cast<double>(WorldActor->GetNativeOpenTTDMapWidth()) * TileSize) +
+                FMath::Square(static_cast<double>(WorldActor->GetNativeOpenTTDMapHeight()) * TileSize));
+            Distance = (MapDiagonalCm * 2.0) / HorizontalRayLength;
+        }
+
+        const FVector GroundPoint = RayOrigin + RayDirection * Distance;
+        OutTilePoints.Add(FVector2D(GroundPoint.X / TileSize, GroundPoint.Y / TileSize));
+    }
+    return OutTilePoints.Num() == 4;
+}
+
+FString ATtdPlayerController::GetEstimatedToolCostText() const
+{
+    const ATtdGameWorldActor* WorldActor = GetWorldActor();
+    if ((ToolMode == ETtdToolMode::ConvertRail || ToolMode == ETtdToolMode::ConvertRoad) &&
+        WorldActor && WorldActor->IsNativeOpenTTDViewActive() && bDraggingTool)
+    {
+        const bool bRoad = ToolMode == ETtdToolMode::ConvertRoad;
+        const uint8 Type = bRoad ? SelectedNativeRoadType : SelectedNativeRailType;
+        const bool bDiagonal = IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl);
+        int64 Cost = 0; bool bPending = false; bool bResolved = false;
+        if (WorldActor->GetNativeConversionPreview(DragStartTile, HoveredTile, bRoad, Type, bDiagonal, Cost, bPending, bResolved))
+            return FString::Printf(TEXT("OpenTTD conversion quote: $%lld"), Cost);
+        if (bResolved) return TEXT("OpenTTD: conversion is invalid for this area");
+        if (bPending) return TEXT("OpenTTD: pricing conversion area...");
+        return TEXT("OpenTTD: waiting for conversion price quote...");
+    }
+    if (ToolMode == ETtdToolMode::Waypoint && WorldActor && WorldActor->IsNativeOpenTTDViewActive() && bDraggingTool && WaypointQuoteCount > 0)
+    {
+        int64 Cost = 0; bool bPending = false;
+        if (WorldActor->GetNativeRailWaypointPreview(WaypointQuoteTile, WaypointQuoteAxis, WaypointQuoteCount, Cost, bPending)) return FString::Printf(TEXT("OpenTTD quote: $%lld"), Cost);
+        if (bPending) return TEXT("OpenTTD: pricing waypoint...");
+        return TEXT("OpenTTD: waiting for price quote...");
+    }
+    if (bDraggingTool && bHasHoverTile)
+    {
+        const int32 Dx = FMath::Abs(HoveredTile.x - DragStartTile.x);
+        const int32 Dy = FMath::Abs(HoveredTile.y - DragStartTile.y);
+        const int32 Tiles = (ToolMode == ETtdToolMode::AutoRail && Dx == Dy)
+            ? (Dx + 1)
+            : (Dx + Dy + 1);
+        if (ToolMode == ETtdToolMode::AutoRail)
+        {
+            return FString::Printf(TEXT("Est: $%d (%d seg)"), Tiles * 600, Tiles);
+        }
+        if (ToolMode == ETtdToolMode::BuildRoad)
+        {
+            return FString::Printf(TEXT("Est: $%d (%d tiles)"), Tiles * 300, Tiles);
+        }
+        if (ToolMode == ETtdToolMode::Station && WorldActor && WorldActor->IsNativeOpenTTDViewActive())
+        {
+            const uint8 Axis = Dx >= Dy ? 0 : 1;
+            const int32 Platforms = Axis == 0 ? Dy + 1 : Dx + 1;
+            const int32 Length = Axis == 0 ? Dx + 1 : Dy + 1;
+            return FString::Printf(TEXT("%d platform%s x %d tiles | OpenTTD quotes cost"),
+                Platforms, Platforms == 1 ? TEXT("") : TEXT("s"), Length);
+        }
+        if (ToolMode == ETtdToolMode::LevelLand)
+        {
+            const int32 Area = (Dx + 1) * (Dy + 1);
+            return FString::Printf(TEXT("Est: %d tiles"), Area);
+        }
+    }
+    switch (ToolMode)
+    {
+        case ETtdToolMode::RailNS:
+        case ETtdToolMode::RailNE:
+        case ETtdToolMode::RailEW:
+        case ETtdToolMode::RailNW:
+        case ETtdToolMode::RailLeft:
+        case ETtdToolMode::RailRight:
+        case ETtdToolMode::AutoRail:   return bRemoveMode ? TEXT("Refund/Clear") : TEXT("Cost: $600/seg");
+        case ETtdToolMode::BuildRoad:  return bRemoveMode ? TEXT("Clear Road") : TEXT("Cost: $300/tile");
+        case ETtdToolMode::Depot:      return TEXT("Cost: $2,500");
+        case ETtdToolMode::RoadDepot:  return TEXT("Cost: $1,800");
+        case ETtdToolMode::Station:    return bRemoveMode ? TEXT("Clear rail station") : TEXT("Drag rectangle for platforms and length");
+        case ETtdToolMode::Signal:     return TEXT("Cost: $400");
+        case ETtdToolMode::BusStop:    return TEXT("Cost: $1,200");
+        case ETtdToolMode::TruckStop:  return TEXT("Cost: $1,500");
+        case ETtdToolMode::BuildHQ:    return TEXT("Cost: $5,000");
+        case ETtdToolMode::TunnelRail:
+        case ETtdToolMode::TunnelRoad: return TEXT("Native OpenTTD validates tunnel slope and cost");
+        case ETtdToolMode::BridgeRail:
+        case ETtdToolMode::BridgeRoad: return FString::Printf(TEXT("Bridge type %u | T cycles types | native command quotes placement"), SelectedNativeBridgeType);
+        case ETtdToolMode::LowerLand:
+        case ETtdToolMode::RaiseLand:  return TEXT("Cost: $250");
+        case ETtdToolMode::PlantTrees:
+            return WorldActor && WorldActor->IsNativeOpenTTDViewActive()
+                ? TEXT("OpenTTD validates tree species, terrain and cost") : TEXT("Cost: $100");
+        case ETtdToolMode::FoundTown: return TEXT("OpenTTD validates town placement and name");
+        case ETtdToolMode::BuildIndustry: return FString::Printf(TEXT("OpenTTD validates industry placement | %s"), *GetNativeIndustryLayoutLabel());
+        case ETtdToolMode::Dynamite:   return TEXT("Cost: $200");
+        default:                       return TEXT("");
+    }
+}
+
+FString ATtdPlayerController::GetToolModeName() const
+{
+    if (ToolMode == ETtdToolMode::Signal)
+    {
+        static const TCHAR* SignalNames[] = {TEXT("Block"), TEXT("Entry"), TEXT("Exit"), TEXT("Combo"), TEXT("Path"), TEXT("Path one-way")};
+        return FString::Printf(TEXT("%s %s signal (%s)"), bRemoveMode ? TEXT("Remove") : TEXT("Build"),
+            SignalNames[NativeSignalType], NativeSignalVariant == 0 ? TEXT("electric") : TEXT("semaphore"));
+    }
+    switch (ToolMode)
+    {
+        case ETtdToolMode::Inspect: return TEXT("Query / Inspect");
+        case ETtdToolMode::RailNS: return bRemoveMode ? TEXT("Remove Rail (|)") : TEXT("Build Rail (|)");
+        case ETtdToolMode::RailNE: return bRemoveMode ? TEXT("Remove Rail (/)") : TEXT("Build Rail (/)");
+        case ETtdToolMode::RailEW: return bRemoveMode ? TEXT("Remove Rail (-)") : TEXT("Build Rail (-)");
+        case ETtdToolMode::RailNW: return bRemoveMode ? TEXT("Remove Rail (\\)") : TEXT("Build Rail (\\)");
+        case ETtdToolMode::RailLeft: return bRemoveMode ? TEXT("Remove Rail (Left)") : TEXT("Build Rail (Left)");
+        case ETtdToolMode::RailRight: return bRemoveMode ? TEXT("Remove Rail (Right)") : TEXT("Build Rail (Right)");
+        case ETtdToolMode::AutoRail: return bRemoveMode ? TEXT("Remove AutoRail") : TEXT("AutoRail (Drag)");
+        case ETtdToolMode::Dynamite: return TEXT("Dynamite");
+        case ETtdToolMode::Depot: return TEXT("Build Depot");
+        case ETtdToolMode::BuyTrain: return TEXT("Buy Selected Train Engine");
+        case ETtdToolMode::BuyRoadVehicle: return TEXT("Buy Selected Road Engine");
+        case ETtdToolMode::Dock: return TEXT("Build Dock");
+        case ETtdToolMode::ShipDepot: return TEXT("Build Ship Depot");
+        case ETtdToolMode::BuyShip: return TEXT("Buy Selected Ship");
+        case ETtdToolMode::BuildAirport: return TEXT("Build Selected Airport");
+        case ETtdToolMode::BuyAircraft: return TEXT("Buy Selected Aircraft");
+        case ETtdToolMode::Waypoint: return TEXT("Waypoint");
+        case ETtdToolMode::Station: return TEXT("Build Station");
+        case ETtdToolMode::LowerLand: return TEXT("Lower Land (Q)");
+        case ETtdToolMode::RaiseLand: return TEXT("Raise Land (W)");
+        case ETtdToolMode::LevelLand: return TEXT("Level Land (Drag)");
+        case ETtdToolMode::BuyLand: return TEXT("Buy Land (Drag)");
+        case ETtdToolMode::BuildCanal: return TEXT("Build Canal (Drag)");
+        case ETtdToolMode::BuildLock: return TEXT("Build Lock (Slope tile)");
+        case ETtdToolMode::BuildSea: return TEXT("Build Sea (Editor Drag)");
+        case ETtdToolMode::BuildRiver: return TEXT("Build River (Editor Drag)");
+        case ETtdToolMode::PlantTrees: return FString::Printf(TEXT("Plant Trees (I) | %s"), *GetNativeTreeTypeLabel());
+        case ETtdToolMode::PickOrderStation: return TEXT("Click Station for Order");
+        case ETtdToolMode::BuildRoad: return bRemoveMode ? TEXT("Remove Road (Drag)") : TEXT("Build Road (Drag)");
+        case ETtdToolMode::ConvertRail: return TEXT("Convert rail type (drag; Ctrl diagonal)");
+        case ETtdToolMode::ConvertRoad: return TEXT("Convert road type (drag; Ctrl diagonal)");
+        case ETtdToolMode::RoadDepot: return TEXT("Build Road Depot");
+        case ETtdToolMode::BusStop: return TEXT("Build Bus Station");
+        case ETtdToolMode::TruckStop: return TEXT("Build Truck Loading Bay");
+        case ETtdToolMode::BuildHQ: return TEXT("Build Company HQ");
+        case ETtdToolMode::TunnelRail: return TEXT("Build Rail Tunnel");
+        case ETtdToolMode::TunnelRoad: return TEXT("Build Road Tunnel");
+        case ETtdToolMode::BridgeRail: return FString::Printf(TEXT("Build Rail Bridge (type %u)"), SelectedNativeBridgeType);
+        case ETtdToolMode::BridgeRoad: return FString::Printf(TEXT("Build Road Bridge (type %u)"), SelectedNativeBridgeType);
+        case ETtdToolMode::FoundTown: return TEXT("Found Town");
+        case ETtdToolMode::BuildIndustry: return FString::Printf(TEXT("Place Industry: %s (G type, L layout)"), *GetNativeIndustryLayoutLabel());
+        case ETtdToolMode::PickRoadOrder: return TEXT("Click Destination (Road/Town/Station)");
+        default: return TEXT("Inspect");
+    }
+}
+
+void ATtdPlayerController::CycleTrainCargo()
+{
+    if (bNativeOpenTTDViewportMode)
+    {
+        const ATtdGameWorldActor* WorldActor = GetWorldActor();
+        if (WorldActor != nullptr)
+        {
+            TArray<uint8> NativeCargoTypes;
+            for (const Ttd3dBridge::CargoRecord& Cargo : WorldActor->GetNativeOpenTTDSnapshot().Cargos)
+            {
+                NativeCargoTypes.AddUnique(Cargo.cargo_type);
+            }
+            NativeCargoTypes.Sort();
+            if (!NativeCargoTypes.IsEmpty())
+            {
+                int32 CurrentIndex = NativeCargoTypes.IndexOfByKey(SelectedCargoSlot);
+                SelectedCargoSlot = NativeCargoTypes[(CurrentIndex + 1) % NativeCargoTypes.Num()];
+                return;
+            }
+        }
+    }
+
+    static constexpr uint8 kSlots[] = {1, 0, 7, 8, 5};
+    int32 Idx = 0;
+    for (int32 i = 0; i < UE_ARRAY_COUNT(kSlots); ++i)
+    {
+        if (kSlots[i] == SelectedCargoSlot)
+        {
+            Idx = (i + 1) % UE_ARRAY_COUNT(kSlots);
+            break;
+        }
+    }
+    SelectedCargoSlot = kSlots[Idx];
+}
+
+uint8 ATtdPlayerController::GetSelectedCargoSlot() const
+{
+    if (bNativeOpenTTDViewportMode)
+    {
+        const ATtdGameWorldActor* WorldActor = GetWorldActor();
+        if (WorldActor != nullptr)
+        {
+            const TArray<Ttd3dBridge::CargoRecord>& NativeCargos = WorldActor->GetNativeOpenTTDSnapshot().Cargos;
+            const Ttd3dBridge::CargoRecord* SelectedCargo = NativeCargos.FindByPredicate(
+                [this](const Ttd3dBridge::CargoRecord& Entry) { return Entry.cargo_type == SelectedCargoSlot; });
+            if (SelectedCargo != nullptr) return SelectedCargo->cargo_type;
+
+            uint8 FirstCargoType = UINT8_MAX;
+            for (const Ttd3dBridge::CargoRecord& Cargo : NativeCargos)
+            {
+                FirstCargoType = FMath::Min(FirstCargoType, Cargo.cargo_type);
+            }
+            if (FirstCargoType != UINT8_MAX) return FirstCargoType;
+        }
+    }
+    return SelectedCargoSlot;
+}
+
+FString ATtdPlayerController::GetSelectedCargoName() const
+{
+    if (bNativeOpenTTDViewportMode)
+    {
+        const ATtdGameWorldActor* WorldActor = GetWorldActor();
+        if (WorldActor != nullptr)
+        {
+            const TArray<Ttd3dBridge::CargoRecord>& NativeCargos = WorldActor->GetNativeOpenTTDSnapshot().Cargos;
+            if (const Ttd3dBridge::CargoRecord* Cargo = NativeCargos.FindByPredicate(
+                    [this](const Ttd3dBridge::CargoRecord& Entry) { return Entry.cargo_type == GetSelectedCargoSlot(); }))
+            {
+                const int32 NameLength = static_cast<int32>(strnlen(Cargo->name, Ttd3dBridge::MAX_CARGO_NAME_BYTES));
+                FUTF8ToTCHAR Name(Cargo->name, NameLength);
+                return FString(Name.Length(), Name.Get());
+            }
+        }
+    }
+
+    switch (SelectedCargoSlot)
+    {
+        case 0: return TEXT("Passengers");
+        case 1: return TEXT("Coal");
+        case 7: return TEXT("Wood");
+        case 8: return TEXT("Iron Ore");
+        case 5: return TEXT("Goods");
+        default: return TEXT("Cargo");
+    }
+}
+
+void ATtdPlayerController::CycleNativeTreeType(int32 Direction)
+{
+    if (Direction == 0) return;
+    const ATtdGameWorldActor* WorldActor = GetWorldActor();
+    if (!WorldActor || !WorldActor->IsNativeOpenTTDViewActive()) return;
+    const auto& Snapshot = WorldActor->GetNativeOpenTTDSnapshot();
+    if (Snapshot.NativeTreeTypeCount == 0) return;
+    const int32 Base = Snapshot.NativeTreeTypeBase;
+    const int32 Count = Snapshot.NativeTreeTypeCount;
+    const int32 Last = Base + Count - 1;
+    if (NativeTreeTypeSelection < Base || NativeTreeTypeSelection > Last)
+    {
+        NativeTreeTypeSelection = Direction > 0 ? static_cast<int16>(Base) : static_cast<int16>(Last);
+    }
+    else if (Direction > 0)
+    {
+        NativeTreeTypeSelection = NativeTreeTypeSelection == Last ? -1 : static_cast<int16>(NativeTreeTypeSelection + 1);
+    }
+    else
+    {
+        NativeTreeTypeSelection = NativeTreeTypeSelection == Base ? -1 : static_cast<int16>(NativeTreeTypeSelection - 1);
+    }
+}
+
+uint8 ATtdPlayerController::GetNativeTreeTypeForPlant() const
+{
+    const ATtdGameWorldActor* WorldActor = GetWorldActor();
+    if (!WorldActor || !WorldActor->IsNativeOpenTTDViewActive()) return 0xFF;
+    const auto& Snapshot = WorldActor->GetNativeOpenTTDSnapshot();
+    const int32 Base = Snapshot.NativeTreeTypeBase;
+    const int32 End = Base + Snapshot.NativeTreeTypeCount;
+    return NativeTreeTypeSelection >= Base && NativeTreeTypeSelection < End
+        ? static_cast<uint8>(NativeTreeTypeSelection) : static_cast<uint8>(0xFF);
+}
+
+FString ATtdPlayerController::GetNativeTreeTypeLabel() const
+{
+    const uint8 Selected = GetNativeTreeTypeForPlant();
+    return Selected == 0xFF ? TEXT("Random tree type") : FString::Printf(TEXT("Tree type %u"), Selected);
+}
+
+void ATtdPlayerController::CycleNativeIndustryType(int32 Direction)
+{
+    const ATtdGameWorldActor* WorldActor = GetWorldActor();
+    if (Direction == 0 || !WorldActor || !WorldActor->IsNativeOpenTTDViewActive()) return;
+    const auto& Types = WorldActor->GetNativeOpenTTDSnapshot().IndustryTypes;
+    TArray<uint8> Available;
+    for (const auto& Type : Types) if ((Type.flags & 0x03) == 0x03 && Type.layout_count > 0) Available.Add(Type.type);
+    if (Available.IsEmpty()) return;
+    int32 Index = Available.IndexOfByKey(SelectedNativeIndustryType);
+    if (Index == INDEX_NONE) Index = Direction > 0 ? -1 : 0;
+    else Index = (Index + (Direction > 0 ? 1 : Available.Num() - 1)) % Available.Num();
+    SelectedNativeIndustryType = Available[Index];
+    SelectedNativeIndustryLayout = 0;
+}
+
+void ATtdPlayerController::CycleNativeIndustryLayout(int32 Direction)
+{
+    if (Direction == 0) return;
+    const ATtdGameWorldActor* WorldActor = GetWorldActor();
+    if (!WorldActor || !WorldActor->IsNativeOpenTTDViewActive()) return;
+    const auto& Types = WorldActor->GetNativeOpenTTDSnapshot().IndustryTypes;
+    const auto* Type = Types.FindByPredicate([this](const auto& Entry)
+        { return Entry.type == SelectedNativeIndustryType && (Entry.flags & 0x03) == 0x03; });
+    if (!Type || Type->layout_count == 0) return;
+    SelectedNativeIndustryLayout = static_cast<uint8>((SelectedNativeIndustryLayout +
+        (Direction > 0 ? 1 : Type->layout_count - 1)) % Type->layout_count);
+}
+
+FString ATtdPlayerController::GetNativeIndustryTypeLabel() const
+{
+    const ATtdGameWorldActor* WorldActor = GetWorldActor();
+    if (!WorldActor || !WorldActor->IsNativeOpenTTDViewActive()) return TEXT("Industry");
+    const auto& Types = WorldActor->GetNativeOpenTTDSnapshot().IndustryTypes;
+    if (const auto* Type = Types.FindByPredicate([this](const auto& Entry) { return Entry.type == SelectedNativeIndustryType; }))
+    {
+        const int32 Length = static_cast<int32>(strnlen(Type->name, Ttd3dBridge::MAX_INDUSTRY_TYPE_NAME_BYTES));
+        FUTF8ToTCHAR Name(Type->name, Length);
+        return Name.Length() > 0 ? FString(Name.Length(), Name.Get()) : FString::Printf(TEXT("Industry %u"), Type->type);
+    }
+    return TEXT("No available industry");
+}
+
+FString ATtdPlayerController::GetNativeIndustryLayoutLabel() const
+{
+    const ATtdGameWorldActor* WorldActor = GetWorldActor();
+    if (!WorldActor || !WorldActor->IsNativeOpenTTDViewActive()) return TEXT("Industry layout 1");
+    const auto& Types = WorldActor->GetNativeOpenTTDSnapshot().IndustryTypes;
+    if (const auto* Type = Types.FindByPredicate([this](const auto& Entry) { return Entry.type == SelectedNativeIndustryType; }))
+    {
+        const uint8 LayoutCount = FMath::Max<uint8>(Type->layout_count, 1);
+        const uint8 Layout = FMath::Min<uint8>(SelectedNativeIndustryLayout, LayoutCount - 1);
+        return FString::Printf(TEXT("%s | layout %u/%u"), *GetNativeIndustryTypeLabel(),
+            Layout + 1, LayoutCount);
+    }
+    return TEXT("No available industry");
+}
+
+void ATtdPlayerController::RotatePlacementFacing()
+{
+    using ttd3d::sim::Direction;
+    switch (PlacementFacing)
+    {
+        case Direction::E: PlacementFacing = Direction::S; break;
+        case Direction::S: PlacementFacing = Direction::W; break;
+        case Direction::W: PlacementFacing = Direction::N; break;
+        default:           PlacementFacing = Direction::E; break;
+    }
+}
+
+FString ATtdPlayerController::GetPlacementFacingName() const
+{
+    using ttd3d::sim::Direction;
+    switch (PlacementFacing)
+    {
+        case Direction::E: return TEXT("E");
+        case Direction::S: return TEXT("S");
+        case Direction::W: return TEXT("W");
+        case Direction::N: return TEXT("N");
+        default:           return TEXT("E");
+    }
+}
+
+void ATtdPlayerController::UpdateHoverTile()
+{
+    ATtdGameWorldActor* WorldActor = GetWorldActor();
+    if (!WorldActor)
+    {
+        return;
+    }
+
+    auto hide_previews = [&]()
+    {
+        if (HoverCursorMesh) HoverCursorMesh->SetVisibility(false);
+        if (PlacementGhostMesh) PlacementGhostMesh->SetVisibility(false);
+        if (FacingArrowMesh) FacingArrowMesh->SetVisibility(false);
+        if (DragPreviewInstances)
+        {
+            DragPreviewInstances->ClearInstances();
+            DragPreviewInstances->SetVisibility(false);
+        }
+    };
+
+    FVector WorldOrigin;
+    FVector WorldDir;
+    if (!DeprojectMousePositionToWorld(WorldOrigin, WorldDir))
+    {
+        bHasHoverTile = false;
+        hide_previews();
+        return;
+    }
+
+    FHitResult Hit;
+    const FVector TraceEnd = WorldOrigin + WorldDir * 250000.0f;
+    bool bHit = GetWorld()->LineTraceSingleByChannel(Hit, WorldOrigin, TraceEnd, ECC_Visibility);
+    FVector HitPos = Hit.ImpactPoint;
+    if (!bHit && FMath::Abs(WorldDir.Z) > 1e-4f)
+    {
+        const float T = (200.0f - WorldOrigin.Z) / WorldDir.Z;
+        if (T > 0.0f)
+        {
+            HitPos = WorldOrigin + WorldDir * T;
+            bHit = true;
+        }
+    }
+
+    if (!bHit)
+    {
+        bHasHoverTile = false;
+        hide_previews();
+        return;
+    }
+
+    HoveredTile = WorldActor->WorldToTile(HitPos);
+    HoveredWorldPoint = HitPos;
+    bHasHoverTile = true;
+
+    const FVector Center = WorldActor->TileToWorldCenter(HoveredTile);
+    if (WorldActor->IsNativeOpenTTDViewActive())
+    {
+        if (HoverCursorMesh)
+        {
+            HoverCursorMesh->SetWorldLocation(Center + FVector(0.0f, 0.0f, 32.0f));
+            HoverCursorMesh->SetVisibility(true);
+            const FLinearColor NativeColor = bRemoveMode ? FLinearColor(0.95f, 0.25f, 0.15f) : FLinearColor(0.20f, 0.90f, 0.45f);
+            if (HoverCursorMat)
+            {
+                HoverCursorMat->SetVectorParameterValue(TEXT("GhostColor"), NativeColor);
+                HoverCursorMat->SetVectorParameterValue(TEXT("Color"), NativeColor);
+            }
+        }
+        if (PlacementGhostMesh) PlacementGhostMesh->SetVisibility(false);
+        if (FacingArrowMesh) FacingArrowMesh->SetVisibility(false);
+        if (DragPreviewInstances) DragPreviewInstances->SetVisibility(false);
+        return;
+    }
+
+    const bool bRequiresOffRoad = (ToolMode == ETtdToolMode::Depot || ToolMode == ETtdToolMode::RoadDepot ||
+                                   ToolMode == ETtdToolMode::Station || ToolMode == ETtdToolMode::BusStop ||
+                                   ToolMode == ETtdToolMode::TruckStop || ToolMode == ETtdToolMode::BuildHQ);
+    const bool bBuildingTool = bRequiresOffRoad || (ToolMode == ETtdToolMode::PlantTrees);
+    const bool bRoadBlocked = bRequiresOffRoad && WorldActor->HasRoadAtTile(HoveredTile);
+    const bool bBuildingConflict = bBuildingTool && WorldActor->HasAnyBuildingAtTile(HoveredTile);
+    const bool bRoadConflict = !bRemoveMode && (ToolMode == ETtdToolMode::BuildRoad) &&
+                               !WorldActor->CanBuildRoadOnTile(HoveredTile);
+    bool bRailConflict = false;
+    if (!bRemoveMode)
+    {
+        if (ToolMode == ETtdToolMode::RailNS || ToolMode == ETtdToolMode::RailNE ||
+            ToolMode == ETtdToolMode::RailEW || ToolMode == ETtdToolMode::RailNW)
+        {
+            ttd3d::sim::Direction Dir = ttd3d::sim::Direction::S;
+            if (ToolMode == ETtdToolMode::RailNE) Dir = ttd3d::sim::Direction::NE;
+            else if (ToolMode == ETtdToolMode::RailEW) Dir = ttd3d::sim::Direction::E;
+            else if (ToolMode == ETtdToolMode::RailNW) Dir = ttd3d::sim::Direction::NW;
+            const auto Delta = ttd3d::sim::DirectionDelta(Dir);
+            const ttd3d::sim::TileCoord NextTile{HoveredTile.x + Delta.x, HoveredTile.y + Delta.y, 0};
+            bRailConflict = !WorldActor->CanBuildRailOnTile(HoveredTile, NextTile);
+        }
+        else if (ToolMode == ETtdToolMode::AutoRail)
+        {
+            bRailConflict = WorldActor->HasAnyBuildingAtTile(HoveredTile);
+        }
+    }
+    const bool bBuildable = WorldActor->IsTileBuildable(HoveredTile) &&
+                            !bRoadBlocked && !bBuildingConflict && !bRoadConflict && !bRailConflict;
+    FLinearColor Col = bBuildable ? FLinearColor(0.15f, 0.95f, 0.45f) : FLinearColor(0.95f, 0.20f, 0.20f);
+    if (bRemoveMode || ToolMode == ETtdToolMode::Dynamite)
+    {
+        Col = FLinearColor(0.95f, 0.25f, 0.15f);
+    }
+    else if (bDraggingTool)
+    {
+        Col = FLinearColor(0.20f, 0.78f, 1.0f);
+    }
+
+    if (HoverCursorMesh)
+    {
+        HoverCursorMesh->SetWorldLocation(Center + FVector(0.0f, 0.0f, 26.0f));
+        HoverCursorMesh->SetVisibility(true);
+        if (HoverCursorMat)
+        {
+            HoverCursorMat->SetVectorParameterValue(TEXT("GhostColor"), Col);
+            HoverCursorMat->SetVectorParameterValue(TEXT("Color"), Col);
+        }
+    }
+
+    // 3D Placement Ghost Mesh + Facing Direction Arrow
+    const float YawDeg = FMath::RadiansToDegrees(ttd3d::presentation::DirectionToYawRad(PlacementFacing));
+    UStaticMesh* PreviewMesh = WorldActor->GetPreviewMeshForTool(static_cast<uint8>(ToolMode));
+    if (PlacementGhostMesh && PreviewMesh && !bRemoveMode)
+    {
+        if (PlacementGhostMesh->GetStaticMesh() != PreviewMesh)
+        {
+            PlacementGhostMesh->SetStaticMesh(PreviewMesh);
+        }
+        if (PlacementGhostMat)
+        {
+            PlacementGhostMat->SetVectorParameterValue(TEXT("GhostColor"), Col);
+            PlacementGhostMesh->SetMaterial(0, PlacementGhostMat);
+        }
+        FVector Offset = FVector::ZeroVector;
+        if (ToolMode == ETtdToolMode::Station) Offset = FVector(0.0f, 340.0f, 0.0f);
+        else if (ToolMode == ETtdToolMode::Signal) Offset = FVector(160.0f, -220.0f, 0.0f);
+        PlacementGhostMesh->SetWorldLocation(Center + Offset);
+        PlacementGhostMesh->SetWorldRotation(FRotator(0.0f, YawDeg, 0.0f));
+        PlacementGhostMesh->SetVisibility(true);
+
+        const bool bDirectionalTool = (ToolMode == ETtdToolMode::Depot || ToolMode == ETtdToolMode::RoadDepot ||
+                                       ToolMode == ETtdToolMode::Station || ToolMode == ETtdToolMode::Signal);
+        if (FacingArrowMesh && bDirectionalTool)
+        {
+            const float YawRad = FMath::DegreesToRadians(YawDeg);
+            const FVector ForwardDir(FMath::Cos(YawRad), FMath::Sin(YawRad), 0.0f);
+            FacingArrowMesh->SetWorldLocation(Center + ForwardDir * 680.0f + FVector(0.0f, 0.0f, 180.0f));
+            // UE5 Cone points +Z by default; Pitch -90 rotates +Z to +X (aligned with YawDeg)
+            FacingArrowMesh->SetWorldRotation(FRotator(-90.0f, YawDeg, 0.0f));
+            FacingArrowMesh->SetVisibility(true);
+        }
+        else if (FacingArrowMesh)
+        {
+            FacingArrowMesh->SetVisibility(false);
+        }
+    }
+    else
+    {
+        if (PlacementGhostMesh) PlacementGhostMesh->SetVisibility(false);
+        if (FacingArrowMesh) FacingArrowMesh->SetVisibility(false);
+    }
+
+    // Dragged Route / Area Footprint Shadows
+    if (DragPreviewInstances)
+    {
+        DragPreviewInstances->ClearInstances();
+        if (bDraggingTool)
+        {
+            if (DragPreviewMat)
+            {
+                const FLinearColor DragCol = bRemoveMode
+                    ? FLinearColor(0.95f, 0.25f, 0.15f, 1.0f)
+                    : FLinearColor(0.20f, 0.78f, 1.0f, 1.0f);
+                DragPreviewMat->SetVectorParameterValue(TEXT("GhostColor"), DragCol);
+            }
+
+            auto add_drag_tile = [&](ttd3d::sim::TileCoord T)
+            {
+                const FVector TC = WorldActor->TileToWorldCenter(T);
+                DragPreviewInstances->AddInstance(
+                    FTransform(FRotator::ZeroRotator, TC + FVector(0.0f, 0.0f, 18.0f), FVector(15.2f, 15.2f, 0.14f)),
+                    false);
+            };
+
+            if (ToolMode == ETtdToolMode::LevelLand)
+            {
+                const int32 MinX = FMath::Min(DragStartTile.x, HoveredTile.x);
+                const int32 MaxX = FMath::Max(DragStartTile.x, HoveredTile.x);
+                const int32 MinY = FMath::Min(DragStartTile.y, HoveredTile.y);
+                const int32 MaxY = FMath::Max(DragStartTile.y, HoveredTile.y);
+                for (int32 y = MinY; y <= MaxY && (y - MinY) < 24; ++y)
+                {
+                    for (int32 x = MinX; x <= MaxX && (x - MinX) < 24; ++x)
+                    {
+                        add_drag_tile({x, y, 0});
+                    }
+                }
+            }
+            else if (ToolMode == ETtdToolMode::Waypoint && WorldActor->IsNativeOpenTTDViewActive())
+            {
+                const auto* StartTile = WorldActor->GetNativeOpenTTDSnapshot().Tiles.FindByPredicate([this](const auto& Tile)
+                {
+                    return Tile.x == DragStartTile.x && Tile.y == DragStartTile.y;
+                });
+                if (StartTile && (StartTile->rail_track_bits == 0x01 || StartTile->rail_track_bits == 0x02))
+                {
+                    const bool bXAxis = StartTile->rail_track_bits == 0x01;
+                    const int32 EndCoordinate = bXAxis ? HoveredTile.y : HoveredTile.x;
+                    const int32 StartCoordinate = bXAxis ? DragStartTile.y : DragStartTile.x;
+                    const int32 Count = FMath::Clamp(FMath::Abs(EndCoordinate - StartCoordinate) + 1, 1, 64);
+                    for (int32 Offset = 0; Offset < Count; ++Offset)
+                    {
+                        const int32 Coordinate = FMath::Min(EndCoordinate, StartCoordinate) + Offset;
+                        add_drag_tile(bXAxis
+                            ? ttd3d::sim::TileCoord{DragStartTile.x, Coordinate, 0}
+                            : ttd3d::sim::TileCoord{Coordinate, DragStartTile.y, 0});
+                    }
+                }
+            }
+            else if (ToolMode == ETtdToolMode::Station && WorldActor->IsNativeOpenTTDViewActive())
+            {
+                const int32 MinX = FMath::Min(DragStartTile.x, HoveredTile.x);
+                const int32 MaxX = FMath::Max(DragStartTile.x, HoveredTile.x);
+                const int32 MinY = FMath::Min(DragStartTile.y, HoveredTile.y);
+                const int32 MaxY = FMath::Max(DragStartTile.y, HoveredTile.y);
+                const int32 LengthX = MaxX - MinX + 1;
+                const int32 LengthY = MaxY - MinY + 1;
+                const float TileSize = WorldActor->GetWorldScaleConfig().tile_size_cm;
+                const FVector GroundCenter = WorldActor->TileToWorldCenter({MinX + (LengthX - 1) / 2, MinY + (LengthY - 1) / 2, 0});
+                const FVector StationFootprintCenter(GroundCenter.X + (LengthX % 2 == 0 ? TileSize * 0.5f : 0.0f),
+                    GroundCenter.Y + (LengthY % 2 == 0 ? TileSize * 0.5f : 0.0f), GroundCenter.Z + 18.0f);
+                DragPreviewInstances->AddInstance(FTransform(FRotator::ZeroRotator, StationFootprintCenter,
+                    FVector(LengthX * TileSize / 100.0f, LengthY * TileSize / 100.0f, 0.14f)), false);
+            }
+            else if (ToolMode == ETtdToolMode::AutoRail || ToolMode == ETtdToolMode::BuildRoad || ToolMode == ETtdToolMode::Station)
+            {
+                ttd3d::sim::TileCoord Cur = DragStartTile;
+                ttd3d::sim::TileCoord DragEnd = HoveredTile;
+                if ((ToolMode == ETtdToolMode::BuildRoad || ToolMode == ETtdToolMode::Station) && WorldActor->IsNativeOpenTTDViewActive())
+                {
+                    const uint8 Axis = ToolMode == ETtdToolMode::Station
+                        ? (FMath::Abs(DragEnd.x - DragStartTile.x) >= FMath::Abs(DragEnd.y - DragStartTile.y) ? 0 : 1)
+                        : NativeRoadAxis;
+                    if (Axis == 0) DragEnd.y = DragStartTile.y;
+                    else DragEnd.x = DragStartTile.x;
+                }
+                add_drag_tile(Cur);
+                int32 Guard = 0;
+                if (ToolMode == ETtdToolMode::AutoRail &&
+                    FMath::Abs(DragEnd.x - Cur.x) == FMath::Abs(DragEnd.y - Cur.y))
+                {
+                    const int32 Dx = (DragEnd.x > Cur.x) ? 1 : -1;
+                    const int32 Dy = (DragEnd.y > Cur.y) ? 1 : -1;
+                    while (Cur.x != DragEnd.x && ++Guard < 96)
+                    {
+                        Cur.x += Dx;
+                        Cur.y += Dy;
+                        add_drag_tile(Cur);
+                    }
+                }
+                else
+                {
+                    while (Cur.x != DragEnd.x && ++Guard < 96)
+                    {
+                        Cur.x += (DragEnd.x > Cur.x) ? 1 : -1;
+                        add_drag_tile(Cur);
+                    }
+                    while (Cur.y != DragEnd.y && ++Guard < 96)
+                    {
+                        Cur.y += (DragEnd.y > Cur.y) ? 1 : -1;
+                        add_drag_tile(Cur);
+                    }
+                }
+            }
+            DragPreviewInstances->MarkRenderStateDirty();
+            DragPreviewInstances->SetVisibility(true);
+        }
+        else
+        {
+            DragPreviewInstances->SetVisibility(false);
+        }
+    }
+}
+
+void ATtdPlayerController::HandleOpenTtdHotkeys()
+{
+    if (ATtdGameWorldActor* NativeWorld = GetWorldActor(); NativeWorld && NativeWorld->IsNativeOpenTTDViewActive())
+    {
+        if (!NativeWorld->GetNativeOpenTTDSnapshot().bCompanyValid && WasInputKeyJustPressed(EKeys::E))
+        {
+            SetToolMode(ETtdToolMode::FoundTown);
+            NativeWorld->SetToast(TEXT("Found Town: click a clear tile. OpenTTD validates placement."));
+        }
+        if (NativeWorld->GetNativeOpenTTDSnapshot().NativeGameMode == 2 && WasInputKeyJustPressed(EKeys::G))
+        {
+            if (ToolMode == ETtdToolMode::BuildIndustry ||
+                !NativeWorld->GetNativeOpenTTDSnapshot().IndustryTypes.ContainsByPredicate(
+                    [this](const auto& Entry) { return Entry.type == SelectedNativeIndustryType && (Entry.flags & 0x03) == 0x03; }))
+                CycleNativeIndustryType(1);
+            SetToolMode(ETtdToolMode::BuildIndustry);
+            NativeWorld->SetToast(FString::Printf(TEXT("Scenario Editor industry: %s"), *GetNativeIndustryTypeLabel()));
+        }
+        if (NativeWorld->GetNativeOpenTTDSnapshot().NativeGameMode == 2 && ToolMode == ETtdToolMode::BuildIndustry &&
+            WasInputKeyJustPressed(EKeys::L))
+        {
+            CycleNativeIndustryLayout(1);
+            NativeWorld->SetToast(FString::Printf(TEXT("Scenario Editor industry: %s"), *GetNativeIndustryLayoutLabel()));
+        }
+        if (WasInputKeyJustPressed(EKeys::M))
+        {
+            bShowNativeMapWindow = !bShowNativeMapWindow;
+            if (bShowNativeMapWindow && NativeWorld->GetNativeOpenTTDSnapshot().MapOverview.IsEmpty())
+                NativeWorld->RequestNativeMapOverview();
+        }
+        if ((ToolMode == ETtdToolMode::BridgeRail || ToolMode == ETtdToolMode::BridgeRoad) && WasInputKeyJustPressed(EKeys::T))
+        {
+            SelectedNativeBridgeType = static_cast<uint8>((SelectedNativeBridgeType + 1) % 13);
+            NativeWorld->RequestNativeBridgeSpec(SelectedNativeBridgeType, ToolMode == ETtdToolMode::BridgeRoad);
+        }
+        if (WasInputKeyJustPressed(EKeys::One)) SetToolMode(ETtdToolMode::RailNS);
+        if (WasInputKeyJustPressed(EKeys::Two)) SetToolMode(ETtdToolMode::RailNE);
+        if (WasInputKeyJustPressed(EKeys::Three)) SetToolMode(ETtdToolMode::RailEW);
+        if (WasInputKeyJustPressed(EKeys::Four)) SetToolMode(ETtdToolMode::RailNW);
+        if (WasInputKeyJustPressed(EKeys::Five)) SetToolMode(ETtdToolMode::RailLeft);
+        if (WasInputKeyJustPressed(EKeys::Six)) SetToolMode(ETtdToolMode::RailRight);
+        if (WasInputKeyJustPressed(EKeys::A)) SetToolMode(ETtdToolMode::AutoRail);
+        if (WasInputKeyJustPressed(EKeys::S))
+        {
+            if (ToolMode == ETtdToolMode::Signal)
+            {
+                NativeSignalType = static_cast<uint8>((NativeSignalType + 1) % 6);
+                if (ATtdGameWorldActor* World = GetWorldActor())
+                {
+                    static const TCHAR* SignalNames[] = {TEXT("Block"), TEXT("Entry"), TEXT("Exit"), TEXT("Combo"), TEXT("Path"), TEXT("Path one-way")};
+                    World->SetToast(FString::Printf(TEXT("Signal type: %s"), SignalNames[NativeSignalType]));
+                }
+            }
+            else
+            {
+                SetToolMode(ETtdToolMode::Signal);
+            }
+        }
+        if (WasInputKeyJustPressed(EKeys::Nine)) SetToolMode(ETtdToolMode::Station);
+        if (WasInputKeyJustPressed(EKeys::B)) SetToolMode(ETtdToolMode::BuildRoad);
+        if (WasInputKeyJustPressed(EKeys::T) &&
+            ToolMode != ETtdToolMode::BridgeRail && ToolMode != ETtdToolMode::BridgeRoad)
+        {
+            SetToolMode(ETtdToolMode::BuyTrain);
+        }
+        if (WasInputKeyJustPressed(EKeys::U) && (IsInputKeyDown(EKeys::LeftAlt) || IsInputKeyDown(EKeys::RightAlt)))
+            SetToolMode(ETtdToolMode::BuyRoadVehicle);
+        if (WasInputKeyJustPressed(EKeys::V) && ToolMode == ETtdToolMode::Signal)
+        {
+            NativeSignalVariant = static_cast<uint8>((NativeSignalVariant + 1) % 2);
+            if (ATtdGameWorldActor* World = GetWorldActor())
+            {
+                World->SetToast(NativeSignalVariant == 0 ? TEXT("Signal appearance: electric") : TEXT("Signal appearance: semaphore"));
+            }
+        }
+        else if (WasInputKeyJustPressed(EKeys::V))
+        {
+            NativeRoadAxis ^= 1;
+            SelectedDescription = NativeRoadAxis == 0 ? TEXT("Native road axis: X") : TEXT("Native road axis: Y");
+        }
+        if (WasInputKeyJustPressed(EKeys::R)) ToggleRemoveMode();
+        if (WasInputKeyJustPressed(EKeys::Escape))
+        {
+            if (bDraggingTool || ToolMode != ETtdToolMode::Inspect)
+            {
+                bDraggingTool = false;
+                SetToolMode(ETtdToolMode::Inspect);
+            }
+            else
+            {
+                bShowGameMenu = !bShowGameMenu;
+            }
+        }
+        if (WasInputKeyJustPressed(EKeys::C) && bHasHoverTile)
+        {
+            if (ATtdCameraPawn* Cam = Cast<ATtdCameraPawn>(GetPawn()))
+            {
+                Cam->CenterOnWorldLocation(NativeWorld->TileToWorldCenter(HoveredTile));
+            }
+        }
+        return;
+    }
+
+    // Exact OpenTTD Rail Toolbar hotkeys
+    if (WasInputKeyJustPressed(EKeys::One)) SetToolMode(ETtdToolMode::RailNS);
+    if (WasInputKeyJustPressed(EKeys::Two)) SetToolMode(ETtdToolMode::RailNE);
+    if (WasInputKeyJustPressed(EKeys::Three)) SetToolMode(ETtdToolMode::RailEW);
+    if (WasInputKeyJustPressed(EKeys::Four)) SetToolMode(ETtdToolMode::RailNW);
+    if (WasInputKeyJustPressed(EKeys::Five) || WasInputKeyJustPressed(EKeys::A)) SetToolMode(ETtdToolMode::AutoRail);
+    if (WasInputKeyJustPressed(EKeys::Six) || WasInputKeyJustPressed(EKeys::D)) SetToolMode(ETtdToolMode::Dynamite);
+    if (WasInputKeyJustPressed(EKeys::Seven)) SetToolMode(ETtdToolMode::Depot);
+    if (WasInputKeyJustPressed(EKeys::Eight)) SetToolMode(ETtdToolMode::Waypoint);
+    if (WasInputKeyJustPressed(EKeys::Nine)) SetToolMode(ETtdToolMode::Station);
+    if (WasInputKeyJustPressed(EKeys::S)) SetToolMode(ETtdToolMode::Signal);
+    if (WasInputKeyJustPressed(EKeys::R)) ToggleRemoveMode();
+
+    // Exact OpenTTD Landscaping hotkeys
+    if (WasInputKeyJustPressed(EKeys::Q)) SetToolMode(ETtdToolMode::LowerLand);
+    if (WasInputKeyJustPressed(EKeys::W)) SetToolMode(ETtdToolMode::RaiseLand);
+    if (WasInputKeyJustPressed(EKeys::E)) SetToolMode(ETtdToolMode::LevelLand);
+    if (WasInputKeyJustPressed(EKeys::U))
+    {
+        if (ATtdGameWorldActor* World = GetWorldActor(); World && World->IsNativeOpenTTDViewActive())
+            SetToolMode(ETtdToolMode::BuyLand);
+    }
+    if (WasInputKeyJustPressed(EKeys::I)) SetToolMode(ETtdToolMode::PlantTrees);
+
+    // Global OpenTTD hotkeys
+    if (WasInputKeyJustPressed(EKeys::B)) { bShowRoadToolbar = !bShowRoadToolbar; if (bShowRoadToolbar) SetToolMode(ETtdToolMode::BuildRoad); }
+    if (WasInputKeyJustPressed(EKeys::H)) SetToolMode(ETtdToolMode::BuildHQ);
+    if (WasInputKeyJustPressed(EKeys::F)) bShowFinancesWindow = !bShowFinancesWindow;
+    if (WasInputKeyJustPressed(EKeys::N)) bShowNativeNewsWindow = !bShowNativeNewsWindow;
+    if (WasInputKeyJustPressed(EKeys::X)) RotatePlacementFacing();
+    if (WasInputKeyJustPressed(EKeys::Delete)) CloseAllWindows();
+    if (WasInputKeyJustPressed(EKeys::Escape))
+    {
+        if (bDraggingTool || ToolMode != ETtdToolMode::Inspect)
+        {
+            bDraggingTool = false;
+            ToolMode = ETtdToolMode::Inspect;
+        }
+        else
+        {
+            bShowGameMenu = !bShowGameMenu;
+        }
+    }
+
+    ATtdGameWorldActor* WorldActor = GetWorldActor();
+    if (!WorldActor) return;
+
+    if (WasInputKeyJustPressed(EKeys::C) && bHasHoverTile)
+    {
+        if (ATtdCameraPawn* Cam = Cast<ATtdCameraPawn>(GetPawn()))
+        {
+            Cam->CenterOnWorldLocation(WorldActor->TileToWorldCenter(HoveredTile));
+        }
+    }
+    if (WasInputKeyJustPressed(EKeys::SpaceBar) || WasInputKeyJustPressed(EKeys::F1))
+    {
+        if (WorldActor->IsNativeOpenTTDViewActive())
+        {
+            WorldActor->RequestNativePause(!WorldActor->GetNativeOpenTTDSnapshot().bPaused);
+        }
+        else
+        {
+            WorldActor->SetSimSpeed(WorldActor->GetSimSpeed() == 0 ? 1 : 0);
+        }
+    }
+    if (WasInputKeyJustPressed(EKeys::Tab))
+    {
+        if (WorldActor->IsNativeOpenTTDViewActive())
+        {
+            WorldActor->RequestNativeFastForward(!WorldActor->GetNativeOpenTTDSnapshot().bFastForward);
+        }
+        else
+        {
+            WorldActor->SetSimSpeed(WorldActor->GetSimSpeed() >= 4 ? 1 : 4);
+        }
+    }
+    if (WasInputKeyJustPressed(EKeys::F5))
+    {
+        WorldActor->QuickSave();
+    }
+    if (WasInputKeyJustPressed(EKeys::F9))
+    {
+        WorldActor->QuickLoad();
+    }
+}
+
+void ATtdPlayerController::HandleLeftPressed()
+{
+    if (bShowGameMenu) return;
+    ATtdGameWorldActor* WorldActor = GetWorldActor();
+    if (!WorldActor || !bHasHoverTile) return;
+
+    if (WorldActor->IsNativeOpenTTDViewActive())
+    {
+        if (ToolMode == ETtdToolMode::TunnelRail || ToolMode == ETtdToolMode::TunnelRoad)
+        {
+            WorldActor->RequestNativeTunnel(HoveredTile, ToolMode == ETtdToolMode::TunnelRoad, SelectedNativeRailType, SelectedNativeRoadType);
+            return;
+        }
+        if (ToolMode == ETtdToolMode::Inspect)
+        {
+            SelectedDescription = WorldActor->GetNativeTileDescription(HoveredTile);
+            OpenTrainId = -1;
+            OpenRoadVehId = -1;
+            OpenShipId = -1;
+    OpenAircraftId = -1;
+            for (const Ttd3dBridge::VehicleRecord& Vehicle : WorldActor->GetNativeOpenTTDSnapshot().Vehicles)
+            {
+                if (Vehicle.role_flags & 0x01 && Vehicle.x >= 0 && Vehicle.y >= 0 &&
+                    Vehicle.x / Ttd3dBridge::WORLD_UNITS_PER_TILE == HoveredTile.x &&
+                    Vehicle.y / Ttd3dBridge::WORLD_UNITS_PER_TILE == HoveredTile.y)
+                {
+                    if (Vehicle.vehicle_type == 0) OpenTrainId = static_cast<int32>(Vehicle.id);
+                    else if (Vehicle.vehicle_type == 1) OpenRoadVehId = static_cast<int32>(Vehicle.id);
+                    else if (Vehicle.vehicle_type == 2) OpenShipId = static_cast<int32>(Vehicle.id);
+                    break;
+                }
+            }
+            return;
+        }
+        if (ToolMode == ETtdToolMode::PickOrderStation)
+        {
+            const int32 OrderVehicleId = OpenTrainId >= 0 ? OpenTrainId : OpenShipId >= 0 ? OpenShipId : OpenAircraftId;
+            if (OrderVehicleId >= 0)
+            {
+                const auto* StationTile = WorldActor->GetNativeOpenTTDSnapshot().Tiles.FindByPredicate(
+                    [this](const Ttd3dBridge::TileRecord& Tile)
+                    {
+                        return Tile.x == HoveredTile.x && Tile.y == HoveredTile.y && Tile.station_type != 0xFF &&
+                            (OpenShipId < 0 || Tile.station_type == 5) &&
+                            (OpenAircraftId < 0 || Tile.station_type == 1);
+                    });
+                if (StationTile)
+                {
+                    uint8 OrderIndex = 0;
+                    if (const auto* Detail = WorldActor->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate(
+                        [OrderVehicleId](const Ttd3dBridge::VehicleDetailRecord& Entry)
+                        {
+                            return Entry.id == static_cast<uint32>(OrderVehicleId);
+                        })) OrderIndex = static_cast<uint8>(FMath::Min<uint16>(Detail->manual_order_count, 255));
+                    WorldActor->RequestNativeStationOrder(static_cast<uint32>(OrderVehicleId), StationTile->entity_id, OrderIndex);
+                }
+            }
+            return;
+        }
+        if (ToolMode == ETtdToolMode::PickRoadOrder)
+        {
+            if (OpenRoadVehId >= 0)
+            {
+                const auto* StationTile = WorldActor->GetNativeOpenTTDSnapshot().Tiles.FindByPredicate(
+                    [this](const Ttd3dBridge::TileRecord& Tile)
+                    {
+                        return Tile.x == HoveredTile.x && Tile.y == HoveredTile.y && Tile.tile_type == 5 && Tile.station_type != 0xFF;
+                    });
+                if (StationTile)
+                {
+                    uint8 OrderIndex = 0;
+                    if (const auto* Detail = WorldActor->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate(
+                        [this](const Ttd3dBridge::VehicleDetailRecord& Entry)
+                        {
+                            return Entry.id == static_cast<uint32>(OpenRoadVehId);
+                        })) OrderIndex = static_cast<uint8>(FMath::Min<uint16>(Detail->manual_order_count, 255));
+                    WorldActor->RequestNativeStationOrder(static_cast<uint32>(OpenRoadVehId), StationTile->entity_id, OrderIndex);
+                }
+            }
+            return;
+        }
+        if (ToolMode == ETtdToolMode::Signal)
+        {
+            WorldActor->RequestNativeSignal(HoveredTile, NativeSignalType, NativeSignalVariant, bRemoveMode);
+            return;
+        }
+
+        if (ToolMode == ETtdToolMode::RaiseLand || ToolMode == ETtdToolMode::LowerLand)
+        {
+            const FVector Center = WorldActor->TileToWorldCenter(HoveredTile);
+            const float LocalX = HoveredWorldPoint.X - Center.X;
+            const float LocalY = HoveredWorldPoint.Y - Center.Y;
+            uint8 Slope = 8; // OpenTTD north corner
+            if (LocalX >= 0.0f && LocalY < 0.0f) Slope = 4;       // east
+            else if (LocalX >= 0.0f && LocalY >= 0.0f) Slope = 2; // south
+            else if (LocalX < 0.0f && LocalY >= 0.0f) Slope = 1; // west
+            WorldActor->RequestNativeTerraform(HoveredTile, Slope, ToolMode == ETtdToolMode::RaiseLand);
+            return;
+        }
+
+        if (ToolMode == ETtdToolMode::Waypoint)
+        {
+            const auto* RailTile = WorldActor->GetNativeOpenTTDSnapshot().Tiles.FindByPredicate([this](const auto& Tile)
+            {
+                return Tile.x == HoveredTile.x && Tile.y == HoveredTile.y;
+            });
+            if (bRemoveMode)
+            {
+                if (!RailTile || RailTile->station_type != 7)
+                {
+                    WorldActor->SetToast(TEXT("Select an existing rail waypoint to remove it."));
+                    return;
+                }
+            }
+            else if (!RailTile || (RailTile->rail_track_bits != 0x01 && RailTile->rail_track_bits != 0x02))
+            {
+                WorldActor->SetToast(TEXT("Build a rail waypoint on a straight rail tile."));
+                return;
+            }
+            bDraggingTool = true;
+            DragStartTile = HoveredTile;
+            return;
+        }
+        if (ToolMode == ETtdToolMode::Station)
+        {
+            bDraggingTool = true;
+            DragStartTile = HoveredTile;
+            return;
+        }
+        if (ToolMode == ETtdToolMode::Dynamite)
+        {
+            bDraggingTool = true;
+            DragStartTile = HoveredTile;
+            return;
+        }
+        if (ToolMode == ETtdToolMode::PlantTrees)
+        {
+            bDraggingTool = true;
+            DragStartTile = HoveredTile;
+            return;
+        }
+        if (ToolMode == ETtdToolMode::Depot)
+        {
+            uint8 DepotDirection = 3; // OpenTTD DiagDirection::NW.
+            switch (PlacementFacing)
+            {
+                case ttd3d::sim::Direction::E: DepotDirection = 0; break; // NE
+                case ttd3d::sim::Direction::S: DepotDirection = 1; break; // SE
+                case ttd3d::sim::Direction::W: DepotDirection = 2; break; // SW
+                case ttd3d::sim::Direction::N: DepotDirection = 3; break; // NW
+                default: break;
+            }
+            WorldActor->RequestNativeRailDepot(HoveredTile, DepotDirection, SelectedNativeRailType);
+            return;
+        }
+        if (ToolMode == ETtdToolMode::BuyTrain)
+        {
+            WorldActor->RequestNativeBuyTrain(HoveredTile, SelectedNativeTrainEngineId >= 0
+                ? static_cast<uint32>(SelectedNativeTrainEngineId) : UINT32_MAX);
+            return;
+        }
+        if (ToolMode == ETtdToolMode::BuyRoadVehicle)
+        {
+            WorldActor->RequestNativeBuyRoadVehicle(HoveredTile, SelectedNativeRoadEngineId >= 0
+                ? static_cast<uint32>(SelectedNativeRoadEngineId) : UINT32_MAX);
+            return;
+        }
+        if (ToolMode == ETtdToolMode::Dock) { WorldActor->RequestNativeDock(HoveredTile); return; }
+        if (ToolMode == ETtdToolMode::ShipDepot) { WorldActor->RequestNativeShipDepot(HoveredTile, 0); return; }
+        if (ToolMode == ETtdToolMode::BuyShip)
+        {
+            WorldActor->RequestNativeBuyShip(HoveredTile, SelectedNativeShipEngineId >= 0
+                ? static_cast<uint32>(SelectedNativeShipEngineId) : UINT32_MAX);
+            return;
+        }
+        if (ToolMode == ETtdToolMode::BuildAirport) { WorldActor->RequestNativeAirport(HoveredTile, SelectedNativeAirportType, SelectedNativeAirportLayout); return; }
+        if (ToolMode == ETtdToolMode::BuyAircraft)
+        {
+            WorldActor->RequestNativeBuyAircraft(HoveredTile, SelectedNativeAircraftEngineId >= 0
+                ? static_cast<uint32>(SelectedNativeAircraftEngineId) : UINT32_MAX);
+            return;
+        }
+        if (ToolMode == ETtdToolMode::FoundTown)
+        {
+            WorldActor->RequestNativeTown(HoveredTile);
+            return;
+        }
+        if (ToolMode == ETtdToolMode::BuildIndustry)
+        {
+            WorldActor->RequestNativeEditorIndustry(HoveredTile, SelectedNativeIndustryType, SelectedNativeIndustryLayout);
+            return;
+        }
+        if (ToolMode == ETtdToolMode::BusStop || ToolMode == ETtdToolMode::TruckStop)
+        {
+            uint8 StopDirection = 0;
+            switch (PlacementFacing)
+            {
+                case ttd3d::sim::Direction::E: StopDirection = 0; break;
+                case ttd3d::sim::Direction::S: StopDirection = 1; break;
+                case ttd3d::sim::Direction::W: StopDirection = 2; break;
+                case ttd3d::sim::Direction::N: StopDirection = 3; break;
+                default: break;
+            }
+            WorldActor->RequestNativeRoadStop(HoveredTile, ToolMode == ETtdToolMode::TruckStop, StopDirection, SelectedNativeRoadType);
+            return;
+        }
+
+        if (ToolMode == ETtdToolMode::BuildRoad || ToolMode == ETtdToolMode::BridgeRail || ToolMode == ETtdToolMode::BridgeRoad ||
+            ToolMode == ETtdToolMode::ConvertRail || ToolMode == ETtdToolMode::ConvertRoad)
+        {
+			bDraggingTool = true;
+			DragStartTile = HoveredTile;
+            return;
+        }
+        if (ToolMode == ETtdToolMode::AutoRail)
+        {
+            bDraggingTool = true;
+            DragStartTile = HoveredTile;
+            return;
+        }
+
+        uint8 NativeTrack = 0xFF;
+        switch (ToolMode)
+        {
+            case ETtdToolMode::RailNS: NativeTrack = 0; break; // OpenTTD Track::X
+            case ETtdToolMode::RailEW: NativeTrack = 1; break; // OpenTTD Track::Y
+            case ETtdToolMode::RailNE: NativeTrack = 2; break; // OpenTTD Track::Upper
+            case ETtdToolMode::RailNW: NativeTrack = 3; break; // OpenTTD Track::Lower
+            case ETtdToolMode::RailLeft: NativeTrack = 4; break; // OpenTTD Track::Left
+            case ETtdToolMode::RailRight: NativeTrack = 5; break; // OpenTTD Track::Right
+            default: break;
+        }
+        if (NativeTrack != 0xFF)
+        {
+            WorldActor->RequestNativeRail(HoveredTile, NativeTrack, bRemoveMode, SelectedNativeRailType);
+        }
+        else
+        {
+            SelectedDescription = TEXT("This tool is not connected to the native OpenTTD command adapter yet.");
+        }
+        return;
+    }
+
+    if (ToolMode == ETtdToolMode::AutoRail || ToolMode == ETtdToolMode::LevelLand ||
+        ((ToolMode == ETtdToolMode::BuildCanal || ToolMode == ETtdToolMode::BuildSea || ToolMode == ETtdToolMode::BuildRiver) && WorldActor->IsNativeOpenTTDViewActive()) ||
+        (ToolMode == ETtdToolMode::BuyLand && WorldActor->IsNativeOpenTTDViewActive()) || ToolMode == ETtdToolMode::BuildRoad ||
+        (ToolMode == ETtdToolMode::PlantTrees && WorldActor->IsNativeOpenTTDViewActive()) ||
+        (WorldActor->IsNativeOpenTTDViewActive() && (ToolMode == ETtdToolMode::BridgeRail || ToolMode == ETtdToolMode::BridgeRoad ||
+            ToolMode == ETtdToolMode::ConvertRail || ToolMode == ETtdToolMode::ConvertRoad)) ||
+        (ToolMode == ETtdToolMode::Dynamite && WorldActor->IsNativeOpenTTDViewActive()))
+    {
+        bDraggingTool = true;
+        DragStartTile = HoveredTile;
+        return;
+    }
+
+    switch (ToolMode)
+    {
+        case ETtdToolMode::Inspect:
+        {
+            SelectedDescription = WorldActor->DescribeTileEntity(HoveredTile);
+            if (const int32 Dp = WorldActor->FindDepotAtTile(HoveredTile); Dp >= 0)
+            {
+                OpenDepotId = Dp;
+            }
+            else if (const int32 RDp = WorldActor->FindRoadDepotAtTile(HoveredTile); RDp >= 0)
+            {
+                OpenRoadDepotId = RDp;
+            }
+            else if (const int32 Tr = WorldActor->FindTrainNearTile(HoveredTile); Tr >= 0)
+            {
+                OpenTrainId = Tr;
+            }
+            else if (const int32 RV = WorldActor->FindRoadVehicleNearTile(HoveredTile); RV >= 0)
+            {
+                OpenRoadVehId = RV;
+            }
+            else if (const int32 St = WorldActor->FindStationAtTile(HoveredTile); St >= 0)
+            {
+                OpenStationId = St;
+            }
+            break;
+        }
+        case ETtdToolMode::PickOrderStation:
+        {
+            if (OpenTrainId >= 0 || OpenAircraftId >= 0)
+            {
+                if (const int32 St = WorldActor->FindStationAtTile(HoveredTile); St >= 0)
+                {
+                    if (OpenTrainId >= 0) WorldActor->AddStationOrderToTrain(static_cast<uint32>(OpenTrainId), static_cast<uint32>(St));
+                }
+            }
+            break;
+        }
+        case ETtdToolMode::PickRoadOrder:
+        {
+            if (OpenRoadVehId >= 0)
+            {
+                WorldActor->AddRoadVehicleOrderAtTile(static_cast<uint32>(OpenRoadVehId), HoveredTile);
+            }
+            break;
+        }
+        case ETtdToolMode::RailNS:
+            WorldActor->BuildSingleTrack(HoveredTile, ttd3d::sim::Direction::S, bRemoveMode);
+            break;
+        case ETtdToolMode::RailNE:
+            WorldActor->BuildSingleTrack(HoveredTile, ttd3d::sim::Direction::NE, bRemoveMode);
+            break;
+        case ETtdToolMode::RailEW:
+            WorldActor->BuildSingleTrack(HoveredTile, ttd3d::sim::Direction::E, bRemoveMode);
+            break;
+        case ETtdToolMode::RailNW:
+            WorldActor->BuildSingleTrack(HoveredTile, ttd3d::sim::Direction::NW, bRemoveMode);
+            break;
+        case ETtdToolMode::Dynamite:
+            WorldActor->DemolishAtTile(HoveredTile);
+            break;
+        case ETtdToolMode::Depot:
+            WorldActor->BuildDepotAtTile(HoveredTile, PlacementFacing);
+            break;
+        case ETtdToolMode::Waypoint:
+        case ETtdToolMode::Station:
+            WorldActor->BuildStationAtTile(HoveredTile);
+            break;
+        case ETtdToolMode::Signal:
+            WorldActor->CycleSignalAtTile(HoveredTile, bRemoveMode);
+            break;
+        case ETtdToolMode::LowerLand:
+            WorldActor->LowerLandAtTile(HoveredTile);
+            break;
+        case ETtdToolMode::RaiseLand:
+            WorldActor->RaiseLandAtTile(HoveredTile);
+            break;
+        case ETtdToolMode::PlantTrees:
+            WorldActor->PlantTreeAtTile(HoveredTile);
+            break;
+        case ETtdToolMode::RoadDepot:
+            if (WorldActor->IsNativeOpenTTDViewActive())
+            {
+                uint8 DepotDirection = 0;
+                switch (PlacementFacing)
+                {
+                    case ttd3d::sim::Direction::E: DepotDirection = 0; break;
+                    case ttd3d::sim::Direction::S: DepotDirection = 1; break;
+                    case ttd3d::sim::Direction::W: DepotDirection = 2; break;
+                    case ttd3d::sim::Direction::N: DepotDirection = 3; break;
+                    default: break;
+                }
+                WorldActor->RequestNativeRoadDepot(HoveredTile, DepotDirection, SelectedNativeRoadType);
+            }
+            else WorldActor->BuildRoadDepotAtTile(HoveredTile, PlacementFacing);
+            break;
+        case ETtdToolMode::BusStop:
+            WorldActor->BuildBusStopAtTile(HoveredTile);
+            break;
+        case ETtdToolMode::TruckStop:
+            WorldActor->BuildTruckStopAtTile(HoveredTile);
+            break;
+        case ETtdToolMode::Dock:
+            WorldActor->RequestNativeDock(HoveredTile);
+            break;
+        case ETtdToolMode::BuildLock:
+            if (WorldActor->IsNativeOpenTTDViewActive())
+            {
+                const bool bQuoteOnly = IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift);
+                WorldActor->BuildNativeLock(HoveredTile, bQuoteOnly);
+            }
+            break;
+        case ETtdToolMode::ShipDepot:
+            WorldActor->RequestNativeShipDepot(HoveredTile, 0);
+            break;
+        case ETtdToolMode::BuyShip:
+            WorldActor->RequestNativeBuyShip(HoveredTile, SelectedNativeShipEngineId >= 0
+                ? static_cast<uint32>(SelectedNativeShipEngineId) : UINT32_MAX);
+            break;
+        case ETtdToolMode::BuildAirport:
+            WorldActor->RequestNativeAirport(HoveredTile, SelectedNativeAirportType, SelectedNativeAirportLayout);
+            break;
+        case ETtdToolMode::BuyAircraft:
+            WorldActor->RequestNativeBuyAircraft(HoveredTile, SelectedNativeAircraftEngineId >= 0
+                ? static_cast<uint32>(SelectedNativeAircraftEngineId) : UINT32_MAX);
+            break;
+        case ETtdToolMode::BuildHQ:
+            WorldActor->BuildHqAtTile(HoveredTile);
+            SetToolMode(ETtdToolMode::Inspect);
+            break;
+        default:
+            break;
+    }
+}
+
+void ATtdPlayerController::HandleLeftReleased()
+{
+    if (!bDraggingTool) return;
+    bDraggingTool = false;
+
+    ATtdGameWorldActor* WorldActor = GetWorldActor();
+    if (!WorldActor || !bHasHoverTile) return;
+
+    if (ToolMode == ETtdToolMode::Waypoint && WorldActor->IsNativeOpenTTDViewActive())
+    {
+        const auto* StartTile = WorldActor->GetNativeOpenTTDSnapshot().Tiles.FindByPredicate([this](const auto& Tile)
+        {
+            return Tile.x == DragStartTile.x && Tile.y == DragStartTile.y;
+        });
+        if (!StartTile || (StartTile->rail_track_bits != 0x01 && StartTile->rail_track_bits != 0x02))
+        {
+            WorldActor->SetToast(TEXT("Waypoint placement requires straight rail on the starting tile."));
+            return;
+        }
+        const uint8 Axis = StartTile->rail_track_bits == 0x01 ? 0 : 1;
+        int32 Count = 0;
+        ttd3d::sim::TileCoord Start = DragStartTile;
+        if (Axis == 0)
+        {
+            if (HoveredTile.x != DragStartTile.x)
+            {
+                WorldActor->SetToast(TEXT("Drag across parallel tracks; the waypoint follows the rail direction."));
+                return;
+            }
+            Count = FMath::Abs(HoveredTile.y - DragStartTile.y) + 1;
+            Start.y = FMath::Min(HoveredTile.y, DragStartTile.y);
+        }
+        else
+        {
+            if (HoveredTile.y != DragStartTile.y)
+            {
+                WorldActor->SetToast(TEXT("Drag across parallel tracks; the waypoint follows the rail direction."));
+                return;
+            }
+            Count = FMath::Abs(HoveredTile.x - DragStartTile.x) + 1;
+            Start.x = FMath::Min(HoveredTile.x, DragStartTile.x);
+        }
+        if (Count < 1 || Count > 64)
+        {
+            WorldActor->SetToast(TEXT("Select between 1 and 64 parallel tracks."));
+            return;
+        }
+        const bool bQuoteOnly = !bRemoveMode && (IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift));
+        WorldActor->RequestNativeRailWaypoint(Start, Axis, static_cast<uint8>(Count), bRemoveMode, bQuoteOnly);
+    }
+    else if ((ToolMode == ETtdToolMode::ConvertRail || ToolMode == ETtdToolMode::ConvertRoad) && WorldActor->IsNativeOpenTTDViewActive())
+    {
+        const bool bDiagonal = IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl);
+        if (ToolMode == ETtdToolMode::ConvertRail)
+            WorldActor->RequestNativeRailConversion(DragStartTile, HoveredTile, SelectedNativeRailType, bDiagonal);
+        else
+            WorldActor->RequestNativeRoadConversion(DragStartTile, HoveredTile, SelectedNativeRoadType, bDiagonal);
+    }
+    else if (ToolMode == ETtdToolMode::AutoRail)
+    {
+        if (WorldActor->IsNativeOpenTTDViewActive())
+        {
+            const int32 Dx = HoveredTile.x - DragStartTile.x;
+            const int32 Dy = HoveredTile.y - DragStartTile.y;
+            uint8 NativeTrack = 0;
+            if (Dy == 0) NativeTrack = 0; // Track::X
+            else if (Dx == 0) NativeTrack = 1; // Track::Y
+            else if (Dx > 0 && Dy > 0) NativeTrack = 3; // Track::Lower
+            else if (Dx < 0 && Dy < 0) NativeTrack = 2; // Track::Upper
+            else if (Dx > 0 && Dy < 0) NativeTrack = 4; // Track::Left
+            else NativeTrack = 5; // Track::Right
+            WorldActor->RequestNativeRailLine(DragStartTile, HoveredTile, NativeTrack, bRemoveMode, SelectedNativeRailType);
+        }
+        else
+        {
+            WorldActor->BuildTrackLine(DragStartTile, HoveredTile, bRemoveMode);
+        }
+    }
+    else if ((ToolMode == ETtdToolMode::BridgeRail || ToolMode == ETtdToolMode::BridgeRoad) && WorldActor->IsNativeOpenTTDViewActive())
+    {
+        // OpenTTD's bridge command expects the two bank tiles, not the water
+        // tiles between them. Its command handler validates axis, span,
+        // bridge availability, supports and affordability.
+        WorldActor->RequestNativeBridge(DragStartTile, HoveredTile, ToolMode == ETtdToolMode::BridgeRoad, SelectedNativeBridgeType, SelectedNativeRailType, SelectedNativeRoadType);
+    }
+    else if (ToolMode == ETtdToolMode::Station && WorldActor->IsNativeOpenTTDViewActive())
+    {
+        const int32 Dx = FMath::Abs(HoveredTile.x - DragStartTile.x);
+        const int32 Dy = FMath::Abs(HoveredTile.y - DragStartTile.y);
+        const uint8 Axis = Dx >= Dy ? 0 : 1;
+        const int32 MinX = FMath::Min(DragStartTile.x, HoveredTile.x);
+        const int32 MaxX = FMath::Max(DragStartTile.x, HoveredTile.x);
+        const int32 MinY = FMath::Min(DragStartTile.y, HoveredTile.y);
+        const int32 MaxY = FMath::Max(DragStartTile.y, HoveredTile.y);
+        const uint8 TrackCount = static_cast<uint8>(Axis == 0 ? Dy + 1 : Dx + 1);
+        WorldActor->RequestNativeRailStation({MinX, MinY, 0}, {MaxX, MaxY, 0}, Axis, TrackCount, bRemoveMode, SelectedNativeRailType);
+    }
+    else if (ToolMode == ETtdToolMode::BuildRoad)
+    {
+        if (WorldActor->IsNativeOpenTTDViewActive())
+        {
+            ttd3d::sim::TileCoord RoadEnd = HoveredTile;
+            if (NativeRoadAxis == 0) RoadEnd.y = DragStartTile.y;
+            else RoadEnd.x = DragStartTile.x;
+            WorldActor->RequestNativeRoad(DragStartTile, RoadEnd, NativeRoadAxis, bRemoveMode, SelectedNativeRoadType);
+        }
+        else
+        {
+            WorldActor->BuildRoadLine(DragStartTile, HoveredTile, bRemoveMode);
+        }
+    }
+    else if (ToolMode == ETtdToolMode::LevelLand)
+    {
+        const bool bDiagonal = IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl);
+        WorldActor->LevelLandArea(DragStartTile, HoveredTile, bDiagonal);
+    }
+    else if (ToolMode == ETtdToolMode::BuyLand && WorldActor->IsNativeOpenTTDViewActive())
+    {
+        const bool bDiagonal = IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl);
+        const bool bQuoteOnly = IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift);
+        WorldActor->BuyLandArea(DragStartTile, HoveredTile, bDiagonal, bQuoteOnly);
+    }
+    else if (ToolMode == ETtdToolMode::PlantTrees && WorldActor->IsNativeOpenTTDViewActive())
+    {
+        const bool bDiagonal = IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl);
+        const bool bQuoteOnly = IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift);
+        WorldActor->PlantNativeTreeArea(DragStartTile, HoveredTile, GetNativeTreeTypeForPlant(), bDiagonal, bQuoteOnly);
+    }
+    else if ((ToolMode == ETtdToolMode::BuildCanal || ToolMode == ETtdToolMode::BuildSea || ToolMode == ETtdToolMode::BuildRiver) && WorldActor->IsNativeOpenTTDViewActive())
+    {
+        const bool bControlDown = IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl);
+        const bool bEditor = WorldActor->GetNativeOpenTTDSnapshot().NativeGameMode == 2;
+        const bool bQuoteOnly = IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift);
+        const uint8 WaterKind = ToolMode == ETtdToolMode::BuildSea ||
+            (ToolMode == ETtdToolMode::BuildCanal && bEditor && bControlDown) ? 1 :
+            ToolMode == ETtdToolMode::BuildRiver ? 2 : 0;
+        const bool bDiagonal = bControlDown && WaterKind != 1;
+        WorldActor->BuildNativeWaterLine(DragStartTile, HoveredTile, WaterKind, bDiagonal, bQuoteOnly);
+    }
+    else if (ToolMode == ETtdToolMode::Dynamite)
+    {
+        const bool bDiagonal = IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl);
+        WorldActor->DemolishArea(DragStartTile, HoveredTile, bDiagonal);
+    }
+}
+
+void ATtdPlayerController::HandleRightClick()
+{
+    if (bDraggingTool)
+    {
+        bDraggingTool = false;
+    }
+    else
+    {
+        SetToolMode(ETtdToolMode::Inspect);
+    }
+}

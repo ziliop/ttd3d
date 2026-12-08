@@ -1,0 +1,1717 @@
+#include "TtdOpenTTDClient.h"
+#include "Containers/StringConv.h"
+
+#include <atomic>
+#include <cstring>
+
+#if PLATFORM_WINDOWS
+#include "Windows/AllowWindowsPlatformTypes.h"
+#include <windows.h>
+#include "Windows/HideWindowsPlatformTypes.h"
+#endif
+
+static bool IsAllowedNativeGameOptionName(const FString& Name)
+{
+	static constexpr const TCHAR* Prefixes[] = {
+		TEXT("difficulty."), TEXT("game_creation."), TEXT("construction."), TEXT("ai."),
+		TEXT("script."), TEXT("pf."), TEXT("order."), TEXT("vehicle."), TEXT("economy."),
+		TEXT("linkgraph."), TEXT("station."), TEXT("locale."),
+	};
+	for (const TCHAR* Prefix : Prefixes)
+	{
+		if (Name.StartsWith(Prefix, ESearchCase::CaseSensitive)) return true;
+	}
+	return false;
+}
+
+FTtdOpenTTDClient::~FTtdOpenTTDClient()
+{
+	Disconnect();
+}
+
+bool FTtdOpenTTDClient::Connect()
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState != nullptr && IsConnected())
+	{
+		return true;
+	}
+	if (SharedState != nullptr) Disconnect();
+
+	HANDLE Handle = OpenFileMappingA(FILE_MAP_ALL_ACCESS, 0, Ttd3dBridge::SHARED_MEMORY_NAME);
+	if (Handle == nullptr)
+	{
+		return false;
+	}
+
+	void* View = MapViewOfFile(Handle, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(Ttd3dBridge::SharedState));
+	if (View == nullptr)
+	{
+		CloseHandle(Handle);
+		return false;
+	}
+
+	Ttd3dBridge::SharedState* Candidate = static_cast<Ttd3dBridge::SharedState*>(View);
+	if (Candidate->magic != Ttd3dBridge::MAGIC || Candidate->version != Ttd3dBridge::VERSION)
+	{
+		UnmapViewOfFile(View);
+		CloseHandle(Handle);
+		return false;
+	}
+
+	MappingHandle = Handle;
+	SharedState = Candidate;
+	RequestMutexHandle = CreateMutexA(nullptr, 0, Ttd3dBridge::REQUEST_MUTEX_NAME);
+	if (RequestMutexHandle == nullptr)
+	{
+		UnmapViewOfFile(View);
+		CloseHandle(Handle);
+		SharedState = nullptr;
+		MappingHandle = nullptr;
+		return false;
+	}
+	const int32 LastRequest = std::atomic_ref<int32>(SharedState->request_sequence).load(std::memory_order_acquire);
+	const int32 LastResponse = std::atomic_ref<int32>(SharedState->response_sequence).load(std::memory_order_acquire);
+	NextSequence = FMath::Max(LastRequest, LastResponse) + 1;
+	if (NextSequence <= 0) NextSequence = 1;
+	OutstandingSequence = 0;
+	OutstandingKind = Ttd3dBridge::RequestKind::None;
+	ConnectedServerEpoch = Candidate->server_epoch;
+	if (ConnectedServerEpoch == 0) { Disconnect(); return false; }
+	return true;
+#endif
+}
+
+void FTtdOpenTTDClient::Disconnect()
+{
+#if PLATFORM_WINDOWS
+	ReleaseRequestMutex();
+	if (SharedState != nullptr)
+	{
+		UnmapViewOfFile(SharedState);
+		SharedState = nullptr;
+	}
+	if (MappingHandle != nullptr)
+	{
+		CloseHandle(static_cast<HANDLE>(MappingHandle));
+		MappingHandle = nullptr;
+	}
+	if (RequestMutexHandle != nullptr)
+	{
+		CloseHandle(static_cast<HANDLE>(RequestMutexHandle));
+		RequestMutexHandle = nullptr;
+	}
+#endif
+	OutstandingSequence = 0;
+	OutstandingKind = Ttd3dBridge::RequestKind::None;
+	ConnectedServerEpoch = 0;
+	OutstandingSinceSeconds = 0.0;
+}
+
+bool FTtdOpenTTDClient::IsConnected() const
+{
+	return SharedState != nullptr && SharedState->magic == Ttd3dBridge::MAGIC &&
+		SharedState->version == Ttd3dBridge::VERSION && ConnectedServerEpoch != 0 &&
+		SharedState->server_epoch == ConnectedServerEpoch;
+}
+
+bool FTtdOpenTTDClient::AcquireRequestMutex()
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (RequestMutexHandle == nullptr || bOwnsRequestMutex) return false;
+	const DWORD WaitResult = WaitForSingleObject(static_cast<HANDLE>(RequestMutexHandle), 0);
+	if (WaitResult != WAIT_OBJECT_0 && WaitResult != WAIT_ABANDONED) return false;
+	bOwnsRequestMutex = true;
+
+	const int32 RequestSequence = std::atomic_ref<int32>(SharedState->request_sequence).load(std::memory_order_acquire);
+	const int32 ResponseSequence = std::atomic_ref<int32>(SharedState->response_sequence).load(std::memory_order_acquire);
+	if (RequestSequence != 0 && RequestSequence != ResponseSequence)
+	{
+		// A previous client died in flight. Let OpenTTD finish that request before reusing the slot.
+		ReleaseRequestMutex();
+		return false;
+	}
+	return true;
+#endif
+}
+
+void FTtdOpenTTDClient::ReleaseRequestMutex()
+{
+#if PLATFORM_WINDOWS
+	if (bOwnsRequestMutex && RequestMutexHandle != nullptr)
+	{
+		ReleaseMutex(static_cast<HANDLE>(RequestMutexHandle));
+		bOwnsRequestMutex = false;
+	}
+#endif
+}
+
+int32 FTtdOpenTTDClient::AllocateSequence()
+{
+	int32 Sequence = NextSequence++;
+	if (Sequence <= 0)
+	{
+		NextSequence = 2;
+		Sequence = 1;
+	}
+	return Sequence;
+}
+
+bool FTtdOpenTTDClient::RequestRegion(int32 X, int32 Y, uint32 Width, uint32 Height)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || X < 0 || Y < 0 ||
+		Width == 0 || Height == 0 || Width > Ttd3dBridge::MAX_REGION_SIDE ||
+		Height > Ttd3dBridge::MAX_REGION_SIDE ||
+		static_cast<uint64>(Width) * Height > Ttd3dBridge::MAX_REGION_TILES)
+	{
+		return false;
+	}
+	if (!AcquireRequestMutex()) return false;
+
+	const int32 Sequence = AllocateSequence();
+
+	SharedState->request_x = X;
+	SharedState->request_y = Y;
+	SharedState->request_width = Width;
+	SharedState->request_height = Height;
+	SharedState->request_argument = 0;
+	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::RegionSnapshot);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Ttd3dBridge::RequestKind::RegionSnapshot;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::RequestFleetSnapshot()
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || !AcquireRequestMutex()) return false;
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = 0;
+	SharedState->request_y = 0;
+	SharedState->request_width = 0;
+	SharedState->request_height = 0;
+	SharedState->request_argument = 0;
+	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::FleetSnapshot);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Ttd3dBridge::RequestKind::FleetSnapshot;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::RequestMapOverview()
+{
+	return RequestSimpleCommand(Ttd3dBridge::RequestKind::MapOverview);
+}
+
+bool FTtdOpenTTDClient::RequestRuntimeState()
+{
+	return RequestSimpleCommand(Ttd3dBridge::RequestKind::QueryRuntimeState);
+}
+
+bool FTtdOpenTTDClient::RequestPause(bool bPause)
+{
+	return RequestSimpleCommand(Ttd3dBridge::RequestKind::SetPaused, bPause ? 1u : 0u);
+}
+
+bool FTtdOpenTTDClient::RequestFastForward(bool bEnable)
+{
+    return RequestSimpleCommand(Ttd3dBridge::RequestKind::SetFastForward, bEnable ? 1u : 0u);
+}
+
+bool FTtdOpenTTDClient::RequestQuickSave()
+{
+    return RequestSimpleCommand(Ttd3dBridge::RequestKind::QuickSave);
+}
+
+bool FTtdOpenTTDClient::RequestQuickLoad()
+{
+    return RequestSimpleCommand(Ttd3dBridge::RequestKind::QuickLoad);
+}
+
+bool FTtdOpenTTDClient::RequestStartScenarioEditor()
+{
+	return RequestSimpleCommand(Ttd3dBridge::RequestKind::StartScenarioEditor);
+}
+
+bool FTtdOpenTTDClient::RequestReturnToMenu()
+{
+	return RequestSimpleCommand(Ttd3dBridge::RequestKind::ReturnToMenu);
+}
+
+bool FTtdOpenTTDClient::RequestSetVehicleBreakdowns(uint8 Value)
+{
+	if (Value > 2) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::SetGameOption, Value, 0, 1);
+}
+
+bool FTtdOpenTTDClient::RequestSetEconomyInflation(bool bEnabled)
+{
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::SetGameOption, bEnabled ? 1 : 0, 0, 2);
+}
+
+bool FTtdOpenTTDClient::RequestSetDisastersEnabled(bool bEnabled)
+{
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::SetGameOption, bEnabled ? 1 : 0, 0, 3);
+}
+
+bool FTtdOpenTTDClient::RequestSetNativeGameOption(const FString& Name, int32 Value)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || !IsAllowedNativeGameOptionName(Name)) return false;
+	FTCHARToUTF8 Utf8Name(*Name);
+	const int32 NameLength = Utf8Name.Length();
+	if (NameLength <= 0 || NameLength >= static_cast<int32>(Ttd3dBridge::MAX_GAME_OPTION_NAME_BYTES)) return false;
+	if (!AcquireRequestMutex()) return false;
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = Value;
+	SharedState->request_y = 0;
+	SharedState->request_width = 0;
+	SharedState->request_height = 0;
+	SharedState->request_argument = 4;
+	FMemory::Memzero(SharedState->request_game_option_name, sizeof(SharedState->request_game_option_name));
+	FMemory::Memcpy(SharedState->request_game_option_name, Utf8Name.Get(), NameLength);
+	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::SetNativeGameOption);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Ttd3dBridge::RequestKind::SetNativeGameOption;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::RequestStartNewGame(const FTtdOpenTTDNewGameOptions& Options)
+{
+	if (Options.MapX < 6 || Options.MapX > 12 || Options.MapY < 6 || Options.MapY > 12 || Options.Landscape > 3 ||
+		Options.LandGenerator > 1 || Options.Smoothness > 3 || Options.Variety > 3 || Options.NumberTowns > 4 ||
+		Options.IndustryDensity > 6 || Options.AverageHeight > 3 || Options.AmountOfRivers > 3 || Options.TerrainType > 5 ||
+		Options.SeaLakes > 4 || Options.StartingYear < 0 || Options.StartingYear > 5000000 ||
+		Options.SnowCoverage > 100 || Options.DesertCoverage > 100 || Options.WaterBorders > 31 ||
+		Options.WaterBorderPreset > 2 || Options.FreeformEdges > 1 ||
+		Options.CustomTownNumber < 1 || Options.CustomTownNumber > 5000 ||
+		Options.CustomIndustryNumber < 1 || Options.CustomIndustryNumber > 64000 || Options.CustomTerrainType < 1 ||
+		Options.CustomSeaLevel < 1 || Options.CustomSeaLevel > 90) return false;
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || !AcquireRequestMutex()) return false;
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = Options.MapX;
+	SharedState->request_y = Options.MapY;
+	SharedState->new_game_settings = Ttd3dBridge::NewGameSettingsRecord{
+		Options.CustomTownNumber, Options.CustomIndustryNumber, Options.LandGenerator, Options.Smoothness, Options.Variety,
+		Options.Landscape, Options.NumberTowns, Options.IndustryDensity, Options.AverageHeight, Options.AmountOfRivers,
+		Options.TerrainType, Options.SeaLakes, Options.CustomTerrainType, Options.CustomSeaLevel, Options.GenerationSeed,
+		Options.StartingYear, Options.SnowCoverage, Options.DesertCoverage, Options.WaterBorders,
+		Options.WaterBorderPreset, Options.FreeformEdges};
+	FMemory::Memzero(SharedState->request_filename, sizeof(SharedState->request_filename));
+	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::StartNewGame);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Ttd3dBridge::RequestKind::StartNewGame;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::RequestSavegameList(uint8 FileType, uint32 Offset)
+{
+	if (FileType > 2 || Offset > static_cast<uint32>(MAX_int32)) return false;
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || !AcquireRequestMutex()) return false;
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = static_cast<int32>(Offset);
+	SharedState->request_y = 0;
+	SharedState->request_width = 0;
+	SharedState->request_height = 0;
+	SharedState->request_argument = FileType;
+	FMemory::Memzero(SharedState->request_filename, sizeof(SharedState->request_filename));
+	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::ListSavegames);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Ttd3dBridge::RequestKind::ListSavegames;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::RequestBrowseFileDirectory(uint8 FileType, const FString& DirectoryEntryName)
+{
+	if (FileType > 2) return false;
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || !AcquireRequestMutex()) return false;
+	FTCHARToUTF8 Utf8(*DirectoryEntryName);
+	const int32 ByteCount = Utf8.Length();
+	if (ByteCount <= 0 || ByteCount >= static_cast<int32>(sizeof(SharedState->request_filename)))
+	{
+		ReleaseRequestMutex();
+		return false;
+	}
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_argument = FileType;
+	FMemory::Memzero(SharedState->request_filename, sizeof(SharedState->request_filename));
+	FMemory::Memcpy(SharedState->request_filename, Utf8.Get(), ByteCount);
+	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::BrowseFileDirectory);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Ttd3dBridge::RequestKind::BrowseFileDirectory;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::RequestNamedSavegame(const FString& Name, bool bLoad, bool bConfirmOverwrite, uint8 FileType, bool bEditScenario)
+{
+	if (FileType > 2 || (bEditScenario && (!bLoad || FileType != 1))) return false;
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || !AcquireRequestMutex()) return false;
+	FTCHARToUTF8 Utf8(*Name);
+	const int32 ByteCount = Utf8.Length();
+	if (ByteCount <= 0 || ByteCount >= static_cast<int32>(Ttd3dBridge::MAX_SAVEGAME_NAME_BYTES))
+	{
+		ReleaseRequestMutex();
+		return false;
+	}
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = 0;
+	SharedState->request_y = 0;
+	SharedState->request_width = 0;
+	SharedState->request_height = 0;
+	SharedState->request_argument = bLoad
+		? (bEditScenario ? 0x101u : FileType)
+		: (FileType == 1 ? (bConfirmOverwrite ? 0x101u : 0x100u) : (bConfirmOverwrite ? 1u : 0u));
+	FMemory::Memzero(SharedState->request_filename, sizeof(SharedState->request_filename));
+	FMemory::Memcpy(SharedState->request_filename, Utf8.Get(), ByteCount);
+	const Ttd3dBridge::RequestKind Kind = bLoad
+		? Ttd3dBridge::RequestKind::LoadNamed
+		: Ttd3dBridge::RequestKind::SaveNamed;
+	SharedState->request_kind = static_cast<uint32>(Kind);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Kind;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::RequestSimpleCommand(Ttd3dBridge::RequestKind Kind, uint32 Argument)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || !AcquireRequestMutex()) return false;
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = 0;
+	SharedState->request_y = 0;
+	SharedState->request_width = 0;
+	SharedState->request_height = 0;
+	SharedState->request_argument = Argument;
+	FMemory::Memzero(SharedState->request_filename, sizeof(SharedState->request_filename));
+	SharedState->request_kind = static_cast<uint32>(Kind);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Kind;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::RequestCoordinateCommand(Ttd3dBridge::RequestKind Kind, int32 X, int32 Y, uint32 Argument)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || X < 0 || Y < 0 || !AcquireRequestMutex()) return false;
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = X;
+	SharedState->request_y = Y;
+	SharedState->request_width = 0;
+	SharedState->request_height = 0;
+	SharedState->request_argument = Argument;
+	FMemory::Memzero(SharedState->request_filename, sizeof(SharedState->request_filename));
+	SharedState->request_kind = static_cast<uint32>(Kind);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Kind;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::RequestFoundTown(int32 X, int32 Y)
+{
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::FoundTown, X, Y, 0);
+}
+
+bool FTtdOpenTTDClient::RequestBuildEditorIndustry(int32 X, int32 Y, uint8 IndustryType, uint8 Layout)
+{
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::BuildEditorIndustry, X, Y,
+		static_cast<uint32>(IndustryType) | (static_cast<uint32>(Layout) << 8));
+}
+
+bool FTtdOpenTTDClient::RequestBuildRailDepot(int32 X, int32 Y, uint8 Direction, uint8 RailType)
+{
+	if (Direction >= 4 || RailType >= Ttd3dBridge::MAX_RAIL_TYPE_RECORDS) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::BuildRailDepot, X, Y, Direction | (static_cast<uint32>(RailType) << 8));
+}
+
+bool FTtdOpenTTDClient::RequestBuildTunnel(int32 X, int32 Y, bool bRoad, uint8 TransportTypeId)
+{
+	if (TransportTypeId >= Ttd3dBridge::MAX_RAIL_TYPE_RECORDS) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::BuildTunnel, X, Y, (bRoad ? 1u : 0u) | (static_cast<uint32>(TransportTypeId) << 8));
+}
+
+bool FTtdOpenTTDClient::RequestBuildBridge(int32 StartX, int32 StartY, int32 EndX, int32 EndY, bool bRoad, uint8 BridgeType, uint8 TransportTypeId)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || StartX < 0 || StartY < 0 || EndX < 0 || EndY < 0 || BridgeType >= 16 || TransportTypeId >= Ttd3dBridge::MAX_RAIL_TYPE_RECORDS)
+		return false;
+	if (!AcquireRequestMutex()) return false;
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = StartX;
+	SharedState->request_y = StartY;
+	SharedState->request_width = static_cast<uint32>(EndX);
+	SharedState->request_height = static_cast<uint32>(EndY);
+	SharedState->request_argument = (static_cast<uint32>(TransportTypeId) << 8) | (static_cast<uint32>(BridgeType) << 1) | (bRoad ? 1u : 0u);
+	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::BuildBridge);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Ttd3dBridge::RequestKind::BuildBridge;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::RequestBridgeSpec(uint8 BridgeType, bool bRoad)
+{
+	if (BridgeType >= 16) return false;
+	return RequestSimpleCommand(Ttd3dBridge::RequestKind::QueryBridgeSpec,
+		static_cast<uint32>(BridgeType) | (bRoad ? 0x100u : 0u));
+}
+
+bool FTtdOpenTTDClient::RequestBuyTrain(int32 DepotX, int32 DepotY, uint32 EngineId)
+{
+	if (EngineId > UINT16_MAX && EngineId != UINT32_MAX) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::BuyTrain, DepotX, DepotY, EngineId);
+}
+
+bool FTtdOpenTTDClient::RequestMoveRailVehicle(uint32 SourceId, uint32 DestinationId, bool bMoveChain, bool bDetach)
+{
+	if (SourceId > UINT16_MAX || DestinationId > UINT16_MAX) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::MoveRailVehicle,
+		static_cast<int32>(SourceId), static_cast<int32>(DestinationId), (bMoveChain ? 1u : 0u) | (bDetach ? 2u : 0u));
+}
+
+bool FTtdOpenTTDClient::RequestSellTrainVehicle(uint32 VehicleId)
+{
+	if (VehicleId > UINT16_MAX) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::SellTrainVehicle,
+		static_cast<int32>(VehicleId), 0, 0);
+}
+
+bool FTtdOpenTTDClient::RequestCloneVehicle(uint32 VehicleId, bool bShareOrders)
+{
+	if (VehicleId > UINT16_MAX) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::CloneVehicle,
+		static_cast<int32>(VehicleId), 0, bShareOrders ? 1u : 0u);
+}
+
+bool FTtdOpenTTDClient::RequestBuildRoadDepot(int32 X, int32 Y, uint8 Direction, uint8 RoadType)
+{
+	if (Direction >= 4 || RoadType >= Ttd3dBridge::MAX_ROAD_TYPE_RECORDS) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::BuildRoadDepot, X, Y, Direction | (static_cast<uint32>(RoadType) << 8));
+}
+
+bool FTtdOpenTTDClient::RequestBuyRoadVehicle(int32 DepotX, int32 DepotY, uint32 EngineId)
+{
+	if (EngineId > UINT16_MAX && EngineId != UINT32_MAX) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::BuyRoadVehicle, DepotX, DepotY, EngineId);
+}
+
+bool FTtdOpenTTDClient::RequestBuildDock(int32 X, int32 Y)
+{
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::BuildDock, X, Y, 0);
+}
+
+bool FTtdOpenTTDClient::RequestBuildShipDepot(int32 X, int32 Y, uint8 Axis)
+{
+	if (Axis >= 2) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::BuildShipDepot, X, Y, Axis);
+}
+
+bool FTtdOpenTTDClient::RequestBuyShip(int32 DepotX, int32 DepotY, uint32 EngineId)
+{
+	if (EngineId > UINT16_MAX && EngineId != UINT32_MAX) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::BuyShip, DepotX, DepotY, EngineId);
+}
+
+bool FTtdOpenTTDClient::RequestBuildAirport(int32 X, int32 Y, uint8 AirportType, uint8 Layout)
+{
+	const uint32 PackedAirport = static_cast<uint32>(AirportType) | (static_cast<uint32>(Layout) << 8);
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::BuildAirport, X, Y, PackedAirport);
+}
+
+bool FTtdOpenTTDClient::RequestBuyAircraft(int32 AirportX, int32 AirportY, uint32 EngineId)
+{
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::BuyAircraft, AirportX, AirportY, EngineId);
+}
+
+bool FTtdOpenTTDClient::RequestSellAircraft(uint32 VehicleId)
+{
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::SellAircraft,
+		VehicleId <= INT32_MAX ? static_cast<int32>(VehicleId) : -1, 0, 0);
+}
+
+bool FTtdOpenTTDClient::RequestBuildRoadStop(int32 X, int32 Y, bool bTruckStop, uint8 Direction, uint8 RoadType)
+{
+	if (Direction >= 4 || RoadType >= Ttd3dBridge::MAX_ROAD_TYPE_RECORDS) return false;
+	const uint32 Packed = (static_cast<uint32>(RoadType) << 8) | (static_cast<uint32>(Direction) << 1) | (bTruckStop ? 1u : 0u);
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::BuildRoadStop, X, Y, Packed);
+}
+
+bool FTtdOpenTTDClient::RequestSellRoadVehicle(uint32 VehicleId)
+{
+	if (VehicleId > UINT16_MAX) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::SellRoadVehicle,
+		static_cast<int32>(VehicleId), 0, 0);
+}
+
+bool FTtdOpenTTDClient::RequestSellShip(uint32 VehicleId)
+{
+	if (VehicleId > UINT16_MAX) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::SellShip,
+		static_cast<int32>(VehicleId), 0, 0);
+}
+
+bool FTtdOpenTTDClient::RequestRefitVehicle(uint32 VehicleId, uint8 CargoType, uint8 Subtype)
+{
+	if (VehicleId > UINT16_MAX) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::RefitVehicle,
+		static_cast<int32>(VehicleId), static_cast<int32>(CargoType), Subtype);
+}
+
+bool FTtdOpenTTDClient::RequestRefitOptions(uint32 VehicleId)
+{
+	if (VehicleId > UINT16_MAX) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::ListRefitOptions,
+		static_cast<int32>(VehicleId), 0, 0);
+}
+
+bool FTtdOpenTTDClient::RequestEntityDirectory(uint8 Kind, uint32 Offset, uint32 Limit)
+{
+	if (Kind > static_cast<uint8>(Ttd3dBridge::EntityKind::Town) || Offset > INT32_MAX || Limit == 0 || Limit > Ttd3dBridge::MAX_REGION_ENTITIES) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::ListEntities,
+		static_cast<int32>(Kind), static_cast<int32>(Offset), Limit);
+}
+
+bool FTtdOpenTTDClient::RequestInsertStationOrder(uint32 VehicleId, uint32 StationId, uint8 OrderIndex)
+{
+	if (VehicleId > UINT16_MAX || StationId > UINT16_MAX) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::InsertStationOrder,
+		static_cast<int32>(VehicleId), static_cast<int32>(StationId), OrderIndex);
+}
+
+bool FTtdOpenTTDClient::RequestInsertConditionalOrder(uint32 VehicleId, uint8 OrderIndex)
+{
+	if (VehicleId > UINT16_MAX) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::InsertConditionalOrder,
+		static_cast<int32>(VehicleId), 0, OrderIndex);
+}
+
+bool FTtdOpenTTDClient::RequestInsertNearestDepotOrder(uint32 VehicleId, uint8 OrderIndex)
+{
+	if (VehicleId > UINT16_MAX) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::InsertNearestDepotOrder,
+		static_cast<int32>(VehicleId), 0, OrderIndex);
+}
+
+bool FTtdOpenTTDClient::RequestStartStopVehicle(uint32 VehicleId)
+{
+	if (VehicleId > UINT16_MAX) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::StartStopVehicle,
+		static_cast<int32>(VehicleId), 0, 0);
+}
+
+bool FTtdOpenTTDClient::RequestReverseTrain(uint32 VehicleId)
+{
+	if (VehicleId > UINT16_MAX) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::ReverseTrain,
+		static_cast<int32>(VehicleId), 0, 0);
+}
+
+bool FTtdOpenTTDClient::RequestSendTrainToDepot(uint32 VehicleId, bool bService)
+{
+	if (VehicleId > UINT16_MAX) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::SendTrainToDepot,
+		static_cast<int32>(VehicleId), 0, bService ? 1u : 0u);
+}
+
+bool FTtdOpenTTDClient::RequestRenameVehicle(uint32 VehicleId, const FString& Name)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || VehicleId > UINT16_MAX || !AcquireRequestMutex()) return false;
+	FTCHARToUTF8 Utf8(*Name);
+	const int32 ByteCount = Utf8.Length();
+	if (ByteCount >= static_cast<int32>(Ttd3dBridge::MAX_VEHICLE_NAME_BYTES))
+	{
+		ReleaseRequestMutex();
+		return false;
+	}
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = static_cast<int32>(VehicleId);
+	SharedState->request_y = 0;
+	SharedState->request_width = 0;
+	SharedState->request_height = 0;
+	SharedState->request_argument = 0;
+	FMemory::Memzero(SharedState->request_filename, sizeof(SharedState->request_filename));
+	if (ByteCount > 0) FMemory::Memcpy(SharedState->request_filename, Utf8.Get(), ByteCount);
+	const auto Kind = Ttd3dBridge::RequestKind::RenameVehicle;
+	SharedState->request_kind = static_cast<uint32>(Kind);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Kind;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::RequestCreateVehicleGroup(uint8 VehicleType, uint16 ParentGroup)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || VehicleType >= 4 || !AcquireRequestMutex()) return false;
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = VehicleType;
+	SharedState->request_y = ParentGroup;
+	SharedState->request_width = 0;
+	SharedState->request_height = 0;
+	SharedState->request_argument = 0;
+	FMemory::Memzero(SharedState->request_filename, sizeof(SharedState->request_filename));
+	const auto Kind = Ttd3dBridge::RequestKind::CreateGroup;
+	SharedState->request_kind = static_cast<uint32>(Kind);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Kind;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::RequestRenameVehicleGroup(uint16 GroupId, const FString& Name)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || !AcquireRequestMutex()) return false;
+	FTCHARToUTF8 Utf8(*Name);
+	const int32 ByteCount = Utf8.Length();
+	if (ByteCount >= static_cast<int32>(Ttd3dBridge::MAX_GROUP_NAME_BYTES))
+	{
+		ReleaseRequestMutex();
+		return false;
+	}
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = GroupId;
+	SharedState->request_y = 0;
+	SharedState->request_width = 0;
+	SharedState->request_height = 0;
+	SharedState->request_argument = 0;
+	FMemory::Memzero(SharedState->request_filename, sizeof(SharedState->request_filename));
+	if (ByteCount > 0) FMemory::Memcpy(SharedState->request_filename, Utf8.Get(), ByteCount);
+	const auto Kind = Ttd3dBridge::RequestKind::RenameGroup;
+	SharedState->request_kind = static_cast<uint32>(Kind);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Kind;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::RequestDeleteVehicleGroup(uint16 GroupId)
+{
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::DeleteGroup, GroupId, 0, 0);
+}
+
+bool FTtdOpenTTDClient::RequestAssignVehicleGroup(uint32 VehicleId, uint16 GroupId, bool bAddSharedVehicles)
+{
+	if (VehicleId > UINT16_MAX) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::AssignVehicleGroup,
+		static_cast<int32>(VehicleId), GroupId, bAddSharedVehicles ? 1u : 0u);
+}
+
+bool FTtdOpenTTDClient::RequestSetAutoReplace(uint16 GroupId, uint16 FromEngine, uint16 ToEngine, bool bWhenOld)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || !AcquireRequestMutex()) return false;
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = GroupId;
+	SharedState->request_y = FromEngine;
+	SharedState->request_width = ToEngine;
+	SharedState->request_height = 0;
+	SharedState->request_argument = bWhenOld ? 1u : 0u;
+	const auto Kind = Ttd3dBridge::RequestKind::SetAutoreplace;
+	SharedState->request_kind = static_cast<uint32>(Kind);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Kind;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::RequestSetVehicleGroupFlag(uint16 GroupId, uint8 Flag, bool bValue, bool bRecursive)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || Flag > 1 || !AcquireRequestMutex()) return false;
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = GroupId;
+	SharedState->request_y = Flag;
+	SharedState->request_width = bRecursive ? 1u : 0u;
+	SharedState->request_height = 0;
+	SharedState->request_argument = bValue ? 1u : 0u;
+	const auto Kind = Ttd3dBridge::RequestKind::SetGroupFlag;
+	SharedState->request_kind = static_cast<uint32>(Kind);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Kind;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::RequestSetVehicleGroupParent(uint16 GroupId, uint16 ParentGroupId)
+{
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::SetGroupParent, GroupId, ParentGroupId, 0);
+}
+
+bool FTtdOpenTTDClient::RequestClearVehicleOrders(uint32 VehicleId)
+{
+	if (VehicleId > UINT16_MAX) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::ClearVehicleOrders,
+		static_cast<int32>(VehicleId), 0, 0);
+}
+
+bool FTtdOpenTTDClient::RequestMoveVehicleOrder(uint32 VehicleId, uint16 FromIndex, uint16 ToIndex)
+{
+	if (VehicleId > UINT16_MAX || FromIndex > UINT8_MAX || ToIndex > UINT8_MAX) return false;
+	const uint32 PackedIndices = static_cast<uint32>(FromIndex) | (static_cast<uint32>(ToIndex) << 16);
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::MoveVehicleOrder,
+		static_cast<int32>(VehicleId), 0, PackedIndices);
+}
+
+bool FTtdOpenTTDClient::RequestDeleteVehicleOrder(uint32 VehicleId, uint16 OrderIndex)
+{
+	if (VehicleId > UINT16_MAX || OrderIndex > UINT8_MAX) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::DeleteVehicleOrder,
+		static_cast<int32>(VehicleId), static_cast<int32>(OrderIndex), 0);
+}
+
+bool FTtdOpenTTDClient::RequestSkipToVehicleOrder(uint32 VehicleId, uint16 OrderIndex)
+{
+	if (VehicleId > UINT16_MAX || OrderIndex > UINT8_MAX) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::SkipToVehicleOrder,
+		static_cast<int32>(VehicleId), static_cast<int32>(OrderIndex), 0);
+}
+
+bool FTtdOpenTTDClient::RequestModifyVehicleOrder(uint32 VehicleId, uint16 OrderIndex, uint8 ModifyFlag, uint16 Data)
+{
+	if (VehicleId > UINT16_MAX || OrderIndex > UINT8_MAX) return false;
+	const uint32 PackedModify = static_cast<uint32>(ModifyFlag) | (static_cast<uint32>(Data) << 8);
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::ModifyVehicleOrder,
+		static_cast<int32>(VehicleId), static_cast<int32>(OrderIndex), PackedModify);
+}
+
+bool FTtdOpenTTDClient::RequestChangeVehicleTimetable(uint32 VehicleId, uint16 OrderIndex, uint8 TimetableFlag, uint16 Data)
+{
+	if (VehicleId > UINT16_MAX || OrderIndex > UINT8_MAX || TimetableFlag > 1) return false;
+	const uint32 PackedChange = static_cast<uint32>(TimetableFlag) | (static_cast<uint32>(Data) << 8);
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::ChangeVehicleTimetable,
+		static_cast<int32>(VehicleId), static_cast<int32>(OrderIndex), PackedChange);
+}
+
+bool FTtdOpenTTDClient::RequestBulkChangeVehicleTimetable(uint32 VehicleId, uint8 TimetableFlag, uint16 Data)
+{
+	if (VehicleId > UINT16_MAX || TimetableFlag > 1) return false;
+	const uint32 PackedChange = static_cast<uint32>(TimetableFlag) | (static_cast<uint32>(Data) << 8);
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::BulkChangeVehicleTimetable,
+		static_cast<int32>(VehicleId), 0, PackedChange);
+}
+
+bool FTtdOpenTTDClient::RequestSetVehicleTimetableAutofill(uint32 VehicleId, bool bEnable, bool bPreserveWaitTime)
+{
+	if (VehicleId > UINT16_MAX) return false;
+	const uint32 Flags = (bEnable ? 1u : 0u) | (bPreserveWaitTime ? 2u : 0u);
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::SetVehicleTimetableAutofill,
+		static_cast<int32>(VehicleId), 0, Flags);
+}
+
+bool FTtdOpenTTDClient::RequestSetVehicleOnTime(uint32 VehicleId, bool bApplyToSharedVehicles)
+{
+	if (VehicleId > UINT16_MAX) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::SetVehicleOnTime,
+		static_cast<int32>(VehicleId), 0, bApplyToSharedVehicles ? 1u : 0u);
+}
+
+bool FTtdOpenTTDClient::RequestSetTimetableStart(uint32 VehicleId, int32 Year, uint8 Month, uint8 Day, bool bApplyToSharedVehicles)
+{
+	if (VehicleId > UINT16_MAX || Year < 0 || Month >= 12 || Day == 0 || Day > 31) return false;
+	const uint32 Arguments = Month | (static_cast<uint32>(Day) << 8) | (bApplyToSharedVehicles ? (1u << 16) : 0u);
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::SetTimetableStart,
+		static_cast<int32>(VehicleId), Year, Arguments);
+}
+
+bool FTtdOpenTTDClient::RequestSetVehicleOrderRefit(uint32 VehicleId, uint16 OrderIndex, uint8 CargoType)
+{
+	if (VehicleId > UINT16_MAX || OrderIndex > UINT8_MAX) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::SetVehicleOrderRefit,
+		static_cast<int32>(VehicleId), static_cast<int32>(OrderIndex), CargoType);
+}
+
+bool FTtdOpenTTDClient::RequestBuildSingleRail(int32 X, int32 Y, uint8 Track, uint8 RailType)
+{
+	return RequestRailTrack(X, Y, Track, Ttd3dBridge::RequestKind::BuildSingleRail, RailType);
+}
+
+bool FTtdOpenTTDClient::RequestRemoveSingleRail(int32 X, int32 Y, uint8 Track)
+{
+	return RequestRailTrack(X, Y, Track, Ttd3dBridge::RequestKind::RemoveSingleRail);
+}
+
+bool FTtdOpenTTDClient::RequestRailLine(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 Track, bool bRemove, uint8 RailType)
+{
+	return RequestRail(StartX, StartY, EndX, EndY, Track, bRemove, RailType);
+}
+
+bool FTtdOpenTTDClient::RequestSignal(int32 X, int32 Y, uint8 Track, uint8 SignalType, uint8 SignalVariant, bool bRemove)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || X < 0 || Y < 0 || Track >= 6 || SignalType >= 6 || SignalVariant >= 2) return false;
+	if (!AcquireRequestMutex()) return false;
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = X;
+	SharedState->request_y = Y;
+	SharedState->request_width = 0;
+	SharedState->request_height = 0;
+	SharedState->request_argument = static_cast<uint32>(Track) |
+		(static_cast<uint32>(SignalType) << 3) | (static_cast<uint32>(SignalVariant) << 6);
+	SharedState->request_kind = static_cast<uint32>(bRemove
+		? Ttd3dBridge::RequestKind::RemoveSignal
+		: Ttd3dBridge::RequestKind::BuildSignal);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = bRemove ? Ttd3dBridge::RequestKind::RemoveSignal : Ttd3dBridge::RequestKind::BuildSignal;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::RequestRailStation(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 Axis, uint8 TrackCount, bool bRemove, uint8 RailType)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || StartX < 0 || StartY < 0 || EndX < 0 || EndY < 0 || Axis >= 2 || TrackCount == 0 || TrackCount > 64 || RailType >= Ttd3dBridge::MAX_RAIL_TYPE_RECORDS)
+	{
+		return false;
+	}
+	if (!AcquireRequestMutex()) return false;
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = StartX;
+	SharedState->request_y = StartY;
+	SharedState->request_width = static_cast<uint32>(EndX);
+	SharedState->request_height = static_cast<uint32>(EndY);
+	SharedState->request_argument = (static_cast<uint32>(RailType) << 8) | (static_cast<uint32>(TrackCount) << 1) | Axis;
+	SharedState->request_kind = static_cast<uint32>(bRemove
+		? Ttd3dBridge::RequestKind::RemoveRailStation
+		: Ttd3dBridge::RequestKind::BuildRailStation);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = bRemove ? Ttd3dBridge::RequestKind::RemoveRailStation : Ttd3dBridge::RequestKind::BuildRailStation;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::RequestBuildRailWaypoint(int32 X, int32 Y, uint8 Axis, uint8 TrackCount, bool bQuoteOnly)
+{
+	if (Axis > 1 || TrackCount == 0 || TrackCount > 64) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::BuildRailWaypoint, X, Y,
+		static_cast<uint32>(Axis) | (static_cast<uint32>(TrackCount - 1) << 1) | (bQuoteOnly ? 0x80u : 0u));
+}
+
+bool FTtdOpenTTDClient::RequestQueryRailWaypointCost(int32 X, int32 Y, uint8 Axis, uint8 TrackCount)
+{
+	if (Axis > 1 || TrackCount == 0 || TrackCount > 64) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::QueryRailWaypointCost, X, Y,
+		static_cast<uint32>(Axis) | (static_cast<uint32>(TrackCount - 1) << 1));
+}
+
+bool FTtdOpenTTDClient::RequestRemoveRailWaypoint(int32 X, int32 Y, uint8 Axis, uint8 TrackCount)
+{
+	if (Axis > 1 || TrackCount == 0 || TrackCount > 64) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::RemoveRailWaypoint, X, Y,
+		static_cast<uint32>(Axis) | (static_cast<uint32>(TrackCount - 1) << 1));
+}
+
+bool FTtdOpenTTDClient::RequestRail(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 Track, bool bRemove, uint8 RailType)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || StartX < 0 || StartY < 0 || EndX < 0 || EndY < 0 || Track >= 6 || RailType >= Ttd3dBridge::MAX_RAIL_TYPE_RECORDS)
+	{
+		return false;
+	}
+	if (!AcquireRequestMutex()) return false;
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = StartX;
+	SharedState->request_y = StartY;
+	SharedState->request_width = static_cast<uint32>(EndX);
+	SharedState->request_height = static_cast<uint32>(EndY);
+	SharedState->request_argument = static_cast<uint32>(Track) | (static_cast<uint32>(RailType) << 8);
+	SharedState->request_kind = static_cast<uint32>(bRemove
+		? Ttd3dBridge::RequestKind::RemoveRailLine
+		: Ttd3dBridge::RequestKind::BuildRailLine);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = bRemove ? Ttd3dBridge::RequestKind::RemoveRailLine : Ttd3dBridge::RequestKind::BuildRailLine;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::RequestBuildSingleRoad(int32 X, int32 Y, uint8 Axis, uint8 RoadType)
+{
+	return RequestRoad(X, Y, X, Y, Axis, false, RoadType);
+}
+
+bool FTtdOpenTTDClient::RequestRemoveSingleRoad(int32 X, int32 Y, uint8 Axis)
+{
+	return RequestRoad(X, Y, X, Y, Axis, true);
+}
+
+bool FTtdOpenTTDClient::RequestRoadLine(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 Axis, bool bRemove, uint8 RoadType)
+{
+	return RequestRoad(StartX, StartY, EndX, EndY, Axis, bRemove, RoadType);
+}
+
+bool FTtdOpenTTDClient::RequestConvertRailArea(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 RailType, bool bDiagonal)
+{
+	return RequestTransportConversion(Ttd3dBridge::RequestKind::ConvertRailArea, StartX, StartY, EndX, EndY, RailType, bDiagonal);
+}
+
+bool FTtdOpenTTDClient::RequestConvertRoadArea(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 RoadType, bool bDiagonal)
+{
+	return RequestTransportConversion(Ttd3dBridge::RequestKind::ConvertRoadArea, StartX, StartY, EndX, EndY, RoadType, bDiagonal);
+}
+
+bool FTtdOpenTTDClient::RequestQueryRailConversionCost(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 RailType, bool bDiagonal)
+{
+	return RequestTransportConversion(Ttd3dBridge::RequestKind::QueryConvertRailCost, StartX, StartY, EndX, EndY, RailType, bDiagonal);
+}
+
+bool FTtdOpenTTDClient::RequestQueryRoadConversionCost(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 RoadType, bool bDiagonal)
+{
+	return RequestTransportConversion(Ttd3dBridge::RequestKind::QueryConvertRoadCost, StartX, StartY, EndX, EndY, RoadType, bDiagonal);
+}
+
+bool FTtdOpenTTDClient::RequestTransportConversion(Ttd3dBridge::RequestKind Kind, int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 Type, bool bDiagonal)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || StartX < 0 || StartY < 0 || EndX < 0 || EndY < 0 || Type >= 63 ||
+		(Kind != Ttd3dBridge::RequestKind::ConvertRailArea && Kind != Ttd3dBridge::RequestKind::ConvertRoadArea &&
+		 Kind != Ttd3dBridge::RequestKind::QueryConvertRailCost && Kind != Ttd3dBridge::RequestKind::QueryConvertRoadCost) || !AcquireRequestMutex()) return false;
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = StartX;
+	SharedState->request_y = StartY;
+	SharedState->request_width = static_cast<uint32>(EndX);
+	SharedState->request_height = static_cast<uint32>(EndY);
+	SharedState->request_argument = (static_cast<uint32>(Type) << 8) | (bDiagonal ? 1u : 0u);
+	SharedState->request_kind = static_cast<uint32>(Kind);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Kind;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::RequestTerraform(int32 X, int32 Y, uint8 Slope, bool bRaise)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || X < 0 || Y < 0 ||
+		(Slope != 1 && Slope != 2 && Slope != 4 && Slope != 8) || !AcquireRequestMutex()) return false;
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = X;
+	SharedState->request_y = Y;
+	SharedState->request_width = 0;
+	SharedState->request_height = 0;
+	SharedState->request_argument = Slope | (bRaise ? 0x100u : 0u);
+	FMemory::Memzero(SharedState->request_filename, sizeof(SharedState->request_filename));
+	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::TerraformLand);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Ttd3dBridge::RequestKind::TerraformLand;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::RequestLevelLand(int32 StartX, int32 StartY, int32 EndX, int32 EndY, bool bDiagonal)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || StartX < 0 || StartY < 0 || EndX < 0 || EndY < 0 ||
+		!AcquireRequestMutex()) return false;
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = StartX;
+	SharedState->request_y = StartY;
+	SharedState->request_width = static_cast<uint32>(EndX);
+	SharedState->request_height = static_cast<uint32>(EndY);
+	SharedState->request_argument = bDiagonal ? 1u : 0u;
+	FMemory::Memzero(SharedState->request_filename, sizeof(SharedState->request_filename));
+	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::LevelLand);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Ttd3dBridge::RequestKind::LevelLand;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::RequestBuyLandArea(int32 StartX, int32 StartY, int32 EndX, int32 EndY, bool bDiagonal, bool bQuoteOnly)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || StartX < 0 || StartY < 0 || EndX < 0 || EndY < 0 ||
+		!AcquireRequestMutex()) return false;
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = StartX;
+	SharedState->request_y = StartY;
+	SharedState->request_width = static_cast<uint32>(EndX);
+	SharedState->request_height = static_cast<uint32>(EndY);
+	SharedState->request_argument = (bDiagonal ? 1u : 0u) | (bQuoteOnly ? 2u : 0u);
+	FMemory::Memzero(SharedState->request_filename, sizeof(SharedState->request_filename));
+	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::BuyLandArea);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Ttd3dBridge::RequestKind::BuyLandArea;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::RequestPlantTreeArea(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 TreeType, bool bDiagonal, bool bQuoteOnly)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || StartX < 0 || StartY < 0 || EndX < 0 || EndY < 0 ||
+		!AcquireRequestMutex()) return false;
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = StartX;
+	SharedState->request_y = StartY;
+	SharedState->request_width = static_cast<uint32>(EndX);
+	SharedState->request_height = static_cast<uint32>(EndY);
+	SharedState->request_argument = TreeType | (bDiagonal ? 0x100u : 0u) | (bQuoteOnly ? 0x200u : 0u);
+	FMemory::Memzero(SharedState->request_filename, sizeof(SharedState->request_filename));
+	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::PlantTreeArea);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Ttd3dBridge::RequestKind::PlantTreeArea;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::RequestBuildWaterLine(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 WaterKind, bool bDiagonal, bool bQuoteOnly)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || WaterKind > 2 || StartX < 0 || StartY < 0 || EndX < 0 || EndY < 0 ||
+		!AcquireRequestMutex()) return false;
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = StartX;
+	SharedState->request_y = StartY;
+	SharedState->request_width = static_cast<uint32>(EndX);
+	SharedState->request_height = static_cast<uint32>(EndY);
+	SharedState->request_argument = (bDiagonal ? 1u : 0u) | (bQuoteOnly ? 2u : 0u) | (static_cast<uint32>(WaterKind) << 2);
+	FMemory::Memzero(SharedState->request_filename, sizeof(SharedState->request_filename));
+	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::BuildCanalLine);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Ttd3dBridge::RequestKind::BuildCanalLine;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::RequestBuildLock(int32 X, int32 Y, bool bQuoteOnly)
+{
+	if (X < 0 || Y < 0) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::BuildLock, X, Y, bQuoteOnly ? 1u : 0u);
+}
+
+bool FTtdOpenTTDClient::RequestBuildCompanyHQ(int32 X, int32 Y)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || X < 0 || Y < 0 || !AcquireRequestMutex()) return false;
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = X;
+	SharedState->request_y = Y;
+	SharedState->request_width = 0;
+	SharedState->request_height = 0;
+	SharedState->request_argument = 0;
+	FMemory::Memzero(SharedState->request_filename, sizeof(SharedState->request_filename));
+	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::BuildCompanyHQ);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Ttd3dBridge::RequestKind::BuildCompanyHQ;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::RequestClearArea(int32 StartX, int32 StartY, int32 EndX, int32 EndY, bool bDiagonal)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || StartX < 0 || StartY < 0 || EndX < 0 || EndY < 0 ||
+		!AcquireRequestMutex()) return false;
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = StartX;
+	SharedState->request_y = StartY;
+	SharedState->request_width = static_cast<uint32>(EndX);
+	SharedState->request_height = static_cast<uint32>(EndY);
+	SharedState->request_argument = bDiagonal ? 1u : 0u;
+	FMemory::Memzero(SharedState->request_filename, sizeof(SharedState->request_filename));
+	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::ClearArea);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Ttd3dBridge::RequestKind::ClearArea;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::RequestLoan(bool bBorrow, bool bMaximum)
+{
+	return RequestSimpleCommand(bBorrow ? Ttd3dBridge::RequestKind::IncreaseLoan : Ttd3dBridge::RequestKind::DecreaseLoan,
+		bMaximum ? 1u : 0u);
+}
+
+bool FTtdOpenTTDClient::RequestRoad(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 Axis, bool bRemove, uint8 RoadType)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || StartX < 0 || StartY < 0 || EndX < 0 || EndY < 0 || Axis >= 2 || RoadType >= Ttd3dBridge::MAX_ROAD_TYPE_RECORDS)
+	{
+		return false;
+	}
+
+	if (!AcquireRequestMutex()) return false;
+	const int32 Sequence = AllocateSequence();
+
+	SharedState->request_x = StartX;
+	SharedState->request_y = StartY;
+	SharedState->request_width = static_cast<uint32>(EndX);
+	SharedState->request_height = static_cast<uint32>(EndY);
+	SharedState->request_argument = Axis | (static_cast<uint32>(RoadType) << 8);
+	SharedState->request_kind = static_cast<uint32>(bRemove
+		? Ttd3dBridge::RequestKind::RemoveSingleRoad
+		: Ttd3dBridge::RequestKind::BuildSingleRoad);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = bRemove
+		? Ttd3dBridge::RequestKind::RemoveSingleRoad
+		: Ttd3dBridge::RequestKind::BuildSingleRoad;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::RequestRailTrack(int32 X, int32 Y, uint8 Track, Ttd3dBridge::RequestKind Kind, uint8 RailType)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || X < 0 || Y < 0 || Track >= 6 || RailType >= Ttd3dBridge::MAX_RAIL_TYPE_RECORDS)
+	{
+		return false;
+	}
+
+	if (!AcquireRequestMutex()) return false;
+	const int32 Sequence = AllocateSequence();
+
+	SharedState->request_x = X;
+	SharedState->request_y = Y;
+	SharedState->request_width = 0;
+	SharedState->request_height = 0;
+	SharedState->request_argument = static_cast<uint32>(Track) | (static_cast<uint32>(RailType) << 8);
+	SharedState->request_kind = static_cast<uint32>(Kind);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Kind;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::TryConsume(FTtdOpenTTDRegionSnapshot& OutSnapshot)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence == 0 ||
+		(OutstandingKind != Ttd3dBridge::RequestKind::RegionSnapshot && OutstandingKind != Ttd3dBridge::RequestKind::FleetSnapshot &&
+			OutstandingKind != Ttd3dBridge::RequestKind::MapOverview &&
+			OutstandingKind != Ttd3dBridge::RequestKind::QueryRuntimeState))
+	{
+		return false;
+	}
+	if (!IsConnected()) { Disconnect(); return false; }
+
+	const int32 ResponseSequence = std::atomic_ref<int32>(SharedState->response_sequence).load(std::memory_order_acquire);
+	if (ResponseSequence != OutstandingSequence)
+	{
+		if (FPlatformTime::Seconds() - OutstandingSinceSeconds > 5.0) {
+			OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None;
+			OutstandingSinceSeconds = 0.0; ReleaseRequestMutex();
+		}
+		return false;
+	}
+
+	const bool bOverviewRequest = OutstandingKind == Ttd3dBridge::RequestKind::MapOverview;
+	const uint32 TileCount = bOverviewRequest ? 0 : SharedState->tile_count;
+	const uint32 VehicleCount = bOverviewRequest ? 0 : SharedState->vehicle_count;
+	const uint32 EntityCount = bOverviewRequest ? 0 : SharedState->entity_count;
+	const uint32 StationCargoCount = bOverviewRequest ? 0 : SharedState->station_cargo_count;
+	const uint32 VehicleDetailCount = bOverviewRequest ? 0 : SharedState->vehicle_detail_count;
+	const uint32 VehicleOrderCount = bOverviewRequest ? 0 : SharedState->vehicle_order_count;
+	const uint32 GroupCount = OutstandingKind == Ttd3dBridge::RequestKind::FleetSnapshot ? SharedState->group_count : 0;
+	const uint32 AutoReplaceRuleCount = OutstandingKind == Ttd3dBridge::RequestKind::FleetSnapshot ? SharedState->autoreplace_rule_count : 0;
+	const uint32 EngineCount = bOverviewRequest ? 0 : SharedState->engine_count;
+	const uint32 CargoCount = bOverviewRequest ? 0 : SharedState->cargo_count;
+	const uint32 AirportCount = bOverviewRequest ? 0 : SharedState->airport_count;
+	const uint32 RailTypeCount = bOverviewRequest ? 0 : SharedState->rail_type_count;
+	const uint32 RoadTypeCount = bOverviewRequest ? 0 : SharedState->road_type_count;
+	const uint32 IndustryTypeCount = bOverviewRequest ? 0 : SharedState->industry_type_count;
+	const uint32 MapOverviewCount = SharedState->map_overview_count;
+	const uint32 HighScoreCount = SharedState->highscore_count;
+	const uint32 NewsCount = SharedState->news_count;
+	if (TileCount > Ttd3dBridge::MAX_REGION_TILES || VehicleCount > Ttd3dBridge::MAX_VEHICLES ||
+		EntityCount > Ttd3dBridge::MAX_REGION_ENTITIES || StationCargoCount > Ttd3dBridge::MAX_STATION_CARGO_RECORDS ||
+		VehicleDetailCount > Ttd3dBridge::MAX_VEHICLE_DETAILS || VehicleOrderCount > Ttd3dBridge::MAX_VEHICLE_ORDERS ||
+		GroupCount > Ttd3dBridge::MAX_GROUPS || AutoReplaceRuleCount > Ttd3dBridge::MAX_AUTOREPLACE_RULES ||
+		EngineCount > Ttd3dBridge::MAX_ENGINE_RECORDS || CargoCount > Ttd3dBridge::MAX_CARGO_RECORDS ||
+		AirportCount > Ttd3dBridge::MAX_AIRPORT_RECORDS || RailTypeCount > Ttd3dBridge::MAX_RAIL_TYPE_RECORDS || RoadTypeCount > Ttd3dBridge::MAX_ROAD_TYPE_RECORDS || IndustryTypeCount > Ttd3dBridge::MAX_INDUSTRY_TYPE_RECORDS ||
+		MapOverviewCount > Ttd3dBridge::MAP_OVERVIEW_CELLS || HighScoreCount > Ttd3dBridge::MAX_HIGHSCORES ||
+		NewsCount > Ttd3dBridge::MAX_NEWS_ITEMS)
+	{
+		OutstandingSequence = 0;
+		OutstandingKind = Ttd3dBridge::RequestKind::None;
+		ReleaseRequestMutex();
+		return false;
+	}
+
+	FTtdOpenTTDRegionSnapshot Snapshot;
+	Snapshot.Status = static_cast<Ttd3dBridge::Status>(SharedState->status);
+	if (Snapshot.Status != Ttd3dBridge::Status::Ready && Snapshot.Status != Ttd3dBridge::Status::FleetReady &&
+		Snapshot.Status != Ttd3dBridge::Status::MapOverviewReady &&
+		Snapshot.Status != Ttd3dBridge::Status::RuntimeStateReady)
+	{
+		OutstandingSequence = 0;
+		OutstandingKind = Ttd3dBridge::RequestKind::None;
+		OutstandingSinceSeconds = 0.0;
+		ReleaseRequestMutex();
+		return false;
+	}
+	Snapshot.MapWidth = SharedState->map_width;
+	Snapshot.MapHeight = SharedState->map_height;
+	Snapshot.MapGeneration = SharedState->map_generation;
+	Snapshot.CalendarYear = SharedState->calendar_year;
+	Snapshot.CalendarMonth = SharedState->calendar_month;
+	Snapshot.CalendarDay = SharedState->calendar_day;
+	Snapshot.TimetableMode = SharedState->native_timetable_mode;
+	Snapshot.Landscape = SharedState->native_landscape;
+	Snapshot.NativeTreeTypeBase = SharedState->native_tree_type_base;
+	Snapshot.NativeTreeTypeCount = SharedState->native_tree_type_count;
+	Snapshot.LandGenerator = SharedState->native_land_generator;
+	Snapshot.TerrainSmoothness = SharedState->native_tgen_smoothness;
+	Snapshot.TerrainVariety = SharedState->native_terrain_variety;
+	Snapshot.NumberTowns = SharedState->native_number_towns;
+	Snapshot.IndustryDensity = SharedState->native_industry_density;
+	Snapshot.AverageHeight = SharedState->native_average_height;
+	Snapshot.AmountOfRivers = SharedState->native_amount_of_rivers;
+	Snapshot.TerrainType = SharedState->native_terrain_type;
+	Snapshot.SeaLakes = SharedState->native_sea_lakes;
+	Snapshot.CustomTerrainType = SharedState->native_custom_terrain_type;
+	Snapshot.CustomSeaLevel = SharedState->native_custom_sea_level;
+	Snapshot.CustomTownNumber = SharedState->native_custom_town_number;
+	Snapshot.CustomIndustryNumber = SharedState->native_custom_industry_number;
+	Snapshot.GenerationSeed = SharedState->native_generation_seed;
+	Snapshot.StartingYear = SharedState->native_starting_year;
+	Snapshot.SnowCoverage = SharedState->native_snow_coverage;
+	Snapshot.DesertCoverage = SharedState->native_desert_coverage;
+	Snapshot.WaterBorders = SharedState->native_water_borders;
+	Snapshot.WaterBorderPreset = SharedState->native_water_border_preset;
+	Snapshot.bFreeformEdges = SharedState->native_freeform_edges != 0;
+	Snapshot.NewGameMapX = SharedState->native_newgame_map_x;
+	Snapshot.NewGameMapY = SharedState->native_newgame_map_y;
+	Snapshot.NativeGameMode = static_cast<uint8>(SharedState->native_game_mode);
+	Snapshot.VehicleBreakdowns = SharedState->native_vehicle_breakdowns;
+	Snapshot.bEconomyInflation = SharedState->native_economy_inflation != 0;
+	Snapshot.bDisastersEnabled = SharedState->native_difficulty_disasters != 0;
+	const uint32 GameOptionCount = SharedState->native_game_option_count;
+	if (GameOptionCount > Ttd3dBridge::MAX_GAME_OPTIONS || SharedState->native_game_options_truncated > 1 ||
+		SharedState->native_game_option_total_count < GameOptionCount)
+	{
+		OutstandingSequence = 0;
+		OutstandingKind = Ttd3dBridge::RequestKind::None;
+		ReleaseRequestMutex();
+		return false;
+	}
+	Snapshot.GameOptionsTotalCount = SharedState->native_game_option_total_count;
+	Snapshot.bGameOptionsTruncated = SharedState->native_game_options_truncated != 0;
+	Snapshot.GameOptions.SetNumUninitialized(GameOptionCount);
+	if (GameOptionCount > 0) FMemory::Memcpy(Snapshot.GameOptions.GetData(), SharedState->native_game_options,
+		GameOptionCount * sizeof(Ttd3dBridge::SharedState::GameOptionRecord));
+	Snapshot.LocalCompany = SharedState->local_company;
+	Snapshot.bCompanyValid = SharedState->company_valid != 0;
+	Snapshot.bPaused = SharedState->native_paused != 0;
+	Snapshot.bFastForward = SharedState->native_game_speed != 100;
+	Snapshot.CompanyMoney = SharedState->company_money;
+	Snapshot.CompanyLoan = SharedState->company_loan;
+	if (Snapshot.Status == Ttd3dBridge::Status::MapOverviewReady)
+	{
+		Snapshot.MapOverview.SetNumUninitialized(MapOverviewCount);
+		if (MapOverviewCount > 0) FMemory::Memcpy(Snapshot.MapOverview.GetData(), SharedState->map_overview,
+			MapOverviewCount * sizeof(Ttd3dBridge::MapOverviewRecord));
+	}
+	const uint32 FinanceYearCount = FMath::Min(SharedState->finance_year_count, Ttd3dBridge::FINANCE_YEAR_COUNT);
+	Snapshot.FinanceYears.SetNumUninitialized(FinanceYearCount);
+	if (FinanceYearCount > 0)
+	{
+		FMemory::Memcpy(Snapshot.FinanceYears.GetData(), SharedState->finance_years,
+			FinanceYearCount * sizeof(Ttd3dBridge::CompanyFinanceYearRecord));
+	}
+	Snapshot.bVehiclesTruncated = SharedState->vehicles_truncated != 0;
+	Snapshot.bStationCargoTruncated = SharedState->station_cargo_truncated != 0;
+	Snapshot.bVehicleDetailsTruncated = SharedState->vehicle_details_truncated != 0;
+	Snapshot.bGroupsTruncated = OutstandingKind == Ttd3dBridge::RequestKind::FleetSnapshot && SharedState->groups_truncated != 0;
+	Snapshot.bAutoReplaceRulesTruncated = OutstandingKind == Ttd3dBridge::RequestKind::FleetSnapshot && SharedState->autoreplace_rules_truncated != 0;
+	Snapshot.bVehicleOrdersTruncated = SharedState->vehicle_orders_truncated != 0;
+	Snapshot.bEnginesTruncated = SharedState->engines_truncated != 0;
+	Snapshot.bAirportsTruncated = SharedState->airports_truncated != 0;
+	Snapshot.Tiles.SetNumUninitialized(TileCount);
+	Snapshot.Vehicles.SetNumUninitialized(VehicleCount);
+	Snapshot.Entities.SetNumUninitialized(EntityCount);
+	Snapshot.StationCargo.SetNumUninitialized(StationCargoCount);
+	Snapshot.VehicleDetails.SetNumUninitialized(VehicleDetailCount);
+	Snapshot.Groups.SetNumUninitialized(GroupCount);
+	Snapshot.AutoReplaceRules.SetNumUninitialized(AutoReplaceRuleCount);
+	Snapshot.VehicleOrders.SetNumUninitialized(VehicleOrderCount);
+	Snapshot.Engines.SetNumUninitialized(EngineCount);
+	Snapshot.Cargos.SetNumUninitialized(CargoCount);
+	Snapshot.Airports.SetNumUninitialized(AirportCount);
+	Snapshot.RailTypes.SetNumUninitialized(RailTypeCount);
+	Snapshot.RoadTypes.SetNumUninitialized(RoadTypeCount);
+	Snapshot.bRoadTypesTruncated = SharedState->road_types_truncated != 0;
+	Snapshot.bRailTypesTruncated = SharedState->rail_types_truncated != 0;
+	Snapshot.HighScores.SetNumUninitialized(HighScoreCount);
+	Snapshot.News.SetNumUninitialized(NewsCount);
+	if (TileCount > 0)
+	{
+		FMemory::Memcpy(Snapshot.Tiles.GetData(), SharedState->tiles, TileCount * sizeof(Ttd3dBridge::TileRecord));
+	}
+	if (VehicleCount > 0)
+	{
+		FMemory::Memcpy(Snapshot.Vehicles.GetData(), SharedState->vehicles, VehicleCount * sizeof(Ttd3dBridge::VehicleRecord));
+	}
+	if (EntityCount > 0)
+	{
+		FMemory::Memcpy(Snapshot.Entities.GetData(), SharedState->entities, EntityCount * sizeof(Ttd3dBridge::NativeEntityRecord));
+	}
+	if (StationCargoCount > 0)
+	{
+		FMemory::Memcpy(Snapshot.StationCargo.GetData(), SharedState->station_cargo, StationCargoCount * sizeof(Ttd3dBridge::StationCargoRecord));
+	}
+	if (VehicleDetailCount > 0)
+	{
+		FMemory::Memcpy(Snapshot.VehicleDetails.GetData(), SharedState->vehicle_details, VehicleDetailCount * sizeof(Ttd3dBridge::VehicleDetailRecord));
+	}
+	if (GroupCount > 0)
+	{
+		FMemory::Memcpy(Snapshot.Groups.GetData(), SharedState->groups, GroupCount * sizeof(Ttd3dBridge::GroupRecord));
+	}
+	if (AutoReplaceRuleCount > 0)
+	{
+		FMemory::Memcpy(Snapshot.AutoReplaceRules.GetData(), SharedState->autoreplace_rules,
+			AutoReplaceRuleCount * sizeof(Ttd3dBridge::AutoReplaceRuleRecord));
+	}
+	if (VehicleOrderCount > 0)
+	{
+		FMemory::Memcpy(Snapshot.VehicleOrders.GetData(), SharedState->vehicle_orders, VehicleOrderCount * sizeof(Ttd3dBridge::VehicleOrderRecord));
+	}
+	if (EngineCount > 0)
+	{
+		FMemory::Memcpy(Snapshot.Engines.GetData(), SharedState->engines, EngineCount * sizeof(Ttd3dBridge::EngineRecord));
+	}
+	if (CargoCount > 0)
+	{
+		FMemory::Memcpy(Snapshot.Cargos.GetData(), SharedState->cargos, CargoCount * sizeof(Ttd3dBridge::CargoRecord));
+	}
+	if (AirportCount > 0)
+	{
+		FMemory::Memcpy(Snapshot.Airports.GetData(), SharedState->airports, AirportCount * sizeof(Ttd3dBridge::AirportRecord));
+	}
+	if (RailTypeCount > 0)
+	{
+		FMemory::Memcpy(Snapshot.RailTypes.GetData(), SharedState->rail_types, RailTypeCount * sizeof(Ttd3dBridge::RailTypeRecord));
+	}
+	if (RoadTypeCount > 0)
+	{
+		FMemory::Memcpy(Snapshot.RoadTypes.GetData(), SharedState->road_types, RoadTypeCount * sizeof(Ttd3dBridge::RoadTypeRecord));
+	}
+	Snapshot.IndustryTypes.SetNumUninitialized(IndustryTypeCount);
+	if (IndustryTypeCount > 0)
+	{
+		FMemory::Memcpy(Snapshot.IndustryTypes.GetData(), SharedState->industry_types, IndustryTypeCount * sizeof(Ttd3dBridge::IndustryTypeRecord));
+	}
+	if (HighScoreCount > 0)
+	{
+		FMemory::Memcpy(Snapshot.HighScores.GetData(), SharedState->highscores,
+			HighScoreCount * sizeof(Ttd3dBridge::HighScoreRecord));
+	}
+	if (NewsCount > 0)
+	{
+		FMemory::Memcpy(Snapshot.News.GetData(), SharedState->news, NewsCount * sizeof(Ttd3dBridge::NewsRecord));
+	}
+	if (std::atomic_ref<int32>(SharedState->response_sequence).load(std::memory_order_acquire) != ResponseSequence)
+	{
+		OutstandingSequence = 0;
+		OutstandingKind = Ttd3dBridge::RequestKind::None;
+		ReleaseRequestMutex();
+		return false;
+	}
+
+	OutSnapshot = MoveTemp(Snapshot);
+	OutstandingSequence = 0;
+	OutstandingKind = Ttd3dBridge::RequestKind::None;
+	ReleaseRequestMutex();
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::TryConsumeSavegames(TArray<FTtdOpenTTDSavegame>& OutSavegames, uint8& OutFileType,
+	uint32& OutOffset, uint32& OutTotalCount)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence == 0 ||
+		(OutstandingKind != Ttd3dBridge::RequestKind::ListSavegames && OutstandingKind != Ttd3dBridge::RequestKind::BrowseFileDirectory))
+	{
+		return false;
+	}
+	if (!IsConnected()) { Disconnect(); return false; }
+	const int32 ResponseSequence = std::atomic_ref<int32>(SharedState->response_sequence).load(std::memory_order_acquire);
+	if (ResponseSequence != OutstandingSequence || SharedState->status != static_cast<uint32>(Ttd3dBridge::Status::SavegamesReady))
+	{
+		if (FPlatformTime::Seconds() - OutstandingSinceSeconds > 5.0) {
+			OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None;
+			OutstandingSinceSeconds = 0.0; ReleaseRequestMutex();
+		}
+		return false;
+	}
+	if (SharedState->savegame_count > Ttd3dBridge::MAX_SAVEGAMES)
+	{
+		OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None;
+		OutstandingSinceSeconds = 0.0; ReleaseRequestMutex();
+		return false;
+	}
+	TArray<FTtdOpenTTDSavegame> Savegames;
+	const uint8 FileType = static_cast<uint8>(SharedState->request_argument);
+	Savegames.Reserve(static_cast<int32>(SharedState->savegame_count));
+	for (uint32 Index = 0; Index < SharedState->savegame_count; ++Index)
+	{
+		const Ttd3dBridge::SavegameRecord& Record = SharedState->savegames[Index];
+		const char* NameEnd = static_cast<const char*>(std::memchr(Record.name, '\0', sizeof(Record.name)));
+		if (NameEnd == nullptr || NameEnd == Record.name) continue;
+		FTtdOpenTTDSavegame Savegame;
+		FUTF8ToTCHAR Name(Record.name, static_cast<int32>(NameEnd - Record.name));
+		Savegame.Name = FString(Name.Length(), Name.Get());
+		Savegame.ModifiedTime = Record.modified_time;
+		Savegames.Add(MoveTemp(Savegame));
+	}
+	if (std::atomic_ref<int32>(SharedState->response_sequence).load(std::memory_order_acquire) != ResponseSequence)
+	{
+		OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None;
+		OutstandingSinceSeconds = 0.0; ReleaseRequestMutex();
+		return false;
+	}
+	OutSavegames = MoveTemp(Savegames);
+	OutFileType = FileType;
+	OutOffset = SharedState->savegame_offset;
+	OutTotalCount = SharedState->savegame_total_count;
+	OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None;
+	OutstandingSinceSeconds = 0.0; ReleaseRequestMutex();
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::TryConsumeCommand(FTtdOpenTTDCommandResult& OutResult)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence == 0 || OutstandingKind == Ttd3dBridge::RequestKind::RegionSnapshot || OutstandingKind == Ttd3dBridge::RequestKind::FleetSnapshot)
+	{
+		return false;
+	}
+	if (!IsConnected()) { Disconnect(); return false; }
+
+	const int32 ResponseSequence = std::atomic_ref<int32>(SharedState->response_sequence).load(std::memory_order_acquire);
+	if (ResponseSequence != OutstandingSequence || SharedState->status != static_cast<uint32>(Ttd3dBridge::Status::CommandComplete))
+	{
+		if (FPlatformTime::Seconds() - OutstandingSinceSeconds > 5.0) {
+			OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None;
+			OutstandingSinceSeconds = 0.0; ReleaseRequestMutex();
+		}
+		return false;
+	}
+
+	OutResult.bSucceeded = SharedState->command_result != 0;
+	OutResult.Kind = OutstandingKind;
+	if (OutstandingKind == Ttd3dBridge::RequestKind::BuildCanalLine) {
+		const uint8 WaterKind = static_cast<uint8>((SharedState->request_argument >> 2) & 0x03u);
+		OutResult.NativeWaterClass = WaterKind == 0 ? 1 : WaterKind == 1 ? 0 : 2;
+	}
+	OutResult.bQuoteOnly = ((OutstandingKind == Ttd3dBridge::RequestKind::BuyLandArea || OutstandingKind == Ttd3dBridge::RequestKind::BuildCanalLine) && (SharedState->request_argument & 2u) != 0) ||
+		(OutstandingKind == Ttd3dBridge::RequestKind::BuildRailWaypoint && (SharedState->request_argument & 0x80u) != 0) ||
+		OutstandingKind == Ttd3dBridge::RequestKind::QueryRailWaypointCost ||
+		OutstandingKind == Ttd3dBridge::RequestKind::QueryConvertRailCost ||
+		OutstandingKind == Ttd3dBridge::RequestKind::QueryConvertRoadCost ||
+		(OutstandingKind == Ttd3dBridge::RequestKind::BuildLock && (SharedState->request_argument & 1u) != 0) ||
+		(OutstandingKind == Ttd3dBridge::RequestKind::PlantTreeArea && (SharedState->request_argument & 0x200u) != 0);
+	OutResult.Cost = SharedState->command_cost;
+	OutResult.ErrorStringId = SharedState->command_error;
+	OutResult.ExtraErrorStringId = SharedState->command_extra_error;
+	OutResult.ErrorMessage = UTF8_TO_TCHAR(SharedState->command_error_text);
+	OutResult.ExtraErrorMessage = UTF8_TO_TCHAR(SharedState->command_extra_error_text);
+	if (OutstandingKind == Ttd3dBridge::RequestKind::QueryBridgeSpec)
+	{
+		OutResult.BridgeSpec.Name = OutResult.ErrorMessage;
+		OutResult.BridgeSpec.SpeedKmh = static_cast<uint32>(FMath::Max<int64>(0, OutResult.Cost));
+		OutResult.BridgeSpec.AvailabilityYear = OutResult.ErrorStringId;
+		OutResult.BridgeSpec.MinLength = static_cast<uint16>(SharedState->request_width & 0xFFFFu);
+		OutResult.BridgeSpec.MaxLength = static_cast<uint16>(SharedState->request_width >> 16);
+		OutResult.BridgeSpec.bAvailable = SharedState->request_height != 0;
+	}
+	OutstandingSequence = 0;
+	OutstandingKind = Ttd3dBridge::RequestKind::None;
+	ReleaseRequestMutex();
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::TryConsumeRefitOptions(uint32& OutVehicleId, TArray<Ttd3dBridge::RefitOptionRecord>& OutOptions)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence == 0 || OutstandingKind != Ttd3dBridge::RequestKind::ListRefitOptions) return false;
+	if (!IsConnected()) { Disconnect(); return false; }
+	const int32 ResponseSequence = std::atomic_ref<int32>(SharedState->response_sequence).load(std::memory_order_acquire);
+	if (ResponseSequence != OutstandingSequence) {
+		if (FPlatformTime::Seconds() - OutstandingSinceSeconds > 5.0) {
+			OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None;
+			OutstandingSinceSeconds = 0.0; ReleaseRequestMutex();
+		}
+		return false;
+	}
+	if (SharedState->status != static_cast<uint32>(Ttd3dBridge::Status::RefitOptionsReady) ||
+		SharedState->refit_option_count > Ttd3dBridge::MAX_REFIT_OPTIONS) {
+		OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None; ReleaseRequestMutex(); return false;
+	}
+	OutVehicleId = SharedState->refit_options_vehicle_id;
+	OutOptions.SetNumUninitialized(SharedState->refit_option_count);
+	if (SharedState->refit_option_count > 0) FMemory::Memcpy(OutOptions.GetData(), SharedState->refit_options,
+		SharedState->refit_option_count * sizeof(Ttd3dBridge::RefitOptionRecord));
+	OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None; ReleaseRequestMutex();
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::TryConsumeEntityDirectory(uint32& OutTotalCount, uint32& OutOffset, TArray<Ttd3dBridge::NativeEntityRecord>& OutEntities)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence == 0 || OutstandingKind != Ttd3dBridge::RequestKind::ListEntities) return false;
+	if (!IsConnected()) { Disconnect(); return false; }
+	const int32 ResponseSequence = std::atomic_ref<int32>(SharedState->response_sequence).load(std::memory_order_acquire);
+	if (ResponseSequence != OutstandingSequence) {
+		if (FPlatformTime::Seconds() - OutstandingSinceSeconds > 5.0) {
+			OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None;
+			OutstandingSinceSeconds = 0.0; ReleaseRequestMutex();
+		}
+		return false;
+	}
+	if (SharedState->status != static_cast<uint32>(Ttd3dBridge::Status::EntityDirectoryReady) ||
+		SharedState->entity_count > Ttd3dBridge::MAX_REGION_ENTITIES) {
+		OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None; ReleaseRequestMutex(); return false;
+	}
+	OutTotalCount = SharedState->entity_directory_total_count;
+	OutOffset = SharedState->entity_directory_offset;
+	OutEntities.SetNumUninitialized(SharedState->entity_count);
+	if (SharedState->entity_count > 0) FMemory::Memcpy(OutEntities.GetData(), SharedState->entities,
+		SharedState->entity_count * sizeof(Ttd3dBridge::NativeEntityRecord));
+	OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None; ReleaseRequestMutex();
+	return true;
+#endif
+}

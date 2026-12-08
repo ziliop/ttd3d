@@ -1,0 +1,14 @@
+{
+	"Targets": [
+		{
+			"Name": "Ttd3dGame",
+			"Path": "..\\Source\\Ttd3dGame.Target.cs",
+			"Type": "Game"
+		},
+		{
+			"Name": "Ttd3dGameEditor",
+			"Path": "..\\Source\\Ttd3dGameEditor.Target.cs",
+			"Type": "Editor"
+		}
+	]
+}

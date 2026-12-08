@@ -1,0 +1,10 @@
+build/**/
+dist/
+ue_project/Binaries/**
+ue_project/Binaries/**/*
+ue_project/Intermediate/Build/
+ue_project/Binaries/*
+ue_project/Binaries/Win64/Ttd3dGame.exe
+*.exe
+*.bin
+**/Saved/
