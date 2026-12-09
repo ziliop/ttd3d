@@ -3716,8 +3716,10 @@ def main() -> int:
                         command_width=peak_height, command_height=rotation, directory=last_file_page_directory)
                     if heightmap_result != 1:
                         raise RuntimeError(f"OpenTTD did not accept heightmap options {(size_x, size_y, peak_height, rotation)}: {heightmap_error}")
+                    expected_map_size = (1 << size_x, 1 << size_y)
                     generation_deadline = time.monotonic() + 60
-                    while (state.map_generation == previous_generation or state.tile_count == 0) and time.monotonic() < generation_deadline:
+                    while (state.map_generation == previous_generation or state.tile_count == 0 or
+                           (state.map_width, state.map_height) != expected_map_size) and time.monotonic() < generation_deadline:
                         time.sleep(0.2)
                         try:
                             request_snapshot(0, 0)
@@ -3725,8 +3727,11 @@ def main() -> int:
                             continue
                     if state.map_generation == previous_generation or state.tile_count == 0:
                         raise TimeoutError("OpenTTD did not publish a generated map after loading the selected heightmap")
-                    if (state.map_width, state.map_height) != (1 << size_x, 1 << size_y):
-                        raise RuntimeError(f"Native heightmap map size {(state.map_width, state.map_height)} did not match requested bits {(size_x, size_y)}")
+                    if (state.map_width, state.map_height) != expected_map_size:
+                        raise RuntimeError(
+                            f"Native heightmap generation settled at {(state.map_width, state.map_height)} "
+                            f"instead of requested {expected_map_size} for option bits {(size_x, size_y)} "
+                            f"(generation={state.map_generation}, tiles={state.tile_count})")
                     if rotation == 1 and peak_height == 30:
                         heightmap_signature = native_terrain_signature()
                         heights = {max(tile.corner_north_height, tile.corner_east_height, tile.corner_south_height, tile.corner_west_height)
