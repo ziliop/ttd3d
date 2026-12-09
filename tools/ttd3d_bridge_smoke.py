@@ -2879,10 +2879,14 @@ def main() -> int:
             def file_entry_matches(name: str, expected_name: str) -> bool:
                 return name == expected_name or name.endswith("\\" + expected_name) or Path(name).name == expected_name
 
-            def request_snapshot(x: int = 1, y: int = 1) -> None:
+            def request_snapshot(x: int = 1, y: int = 1, max_region_side: int = 128) -> None:
                 nonlocal sequence, owns_request_mutex
-                region_width = min(128, state.map_width)
-                region_height = min(128, state.map_height)
+                # During map generation, the published dimensions still describe
+                # the old world. A 128x128 request can therefore be out of bounds
+                # for the new map and prevent the snapshot from publishing its
+                # dimensions. The minimum supported map side is 64.
+                region_width = min(max_region_side, state.map_width)
+                region_height = min(max_region_side, state.map_height)
                 x = max(0, min(x, max(0, state.map_width - region_width)))
                 y = max(0, min(y, max(0, state.map_height - region_height)))
                 mutex_result = kernel32.WaitForSingleObject(request_mutex, 0)
@@ -3463,7 +3467,7 @@ def main() -> int:
                 while state.map_generation == previous_editor_generation and time.monotonic() < editor_deadline:
                     time.sleep(0.2)
                     try:
-                        request_snapshot(0, 0)
+                        request_snapshot(0, 0, max_region_side=64)
                     except TimeoutError:
                         continue
                 if state.map_generation == previous_editor_generation or state.tile_count == 0 or state.company_valid:
@@ -3494,7 +3498,7 @@ def main() -> int:
                 while state.map_generation == random_generation and time.monotonic() < random_deadline:
                     time.sleep(0.2)
                     try:
-                        request_snapshot(0, 0)
+                        request_snapshot(0, 0, max_region_side=64)
                     except TimeoutError:
                         continue
                 if state.map_generation == random_generation or (state.map_width, state.map_height, state.native_landscape, state.calendar_year) != (64, 128, 2, 1972):
