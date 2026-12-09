@@ -49,6 +49,9 @@ public:
     TObjectPtr<UProceduralMeshComponent> TrackMeshComponent;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UProceduralMeshComponent> ReservationMeshComponent;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
     TObjectPtr<UProceduralMeshComponent> RoadMeshComponent;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
@@ -59,6 +62,15 @@ public:
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
     TObjectPtr<UInstancedStaticMeshComponent> LocomotiveDieselInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> LocomotiveElectricInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> LocomotiveMonorailInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> LocomotiveMaglevInstances;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
     TObjectPtr<UInstancedStaticMeshComponent> WagonInstances;
@@ -101,6 +113,18 @@ public:
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
     TObjectPtr<UInstancedStaticMeshComponent> HqInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> TransmitterInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> LighthouseInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> StatueInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> NativeObjectProxyInstances;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
     TObjectPtr<UInstancedStaticMeshComponent> StationPlatformInstances;
@@ -190,6 +214,12 @@ public:
     TObjectPtr<UInstancedStaticMeshComponent> BroadleafTreeInstances;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> DyingTreeInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> DeadTreeInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
     TObjectPtr<UInstancedStaticMeshComponent> ConiferTreeInstances;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
@@ -224,9 +254,33 @@ public:
     bool SetNativeGameOption(const FString& Name, int32 Value);
     bool StartNativeScenarioEditor();
     bool ReturnNativeToMainMenu();
+    bool ConnectNativeMultiplayer(const FString& Address, const FString& ClientName, const FString& Password = FString(), bool bJoinAsSpectator = false);
+    bool DisconnectNativeMultiplayer();
     bool IsNativeMainMenu() const { return NativeOpenTTDSnapshot.NativeGameMode == 0; }
     bool RequestNativeSavegameList();
+    bool RequestNativeNewGRFCatalog(uint8 Kind);
+    bool ModifyNativeNewGRFs(uint8 Operation, int32 Index);
+    const TArray<Ttd3dBridge::NewGRFRecord>& GetNativeNewGRFs(uint8 Kind) const;
+    bool RequestNativeNewGRFParameters(uint32 ActiveGRFIndex);
+    bool ModifyNativeNewGRFParameter(uint32 ActiveGRFIndex, uint32 ParameterIndex, uint32 Value);
+    const TArray<Ttd3dBridge::NewGRFParameterRecord>& GetNativeNewGRFParameters() const { return NativeNewGRFParameters; }
+    bool NativeNewGRFUsesAction14Parameters() const { return (NativeNewGRFParameterFlags & 1u) != 0; }
+    bool RequestNativeNewGRFContentRefresh();
+    bool SetNativeNewGRFContentSelected(uint32 ContentId, bool bSelected);
+    bool DownloadNativeNewGRFContent();
+    bool CancelNativeNewGRFContentDownload();
+    const TArray<Ttd3dBridge::NewGRFContentRecord>& GetNativeNewGRFOnlineContent() const { return NativeNewGRFOnlineContent; }
+    uint32 GetNativeNewGRFOnlineContentState() const { return NativeNewGRFOnlineContentState; }
+    uint32 GetNativeNewGRFOnlineContentTotalCount() const { return NativeNewGRFOnlineContentTotalCount; }
+    uint32 GetNativeNewGRFContentDownloadTotalFiles() const { return NativeNewGRFContentDownloadTotalFiles; }
+    uint32 GetNativeNewGRFContentDownloadCompletedFiles() const { return NativeNewGRFContentDownloadCompletedFiles; }
+    uint64 GetNativeNewGRFContentDownloadTotalBytes() const { return NativeNewGRFContentDownloadTotalBytes; }
+    uint64 GetNativeNewGRFContentDownloadedBytes() const { return NativeNewGRFContentDownloadedBytes; }
     bool RequestNativeFileList(uint8 FileType, uint32 Offset = 0);
+    bool RequestNativeScenarioPreview(const FString& FilePath);
+    const FTtdOpenTTDScenarioPreview& GetNativeScenarioPreview() const { return NativeScenarioPreview; }
+    const FString& GetNativeScenarioPreviewPath() const { return NativeScenarioPreviewPath; }
+    bool IsNativeScenarioPreviewPending() const { return bNativeScenarioPreviewPending; }
     bool BrowseNativeFileDirectory(uint8 FileType, int32 Index);
     bool SaveNativeSavegame(const FString& Name);
     bool LoadNativeSavegame(int32 Index);
@@ -241,23 +295,24 @@ public:
     bool IsNativeBridgeConnected() const;
     bool RequestNativeTown(ttd3d::sim::TileCoord Tile);
     bool RequestNativeEditorIndustry(ttd3d::sim::TileCoord Tile, uint8 IndustryType, uint8 Layout = 0);
-    bool RequestNativeRail(ttd3d::sim::TileCoord Tile, uint8 Track, bool bRemoveMode, uint8 RailType = 0);
-    bool RequestNativeRailDepot(ttd3d::sim::TileCoord Tile, uint8 Direction, uint8 RailType = 0);
-    bool RequestNativeTunnel(ttd3d::sim::TileCoord Tile, bool bRoad, uint8 RailType = 0, uint8 RoadType = 0);
-    bool RequestNativeBridge(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, bool bRoad, uint8 BridgeType = 0, uint8 RailType = 0, uint8 RoadType = 0);
+    bool RequestNativeEditorObject(ttd3d::sim::TileCoord Tile, uint16 ObjectType, uint8 View = 0);
+    bool RequestNativeRail(ttd3d::sim::TileCoord Tile, uint8 Track, bool bRemoveMode, uint8 RailType = 0, bool bQuoteOnly = false);
+    bool RequestNativeRailDepot(ttd3d::sim::TileCoord Tile, uint8 Direction, uint8 RailType = 0, bool bQuoteOnly = false);
+    bool RequestNativeTunnel(ttd3d::sim::TileCoord Tile, bool bRoad, uint8 RailType = 0, uint8 RoadType = 0, bool bQuoteOnly = false);
+    bool RequestNativeBridge(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, bool bRoad, uint8 BridgeType = 0, uint8 RailType = 0, uint8 RoadType = 0, bool bQuoteOnly = false);
     bool RequestNativeBridgeSpec(uint8 BridgeType, bool bRoad);
     bool RequestNativeBuyTrain(ttd3d::sim::TileCoord DepotTile, uint32 EngineId = UINT32_MAX);
     bool RequestNativeAttachWagon(uint32 WagonId, uint32 TrainId);
     bool RequestNativeMoveTrainPart(uint32 VehicleId, uint32 DestinationVehicleId);
     bool RequestNativeDetachTrainPart(uint32 VehicleId);
     bool RequestNativeSellTrainPart(uint32 VehicleId);
-    bool RequestNativeRoadDepot(ttd3d::sim::TileCoord Tile, uint8 Direction, uint8 RoadType = 0);
+    bool RequestNativeRoadDepot(ttd3d::sim::TileCoord Tile, uint8 Direction, uint8 RoadType = 0, bool bQuoteOnly = false);
     bool RequestNativeBuyRoadVehicle(ttd3d::sim::TileCoord DepotTile, uint32 EngineId = UINT32_MAX);
-    bool RequestNativeRoadStop(ttd3d::sim::TileCoord Tile, bool bTruckStop, uint8 Direction, uint8 RoadType = 0);
-    bool RequestNativeDock(ttd3d::sim::TileCoord Tile);
-    bool RequestNativeShipDepot(ttd3d::sim::TileCoord Tile, uint8 Axis);
+    bool RequestNativeRoadStop(ttd3d::sim::TileCoord Tile, bool bTruckStop, uint8 Direction, uint8 RoadType = 0, bool bQuoteOnly = false);
+    bool RequestNativeDock(ttd3d::sim::TileCoord Tile, bool bQuoteOnly = false);
+    bool RequestNativeShipDepot(ttd3d::sim::TileCoord Tile, uint8 Axis, bool bQuoteOnly = false);
     bool RequestNativeBuyShip(ttd3d::sim::TileCoord Tile, uint32 EngineId = UINT32_MAX);
-    bool RequestNativeAirport(ttd3d::sim::TileCoord Tile, uint8 AirportType = 0, uint8 Layout = 0);
+    bool RequestNativeAirport(ttd3d::sim::TileCoord Tile, uint8 AirportType = 0, uint8 Layout = 0, bool bQuoteOnly = false);
     bool RequestNativeBuyAircraft(ttd3d::sim::TileCoord Tile, uint32 EngineId = UINT32_MAX);
     bool RequestNativeSellAircraft(uint32 VehicleId);
     bool RequestNativeSellRoadVehicle(uint32 VehicleId);
@@ -273,9 +328,19 @@ public:
     bool RequestNativeRenameVehicle(uint32 VehicleId, const FString& Name);
     bool RequestNativeCreateVehicleGroup(uint8 VehicleType, uint16 ParentGroup = UINT16_MAX);
     bool RequestNativeRenameVehicleGroup(uint16 GroupId, const FString& Name);
+    bool RequestNativeRenameCompany(const FString& Name);
+    bool RequestNativeRenamePresident(const FString& Name);
     bool RequestNativeDeleteVehicleGroup(uint16 GroupId);
     bool RequestNativeAssignVehicleGroup(uint32 VehicleId, uint16 GroupId, bool bAddSharedVehicles = false);
     bool RequestNativeSetAutoReplace(uint16 GroupId, uint16 FromEngine, uint16 ToEngine, bool bWhenOld);
+    bool RequestNativeReplaceVehicle(uint32 VehicleId, bool bQuoteOnly);
+    bool RequestNativeReplaceDepotVehicles(uint32 VehicleId, bool bQuoteOnly);
+    bool GetNativeReplaceQuote(uint32 VehicleId, bool bDepotMass, int64& OutCost) const
+    {
+        if (!bNativeReplaceQuoteValid || NativeReplaceQuoteVehicleId != VehicleId || NativeReplaceQuoteIsDepotMass != bDepotMass) return false;
+        OutCost = NativeReplaceQuoteCost;
+        return true;
+    }
     bool RequestNativeSetVehicleGroupFlag(uint16 GroupId, uint8 Flag, bool bValue, bool bRecursive = false);
     bool RequestNativeSetVehicleGroupParent(uint16 GroupId, uint16 ParentGroupId);
     bool RequestNativeVehicleClearOrders(uint32 VehicleId);
@@ -290,14 +355,16 @@ public:
     bool RequestNativeSetTimetableStart(uint32 VehicleId, int32 Year, uint8 Month, uint8 Day, bool bApplyToSharedVehicles = false);
     bool RequestNativeSetVehicleOrderRefit(uint32 VehicleId, uint16 OrderIndex, uint8 CargoType);
     bool RequestNativeRailLine(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 Track, bool bRemoveMode, uint8 RailType = 0);
-    bool RequestNativeSignal(ttd3d::sim::TileCoord Tile, uint8 SignalType, uint8 SignalVariant, bool bRemoveMode);
+    bool RequestNativeSignal(ttd3d::sim::TileCoord Tile, uint8 SignalType, uint8 SignalVariant, bool bRemoveMode, bool bQuoteOnly = false);
+    bool RequestNativeSignalLine(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End,
+        uint8 Track, uint8 SignalType, uint8 SignalVariant, bool bAutofill, bool bRemoveMode, bool bQuoteOnly = false);
     bool RequestNativePause(bool bPause);
     bool RequestNativeFastForward(bool bEnable);
-    bool RequestNativeRailStation(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 Axis, uint8 TrackCount, bool bRemoveMode, uint8 RailType = 0);
+    bool RequestNativeRailStation(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 Axis, uint8 TrackCount, bool bRemoveMode, uint8 RailType = 0, bool bQuoteOnly = false);
     bool RequestNativeRailWaypoint(ttd3d::sim::TileCoord Tile, uint8 Axis, uint8 TrackCount = 1, bool bRemoveMode = false, bool bQuoteOnly = false);
     bool RequestNativeRailWaypointPreview(ttd3d::sim::TileCoord Tile, uint8 Axis, uint8 TrackCount);
     bool GetNativeRailWaypointPreview(ttd3d::sim::TileCoord Tile, uint8 Axis, uint8 TrackCount, int64& OutCost, bool& bOutPending) const;
-    bool RequestNativeRoad(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 Axis, bool bRemoveMode = false, uint8 RoadType = 0);
+    bool RequestNativeRoad(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 Axis, bool bRemoveMode = false, uint8 RoadType = 0, bool bQuoteOnly = false);
     bool RequestNativeRailConversion(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 RailType, bool bDiagonal);
     bool RequestNativeRoadConversion(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 RoadType, bool bDiagonal);
     bool RequestNativeConversionPreview(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, bool bRoad, uint8 Type, bool bDiagonal);
@@ -369,8 +436,14 @@ public:
 
     const ttd3d::sim::RenderSnapshot& GetSnapshot() const { return CachedSnapshot; }
     const FTtdOpenTTDRegionSnapshot& GetNativeOpenTTDSnapshot() const { return NativeOpenTTDSnapshot; }
+    const TArray<Ttd3dBridge::ObjectSpecRecord>& GetNativeObjectSpecCatalog() const { return NativeObjectSpecCatalog; }
+    bool IsNativeObjectSpecCatalogComplete() const { return bNativeObjectSpecCatalogLoaded; }
     uint32 GetNativeFleetSnapshotSerial() const { return NativeFleetSnapshotSerial; }
     const TArray<Ttd3dBridge::RefitOptionRecord>& GetNativeRefitOptions(uint32 VehicleId) const { return NativeRefitOptionsVehicleId == VehicleId ? NativeRefitOptions : EmptyNativeRefitOptions; }
+    const TArray<uint16>& GetNativeAutoReplaceCandidates(uint16 FromEngineId) const { return NativeAutoReplaceCandidatesFromEngine == FromEngineId ? NativeAutoReplaceCandidates : EmptyNativeAutoReplaceCandidates; }
+    FString GetNativeAutoReplaceSourceName(uint16 FromEngineId) const { return NativeAutoReplaceCandidatesFromEngine == FromEngineId ? NativeAutoReplaceCandidatesSourceName : FString(); }
+    bool IsNativeAutoReplaceCandidatesReady(uint16 FromEngineId) const { return NativeAutoReplaceCandidatesFromEngine == FromEngineId && !bNativeAutoReplaceCandidatesPending; }
+    bool RequestNativeAutoReplaceCandidates(uint16 FromEngineId);
     const TArray<Ttd3dBridge::NativeEntityRecord>& GetNativeEntityDirectory() const { return NativeEntityDirectory; }
     bool IsNativeEntityDirectoryComplete() const { return bNativeEntityDirectoryLoaded && NativeEntityDirectory.Num() >= static_cast<int32>(NativeEntityDirectoryTotalCount); }
     uint32 GetNativeEntityDirectoryRevision() const { return NativeEntityDirectoryRevision; }
@@ -406,16 +479,29 @@ protected:
     void RebuildNativeOpenTTDWorld();
     void RebuildNativeOverviewTerrain();
     void SyncNativeOpenTTDVehicles();
+    void UpdateNativeVehiclePresentation(float DeltaTime);
     void SetNativeOpenTTDViewActive();
     void ReframeNativeOpenTTDCamera();
     bool TryLaunchNativeOpenTTD();
 
 private:
+    void RebuildNativeReservationMesh();
+
     struct FPendingNativeAction
     {
         TFunction<bool()> Submit;
         FString FailureMessage;
         float WaitedSeconds = 0.0f;
+    };
+
+    struct FNativeVehiclePresentation
+    {
+        UInstancedStaticMeshComponent* Component = nullptr;
+        int32 InstanceIndex = INDEX_NONE;
+        FVector StartLocation = FVector::ZeroVector;
+        FVector TargetLocation = FVector::ZeroVector;
+        FQuat StartRotation = FQuat::Identity;
+        FQuat TargetRotation = FQuat::Identity;
     };
 
     bool QueueNativeAction(TFunction<bool()>&& Submit, const FString& SuccessMessage,
@@ -435,11 +521,39 @@ private:
     TArray<FTtdOpenTTDSavegame> NativeSavegames;
     TArray<FTtdOpenTTDSavegame> NativeScenarios;
     TArray<FTtdOpenTTDSavegame> NativeHeightmaps;
+    FTtdOpenTTDScenarioPreview NativeScenarioPreview{};
+    FString NativeScenarioPreviewPath;
+    bool bNativeScenarioPreviewPending = false;
     uint32 NativeFileOffsets[3]{};
     uint32 NativeFileTotalCounts[3]{};
     TArray<Ttd3dBridge::RefitOptionRecord> NativeRefitOptions;
     TArray<Ttd3dBridge::RefitOptionRecord> EmptyNativeRefitOptions;
+    TArray<uint16> NativeAutoReplaceCandidates;
+    TArray<uint16> EmptyNativeAutoReplaceCandidates;
+    FString NativeAutoReplaceCandidatesSourceName;
     TArray<Ttd3dBridge::NativeEntityRecord> NativeEntityDirectory;
+    TArray<Ttd3dBridge::ObjectSpecRecord> NativeObjectSpecCatalog;
+    TArray<Ttd3dBridge::NewGRFRecord> NativeActiveNewGRFs;
+    TArray<Ttd3dBridge::NewGRFRecord> NativeInstalledNewGRFs;
+    TArray<Ttd3dBridge::NewGRFParameterRecord> NativeNewGRFParameters;
+    TArray<Ttd3dBridge::NewGRFContentRecord> NativeNewGRFOnlineContent;
+    uint32 NativeNewGRFParameterTotal = 0;
+    uint32 NativeNewGRFParameterFlags = 0;
+    uint32 NativeNewGRFParameterGRFIndex = UINT32_MAX;
+    uint32 NativeNewGRFOnlineContentState = Ttd3dBridge::NewGRFContentIdle;
+    uint32 NativeNewGRFOnlineContentTotalCount = 0;
+    uint32 NativeNewGRFContentDownloadTotalFiles = 0;
+    uint32 NativeNewGRFContentDownloadCompletedFiles = 0;
+    uint64 NativeNewGRFContentDownloadTotalBytes = 0;
+    uint64 NativeNewGRFContentDownloadedBytes = 0;
+    uint32 NativeNewGRFContentNextPollOffset = 0;
+    float NativeNewGRFContentPollSeconds = 0.0f;
+    int32 PendingNativeNewGRFOperation = INDEX_NONE;
+    uint32 NativeNewGRFTotals[2]{};
+    uint8 PendingNativeNewGRFKind = UINT8_MAX;
+    uint32 NativeObjectSpecCatalogTotalCount = 0;
+    bool bNativeObjectSpecRequestPending = false;
+    bool bNativeObjectSpecCatalogLoaded = false;
     uint32 NativeEntityDirectoryTotalCount = 0;
     bool bNativeEntityDirectoryRequestPending = false;
     float NativeEntityDirectoryPendingSeconds = 0.0f;
@@ -447,6 +561,14 @@ private:
     uint32 NativeEntityDirectoryRevision = 0;
     uint32 NativeRefitOptionsVehicleId = UINT32_MAX;
     uint32 NativeRefitOptionsRequestedVehicleId = UINT32_MAX;
+    uint16 NativeAutoReplaceCandidatesFromEngine = UINT16_MAX;
+    uint16 NativeAutoReplaceCandidatesRequestedFromEngine = UINT16_MAX;
+    bool bNativeAutoReplaceCandidatesPending = false;
+    bool bNativeAutoReplaceCandidatesTruncated = false;
+    uint32 NativeReplaceQuoteVehicleId = UINT32_MAX;
+    int64 NativeReplaceQuoteCost = 0;
+    bool bNativeReplaceQuoteValid = false;
+    bool NativeReplaceQuoteIsDepotMass = false;
     FString PendingNativeSavegameName;
     FString PendingOverwriteSavegameName;
     TMap<FIntPoint, FTtdOpenTTDRegionSnapshot> NativeChunkCache;
@@ -481,6 +603,7 @@ private:
     ttd3d::presentation::MeshData NativeFarTerrainMesh{};
     ttd3d::presentation::MeshData NativeFarWaterMesh{};
     ttd3d::presentation::MeshData NativeTrackMesh{};
+    ttd3d::presentation::MeshData NativeReservationMesh{};
     ttd3d::presentation::MeshData NativeRoadMesh{};
     ttd3d::presentation::MeshData NativeStructureMesh{};
     std::vector<ttd3d::presentation::TrainVisualState> CachedTrainPoses{};
@@ -529,12 +652,16 @@ private:
     bool bNativeOverviewReframePending = false;
     bool bNativeInitialOverviewAttemptLogged = false;
     uint32 NativeTileHash = 0;
+    uint32 NativeReservationHash = UINT32_MAX;
     float NativeConnectRetrySeconds = 0.0f;
     float NativeConnectElapsedSeconds = 0.0f;
     float NativeOpenTTDLaunchWaitSeconds = 0.0f;
     bool bNativeOpenTTDLaunchAttempted = false;
     bool bNativeOpenTTDLaunchTimeoutReported = false;
     float NativeRequestIntervalSeconds = 0.0f;
+    float NativeVehicleInterpolationElapsed = 0.0f;
+    float NativeVehicleInterpolationDuration = 1.0f;
+    TMap<uint32, FNativeVehiclePresentation> NativeVehiclePresentations;
     bool bNextNativeSnapshotIsFleet = false;
     bool bHasNativeFleetSnapshot = false;
     uint32 NativeFleetSnapshotSerial = 0;

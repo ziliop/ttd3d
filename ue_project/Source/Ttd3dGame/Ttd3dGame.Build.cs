@@ -25,8 +25,5 @@ public class Ttd3dGame : ModuleRules
 
         string RepoSrc = Path.GetFullPath(Path.Combine(ModuleDirectory, "../../../src"));
         PublicIncludePaths.Add(RepoSrc);
-
-        string OpenTTDSrc = Path.GetFullPath(Path.Combine(ModuleDirectory, "../../../third_party/openttd/src"));
-        PublicIncludePaths.Add(OpenTTDSrc);
     }
 }

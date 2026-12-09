@@ -1,17 +1,28 @@
-﻿$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Stop"
 
 $workspaceRoot = $PSScriptRoot
 $engineRoot = "D:\Program Files\Epic Games\UE_5.6\Engine"
+$buildTarget = Join-Path $engineRoot "Build\BatchFiles\Build.bat"
 $runUat = Join-Path $engineRoot "Build\BatchFiles\RunUAT.bat"
 $project = Join-Path $workspaceRoot "ue_project\Ttd3dGame.uproject"
-$nativeRuntime = Join-Path $workspaceRoot "build\openttd-windowed-v121\Release"
+$nativeBuild = Join-Path $workspaceRoot "tools\build_openttd_windows.ps1"
+$nativeRuntime = Join-Path $workspaceRoot "build\openttd-runtime\Release"
 $installedBaseSet = "D:\Program Files\OpenTTD\baseset"
 $archive = Join-Path $workspaceRoot "dist\Windows"
 $nativePackage = Join-Path $archive "OpenTTD"
 
-foreach ($required in @($runUat, $project, (Join-Path $nativeRuntime "openttd.exe"))) {
+foreach ($required in @($buildTarget, $runUat, $project, $nativeBuild)) {
     if (-not (Test-Path -LiteralPath $required)) { throw "Required packaging input not found: $required" }
 }
+
+& $nativeBuild
+if ($LASTEXITCODE -ne 0) { throw "OpenTTD helper build failed with exit code $LASTEXITCODE" }
+if (-not (Test-Path -LiteralPath (Join-Path $nativeRuntime "openttd.exe"))) {
+    throw "OpenTTD helper build did not produce $(Join-Path $nativeRuntime 'openttd.exe')"
+}
+
+& $buildTarget Ttd3dGame Win64 Development "-Project=$project" -WaitMutex
+if ($LASTEXITCODE -ne 0) { throw "Unreal game build failed with exit code $LASTEXITCODE" }
 
 & $runUat BuildCookRun `
     "-project=$project" -noP4 -platform=Win64 -clientconfig=Development `
@@ -37,4 +48,3 @@ if (Test-Path -LiteralPath $installedBaseSet) {
 }
 
 Write-Host "Packaged TTD3D and its matching OpenTTD runtime to $archive"
-

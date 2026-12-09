@@ -28,6 +28,7 @@
 #include "TtdPlayerController.h"
 #include "UObject/ConstructorHelpers.h"
 #include "presentation_3d/ProceduralModels.hpp"
+#include "presentation_3d/TownBuildingModels.hpp"
 
 #if PLATFORM_WINDOWS
 #include "Windows/AllowWindowsPlatformTypes.h"
@@ -37,6 +38,16 @@
 
 namespace
 {
+constexpr uint8 NativeDirectionToUnrealYawStep(uint8 Direction)
+{
+    return static_cast<uint8>((Direction + 6u) % 8u);
+}
+
+static_assert(NativeDirectionToUnrealYawStep(0) == 6); // N faces -Y.
+static_assert(NativeDirectionToUnrealYawStep(2) == 0); // E faces +X.
+static_assert(NativeDirectionToUnrealYawStep(4) == 2); // S faces +Y.
+static_assert(NativeDirectionToUnrealYawStep(6) == 4); // W faces -X.
+
 bool HasExpectedOpenTTDBridgeMarker(const FString& Executable)
 {
     TArray<uint8> Image;
@@ -632,6 +643,11 @@ ATtdGameWorldActor::ATtdGameWorldActor()
     TrackMeshComponent->bUseAsyncCooking = true;
     TrackMeshComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
+    ReservationMeshComponent = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("NativeReservationMesh"));
+    ReservationMeshComponent->SetupAttachment(RootComponent);
+    ReservationMeshComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    ReservationMeshComponent->SetCanEverAffectNavigation(false);
+
     RoadMeshComponent = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("RoadMesh"));
     RoadMeshComponent->SetupAttachment(RootComponent);
     RoadMeshComponent->bUseAsyncCooking = true;
@@ -652,6 +668,9 @@ ATtdGameWorldActor::ATtdGameWorldActor()
 
     LocomotiveInstances = make_ism(TEXT("LocomotiveInstances"));
     LocomotiveDieselInstances = make_ism(TEXT("LocomotiveDieselInstances"));
+    LocomotiveElectricInstances = make_ism(TEXT("LocomotiveElectricInstances"));
+    LocomotiveMonorailInstances = make_ism(TEXT("LocomotiveMonorailInstances"));
+    LocomotiveMaglevInstances = make_ism(TEXT("LocomotiveMaglevInstances"));
     WagonInstances = make_ism(TEXT("WagonInstances"));
     WagonPassengerInstances = make_ism(TEXT("WagonPassengerInstances"));
     WagonWoodInstances = make_ism(TEXT("WagonWoodInstances"));
@@ -666,6 +685,10 @@ ATtdGameWorldActor::ATtdGameWorldActor()
     BusStopInstances = make_ism(TEXT("BusStopInstances"));
     TruckStopInstances = make_ism(TEXT("TruckStopInstances"));
     HqInstances = make_ism(TEXT("HqInstances"));
+    TransmitterInstances = make_ism(TEXT("NativeTransmitterInstances"));
+    LighthouseInstances = make_ism(TEXT("NativeLighthouseInstances"));
+    StatueInstances = make_ism(TEXT("NativeStatueInstances"));
+    NativeObjectProxyInstances = make_ism(TEXT("NativeObjectProxyInstances"));
     StationPlatformInstances = make_ism(TEXT("StationPlatformInstances"));
     WaypointInstances = make_ism(TEXT("WaypointInstances"));
     DockInstances = make_ism(TEXT("DockInstances"));
@@ -695,6 +718,8 @@ ATtdGameWorldActor::ATtdGameWorldActor()
     IndustryPowerInstances = make_ism(TEXT("IndustryPowerInstances"));
     TreeInstances = make_ism(TEXT("TreeInstances"));
     BroadleafTreeInstances = make_ism(TEXT("BroadleafTreeInstances"));
+    DyingTreeInstances = make_ism(TEXT("DyingTreeInstances"));
+    DeadTreeInstances = make_ism(TEXT("DeadTreeInstances"));
     ConiferTreeInstances = make_ism(TEXT("ConiferTreeInstances"));
     PalmTreeInstances = make_ism(TEXT("PalmTreeInstances"));
     CactusInstances = make_ism(TEXT("CactusInstances"));
@@ -798,6 +823,7 @@ void ATtdGameWorldActor::Tick(float DeltaTime)
 
     if (bConnectToOpenTTD)
     {
+        UpdateNativeVehiclePresentation(DeltaTime);
         UpdateNativeOpenTTDViewport(DeltaTime);
         // OpenTTD is authoritative whenever native mode is selected. Keep the
         // custom simulator frozen while the bridge is connecting or recovering
@@ -917,6 +943,185 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         NativeRefitOptions = MoveTemp(RefitOptions);
     }
 
+    if (!bNativeAutoReplaceCandidatesPending && NativeAutoReplaceCandidatesRequestedFromEngine != UINT16_MAX &&
+        !NativeOpenTTDClient->HasOutstandingRequest())
+        bNativeAutoReplaceCandidatesPending = NativeOpenTTDClient->RequestAutoReplaceCandidates(NativeAutoReplaceCandidatesRequestedFromEngine);
+    if (bNativeAutoReplaceCandidatesPending)
+    {
+        uint32 FromEngineId = UINT32_MAX;
+        FString FromEngineName;
+        TArray<uint16> Candidates;
+        bool bTruncated = false;
+        if (NativeOpenTTDClient->TryConsumeAutoReplaceCandidates(FromEngineId, FromEngineName, Candidates, bTruncated))
+        {
+            bNativeAutoReplaceCandidatesPending = false;
+            if (FromEngineId == NativeAutoReplaceCandidatesRequestedFromEngine)
+            {
+                NativeAutoReplaceCandidatesRequestedFromEngine = UINT16_MAX;
+                NativeAutoReplaceCandidatesFromEngine = FromEngineId <= UINT16_MAX ? static_cast<uint16>(FromEngineId) : UINT16_MAX;
+                NativeAutoReplaceCandidatesSourceName = MoveTemp(FromEngineName);
+                NativeAutoReplaceCandidates = MoveTemp(Candidates);
+                bNativeAutoReplaceCandidatesTruncated = bTruncated;
+            }
+        }
+        else if (!NativeOpenTTDClient->HasOutstandingRequest())
+        {
+            bNativeAutoReplaceCandidatesPending = false;
+            NativeAutoReplaceCandidatesRequestedFromEngine = UINT16_MAX;
+        }
+    }
+
+    uint32 ObjectSpecRegisteredCount = 0;
+    uint32 ObjectSpecAvailableCount = 0;
+    uint32 ObjectSpecOffset = 0;
+    bool bObjectSpecsTruncated = false;
+    TArray<Ttd3dBridge::ObjectSpecRecord> ObjectSpecPage;
+    if (NativeOpenTTDClient->TryConsumeObjectSpecs(ObjectSpecRegisteredCount, ObjectSpecAvailableCount,
+        ObjectSpecOffset, bObjectSpecsTruncated, ObjectSpecPage))
+    {
+        bNativeObjectSpecRequestPending = false;
+        if (ObjectSpecOffset == 0)
+        {
+            NativeObjectSpecCatalog.Reset();
+            NativeObjectSpecCatalogTotalCount = ObjectSpecAvailableCount;
+        }
+        if (ObjectSpecOffset == static_cast<uint32>(NativeObjectSpecCatalog.Num()))
+            NativeObjectSpecCatalog.Append(ObjectSpecPage);
+        NativeObjectSpecCatalogTotalCount = ObjectSpecAvailableCount;
+        bNativeObjectSpecCatalogLoaded = NativeObjectSpecCatalog.Num() == static_cast<int32>(ObjectSpecAvailableCount);
+        if (bNativeObjectSpecCatalogLoaded)
+        {
+            UE_LOG(LogTemp, Display, TEXT("Loaded %d of %u enabled native object specifications from OpenTTD (%u registered)."),
+                NativeObjectSpecCatalog.Num(), ObjectSpecAvailableCount, ObjectSpecRegisteredCount);
+        }
+        if (!bNativeObjectSpecCatalogLoaded && ObjectSpecPage.IsEmpty())
+        {
+            UE_LOG(LogTemp, Error, TEXT("OpenTTD returned an empty object catalog page at offset %u of %u."),
+                ObjectSpecOffset, ObjectSpecAvailableCount);
+            bNativeObjectSpecCatalogLoaded = true;
+        }
+        (void)ObjectSpecRegisteredCount;
+        (void)bObjectSpecsTruncated;
+    }
+
+    uint8 NewGRFKind = UINT8_MAX;
+    uint32 NewGRFTotal = 0;
+    bool bNewGRFTruncated = false;
+    TArray<Ttd3dBridge::NewGRFRecord> NewGRFPage;
+    if (NativeOpenTTDClient->TryConsumeNewGRFCatalog(NewGRFKind, NewGRFTotal, ObjectSpecOffset,
+        bNewGRFTruncated, NewGRFPage))
+    {
+        TArray<Ttd3dBridge::NewGRFRecord>& Destination = NewGRFKind == 0 ? NativeActiveNewGRFs : NativeInstalledNewGRFs;
+        if (ObjectSpecOffset == 0) Destination.Reset();
+        if (ObjectSpecOffset == static_cast<uint32>(Destination.Num())) Destination.Append(NewGRFPage);
+        NativeNewGRFTotals[NewGRFKind] = NewGRFTotal;
+        PendingNativeNewGRFKind = UINT8_MAX;
+        if (bNewGRFTruncated)
+        {
+            PendingNativeNewGRFKind = NewGRFKind;
+            if (!NativeOpenTTDClient->RequestNewGRFCatalog(NewGRFKind, Destination.Num()))
+                PendingNativeNewGRFKind = UINT8_MAX;
+        }
+    }
+
+    uint32 ParameterGRFIndex = UINT32_MAX;
+    uint32 ParameterTotal = 0;
+    uint32 ParameterOffset = 0;
+    uint32 ParameterFlags = 0;
+    bool bParametersTruncated = false;
+    TArray<Ttd3dBridge::NewGRFParameterRecord> ParameterPage;
+    if (NativeOpenTTDClient->TryConsumeNewGRFParameters(ParameterGRFIndex, ParameterTotal, ParameterOffset,
+		ParameterFlags, bParametersTruncated, ParameterPage))
+    {
+		if (NativeNewGRFParameterGRFIndex == ParameterGRFIndex)
+		{
+			if (ParameterOffset == 0) NativeNewGRFParameters.Reset();
+			if (ParameterOffset == 0) NativeNewGRFParameterFlags = ParameterFlags;
+			if (ParameterOffset == static_cast<uint32>(NativeNewGRFParameters.Num())) NativeNewGRFParameters.Append(ParameterPage);
+			NativeNewGRFParameterTotal = ParameterTotal;
+			if (bParametersTruncated && !NativeOpenTTDClient->RequestNewGRFParameters(ParameterGRFIndex,
+				NativeNewGRFParameters.Num())) NativeNewGRFParameterGRFIndex = UINT32_MAX;
+		}
+	}
+    uint32 ContentState = Ttd3dBridge::NewGRFContentIdle;
+    uint32 ContentTotal = 0;
+    uint32 ContentOffset = 0;
+    uint32 DownloadTotalFiles = 0;
+    uint32 DownloadCompletedFiles = 0;
+    uint64 DownloadTotalBytes = 0;
+    uint64 DownloadedBytes = 0;
+    bool bContentTruncated = false;
+    TArray<Ttd3dBridge::NewGRFContentRecord> ContentPage;
+    const uint32 PreviousContentState = NativeNewGRFOnlineContentState;
+    if (NativeOpenTTDClient->TryConsumeNewGRFContent(ContentState, ContentTotal, ContentOffset,
+        DownloadTotalFiles, DownloadCompletedFiles, DownloadTotalBytes, DownloadedBytes,
+        bContentTruncated, ContentPage))
+    {
+        NativeNewGRFOnlineContentState = ContentState;
+        NativeNewGRFOnlineContentTotalCount = ContentTotal;
+        NativeNewGRFContentDownloadTotalFiles = DownloadTotalFiles;
+        NativeNewGRFContentDownloadCompletedFiles = DownloadCompletedFiles;
+        NativeNewGRFContentDownloadTotalBytes = DownloadTotalBytes;
+        NativeNewGRFContentDownloadedBytes = DownloadedBytes;
+        const int32 EndIndex = static_cast<int32>(ContentOffset + ContentPage.Num());
+        if (ContentOffset == 0 && !bContentTruncated && ContentTotal < static_cast<uint32>(NativeNewGRFOnlineContent.Num()))
+            NativeNewGRFOnlineContent.SetNum(ContentTotal);
+        if (ContentOffset == static_cast<uint32>(NativeNewGRFOnlineContent.Num()))
+        {
+            NativeNewGRFOnlineContent.Append(ContentPage);
+        }
+        else if (ContentOffset <= static_cast<uint32>(NativeNewGRFOnlineContent.Num()) && EndIndex <= NativeNewGRFOnlineContent.Num())
+        {
+            for (int32 Index = 0; Index < ContentPage.Num(); ++Index)
+                NativeNewGRFOnlineContent[static_cast<int32>(ContentOffset) + Index] = ContentPage[Index];
+        }
+        if (ContentState == Ttd3dBridge::NewGRFContentDownloading)
+            NativeNewGRFContentPollSeconds = 0.25f;
+        else if (ContentState == Ttd3dBridge::NewGRFContentLoading)
+            NativeNewGRFContentPollSeconds = 0.8f;
+        else
+            NativeNewGRFContentPollSeconds = -1.0f;
+        if (bContentTruncated)
+        {
+            NativeNewGRFContentNextPollOffset = NativeNewGRFOnlineContent.Num();
+            NativeNewGRFContentPollSeconds = 0.0f;
+        }
+        else
+        {
+            NativeNewGRFContentNextPollOffset = 0;
+        }
+        if (ContentState == Ttd3dBridge::NewGRFContentDownloadComplete &&
+            PreviousContentState != Ttd3dBridge::NewGRFContentDownloadComplete)
+        {
+            SetToast(FString::Printf(TEXT("OpenTTD downloaded %u of %u content files."),
+                DownloadCompletedFiles, DownloadTotalFiles));
+            RequestNativeNewGRFCatalog(1);
+        }
+        else if (ContentState == Ttd3dBridge::NewGRFContentFailed &&
+            PreviousContentState != Ttd3dBridge::NewGRFContentFailed)
+        {
+            SetToast(TEXT("OpenTTD could not load or download NewGRF content."));
+        }
+    }
+    if (NativeNewGRFOnlineContentState != Ttd3dBridge::NewGRFContentIdle &&
+        NativeNewGRFContentPollSeconds >= 0.0f && !NativeOpenTTDClient->HasOutstandingRequest())
+    {
+        NativeNewGRFContentPollSeconds -= DeltaTime;
+        if (NativeNewGRFContentPollSeconds <= 0.0f)
+        {
+            if (NativeOpenTTDClient->RequestNewGRFContentCatalog(NativeNewGRFContentNextPollOffset))
+                NativeNewGRFContentPollSeconds = 0.0f;
+            else
+                NativeNewGRFContentPollSeconds = 0.5f;
+        }
+    }
+
+    if (!bNativeObjectSpecCatalogLoaded && !bNativeObjectSpecRequestPending)
+    {
+        bNativeObjectSpecRequestPending = NativeOpenTTDClient->RequestObjectSpecs(
+            static_cast<uint32>(NativeObjectSpecCatalog.Num()));
+    }
+
     uint32 DirectoryTotal = 0;
     uint32 DirectoryOffset = 0;
     TArray<Ttd3dBridge::NativeEntityRecord> DirectoryPage;
@@ -951,9 +1156,30 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         SetToast(FString::Printf(TEXT("OpenTTD %s list refreshed (%u entries)"), KindName, UpdatedFileTotalCount));
     }
 
+    FTtdOpenTTDScenarioPreview UpdatedScenarioPreview;
+    if (NativeOpenTTDClient->TryConsumeScenarioPreview(UpdatedScenarioPreview))
+    {
+        NativeScenarioPreview = MoveTemp(UpdatedScenarioPreview);
+        bNativeScenarioPreviewPending = false;
+    }
+
     FTtdOpenTTDCommandResult CommandResult;
     if (NativeOpenTTDClient->TryConsumeCommand(CommandResult))
     {
+        if ((CommandResult.Kind == Ttd3dBridge::RequestKind::ReplaceVehicle ||
+            CommandResult.Kind == Ttd3dBridge::RequestKind::ReplaceDepotVehicles) && CommandResult.bQuoteOnly)
+        {
+            NativeReplaceQuoteVehicleId = CommandResult.VehicleId;
+            NativeReplaceQuoteCost = CommandResult.Cost;
+            NativeReplaceQuoteIsDepotMass = CommandResult.Kind == Ttd3dBridge::RequestKind::ReplaceDepotVehicles;
+            bNativeReplaceQuoteValid = CommandResult.bSucceeded;
+        }
+        else if (CommandResult.Kind == Ttd3dBridge::RequestKind::ReplaceVehicle ||
+            CommandResult.Kind == Ttd3dBridge::RequestKind::ReplaceDepotVehicles)
+        {
+            bNativeReplaceQuoteValid = false;
+            if (CommandResult.bSucceeded) NativeReplaceQuoteVehicleId = UINT32_MAX;
+        }
         if (CommandResult.Kind == Ttd3dBridge::RequestKind::QueryRailWaypointCost)
         {
             bNativeWaypointPreviewPending = false;
@@ -968,9 +1194,51 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             bNativeConversionPreviewValid = CommandResult.bSucceeded;
             NativeConversionPreviewCost = CommandResult.Cost;
         }
+        else if ((CommandResult.Kind == Ttd3dBridge::RequestKind::ReplaceVehicle ||
+            CommandResult.Kind == Ttd3dBridge::RequestKind::ReplaceDepotVehicles) && CommandResult.bQuoteOnly)
+        {
+            SetToast(CommandResult.bSucceeded
+                ? FString::Printf(TEXT("OpenTTD replacement quote: %lld"), CommandResult.Cost)
+                : (CommandResult.ErrorMessage.IsEmpty() ? TEXT("OpenTTD could not quote this replacement.") : CommandResult.ErrorMessage));
+        }
         else if (CommandResult.bSucceeded)
         {
-            if (CommandResult.Kind == Ttd3dBridge::RequestKind::QuickSave)
+            if (CommandResult.Kind == Ttd3dBridge::RequestKind::ModifyNewGRFs)
+            {
+                SetToast(TEXT("OpenTTD staged the NewGRF change for new games."));
+                const int32 CompletedNewGRFOperation = PendingNativeNewGRFOperation;
+                PendingNativeNewGRFOperation = INDEX_NONE;
+                if ((CompletedNewGRFOperation == 6 || CompletedNewGRFOperation == 7 || CompletedNewGRFOperation == 8) &&
+                    NativeNewGRFParameterGRFIndex != UINT32_MAX)
+                    RequestNativeNewGRFParameters(NativeNewGRFParameterGRFIndex);
+                else
+                    RequestNativeNewGRFCatalog(0);
+            }
+            else if (CommandResult.Kind == Ttd3dBridge::RequestKind::RefreshNewGRFContent)
+            {
+                NativeNewGRFOnlineContentState = Ttd3dBridge::NewGRFContentLoading;
+                NativeNewGRFContentNextPollOffset = 0;
+                NativeNewGRFContentPollSeconds = 0.0f;
+                SetToast(TEXT("OpenTTD is loading NewGRF content from BaNaNaS."));
+            }
+            else if (CommandResult.Kind == Ttd3dBridge::RequestKind::SelectNewGRFContent)
+            {
+                NativeNewGRFContentNextPollOffset = 0;
+                NativeNewGRFContentPollSeconds = 0.0f;
+            }
+            else if (CommandResult.Kind == Ttd3dBridge::RequestKind::DownloadNewGRFContent)
+            {
+                NativeNewGRFOnlineContentState = Ttd3dBridge::NewGRFContentDownloading;
+                NativeNewGRFContentPollSeconds = 0.0f;
+                SetToast(TEXT("OpenTTD started downloading the selected NewGRFs and dependencies."));
+            }
+            else if (CommandResult.Kind == Ttd3dBridge::RequestKind::CancelNewGRFContentDownload)
+            {
+                NativeNewGRFOnlineContentState = Ttd3dBridge::NewGRFContentReadyState;
+                NativeNewGRFContentPollSeconds = 0.0f;
+                SetToast(TEXT("OpenTTD cancelled the NewGRF content download."));
+            }
+            else if (CommandResult.Kind == Ttd3dBridge::RequestKind::QuickSave)
             {
                 SetToast(TEXT("OpenTTD quick save completed (ttd3d_quick.sav)"));
             }
@@ -1002,6 +1270,8 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             }
             else if (CommandResult.Kind == Ttd3dBridge::RequestKind::StartNewGame)
             {
+                if (ATtdPlayerController* PC = Cast<ATtdPlayerController>(GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr))
+                    PC->bShowNativeNewGRFManager = false;
                 static const TCHAR* LandscapeNames[] = { TEXT("Temperate"), TEXT("Arctic"), TEXT("Tropic"), TEXT("Toyland") };
                 const uint8 LandscapeIndex = FMath::Min<uint8>(PendingNewGameLandscape, 3);
                 SetToast(FString::Printf(TEXT("OpenTTD is generating the selected %u x %u %s world."),
@@ -1019,11 +1289,16 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 bNativeOverviewReframePending = false;
                 bNativeInitialOverviewAttemptLogged = false;
                 if (ATtdPlayerController* PC = Cast<ATtdPlayerController>(GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr))
+                {
                     PC->bShowGameMenu = false;
+                    PC->bShowNativeNewGRFManager = false;
+                }
                 SetToast(TEXT("OpenTTD returned to its main menu."));
             }
             else if (CommandResult.Kind == Ttd3dBridge::RequestKind::StartScenarioEditor)
             {
+                if (ATtdPlayerController* PC = Cast<ATtdPlayerController>(GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr))
+                    PC->bShowNativeNewGRFManager = false;
                 SetToast(TEXT("OpenTTD is entering Scenario Editor and creating a native editor world."));
             }
             else if (CommandResult.Kind == Ttd3dBridge::RequestKind::FoundTown)
@@ -1033,6 +1308,11 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             else if (CommandResult.Kind == Ttd3dBridge::RequestKind::BuildEditorIndustry)
             {
                 SetToast(FString::Printf(TEXT("OpenTTD placed %s for $%lld."), TEXT("industry"), static_cast<long long>(CommandResult.Cost)));
+                NativeTileHash = UINT32_MAX;
+            }
+            else if (CommandResult.Kind == Ttd3dBridge::RequestKind::BuildEditorObject)
+            {
+                SetToast(FString::Printf(TEXT("OpenTTD placed the selected map object for $%lld."), static_cast<long long>(CommandResult.Cost)));
                 NativeTileHash = UINT32_MAX;
             }
             else if (CommandResult.Kind == Ttd3dBridge::RequestKind::SaveNamed)
@@ -1110,13 +1390,67 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 NativeOpenTTDSnapshot.ShipEngines.Reset();
                 NativeOpenTTDSnapshot.AircraftEngines.Reset();
             }
+            else if (CommandResult.Kind == Ttd3dBridge::RequestKind::BuildBridge && CommandResult.bQuoteOnly)
+            {
+                SetToast(FString::Printf(TEXT("Bridge construction estimate: %lld (no bridge built)"), CommandResult.Cost));
+            }
             else if (CommandResult.Kind == Ttd3dBridge::RequestKind::BuildBridge)
             {
                 SetToast(FString::Printf(TEXT("OpenTTD built the bridge (cost %lld)"), CommandResult.Cost));
             }
+            else if (CommandResult.Kind == Ttd3dBridge::RequestKind::BuildTunnel && CommandResult.bQuoteOnly)
+            {
+                SetToast(FString::Printf(TEXT("Tunnel construction estimate: %lld (no tunnel built)"), CommandResult.Cost));
+            }
             else if (CommandResult.Kind == Ttd3dBridge::RequestKind::BuildRailWaypoint && CommandResult.bQuoteOnly)
             {
                 SetToast(FString::Printf(TEXT("Rail waypoint estimate: %lld (no waypoint built)"), CommandResult.Cost));
+            }
+            else if (CommandResult.Kind == Ttd3dBridge::RequestKind::BuildSingleRail && CommandResult.bQuoteOnly)
+            {
+                SetToast(FString::Printf(TEXT("Rail construction estimate: %lld (no rail built)"), CommandResult.Cost));
+            }
+            else if (CommandResult.Kind == Ttd3dBridge::RequestKind::BuildSingleRoad && CommandResult.bQuoteOnly)
+            {
+                SetToast(FString::Printf(TEXT("Road construction estimate: %lld (no road built)"), CommandResult.Cost));
+            }
+            else if ((CommandResult.Kind == Ttd3dBridge::RequestKind::BuildSignalLine ||
+                CommandResult.Kind == Ttd3dBridge::RequestKind::RemoveSignalLine) && CommandResult.bQuoteOnly)
+            {
+                SetToast(FString::Printf(TEXT("Signal drag estimate: %lld (no signals changed)"), CommandResult.Cost));
+            }
+            else if ((CommandResult.Kind == Ttd3dBridge::RequestKind::BuildSignal ||
+                CommandResult.Kind == Ttd3dBridge::RequestKind::RemoveSignal) && CommandResult.bQuoteOnly)
+            {
+                SetToast(FString::Printf(TEXT("Signal estimate: %lld (no signal changed)"), CommandResult.Cost));
+            }
+            else if (CommandResult.Kind == Ttd3dBridge::RequestKind::BuildRailStation && CommandResult.bQuoteOnly)
+            {
+                SetToast(FString::Printf(TEXT("Rail station estimate: %lld (no station built)"), CommandResult.Cost));
+            }
+            else if (CommandResult.Kind == Ttd3dBridge::RequestKind::BuildAirport && CommandResult.bQuoteOnly)
+            {
+                SetToast(FString::Printf(TEXT("Airport construction estimate: %lld (no airport built)"), CommandResult.Cost));
+            }
+            else if (CommandResult.bQuoteOnly && CommandResult.Kind == Ttd3dBridge::RequestKind::BuildRailDepot)
+            {
+                SetToast(FString::Printf(TEXT("Train depot estimate: %lld (no depot built)"), CommandResult.Cost));
+            }
+            else if (CommandResult.bQuoteOnly && CommandResult.Kind == Ttd3dBridge::RequestKind::BuildRoadDepot)
+            {
+                SetToast(FString::Printf(TEXT("Road depot estimate: %lld (no depot built)"), CommandResult.Cost));
+            }
+            else if (CommandResult.bQuoteOnly && CommandResult.Kind == Ttd3dBridge::RequestKind::BuildRoadStop)
+            {
+                SetToast(FString::Printf(TEXT("Road stop estimate: %lld (no stop built)"), CommandResult.Cost));
+            }
+            else if (CommandResult.bQuoteOnly && CommandResult.Kind == Ttd3dBridge::RequestKind::BuildDock)
+            {
+                SetToast(FString::Printf(TEXT("Dock estimate: %lld (no dock built)"), CommandResult.Cost));
+            }
+            else if (CommandResult.bQuoteOnly && CommandResult.Kind == Ttd3dBridge::RequestKind::BuildShipDepot)
+            {
+                SetToast(FString::Printf(TEXT("Ship depot estimate: %lld (no depot built)"), CommandResult.Cost));
             }
             else if (CommandResult.Kind == Ttd3dBridge::RequestKind::QueryBridgeSpec)
             {
@@ -1226,6 +1560,11 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             (PreviousMapGeneration != 0 && PreviousMapGeneration != NativeMapGeneration);
         if (bMapReplaced)
         {
+            NativeVehiclePresentations.Reset();
+            NativeVehicleInterpolationElapsed = 0.0f;
+            NativeObjectSpecCatalog.Reset();
+            NativeObjectSpecCatalogTotalCount = 0;
+            bNativeObjectSpecCatalogLoaded = false;
             NativeChunkCache.Reset();
             NativeEntityDirectory.Reset();
             NativeEntityDirectoryTotalCount = 0;
@@ -1236,6 +1575,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             NativeTileHash = UINT32_MAX;
             bHasNativeFleetSnapshot = false;
             NativeOpenTTDSnapshot = FTtdOpenTTDRegionSnapshot{};
+            SyncNativeOpenTTDVehicles();
             bPendingNativeMapReframe = true;
             bNativeInitialOverviewRequested = false;
             bNativeOverviewReframePending = false;
@@ -1244,6 +1584,9 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         NativeOpenTTDSnapshot.GameOptions = MoveTemp(NewSnapshot.GameOptions);
         NativeOpenTTDSnapshot.GameOptionsTotalCount = NewSnapshot.GameOptionsTotalCount;
         NativeOpenTTDSnapshot.bGameOptionsTruncated = NewSnapshot.bGameOptionsTruncated;
+        NativeOpenTTDSnapshot.Subsidies = MoveTemp(NewSnapshot.Subsidies);
+        NativeOpenTTDSnapshot.SubsidiesTotalCount = NewSnapshot.SubsidiesTotalCount;
+        NativeOpenTTDSnapshot.bSubsidiesTruncated = NewSnapshot.bSubsidiesTruncated;
         if (NewSnapshot.Status == Ttd3dBridge::Status::RuntimeStateReady)
         {
             const bool bLogRuntimeState = !bNativeRuntimeStateSeen ||
@@ -1307,6 +1650,8 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             NativeOpenTTDSnapshot.bCompanyValid = NewSnapshot.bCompanyValid;
             NativeOpenTTDSnapshot.CompanyMoney = NewSnapshot.CompanyMoney;
             NativeOpenTTDSnapshot.CompanyLoan = NewSnapshot.CompanyLoan;
+            NativeOpenTTDSnapshot.NativeCompanyName = NewSnapshot.NativeCompanyName;
+            NativeOpenTTDSnapshot.NativePresidentName = NewSnapshot.NativePresidentName;
             NativeOpenTTDSnapshot.FinanceYears = MoveTemp(NewSnapshot.FinanceYears);
             NativeOpenTTDSnapshot.bPaused = NewSnapshot.bPaused;
             NativeOpenTTDSnapshot.bFastForward = NewSnapshot.bFastForward;
@@ -1414,8 +1759,15 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 // map-wide overview is independent of viewport chunks.
                 TArray<Ttd3dBridge::MapOverviewRecord> RetainedOverview =
                     MoveTemp(NativeOpenTTDSnapshot.MapOverview);
+                TArray<Ttd3dBridge::SubsidyRecord> RetainedSubsidies =
+                    MoveTemp(NativeOpenTTDSnapshot.Subsidies);
+                const uint32 RetainedSubsidiesTotalCount = NativeOpenTTDSnapshot.SubsidiesTotalCount;
+                const bool bRetainedSubsidiesTruncated = NativeOpenTTDSnapshot.bSubsidiesTruncated;
                 NativeOpenTTDSnapshot = FTtdOpenTTDRegionSnapshot{};
                 NativeOpenTTDSnapshot.MapOverview = MoveTemp(RetainedOverview);
+                NativeOpenTTDSnapshot.Subsidies = MoveTemp(RetainedSubsidies);
+                NativeOpenTTDSnapshot.SubsidiesTotalCount = RetainedSubsidiesTotalCount;
+                NativeOpenTTDSnapshot.bSubsidiesTruncated = bRetainedSubsidiesTruncated;
                 NativeOpenTTDSnapshot.Status = Ttd3dBridge::Status::Ready;
                 NativeOpenTTDSnapshot.MapWidth = NativeMapWidth;
                 NativeOpenTTDSnapshot.MapHeight = NativeMapHeight;
@@ -1424,10 +1776,14 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                     NativeOpenTTDSnapshot.CalendarYear = Latest->CalendarYear;
                     NativeOpenTTDSnapshot.CalendarMonth = Latest->CalendarMonth;
                     NativeOpenTTDSnapshot.CalendarDay = Latest->CalendarDay;
+                    NativeOpenTTDSnapshot.bNativeNetworking = Latest->bNativeNetworking;
+                    NativeOpenTTDSnapshot.TimetableMode = Latest->TimetableMode;
                     NativeOpenTTDSnapshot.LocalCompany = Latest->LocalCompany;
                     NativeOpenTTDSnapshot.bCompanyValid = Latest->bCompanyValid;
                     NativeOpenTTDSnapshot.CompanyMoney = Latest->CompanyMoney;
                     NativeOpenTTDSnapshot.CompanyLoan = Latest->CompanyLoan;
+                    NativeOpenTTDSnapshot.NativeCompanyName = Latest->NativeCompanyName;
+                    NativeOpenTTDSnapshot.NativePresidentName = Latest->NativePresidentName;
                     NativeOpenTTDSnapshot.FinanceYears = Latest->FinanceYears;
                     NativeOpenTTDSnapshot.bPaused = Latest->bPaused;
                     NativeOpenTTDSnapshot.bFastForward = Latest->bFastForward;
@@ -1438,12 +1794,24 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                     NativeOpenTTDSnapshot.GameOptions = Latest->GameOptions;
                     NativeOpenTTDSnapshot.GameOptionsTotalCount = Latest->GameOptionsTotalCount;
                     NativeOpenTTDSnapshot.bGameOptionsTruncated = Latest->bGameOptionsTruncated;
+                    NativeOpenTTDSnapshot.Subsidies = Latest->Subsidies;
+                    NativeOpenTTDSnapshot.SubsidiesTotalCount = Latest->SubsidiesTotalCount;
+                    NativeOpenTTDSnapshot.bSubsidiesTruncated = Latest->bSubsidiesTruncated;
                     NativeOpenTTDSnapshot.Airports = Latest->Airports;
                     NativeOpenTTDSnapshot.bAirportsTruncated = Latest->bAirportsTruncated;
                     NativeOpenTTDSnapshot.RailTypes = Latest->RailTypes;
                     NativeOpenTTDSnapshot.bRailTypesTruncated = Latest->bRailTypesTruncated;
                     NativeOpenTTDSnapshot.RoadTypes = Latest->RoadTypes;
                     NativeOpenTTDSnapshot.bRoadTypesTruncated = Latest->bRoadTypesTruncated;
+                    NativeOpenTTDSnapshot.Cargos = Latest->Cargos;
+                    NativeOpenTTDSnapshot.IndustryTypes = Latest->IndustryTypes;
+                    NativeOpenTTDSnapshot.ObjectSpecs = Latest->ObjectSpecs;
+                    NativeOpenTTDSnapshot.ObjectSpecsTotalCount = Latest->ObjectSpecsTotalCount;
+                    NativeOpenTTDSnapshot.ObjectSpecsAvailableCount = Latest->ObjectSpecsAvailableCount;
+                    NativeOpenTTDSnapshot.ObjectSpecsOffset = Latest->ObjectSpecsOffset;
+                    NativeOpenTTDSnapshot.bObjectSpecsTruncated = Latest->bObjectSpecsTruncated;
+                    NativeOpenTTDSnapshot.HighScores = Latest->HighScores;
+                    NativeOpenTTDSnapshot.News = Latest->News;
                 }
                 TArray<FIntPoint> ChunkKeys;
                 NativeChunkCache.GetKeys(ChunkKeys);
@@ -1522,9 +1890,20 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 ReframeNativeOpenTTDCamera();
                 bPendingNativeMapReframe = false;
             }
-            const uint32 NewHash = NativeOpenTTDSnapshot.Tiles.IsEmpty()
+            TArray<Ttd3dBridge::TileRecord> StaticTileHashData = NativeOpenTTDSnapshot.Tiles;
+            uint32 NewReservationHash = 0;
+            for (int32 TileIndex = 0; TileIndex < StaticTileHashData.Num(); ++TileIndex)
+            {
+                StaticTileHashData[TileIndex].signal_reserved &= 0x00FF;
+                const Ttd3dBridge::TileRecord& Tile = NativeOpenTTDSnapshot.Tiles[TileIndex];
+                NewReservationHash = FCrc::MemCrc32(&Tile.x, sizeof(Tile.x), NewReservationHash);
+                NewReservationHash = FCrc::MemCrc32(&Tile.y, sizeof(Tile.y), NewReservationHash);
+                const uint8 ReservedTrackBits = static_cast<uint8>(Tile.signal_reserved >> 8);
+                NewReservationHash = FCrc::MemCrc32(&ReservedTrackBits, sizeof(ReservedTrackBits), NewReservationHash);
+            }
+            const uint32 NewHash = StaticTileHashData.IsEmpty()
                 ? 0u
-                : FCrc::MemCrc32(NativeOpenTTDSnapshot.Tiles.GetData(), NativeOpenTTDSnapshot.Tiles.Num() * sizeof(Ttd3dBridge::TileRecord));
+                : FCrc::MemCrc32(StaticTileHashData.GetData(), StaticTileHashData.Num() * sizeof(Ttd3dBridge::TileRecord));
             if (!bNativeOpenTTDViewActive)
             {
                 SetNativeOpenTTDViewActive();
@@ -1542,6 +1921,10 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             }
             else
             {
+                if (NewReservationHash != NativeReservationHash)
+                {
+                    RebuildNativeReservationMesh();
+                }
                 // Tile topology is unchanged, but native vehicles move every game tick.
                 SyncNativeOpenTTDVehicles();
             }
@@ -1716,7 +2099,7 @@ bool ATtdGameWorldActor::TryLaunchNativeOpenTTD()
         const FString PackagedOpenTTD = FPaths::ConvertRelativePathToFull(FPaths::Combine(
             FPaths::ProjectDir(), TEXT("../OpenTTD/openttd.exe")));
         const FString SideBySideBuild = FPaths::ConvertRelativePathToFull(FPaths::Combine(
-            FPaths::ProjectDir(), TEXT("../build/openttd-windowed-v100/Release/openttd.exe")));
+            FPaths::ProjectDir(), TEXT("../build/openttd-runtime/Release/openttd.exe")));
         const FString OriginalBuild = FPaths::ConvertRelativePathToFull(FPaths::Combine(
             FPaths::ProjectDir(), TEXT("../build/openttd-windowed/Release/openttd.exe")));
         // Prefer only a build with the ABI marker expected by this client. The
@@ -1986,7 +2369,7 @@ uint8 ATtdGameWorldActor::GetNativeRoadTypeForBuild(uint8 PreferredType) const
     return 0;
 }
 
-bool ATtdGameWorldActor::RequestNativeRail(ttd3d::sim::TileCoord Tile, uint8 Track, bool bRemoveMode, uint8 RailType)
+bool ATtdGameWorldActor::RequestNativeRail(ttd3d::sim::TileCoord Tile, uint8 Track, bool bRemoveMode, uint8 RailType, bool bQuoteOnly)
 {
     if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient)
     {
@@ -1995,22 +2378,22 @@ bool ATtdGameWorldActor::RequestNativeRail(ttd3d::sim::TileCoord Tile, uint8 Tra
     RailType = GetNativeRailTypeForBuild(RailType);
     const bool bSubmitted = PendingNativeActions.IsEmpty() && (bRemoveMode
         ? NativeOpenTTDClient->RequestRemoveSingleRail(Tile.x, Tile.y, Track)
-        : NativeOpenTTDClient->RequestBuildSingleRail(Tile.x, Tile.y, Track, RailType));
+        : NativeOpenTTDClient->RequestBuildSingleRail(Tile.x, Tile.y, Track, RailType, bQuoteOnly));
     if (!bSubmitted)
     {
         if (QueueNativeAction(
-                [this, Tile, Track, bRemoveMode, RailType]()
+                [this, Tile, Track, bRemoveMode, RailType, bQuoteOnly]()
                 {
                     return NativeOpenTTDClient && (bRemoveMode
                         ? NativeOpenTTDClient->RequestRemoveSingleRail(Tile.x, Tile.y, Track)
-                        : NativeOpenTTDClient->RequestBuildSingleRail(Tile.x, Tile.y, Track, RailType));
+                        : NativeOpenTTDClient->RequestBuildSingleRail(Tile.x, Tile.y, Track, RailType, bQuoteOnly));
                 },
-                bRemoveMode ? TEXT("Sent native rail removal request.") : TEXT("Sent native rail construction request."))) return true;
+                bQuoteOnly ? TEXT("Sent native rail quote request.") : bRemoveMode ? TEXT("Sent native rail removal request.") : TEXT("Sent native rail construction request."))) return true;
         SetToast(TEXT("OpenTTD is processing another request; try the rail action again shortly."));
     }
     else
     {
-        SetToast(bRemoveMode ? TEXT("Sent native rail removal request…") : TEXT("Sent native rail construction request…"));
+        SetToast(bQuoteOnly ? TEXT("Sent native rail quote request…") : bRemoveMode ? TEXT("Sent native rail removal request…") : TEXT("Sent native rail construction request…"));
     }
     return bSubmitted;
 }
@@ -2056,25 +2439,46 @@ bool ATtdGameWorldActor::RequestNativeEditorIndustry(ttd3d::sim::TileCoord Tile,
     return true;
 }
 
-bool ATtdGameWorldActor::RequestNativeRailDepot(ttd3d::sim::TileCoord Tile, uint8 Direction, uint8 RailType)
+bool ATtdGameWorldActor::RequestNativeEditorObject(ttd3d::sim::TileCoord Tile, uint16 ObjectType, uint8 View)
+{
+    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || NativeOpenTTDSnapshot.NativeGameMode != 2 ||
+        Tile.x < 0 || Tile.y < 0 || static_cast<uint32>(Tile.x) >= NativeOpenTTDSnapshot.MapWidth ||
+        static_cast<uint32>(Tile.y) >= NativeOpenTTDSnapshot.MapHeight)
+        return false;
+    const auto CanSubmit = [this, Tile, ObjectType, View]()
+    {
+        return NativeOpenTTDClient && NativeOpenTTDSnapshot.NativeGameMode == 2 &&
+            NativeOpenTTDClient->RequestBuildEditorObject(Tile.x, Tile.y, ObjectType, View);
+    };
+    if (!PendingNativeActions.IsEmpty() || !CanSubmit())
+    {
+        if (QueueNativeAction(CanSubmit, TEXT("Queued native object placement."))) return true;
+        SetToast(TEXT("OpenTTD is processing another request; try object placement again shortly."));
+        return false;
+    }
+    SetToast(TEXT("Sent native Scenario Editor object placement request."));
+    return true;
+}
+
+bool ATtdGameWorldActor::RequestNativeRailDepot(ttd3d::sim::TileCoord Tile, uint8 Direction, uint8 RailType, bool bQuoteOnly)
 {
     if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient) return false;
     RailType = GetNativeRailTypeForBuild(RailType);
-    if (!PendingNativeActions.IsEmpty() || !NativeOpenTTDClient->RequestBuildRailDepot(Tile.x, Tile.y, Direction, RailType))
+    if (!PendingNativeActions.IsEmpty() || !NativeOpenTTDClient->RequestBuildRailDepot(Tile.x, Tile.y, Direction, RailType, bQuoteOnly))
     {
         if (Direction < 4 && QueueNativeAction(
-                [this, Tile, Direction, RailType]()
+                [this, Tile, Direction, RailType, bQuoteOnly]()
                 {
-                    return NativeOpenTTDClient && NativeOpenTTDClient->RequestBuildRailDepot(Tile.x, Tile.y, Direction, RailType);
+                    return NativeOpenTTDClient && NativeOpenTTDClient->RequestBuildRailDepot(Tile.x, Tile.y, Direction, RailType, bQuoteOnly);
                 },
-                TEXT("Sent native train depot construction request.")))
+                bQuoteOnly ? TEXT("Sent native train depot cost quote.") : TEXT("Sent native train depot construction request.")))
         {
             return true;
         }
         SetToast(TEXT("OpenTTD is processing another request; try the depot action again shortly."));
         return false;
     }
-    SetToast(TEXT("Sent native train depot construction request."));
+    SetToast(bQuoteOnly ? TEXT("Sent native train depot cost quote.") : TEXT("Sent native train depot construction request."));
     return true;
 }
 
@@ -2162,6 +2566,16 @@ void ATtdGameWorldActor::InvalidateNativeOpenTTDSession(const FString& Reason)
     NativeRefitOptions.Reset();
     NativeRefitOptionsVehicleId = UINT32_MAX;
     NativeRefitOptionsRequestedVehicleId = UINT32_MAX;
+    NativeAutoReplaceCandidates.Reset();
+    NativeAutoReplaceCandidatesSourceName.Reset();
+    NativeAutoReplaceCandidatesFromEngine = UINT16_MAX;
+    NativeAutoReplaceCandidatesRequestedFromEngine = UINT16_MAX;
+    bNativeAutoReplaceCandidatesPending = false;
+    bNativeAutoReplaceCandidatesTruncated = false;
+    NativeObjectSpecCatalog.Reset();
+    NativeObjectSpecCatalogTotalCount = 0;
+    bNativeObjectSpecRequestPending = false;
+    bNativeObjectSpecCatalogLoaded = false;
     NativeChunkCache.Reset();
     NativeEntityDirectory.Reset();
     NativeEntityDirectoryTotalCount = 0;
@@ -2170,6 +2584,8 @@ void ATtdGameWorldActor::InvalidateNativeOpenTTDSession(const FString& Reason)
     NativeEntityDirectoryPendingSeconds = 0.0f;
     ++NativeEntityDirectoryRevision;
     NativeOpenTTDSnapshot = FTtdOpenTTDRegionSnapshot{};
+    NativeVehiclePresentations.Reset();
+    SyncNativeOpenTTDVehicles();
     NativeMapWidth = 0;
     NativeMapHeight = 0;
     NativeMapGeneration = 0;
@@ -2203,36 +2619,35 @@ void ATtdGameWorldActor::InvalidateNativeOpenTTDSession(const FString& Reason)
         : Reason);
 }
 
-bool ATtdGameWorldActor::RequestNativeTunnel(ttd3d::sim::TileCoord Tile, bool bRoad, uint8 RailType, uint8 RoadType)
+bool ATtdGameWorldActor::RequestNativeTunnel(ttd3d::sim::TileCoord Tile, bool bRoad, uint8 RailType, uint8 RoadType, bool bQuoteOnly)
 {
     const uint8 TransportTypeId = bRoad ? GetNativeRoadTypeForBuild(RoadType) : GetNativeRailTypeForBuild(RailType);
     if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient ||
-        !PendingNativeActions.IsEmpty() || !NativeOpenTTDClient->RequestBuildTunnel(Tile.x, Tile.y, bRoad, TransportTypeId))
+        !PendingNativeActions.IsEmpty() || !NativeOpenTTDClient->RequestBuildTunnel(Tile.x, Tile.y, bRoad, TransportTypeId, bQuoteOnly))
     {
         if (bNativeOpenTTDViewActive && QueueNativeAction(
-                [this, Tile, bRoad, TransportTypeId]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestBuildTunnel(Tile.x, Tile.y, bRoad, TransportTypeId); },
-                bRoad ? TEXT("OpenTTD is validating the road tunnel entrance.") : TEXT("OpenTTD is validating the rail tunnel entrance."))) return true;
+                [this, Tile, bRoad, TransportTypeId, bQuoteOnly]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestBuildTunnel(Tile.x, Tile.y, bRoad, TransportTypeId, bQuoteOnly); },
+                bQuoteOnly ? TEXT("OpenTTD is pricing this tunnel entrance.") : bRoad ? TEXT("OpenTTD is validating the road tunnel entrance.") : TEXT("OpenTTD is validating the rail tunnel entrance."))) return true;
         SetToast(TEXT("OpenTTD is busy or the tunnel request could not be queued."));
         return false;
     }
-    SetToast(bRoad ? TEXT("OpenTTD is validating the road tunnel entrance.") : TEXT("OpenTTD is validating the rail tunnel entrance."));
+    SetToast(bQuoteOnly ? TEXT("OpenTTD is pricing this tunnel entrance.") : bRoad ? TEXT("OpenTTD is validating the road tunnel entrance.") : TEXT("OpenTTD is validating the rail tunnel entrance."));
     return true;
 }
 
-bool ATtdGameWorldActor::RequestNativeBridge(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, bool bRoad, uint8 BridgeType, uint8 RailType, uint8 RoadType)
+bool ATtdGameWorldActor::RequestNativeBridge(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, bool bRoad, uint8 BridgeType, uint8 RailType, uint8 RoadType, bool bQuoteOnly)
 {
     const uint8 TransportTypeId = bRoad ? GetNativeRoadTypeForBuild(RoadType) : GetNativeRailTypeForBuild(RailType);
     if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient ||
-        !PendingNativeActions.IsEmpty() || !NativeOpenTTDClient->RequestBuildBridge(Start.x, Start.y, End.x, End.y, bRoad, BridgeType, TransportTypeId))
+        !PendingNativeActions.IsEmpty() || !NativeOpenTTDClient->RequestBuildBridge(Start.x, Start.y, End.x, End.y, bRoad, BridgeType, TransportTypeId, bQuoteOnly))
     {
         if (bNativeOpenTTDViewActive && QueueNativeAction(
-                [this, Start, End, bRoad, BridgeType, TransportTypeId]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestBuildBridge(Start.x, Start.y, End.x, End.y, bRoad, BridgeType, TransportTypeId); },
-                bRoad ? TEXT("OpenTTD is validating the road bridge span and type.") : TEXT("OpenTTD is validating the rail bridge span and type."))) return true;
+                [this, Start, End, bRoad, BridgeType, TransportTypeId, bQuoteOnly]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestBuildBridge(Start.x, Start.y, End.x, End.y, bRoad, BridgeType, TransportTypeId, bQuoteOnly); },
+                bQuoteOnly ? TEXT("OpenTTD is pricing this bridge span.") : bRoad ? TEXT("OpenTTD is validating the road bridge span and type.") : TEXT("OpenTTD is validating the rail bridge span and type."))) return true;
         SetToast(TEXT("OpenTTD is busy or the bridge request could not be queued."));
         return false;
     }
-    SetToast(bRoad ? TEXT("OpenTTD is validating the road bridge span and type.")
-                   : TEXT("OpenTTD is validating the rail bridge span and type."));
+    SetToast(bQuoteOnly ? TEXT("OpenTTD is pricing this bridge span.") : bRoad ? TEXT("OpenTTD is validating the road bridge span and type.") : TEXT("OpenTTD is validating the rail bridge span and type."));
     return true;
 }
 
@@ -2314,17 +2729,17 @@ bool ATtdGameWorldActor::RequestNativeSellTrainPart(uint32 VehicleId)
     return true;
 }
 
-bool ATtdGameWorldActor::RequestNativeRoadDepot(ttd3d::sim::TileCoord Tile, uint8 Direction, uint8 RoadType)
+bool ATtdGameWorldActor::RequestNativeRoadDepot(ttd3d::sim::TileCoord Tile, uint8 Direction, uint8 RoadType, bool bQuoteOnly)
 {
     if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient) return false;
-    if (!PendingNativeActions.IsEmpty() || !NativeOpenTTDClient->RequestBuildRoadDepot(Tile.x, Tile.y, Direction, GetNativeRoadTypeForBuild(RoadType)))
+    if (!PendingNativeActions.IsEmpty() || !NativeOpenTTDClient->RequestBuildRoadDepot(Tile.x, Tile.y, Direction, GetNativeRoadTypeForBuild(RoadType), bQuoteOnly))
     {
-        if (Direction < 4 && QueueNativeAction([this, Tile, Direction, RoadType]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestBuildRoadDepot(Tile.x, Tile.y, Direction, GetNativeRoadTypeForBuild(RoadType)); },
-                TEXT("Sent native road depot construction request."))) return true;
+        if (Direction < 4 && QueueNativeAction([this, Tile, Direction, RoadType, bQuoteOnly]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestBuildRoadDepot(Tile.x, Tile.y, Direction, GetNativeRoadTypeForBuild(RoadType), bQuoteOnly); },
+                bQuoteOnly ? TEXT("Sent native road depot cost quote.") : TEXT("Sent native road depot construction request."))) return true;
         SetToast(TEXT("OpenTTD is processing another request; try the road depot again shortly."));
         return false;
     }
-    SetToast(TEXT("Sent native road depot construction request."));
+    SetToast(bQuoteOnly ? TEXT("Sent native road depot cost quote.") : TEXT("Sent native road depot construction request."));
     return true;
 }
 
@@ -2343,31 +2758,31 @@ bool ATtdGameWorldActor::RequestNativeBuyRoadVehicle(ttd3d::sim::TileCoord Depot
     return true;
 }
 
-bool ATtdGameWorldActor::RequestNativeRoadStop(ttd3d::sim::TileCoord Tile, bool bTruckStop, uint8 Direction, uint8 RoadType)
+bool ATtdGameWorldActor::RequestNativeRoadStop(ttd3d::sim::TileCoord Tile, bool bTruckStop, uint8 Direction, uint8 RoadType, bool bQuoteOnly)
 {
     if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient) return false;
-    if (!PendingNativeActions.IsEmpty() || !NativeOpenTTDClient->RequestBuildRoadStop(Tile.x, Tile.y, bTruckStop, Direction, GetNativeRoadTypeForBuild(RoadType)))
+    if (!PendingNativeActions.IsEmpty() || !NativeOpenTTDClient->RequestBuildRoadStop(Tile.x, Tile.y, bTruckStop, Direction, GetNativeRoadTypeForBuild(RoadType), bQuoteOnly))
     {
-        if (Direction < 4 && QueueNativeAction([this, Tile, bTruckStop, Direction, RoadType]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestBuildRoadStop(Tile.x, Tile.y, bTruckStop, Direction, GetNativeRoadTypeForBuild(RoadType)); },
-                bTruckStop ? TEXT("Sent native truck stop construction request.") : TEXT("Sent native bus stop construction request."))) return true;
+        if (Direction < 4 && QueueNativeAction([this, Tile, bTruckStop, Direction, RoadType, bQuoteOnly]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestBuildRoadStop(Tile.x, Tile.y, bTruckStop, Direction, GetNativeRoadTypeForBuild(RoadType), bQuoteOnly); },
+                bQuoteOnly ? TEXT("Sent native road stop cost quote.") : bTruckStop ? TEXT("Sent native truck stop construction request.") : TEXT("Sent native bus stop construction request."))) return true;
         SetToast(TEXT("OpenTTD is processing another request; try the road stop again shortly."));
         return false;
     }
-    SetToast(bTruckStop ? TEXT("Sent native truck stop construction request.") : TEXT("Sent native bus stop construction request."));
+    SetToast(bQuoteOnly ? TEXT("Sent native road stop cost quote.") : bTruckStop ? TEXT("Sent native truck stop construction request.") : TEXT("Sent native bus stop construction request."));
     return true;
 }
 
-bool ATtdGameWorldActor::RequestNativeDock(ttd3d::sim::TileCoord Tile)
+bool ATtdGameWorldActor::RequestNativeDock(ttd3d::sim::TileCoord Tile, bool bQuoteOnly)
 {
-    return SubmitOrQueueNativeAction([this, Tile]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestBuildDock(Tile.x, Tile.y); },
-        TEXT("Sent native dock construction request."), TEXT("OpenTTD is busy or the dock request is invalid."));
+    return SubmitOrQueueNativeAction([this, Tile, bQuoteOnly]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestBuildDock(Tile.x, Tile.y, bQuoteOnly); },
+        bQuoteOnly ? TEXT("Sent native dock cost quote.") : TEXT("Sent native dock construction request."), TEXT("OpenTTD is busy or the dock request is invalid."));
 }
 
-bool ATtdGameWorldActor::RequestNativeShipDepot(ttd3d::sim::TileCoord Tile, uint8 Axis)
+bool ATtdGameWorldActor::RequestNativeShipDepot(ttd3d::sim::TileCoord Tile, uint8 Axis, bool bQuoteOnly)
 {
     if (Axis >= 2) return false;
-    return SubmitOrQueueNativeAction([this, Tile, Axis]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestBuildShipDepot(Tile.x, Tile.y, Axis); },
-        TEXT("Sent native ship depot construction request."), TEXT("OpenTTD is busy or the ship depot request is invalid."));
+    return SubmitOrQueueNativeAction([this, Tile, Axis, bQuoteOnly]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestBuildShipDepot(Tile.x, Tile.y, Axis, bQuoteOnly); },
+        bQuoteOnly ? TEXT("Sent native ship depot cost quote.") : TEXT("Sent native ship depot construction request."), TEXT("OpenTTD is busy or the ship depot request is invalid."));
 }
 
 bool ATtdGameWorldActor::RequestNativeBuyShip(ttd3d::sim::TileCoord Tile, uint32 EngineId)
@@ -2376,7 +2791,7 @@ bool ATtdGameWorldActor::RequestNativeBuyShip(ttd3d::sim::TileCoord Tile, uint32
         TEXT("Sent native ship purchase request."), TEXT("OpenTTD is busy or the ship purchase request is invalid."));
 }
 
-bool ATtdGameWorldActor::RequestNativeAirport(ttd3d::sim::TileCoord Tile, uint8 AirportType, uint8 Layout)
+bool ATtdGameWorldActor::RequestNativeAirport(ttd3d::sim::TileCoord Tile, uint8 AirportType, uint8 Layout, bool bQuoteOnly)
 {
     if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient) return false;
     const auto* Airport = NativeOpenTTDSnapshot.Airports.FindByPredicate(
@@ -2396,10 +2811,10 @@ bool ATtdGameWorldActor::RequestNativeAirport(ttd3d::sim::TileCoord Tile, uint8 
         SetToast(TEXT("The selected OpenTTD airport layout is unavailable."));
         return false;
     }
-    if (!PendingNativeActions.IsEmpty() || !NativeOpenTTDClient->RequestBuildAirport(Tile.x, Tile.y, AirportType, Layout))
+    if (!PendingNativeActions.IsEmpty() || !NativeOpenTTDClient->RequestBuildAirport(Tile.x, Tile.y, AirportType, Layout, bQuoteOnly))
     {
-        if (QueueNativeAction([this, Tile, AirportType, Layout]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestBuildAirport(Tile.x, Tile.y, AirportType, Layout); },
-                TEXT("OpenTTD accepted the airport placement request."))) return true;
+        if (QueueNativeAction([this, Tile, AirportType, Layout, bQuoteOnly]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestBuildAirport(Tile.x, Tile.y, AirportType, Layout, bQuoteOnly); },
+                bQuoteOnly ? TEXT("OpenTTD is pricing this airport layout.") : TEXT("OpenTTD accepted the airport placement request."))) return true;
         SetToast(TEXT("OpenTTD is processing another request; try placing the airport again shortly."));
         return false;
     }
@@ -2584,6 +2999,20 @@ bool ATtdGameWorldActor::RequestNativeRenameVehicleGroup(uint16 GroupId, const F
         TEXT("Sent native vehicle group rename request."), TEXT("OpenTTD is busy or rejected the group name."));
 }
 
+bool ATtdGameWorldActor::RequestNativeRenameCompany(const FString& Name)
+{
+    return SubmitOrQueueNativeAction([this, Name]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestRenameCompany(Name); },
+        Name.IsEmpty() ? TEXT("Sent native company name reset request.") : TEXT("Sent native company rename request."),
+        TEXT("OpenTTD is busy or rejected the company name."));
+}
+
+bool ATtdGameWorldActor::RequestNativeRenamePresident(const FString& Name)
+{
+    return SubmitOrQueueNativeAction([this, Name]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestRenamePresident(Name); },
+        Name.IsEmpty() ? TEXT("Sent native president name reset request.") : TEXT("Sent native president rename request."),
+        TEXT("OpenTTD is busy or rejected the president name."));
+}
+
 bool ATtdGameWorldActor::RequestNativeDeleteVehicleGroup(uint16 GroupId)
 {
     return SubmitOrQueueNativeAction([this, GroupId]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestDeleteVehicleGroup(GroupId); },
@@ -2596,10 +3025,60 @@ bool ATtdGameWorldActor::RequestNativeAssignVehicleGroup(uint32 VehicleId, uint1
         TEXT("Sent native vehicle group assignment request."), TEXT("OpenTTD is busy or rejected the group assignment."));
 }
 
+bool ATtdGameWorldActor::RequestNativeReplaceVehicle(uint32 VehicleId, bool bQuoteOnly)
+{
+    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient) return false;
+    if (bQuoteOnly)
+    {
+        bNativeReplaceQuoteValid = false;
+    }
+    if (!PendingNativeActions.IsEmpty() || !NativeOpenTTDClient->RequestReplaceVehicle(VehicleId, bQuoteOnly))
+    {
+        if (QueueNativeAction(
+                [this, VehicleId, bQuoteOnly]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestReplaceVehicle(VehicleId, bQuoteOnly); },
+                bQuoteOnly ? TEXT("Queued native replacement cost quote.") : TEXT("Queued native vehicle replacement."))) return true;
+        SetToast(TEXT("OpenTTD is processing another request; try the replacement again shortly."));
+        return false;
+    }
+    SetToast(bQuoteOnly ? TEXT("Sent native replacement cost quote.") : TEXT("Sent native vehicle replacement request."));
+    return true;
+}
+
+bool ATtdGameWorldActor::RequestNativeReplaceDepotVehicles(uint32 VehicleId, bool bQuoteOnly)
+{
+    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient) return false;
+    if (bQuoteOnly) bNativeReplaceQuoteValid = false;
+    if (!PendingNativeActions.IsEmpty() || !NativeOpenTTDClient->RequestReplaceDepotVehicles(VehicleId, bQuoteOnly))
+    {
+        if (QueueNativeAction(
+                [this, VehicleId, bQuoteOnly]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestReplaceDepotVehicles(VehicleId, bQuoteOnly); },
+                bQuoteOnly ? TEXT("Queued native depot replacement quote.") : TEXT("Queued replacement of eligible vehicles in this depot."))) return true;
+        SetToast(TEXT("OpenTTD is processing another request; try the depot replacement again shortly."));
+        return false;
+    }
+    SetToast(bQuoteOnly ? TEXT("Sent native depot replacement cost quote.") : TEXT("Sent native depot replacement request."));
+    return true;
+}
+
 bool ATtdGameWorldActor::RequestNativeSetAutoReplace(uint16 GroupId, uint16 FromEngine, uint16 ToEngine, bool bWhenOld)
 {
     return SubmitOrQueueNativeAction([this, GroupId, FromEngine, ToEngine, bWhenOld]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestSetAutoReplace(GroupId, FromEngine, ToEngine, bWhenOld); },
         TEXT("Sent native autoreplace rule request."), TEXT("OpenTTD rejected the autoreplace rule or is busy."));
+}
+
+bool ATtdGameWorldActor::RequestNativeAutoReplaceCandidates(uint16 FromEngineId)
+{
+    if (!NativeOpenTTDClient || !NativeOpenTTDClient->IsConnected()) return false;
+    if ((bNativeAutoReplaceCandidatesPending && NativeAutoReplaceCandidatesRequestedFromEngine == FromEngineId) ||
+        (NativeAutoReplaceCandidatesFromEngine == FromEngineId && !bNativeAutoReplaceCandidatesPending)) return true;
+    NativeAutoReplaceCandidatesRequestedFromEngine = FromEngineId;
+    NativeAutoReplaceCandidatesFromEngine = UINT16_MAX;
+    NativeAutoReplaceCandidates.Reset();
+    NativeAutoReplaceCandidatesSourceName.Reset();
+    bNativeAutoReplaceCandidatesTruncated = false;
+    if (!NativeOpenTTDClient->HasOutstandingRequest())
+        bNativeAutoReplaceCandidatesPending = NativeOpenTTDClient->RequestAutoReplaceCandidates(FromEngineId);
+    return true;
 }
 
 bool ATtdGameWorldActor::RequestNativeSetVehicleGroupFlag(uint16 GroupId, uint8 Flag, bool bValue, bool bRecursive)
@@ -2721,7 +3200,7 @@ bool ATtdGameWorldActor::RequestNativeRailLine(ttd3d::sim::TileCoord Start, ttd3
     return true;
 }
 
-bool ATtdGameWorldActor::RequestNativeSignal(ttd3d::sim::TileCoord Tile, uint8 SignalType, uint8 SignalVariant, bool bRemoveMode)
+bool ATtdGameWorldActor::RequestNativeSignal(ttd3d::sim::TileCoord Tile, uint8 SignalType, uint8 SignalVariant, bool bRemoveMode, bool bQuoteOnly)
 {
     if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient) return false;
     const Ttd3dBridge::TileRecord* NativeTile = NativeOpenTTDSnapshot.Tiles.FindByPredicate(
@@ -2733,15 +3212,35 @@ bool ATtdGameWorldActor::RequestNativeSignal(ttd3d::sim::TileCoord Tile, uint8 S
     }
     uint8 Track = 0;
     while (Track < 6 && (NativeTile->rail_track_bits & (1u << Track)) == 0) ++Track;
-	if (Track >= 6 || !PendingNativeActions.IsEmpty() || !NativeOpenTTDClient->RequestSignal(Tile.x, Tile.y, Track, SignalType, SignalVariant, bRemoveMode))
+	if (Track >= 6 || !PendingNativeActions.IsEmpty() || !NativeOpenTTDClient->RequestSignal(Tile.x, Tile.y, Track, SignalType, SignalVariant, bRemoveMode, bQuoteOnly))
     {
-		if (Track < 6 && QueueNativeAction([this, Tile, Track, SignalType, SignalVariant, bRemoveMode]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestSignal(Tile.x, Tile.y, Track, SignalType, SignalVariant, bRemoveMode); },
+		if (Track < 6 && QueueNativeAction([this, Tile, Track, SignalType, SignalVariant, bRemoveMode, bQuoteOnly]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestSignal(Tile.x, Tile.y, Track, SignalType, SignalVariant, bRemoveMode, bQuoteOnly); },
 				bRemoveMode ? TEXT("Sent native signal removal request.") : TEXT("Sent native signal construction request."))) return true;
         SetToast(TEXT("OpenTTD is processing another request; try the signal action again shortly."));
         return false;
     }
     SetToast(bRemoveMode ? TEXT("Sent native signal removal request.") : TEXT("Sent native signal construction request."));
     return true;
+}
+
+bool ATtdGameWorldActor::RequestNativeSignalLine(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End,
+    uint8 Track, uint8 SignalType, uint8 SignalVariant, bool bAutofill, bool bRemoveMode, bool bQuoteOnly)
+{
+    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || Track >= 6 || SignalType >= 6 || SignalVariant >= 2)
+        return false;
+    auto Submit = [this, Start, End, Track, SignalType, SignalVariant, bAutofill, bRemoveMode, bQuoteOnly]()
+    {
+        return NativeOpenTTDClient && NativeOpenTTDClient->RequestSignalLine(
+            Start.x, Start.y, End.x, End.y, Track, SignalType, SignalVariant,
+            bAutofill, bRemoveMode, bQuoteOnly);
+    };
+    const FString Action = bRemoveMode ? TEXT("signal removal drag") : TEXT("signal construction drag");
+    if (SubmitOrQueueNativeAction(MoveTemp(Submit), FString::Printf(TEXT("Sent native %s."), *Action),
+            TEXT("OpenTTD could not accept the signal drag.")))
+    {
+        return true;
+    }
+    return false;
 }
 
 bool ATtdGameWorldActor::RequestNativePause(bool bPause)
@@ -2756,7 +3255,7 @@ bool ATtdGameWorldActor::RequestNativeFastForward(bool bEnable)
         bEnable ? TEXT("Enabling OpenTTD fast forward...") : TEXT("Restoring OpenTTD normal speed..."),
         TEXT("OpenTTD is busy; try changing game speed again."));
 }
-bool ATtdGameWorldActor::RequestNativeRailStation(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 Axis, uint8 TrackCount, bool bRemoveMode, uint8 RailType)
+bool ATtdGameWorldActor::RequestNativeRailStation(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 Axis, uint8 TrackCount, bool bRemoveMode, uint8 RailType, bool bQuoteOnly)
 {
     if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient) return false;
     RailType = GetNativeRailTypeForBuild(RailType);
@@ -2767,18 +3266,18 @@ bool ATtdGameWorldActor::RequestNativeRailStation(ttd3d::sim::TileCoord Start, t
         SetToast(TEXT("Rail station rectangle must be up to 64 tiles long and wide."));
         return false;
     }
-    if (!PendingNativeActions.IsEmpty() || !NativeOpenTTDClient->RequestRailStation(Start.x, Start.y, End.x, End.y, Axis, TrackCount, bRemoveMode, RailType))
+    if (!PendingNativeActions.IsEmpty() || !NativeOpenTTDClient->RequestRailStation(Start.x, Start.y, End.x, End.y, Axis, TrackCount, bRemoveMode, RailType, bQuoteOnly))
     {
         const FString SuccessMessage = FString::Printf(TEXT("Sent native %s request (%u platform%s, %d tiles)."),
-            bRemoveMode ? TEXT("rail station removal") : TEXT("rail station construction"), TrackCount,
+            bQuoteOnly ? TEXT("rail station cost quote") : bRemoveMode ? TEXT("rail station removal") : TEXT("rail station construction"), TrackCount,
             TrackCount == 1 ? TEXT("") : TEXT("s"), Length);
-        if (QueueNativeAction([this, Start, End, Axis, TrackCount, bRemoveMode, RailType]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestRailStation(Start.x, Start.y, End.x, End.y, Axis, TrackCount, bRemoveMode, RailType); },
+        if (QueueNativeAction([this, Start, End, Axis, TrackCount, bRemoveMode, RailType, bQuoteOnly]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestRailStation(Start.x, Start.y, End.x, End.y, Axis, TrackCount, bRemoveMode, RailType, bQuoteOnly); },
                 SuccessMessage)) return true;
         SetToast(TEXT("OpenTTD is processing another request; try the station action again shortly."));
         return false;
     }
     SetToast(FString::Printf(TEXT("Sent native %s request (%u platform%s, %d tiles)."),
-        bRemoveMode ? TEXT("rail station removal") : TEXT("rail station construction"), TrackCount,
+        bQuoteOnly ? TEXT("rail station cost quote") : bRemoveMode ? TEXT("rail station removal") : TEXT("rail station construction"), TrackCount,
         TrackCount == 1 ? TEXT("") : TEXT("s"), Length));
     return true;
 }
@@ -2830,22 +3329,22 @@ bool ATtdGameWorldActor::GetNativeRailWaypointPreview(ttd3d::sim::TileCoord Tile
     return true;
 }
 
-bool ATtdGameWorldActor::RequestNativeRoad(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 Axis, bool bRemoveMode, uint8 RoadType)
+bool ATtdGameWorldActor::RequestNativeRoad(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 Axis, bool bRemoveMode, uint8 RoadType, bool bQuoteOnly)
 {
     if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient)
     {
         return false;
     }
-	const bool bSubmitted = PendingNativeActions.IsEmpty() && NativeOpenTTDClient->RequestRoadLine(Start.x, Start.y, End.x, End.y, Axis, bRemoveMode, GetNativeRoadTypeForBuild(RoadType));
+	const bool bSubmitted = PendingNativeActions.IsEmpty() && NativeOpenTTDClient->RequestRoadLine(Start.x, Start.y, End.x, End.y, Axis, bRemoveMode, GetNativeRoadTypeForBuild(RoadType), bQuoteOnly);
     if (!bSubmitted)
     {
-		if (Axis < 2 && QueueNativeAction([this, Start, End, Axis, bRemoveMode, RoadType]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestRoadLine(Start.x, Start.y, End.x, End.y, Axis, bRemoveMode, GetNativeRoadTypeForBuild(RoadType)); },
-				bRemoveMode ? TEXT("Sent native road removal request.") : TEXT("Sent native road construction request."))) return true;
+		if (Axis < 2 && QueueNativeAction([this, Start, End, Axis, bRemoveMode, RoadType, bQuoteOnly]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestRoadLine(Start.x, Start.y, End.x, End.y, Axis, bRemoveMode, GetNativeRoadTypeForBuild(RoadType), bQuoteOnly); },
+				bQuoteOnly ? TEXT("Sent native road quote request.") : bRemoveMode ? TEXT("Sent native road removal request.") : TEXT("Sent native road construction request."))) return true;
         SetToast(TEXT("OpenTTD is processing another request; try the road action again shortly."));
     }
     else
     {
-		SetToast(bRemoveMode ? TEXT("Sent native road removal request.") : TEXT("Sent native road construction request."));
+		SetToast(bQuoteOnly ? TEXT("Sent native road quote request.") : bRemoveMode ? TEXT("Sent native road removal request.") : TEXT("Sent native road construction request."));
     }
     return bSubmitted;
 }
@@ -3151,6 +3650,10 @@ void ATtdGameWorldActor::SetupProceduralVisuals()
     {
         TrackMeshComponent->SetMaterial(0, RoadMat);
     }
+    if (CookedVertexColorMat && ReservationMeshComponent)
+    {
+        ReservationMeshComponent->SetMaterial(0, CookedVertexColorMat);
+    }
     if (RoadMat && RoadMeshComponent)
     {
         RoadMeshComponent->SetMaterial(0, RoadMat);
@@ -3176,6 +3679,9 @@ void ATtdGameWorldActor::SetupProceduralVisuals()
 
     bind_proc(LocomotiveInstances, ttd3d::presentation::ProceduralModels::BuildLocomotiveMesh(0), VehicleMat);
     bind_proc(LocomotiveDieselInstances, ttd3d::presentation::ProceduralModels::BuildLocomotiveMesh(2), VehicleMat);
+    bind_proc(LocomotiveElectricInstances, ttd3d::presentation::ProceduralModels::BuildLocomotiveMesh(1), VehicleMat);
+    bind_proc(LocomotiveMonorailInstances, ttd3d::presentation::ProceduralModels::BuildLocomotiveMesh(3), VehicleMat);
+    bind_proc(LocomotiveMaglevInstances, ttd3d::presentation::ProceduralModels::BuildLocomotiveMesh(4), VehicleMat);
     bind_proc(WagonInstances, ttd3d::presentation::ProceduralModels::BuildWagonMesh(1), VehicleMat);
     bind_proc(WagonPassengerInstances, ttd3d::presentation::ProceduralModels::BuildWagonMesh(0), VehicleMat);
     bind_proc(WagonWoodInstances, ttd3d::presentation::ProceduralModels::BuildWagonMesh(7), VehicleMat);
@@ -3190,6 +3696,10 @@ void ATtdGameWorldActor::SetupProceduralVisuals()
     bind_proc(BusStopInstances, ttd3d::presentation::ProceduralModels::BuildBusStopMesh());
     bind_proc(TruckStopInstances, ttd3d::presentation::ProceduralModels::BuildTruckStopMesh());
     bind_proc(HqInstances, ttd3d::presentation::ProceduralModels::BuildHQMesh());
+    bind_proc(TransmitterInstances, ttd3d::presentation::ProceduralModels::BuildMapObjectMesh(0));
+    bind_proc(LighthouseInstances, ttd3d::presentation::ProceduralModels::BuildMapObjectMesh(1));
+    bind_proc(StatueInstances, ttd3d::presentation::ProceduralModels::BuildMapObjectMesh(2));
+    bind_proc(NativeObjectProxyInstances, ttd3d::presentation::ProceduralModels::BuildMapObjectMesh(UINT16_MAX));
     bind_proc(StationPlatformInstances, ttd3d::presentation::ProceduralModels::BuildStationMesh());
     bind_proc(WaypointInstances, ttd3d::presentation::ProceduralModels::BuildWaypointMarkerMesh());
     bind_proc(DockInstances, ttd3d::presentation::ProceduralModels::BuildDockMesh());
@@ -3198,12 +3708,12 @@ void ATtdGameWorldActor::SetupProceduralVisuals()
     bind_proc(SignalRedInstances, ttd3d::presentation::ProceduralModels::BuildSignalPostMesh(false));
     bind_proc(SemaphoreGreenInstances, ttd3d::presentation::ProceduralModels::BuildSemaphoreSignalMesh(true));
     bind_proc(SemaphoreRedInstances, ttd3d::presentation::ProceduralModels::BuildSemaphoreSignalMesh(false));
-    bind_proc(TownHouse0Instances, ttd3d::presentation::ProceduralModels::BuildTownHouseMesh(0));
-    bind_proc(TownHouse1Instances, ttd3d::presentation::ProceduralModels::BuildTownHouseMesh(1));
-    bind_proc(TownHouse2Instances, ttd3d::presentation::ProceduralModels::BuildTownHouseMesh(2));
-    bind_proc(TownHouse3Instances, ttd3d::presentation::ProceduralModels::BuildTownHouseMesh(3));
-    bind_proc(TownHouse4Instances, ttd3d::presentation::ProceduralModels::BuildTownHouseMesh(4));
-    bind_proc(TownHouse5Instances, ttd3d::presentation::ProceduralModels::BuildTownHouseMesh(5));
+    bind_proc(TownHouse0Instances, ttd3d::presentation::TownBuildingModels::BuildMesh(ttd3d::presentation::TownBuildingArchetype::DetachedHome));
+    bind_proc(TownHouse1Instances, ttd3d::presentation::TownBuildingModels::BuildMesh(ttd3d::presentation::TownBuildingArchetype::Terrace));
+    bind_proc(TownHouse2Instances, ttd3d::presentation::TownBuildingModels::BuildMesh(ttd3d::presentation::TownBuildingArchetype::Manor));
+    bind_proc(TownHouse3Instances, ttd3d::presentation::TownBuildingModels::BuildMesh(ttd3d::presentation::TownBuildingArchetype::Shop));
+    bind_proc(TownHouse4Instances, ttd3d::presentation::TownBuildingModels::BuildMesh(ttd3d::presentation::TownBuildingArchetype::WalkUpApartment));
+    bind_proc(TownHouse5Instances, ttd3d::presentation::TownBuildingModels::BuildMesh(ttd3d::presentation::TownBuildingArchetype::GlazedLowRiseCommercial));
     bind_proc(StadiumInstances, ttd3d::presentation::ProceduralModels::BuildStadiumMesh());
     bind_proc(OfficeTowerInstances, ttd3d::presentation::ProceduralModels::BuildOfficeTowerMesh());
     bind_proc(ChurchInstances, ttd3d::presentation::ProceduralModels::BuildChurchMesh());
@@ -3218,6 +3728,8 @@ void ATtdGameWorldActor::SetupProceduralVisuals()
     bind_proc(IndustryPowerInstances, ttd3d::presentation::ProceduralModels::BuildIndustryMesh(2));
     bind_proc(TreeInstances, ttd3d::presentation::ProceduralModels::BuildTreeMesh(), FoliageMat);
     bind_proc(BroadleafTreeInstances, ttd3d::presentation::ProceduralModels::BuildBroadleafTreeMesh(), FoliageMat);
+    bind_proc(DyingTreeInstances, ttd3d::presentation::ProceduralModels::BuildDyingTreeMesh(), FoliageMat);
+    bind_proc(DeadTreeInstances, ttd3d::presentation::ProceduralModels::BuildDeadTreeMesh(), FoliageMat);
     bind_proc(ConiferTreeInstances, ttd3d::presentation::ProceduralModels::BuildConiferTreeMesh(), FoliageMat);
     bind_proc(PalmTreeInstances, ttd3d::presentation::ProceduralModels::BuildPalmTreeMesh(), FoliageMat);
     bind_proc(CactusInstances, ttd3d::presentation::ProceduralModels::BuildCactusTreeMesh(), FoliageMat);
@@ -3653,8 +4165,8 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
             if ((Tile.rail_track_bits & (1u << Bit)) == 0) continue;
             AppendNativeRailTrack(NativeTrackMesh, Bit, X, Y, TileSize,
                 ZN, ZE, ZS, ZW, CenterZOffset, 300.0f, WorldUVScale, BallastColor);
-        }
 
+        }
         const FLinearColor AsphaltColor(0.18f, 0.19f, 0.19f, 1.0f);
         const uint8 TramRoadBits = (Tile.feature_flags & 0x02) != 0
             ? static_cast<uint8>(Tile.signal_reserved & 0x0F) : 0;
@@ -3670,6 +4182,25 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
                 case 3: End = FVector(X + TileSize, Y + TileSize * 0.5f, (ZE + ZS) * 0.5f + CenterZOffset); break; // east edge
             }
             AppendNativeRibbon(NativeRoadMesh, Center, End, 330.0f, AsphaltColor, WorldUVScale);
+
+            // Add subtle raised-edge paint along each native road arm. These
+            // strips stay within the asphalt width, so neighboring OpenTTD
+            // road bits join cleanly at tile boundaries and on slopes.
+            FVector RoadDirection = End - Center;
+            RoadDirection.Z = 0.0f;
+            RoadDirection = RoadDirection.GetSafeNormal();
+            const FVector RoadAcross(-RoadDirection.Y, RoadDirection.X, 0.0f);
+            const FLinearColor RoadEdgeColor(0.42f, 0.44f, 0.43f, 1.0f);
+            for (float Side : {-1.0f, 1.0f})
+            {
+                FVector EdgeStart = Center + RoadAcross * (Side * 151.0f);
+                FVector EdgeEnd = End + RoadAcross * (Side * 151.0f);
+                EdgeStart.Z += 5.0f;
+                EdgeEnd.Z += 5.0f;
+                AppendNativeRibbon(NativeRoadMesh, EdgeStart, EdgeEnd, 13.0f,
+                    RoadEdgeColor, WorldUVScale);
+            }
+
             if ((TramRoadBits & (1u << Bit)) != 0)
             {
                 FVector Across = End - Center;
@@ -3683,6 +4214,42 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
                     AppendNativeRibbon(NativeTrackMesh, RailStart, RailEnd, 22.0f,
                         FLinearColor(0.31f, 0.33f, 0.35f, 1.0f), WorldUVScale);
                 }
+            }
+        }
+
+        // Center markings are drawn only across an uninterrupted straight road.
+        // Omitting them at turns and junctions keeps the OpenTTD road topology
+        // legible and avoids stripes running through a crossing.
+        const bool bStraightNorthSouth = (Tile.road_bits & 0x05u) == 0x05u && (Tile.road_bits & 0x0Au) == 0;
+        const bool bStraightWestEast = (Tile.road_bits & 0x0Au) == 0x0Au && (Tile.road_bits & 0x05u) == 0;
+        if (TramRoadBits == 0 && (bStraightNorthSouth || bStraightWestEast))
+        {
+            FVector MarkStart;
+            FVector MarkEnd;
+            if (bStraightNorthSouth)
+            {
+                MarkStart = FVector(X + TileSize * 0.5f, Y, (ZN + ZW) * 0.5f + CenterZOffset + 9.0f);
+                MarkEnd = FVector(X + TileSize * 0.5f, Y + TileSize, (ZE + ZS) * 0.5f + CenterZOffset + 9.0f);
+            }
+            else
+            {
+                MarkStart = FVector(X, Y + TileSize * 0.5f, (ZN + ZE) * 0.5f + CenterZOffset + 9.0f);
+                MarkEnd = FVector(X + TileSize, Y + TileSize * 0.5f, (ZW + ZS) * 0.5f + CenterZOffset + 9.0f);
+            }
+            const FLinearColor CenterlineColor(0.76f, 0.77f, 0.73f, 1.0f);
+            constexpr float DashStartFraction = 0.035f;
+            constexpr float DashPeriodFraction = 0.25f;
+            constexpr float DashLengthFraction = 0.14f;
+            for (int32 Dash = 0; Dash < 4; ++Dash)
+            {
+                const float StartAlpha = DashStartFraction + DashPeriodFraction * Dash;
+                const float EndAlpha = FMath::Min(StartAlpha + DashLengthFraction, 0.97f);
+                FVector DashStart = FMath::Lerp(MarkStart, MarkEnd, StartAlpha);
+                FVector DashEnd = FMath::Lerp(MarkStart, MarkEnd, EndAlpha);
+                DashStart.Z += 2.0f;
+                DashEnd.Z += 2.0f;
+                AppendNativeRibbon(NativeRoadMesh, DashStart, DashEnd, 18.0f,
+                    CenterlineColor, WorldUVScale);
             }
         }
 
@@ -3725,15 +4292,17 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
     SmoothMapCornerNormals(NativeWaterMesh);
 
     TArray<UInstancedStaticMeshComponent*> NativeInstances = {
-        LocomotiveInstances, LocomotiveDieselInstances, WagonInstances, WagonPassengerInstances,
+        LocomotiveInstances, LocomotiveDieselInstances, LocomotiveElectricInstances,
+        LocomotiveMonorailInstances, LocomotiveMaglevInstances, WagonInstances, WagonPassengerInstances,
         WagonWoodInstances, WagonGoodsInstances, WagonTankInstances, BusInstances, TruckInstances, ShipInstances, AircraftInstances, DepotInstances,
         RoadDepotInstances, BusStopInstances, TruckStopInstances, HqInstances, StationPlatformInstances, WaypointInstances, DockInstances, AirportInstances,
         StationPropInstances, SignalGreenInstances, SignalRedInstances, SemaphoreGreenInstances, SemaphoreRedInstances,
+        TransmitterInstances, LighthouseInstances, StatueInstances, NativeObjectProxyInstances,
         TownHouse0Instances, TownHouse1Instances, TownHouse2Instances, TownHouse3Instances, TownHouse4Instances,
         TownHouse5Instances, StadiumInstances, OfficeTowerInstances, ChurchInstances,
         ShedPlotInstances, TownParkInstances, TallFlatsInstances, IndustryCoalInstances, IndustryWoodInstances,
         IndustryFarmInstances, IndustryFactoryInstances, IndustrySteelInstances, IndustryPowerInstances, TreeInstances, BroadleafTreeInstances,
-        ConiferTreeInstances, PalmTreeInstances, CactusInstances
+        ConiferTreeInstances, PalmTreeInstances, CactusInstances, DyingTreeInstances, DeadTreeInstances
     };
     // Replace prototype instances with fallback 3D assets mapped from native tile IDs.
     for (UInstancedStaticMeshComponent* Component : NativeInstances)
@@ -3761,17 +4330,30 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
                 const float FootprintY = (Footprint & 0x02) != 0 ? 2.0f : 1.0f;
                 const bool bStadium = (Tile.reserved & Ttd3dBridge::HOUSE_STADIUM) != 0;
                 const bool bChurch = (Tile.reserved & Ttd3dBridge::HOUSE_CHURCH) != 0;
-                UInstancedStaticMeshComponent* House = bStadium ? StadiumInstances
-                    : (bChurch ? ChurchInstances : (Tile.entity_id % 6 == 0 ? TownHouse0Instances
-                        : (Tile.entity_id % 6 == 1 ? TownHouse1Instances
-                        : (Tile.entity_id % 6 == 2 ? TownHouse2Instances
-                        : (Tile.entity_id % 6 == 3 ? TownHouse3Instances
-                        : (Tile.entity_id % 6 == 4 ? TownHouse4Instances : TownHouse5Instances))))));
+                const bool bNativeStatue = Tile.entity_id == 9u || Tile.entity_id == 107u;
+                const bool bNativePark = Tile.entity_id == 10u || Tile.entity_id == 11u || Tile.entity_id == 12u;
+                UInstancedStaticMeshComponent* const TownHouseComponents[6] = {
+                    TownHouse0Instances, TownHouse1Instances, TownHouse2Instances,
+                    TownHouse3Instances, TownHouse4Instances, TownHouse5Instances
+                };
+                const ttd3d::presentation::TownBuildingArchetype Archetype =
+                    ttd3d::presentation::TownBuildingModels::SelectArchetypeForNativeHouseId(Tile.entity_id);
+                UInstancedStaticMeshComponent* House = bStadium ? StadiumInstances.Get()
+                    : (bChurch ? ChurchInstances.Get()
+                    : (bNativeStatue ? StatueInstances.Get()
+                    : (bNativePark ? TownParkInstances.Get() : TownHouseComponents[static_cast<size_t>(Archetype)])));
+                const uint8 Stage = Tile.reserved & Ttd3dBridge::HOUSE_STAGE_MASK;
                 const float StageScales[4] = { 0.38f, 0.58f, 0.80f, 1.0f };
-                const float StageScale = StageScales[Tile.reserved & Ttd3dBridge::HOUSE_STAGE_MASK];
+                const float StageScale = StageScales[Stage];
                 const FVector HouseLocation(X + TileSize * FootprintX * 0.5f,
                     Y + TileSize * FootprintY * 0.5f, Z);
-                const FVector HouseScale(FootprintX * StageScale, FootprintY * StageScale, StageScale);
+                FVector HouseScale(FootprintX * StageScale, FootprintY * StageScale, StageScale);
+                if (!bStadium && !bChurch)
+                {
+                    const ttd3d::presentation::Vec3f ComputedScale =
+                        ttd3d::presentation::TownBuildingModels::ComputeInstanceScale(Footprint, Stage, TileSize);
+                    HouseScale = FVector(ComputedScale.x, ComputedScale.y, ComputedScale.z);
+                }
                 if (House) House->AddInstance(FTransform(FRotator::ZeroRotator, HouseLocation, HouseScale), false);
             }
         }
@@ -3806,11 +4388,12 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
                     FVector2D(0.0f, 0.0f), FVector2D(-0.20f, -0.20f),
                     FVector2D(0.20f, 0.20f), FVector2D(-0.20f, 0.20f)
                 };
-                const float GrowthScale = GrowthStage <= 3
-                    ? (0.45f + 0.20f * static_cast<float>(GrowthStage))
-                    : (GrowthStage == 4 ? 0.95f : (GrowthStage == 5 ? 0.75f : 0.55f));
+                static constexpr float GrowthScales[7] = {0.45f, 0.63f, 0.82f, 1.0f, 0.96f, 0.92f, 0.88f};
+                const float GrowthScale = GrowthScales[FMath::Min<uint32>(GrowthStage, UE_ARRAY_COUNT(GrowthScales) - 1)];
                 const float TreeScale = 1.25f * GrowthScale;
                 const float TreeYaw = static_cast<float>((Tile.entity_id * 37u + Tile.x * 17u + Tile.y * 29u) % 360u);
+                UInstancedStaticMeshComponent* GrowthTree = GrowthStage >= 6 ? DeadTreeInstances.Get()
+                    : (GrowthStage >= 4 ? DyingTreeInstances.Get() : Tree);
                 for (uint32 TreeIndex = 0; TreeIndex < TreeCount; ++TreeIndex)
                 {
                     const FVector Location(
@@ -3818,8 +4401,21 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
                         Y + TileSize * (0.5f + TreeOffsets[TreeIndex].Y),
                         Z);
                     const float InstanceYaw = TreeYaw + static_cast<float>(TreeIndex) * 83.0f;
-                    Tree->AddInstance(FTransform(FRotator(0.0f, InstanceYaw, 0.0f), Location,
-                        FVector(TreeScale)), false);
+                    // Keep native tree count, family and growth state exact,
+                    // while breaking the repeated-clone look of uniform
+                    // procedural fallback instances. Seed from authoritative
+                    // tile identity so refreshes produce the same grove.
+                    uint32 InstanceSeed = Tile.entity_id * 747796405u +
+                        static_cast<uint32>(Tile.x) * 2891336453u +
+                        static_cast<uint32>(Tile.y) * 277803737u +
+                        TreeIndex * 1013904223u;
+                    InstanceSeed = InstanceSeed * 747796405u + 2891336453u;
+                    const float CrownScale = FMath::Lerp(0.92f, 1.08f,
+                        static_cast<float>((InstanceSeed >> 8) & 0xFFu) / 255.0f);
+                    const float HeightScale = FMath::Lerp(0.94f, 1.10f,
+                        static_cast<float>((InstanceSeed >> 16) & 0xFFu) / 255.0f);
+                    GrowthTree->AddInstance(FTransform(FRotator(0.0f, InstanceYaw, 0.0f), Location,
+                        FVector(TreeScale * CrownScale, TreeScale * CrownScale, TreeScale * HeightScale)), false);
                 }
             }
         }
@@ -3834,6 +4430,27 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
                 const FVector Location((AnchorX + 1.0f) * TileSize, (AnchorY + 1.0f) * TileSize, GetTerrainWorldZ(Anchor));
                 HqInstances->AddInstance(FTransform(FRotator::ZeroRotator, Location, FVector::OneVector), false);
             }
+        }
+        else if (Tile.tile_type == 10 && Tile.raw_type != 4 && NativeOpenTTDSnapshot.MapWidth > 0 &&
+            Tile.parent_id == static_cast<uint32>(Tile.x) + static_cast<uint32>(Tile.y) * NativeOpenTTDSnapshot.MapWidth)
+        {
+            const auto& ObjectSpecs = NativeObjectSpecCatalog.IsEmpty()
+                ? NativeOpenTTDSnapshot.ObjectSpecs : NativeObjectSpecCatalog;
+            const Ttd3dBridge::ObjectSpecRecord* Spec = ObjectSpecs.FindByPredicate(
+                [&Tile](const auto& Entry) { return Entry.type == Tile.raw_type; });
+            uint8 WidthTiles = Spec ? FMath::Max<uint8>(Spec->width, 1) : 1;
+            uint8 HeightTiles = Spec ? FMath::Max<uint8>(Spec->height, 1) : 1;
+            const uint8 ViewCount = Spec ? FMath::Max<uint8>(Spec->views, 1) : 1;
+            if ((ViewCount == 2 || ViewCount == 4) && (Tile.reserved & 1u) != 0) Swap(WidthTiles, HeightTiles);
+            UInstancedStaticMeshComponent* ObjectMesh = Tile.raw_type == 0 ? TransmitterInstances
+                : (Tile.raw_type == 1 ? LighthouseInstances : (Tile.raw_type == 2 ? StatueInstances : NativeObjectProxyInstances));
+            const uint32 AnchorX = Tile.x;
+            const uint32 AnchorY = Tile.y;
+            const FVector ObjectLocation((static_cast<float>(AnchorX) + static_cast<float>(WidthTiles) * 0.5f) * TileSize,
+                (static_cast<float>(AnchorY) + static_cast<float>(HeightTiles) * 0.5f) * TileSize, Z);
+            const float Yaw = 360.0f * static_cast<float>(Tile.reserved % ViewCount) / static_cast<float>(ViewCount);
+            const FVector ObjectScale(static_cast<float>(WidthTiles), static_cast<float>(HeightTiles), 1.0f);
+            if (ObjectMesh) ObjectMesh->AddInstance(FTransform(FRotator(0.0f, Yaw, 0.0f), ObjectLocation, ObjectScale), false);
         }
         else if (Tile.tile_type == 5 && Tile.station_type == 0 && StationPlatformInstances)
         {
@@ -3947,6 +4564,7 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
     UploadMeshToProcComp(TerrainMeshComponent, NativeTerrainMesh, true);
     UploadMeshToProcComp(WaterMeshComponent, NativeWaterMesh, false);
     UploadMeshToProcComp(TrackMeshComponent, NativeTrackMesh, false);
+    RebuildNativeReservationMesh();
     UploadMeshToProcComp(RoadMeshComponent, NativeRoadMesh, false);
     UploadMeshToProcComp(StructureMeshComponent, NativeStructureMesh, false);
     RebuildNativeOverviewTerrain();
@@ -3955,6 +4573,41 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
         if (Component) Component->MarkRenderStateDirty();
     }
     SyncNativeOpenTTDVehicles();
+}
+
+void ATtdGameWorldActor::RebuildNativeReservationMesh()
+{
+    NativeReservationMesh.Clear();
+    const float TileSize = TrainController.Config().tile_size_cm;
+    const float HeightStep = TrainController.Config().height_step_cm;
+    const float RailHeight = TrainController.Config().rail_height_cm + TrainController.Config().ballast_height_cm;
+    for (const Ttd3dBridge::TileRecord& Tile : NativeOpenTTDSnapshot.Tiles)
+    {
+        const uint8 ReservedTrackBits = static_cast<uint8>((Tile.signal_reserved >> 8) & 0x3Fu);
+        if (ReservedTrackBits == 0 || Tile.tile_type == 7 || Tile.tile_type == 9) continue;
+        const float X = static_cast<float>(Tile.x) * TileSize;
+        const float Y = static_cast<float>(Tile.y) * TileSize;
+        const float ZN = static_cast<float>(Tile.corner_north_height) * HeightStep;
+        const float ZE = static_cast<float>(Tile.corner_east_height) * HeightStep;
+        const float ZS = static_cast<float>(Tile.corner_south_height) * HeightStep;
+        const float ZW = static_cast<float>(Tile.corner_west_height) * HeightStep;
+        for (uint8 Bit = 0; Bit < 6; ++Bit)
+        {
+            if ((ReservedTrackBits & (1u << Bit)) == 0) continue;
+            AppendNativeRailTrack(NativeReservationMesh, Bit, X, Y, TileSize,
+                ZN, ZE, ZS, ZW, RailHeight + 40.0f, 92.0f, 1.0f / TileSize,
+                FLinearColor(0.04f, 0.78f, 0.92f, 1.0f));
+        }
+    }
+    UploadMeshToProcComp(ReservationMeshComponent, NativeReservationMesh, false);
+    NativeReservationHash = 0;
+    for (const Ttd3dBridge::TileRecord& Tile : NativeOpenTTDSnapshot.Tiles)
+    {
+        NativeReservationHash = FCrc::MemCrc32(&Tile.x, sizeof(Tile.x), NativeReservationHash);
+        NativeReservationHash = FCrc::MemCrc32(&Tile.y, sizeof(Tile.y), NativeReservationHash);
+        const uint8 ReservedTrackBits = static_cast<uint8>(Tile.signal_reserved >> 8);
+        NativeReservationHash = FCrc::MemCrc32(&ReservedTrackBits, sizeof(ReservedTrackBits), NativeReservationHash);
+    }
 }
 
 void ATtdGameWorldActor::RebuildNativeOverviewTerrain()
@@ -4098,14 +4751,24 @@ void ATtdGameWorldActor::RebuildNativeOverviewTerrain()
 void ATtdGameWorldActor::SyncNativeOpenTTDVehicles()
 {
     const TArray<UInstancedStaticMeshComponent*> VehicleComponents = {
-        LocomotiveInstances, LocomotiveDieselInstances, WagonInstances, WagonPassengerInstances,
+        LocomotiveInstances, LocomotiveDieselInstances, LocomotiveElectricInstances,
+        LocomotiveMonorailInstances, LocomotiveMaglevInstances, WagonInstances, WagonPassengerInstances,
         WagonWoodInstances, WagonGoodsInstances, WagonTankInstances, BusInstances, TruckInstances, ShipInstances, AircraftInstances
     };
+    const float PreviousAlpha = NativeVehicleInterpolationDuration > 0.0f
+        ? FMath::Clamp(NativeVehicleInterpolationElapsed / NativeVehicleInterpolationDuration, 0.0f, 1.0f)
+        : 1.0f;
+    NativeVehicleInterpolationDuration = NativeVehiclePresentations.IsEmpty()
+        ? 1.0f : FMath::Clamp(NativeVehicleInterpolationElapsed, 0.2f, 2.5f);
+    NativeVehicleInterpolationElapsed = 0.0f;
+
     for (UInstancedStaticMeshComponent* Component : VehicleComponents)
     {
         if (Component) Component->ClearInstances();
     }
 
+    TMap<uint32, FNativeVehiclePresentation> NextPresentations;
+    NextPresentations.Reserve(NativeOpenTTDSnapshot.Vehicles.Num());
     const float TileSize = TrainController.Config().tile_size_cm;
     const float ZPerNativePixel = TrainController.Config().height_step_cm / 8.0f;
     for (const Ttd3dBridge::VehicleRecord& Vehicle : NativeOpenTTDSnapshot.Vehicles)
@@ -4114,7 +4777,17 @@ void ATtdGameWorldActor::SyncNativeOpenTTDVehicles()
         if (Vehicle.vehicle_type == 0) // Train
         {
             if ((Vehicle.role_flags & 0x01) != 0)
-                Component = Vehicle.reserved == 0 ? LocomotiveInstances : LocomotiveDieselInstances;
+                // The native bridge exports OpenTTD EngineClass values:
+                // Steam=0, Diesel=1, Electric=2, Monorail=3, Maglev=4.
+                switch (Vehicle.reserved)
+                {
+                    case 0: Component = LocomotiveInstances; break;
+                    case 1: Component = LocomotiveDieselInstances; break;
+                    case 2: Component = LocomotiveElectricInstances; break;
+                    case 3: Component = LocomotiveMonorailInstances; break;
+                    case 4: Component = LocomotiveMaglevInstances; break;
+                    default: Component = LocomotiveDieselInstances; break;
+                }
             else
             {
                 const auto* Cargo = NativeOpenTTDSnapshot.Cargos.FindByPredicate([&Vehicle](const auto& Entry)
@@ -4144,16 +4817,60 @@ void ATtdGameWorldActor::SyncNativeOpenTTDVehicles()
         }
         if (!Component) continue;
 
-        const float Yaw = static_cast<float>(Vehicle.direction % 8) * 45.0f;
+        // OpenTTD's Direction enum starts at north and advances clockwise
+        // (N=0, NE=1, E=2, ...). TTD3D's meshes face +X/east at zero yaw,
+        // with map +Y pointing south, so rotate the native index by -2.
+        const float Yaw = static_cast<float>(NativeDirectionToUnrealYawStep(Vehicle.direction)) * 45.0f;
         const FVector Position(
             static_cast<float>(Vehicle.x) * (TileSize / 16.0f),
             static_cast<float>(Vehicle.y) * (TileSize / 16.0f),
             static_cast<float>(Vehicle.z) * ZPerNativePixel + 45.0f);
-        Component->AddInstance(FTransform(FRotator(0.0f, Yaw, 0.0f), Position, FVector(0.95f)), false);
+        const FQuat TargetRotation = FRotator(0.0f, Yaw, 0.0f).Quaternion();
+        FVector StartLocation = Position;
+        FQuat StartRotation = TargetRotation;
+        if (const FNativeVehiclePresentation* Previous = NativeVehiclePresentations.Find(Vehicle.id))
+        {
+            StartLocation = FMath::Lerp(Previous->StartLocation, Previous->TargetLocation, PreviousAlpha);
+            StartRotation = FQuat::Slerp(Previous->StartRotation, Previous->TargetRotation, PreviousAlpha).GetNormalized();
+        }
+        const int32 InstanceIndex = Component->AddInstance(FTransform(StartRotation, StartLocation, FVector(0.95f)), false);
+        FNativeVehiclePresentation& Presentation = NextPresentations.Add(Vehicle.id);
+        Presentation.Component = Component;
+        Presentation.InstanceIndex = InstanceIndex;
+        Presentation.StartLocation = StartLocation;
+        Presentation.TargetLocation = Position;
+        Presentation.StartRotation = StartRotation;
+        Presentation.TargetRotation = TargetRotation;
     }
+    NativeVehiclePresentations = MoveTemp(NextPresentations);
     for (UInstancedStaticMeshComponent* Component : VehicleComponents)
     {
         if (Component) Component->MarkRenderStateDirty();
+    }
+}
+
+void ATtdGameWorldActor::UpdateNativeVehiclePresentation(float DeltaTime)
+{
+    if (!bNativeOpenTTDViewActive) return;
+    NativeVehicleInterpolationElapsed += FMath::Max(DeltaTime, 0.0f);
+    if (NativeVehiclePresentations.IsEmpty() || NativeVehicleInterpolationDuration <= 0.0f) return;
+
+    const float Alpha = FMath::Clamp(NativeVehicleInterpolationElapsed / NativeVehicleInterpolationDuration, 0.0f, 1.0f);
+    if (Alpha >= 1.0f) return;
+    TSet<UInstancedStaticMeshComponent*> DirtyComponents;
+    for (const TPair<uint32, FNativeVehiclePresentation>& Pair : NativeVehiclePresentations)
+    {
+        const FNativeVehiclePresentation& Presentation = Pair.Value;
+        if (!Presentation.Component || Presentation.InstanceIndex == INDEX_NONE) continue;
+        const FVector Location = FMath::Lerp(Presentation.StartLocation, Presentation.TargetLocation, Alpha);
+        const FQuat Rotation = FQuat::Slerp(Presentation.StartRotation, Presentation.TargetRotation, Alpha).GetNormalized();
+        Presentation.Component->UpdateInstanceTransform(Presentation.InstanceIndex,
+            FTransform(Rotation, Location, FVector(0.95f)), false, false, true);
+        DirtyComponents.Add(Presentation.Component);
+    }
+    for (UInstancedStaticMeshComponent* Component : DirtyComponents)
+    {
+        Component->MarkRenderStateDirty();
     }
 }
 
@@ -4686,9 +5403,120 @@ bool ATtdGameWorldActor::ReturnNativeToMainMenu()
         TEXT("OpenTTD is busy; try returning to the main menu again."));
 }
 
+bool ATtdGameWorldActor::ConnectNativeMultiplayer(const FString& Address, const FString& ClientName, const FString& Password, bool bJoinAsSpectator)
+{
+    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || Address.IsEmpty() || ClientName.IsEmpty()) return false;
+    return SubmitOrQueueNativeAction([this, Address, ClientName, Password, bJoinAsSpectator]()
+        {
+            return NativeOpenTTDClient && NativeOpenTTDClient->RequestConnectMultiplayer(Address, ClientName, Password, bJoinAsSpectator);
+        },
+        TEXT("Connecting to the OpenTTD multiplayer server."),
+        TEXT("OpenTTD is busy; try joining again."));
+}
+
+bool ATtdGameWorldActor::DisconnectNativeMultiplayer()
+{
+    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || !NativeOpenTTDSnapshot.bNativeNetworking) return false;
+    return SubmitOrQueueNativeAction([this]()
+        {
+            return NativeOpenTTDClient && NativeOpenTTDClient->RequestDisconnectMultiplayer();
+        },
+        TEXT("Disconnecting from the OpenTTD multiplayer server."),
+        TEXT("OpenTTD is busy; try disconnecting again."));
+}
+
 bool ATtdGameWorldActor::RequestNativeSavegameList()
 {
     return RequestNativeFileList(0);
+}
+
+bool ATtdGameWorldActor::RequestNativeNewGRFCatalog(uint8 Kind)
+{
+    if (Kind > 1 || !NativeOpenTTDClient || !NativeOpenTTDClient->IsConnected() ||
+        NativeOpenTTDClient->HasOutstandingRequest()) return false;
+    TArray<Ttd3dBridge::NewGRFRecord>& Destination = Kind == 0 ? NativeActiveNewGRFs : NativeInstalledNewGRFs;
+    Destination.Reset();
+    NativeNewGRFTotals[Kind] = 0;
+    PendingNativeNewGRFKind = Kind;
+    if (NativeOpenTTDClient->RequestNewGRFCatalog(Kind, 0)) return true;
+    PendingNativeNewGRFKind = UINT8_MAX;
+    return false;
+}
+
+bool ATtdGameWorldActor::ModifyNativeNewGRFs(uint8 Operation, int32 Index)
+{
+    if (!NativeOpenTTDClient || !NativeOpenTTDClient->IsConnected() || NativeOpenTTDClient->HasOutstandingRequest() ||
+        !NativeOpenTTDClient->RequestModifyNewGRFs(Operation, Index)) return false;
+    PendingNativeNewGRFOperation = Operation;
+    return true;
+}
+
+const TArray<Ttd3dBridge::NewGRFRecord>& ATtdGameWorldActor::GetNativeNewGRFs(uint8 Kind) const
+{
+    return Kind == 0 ? NativeActiveNewGRFs : NativeInstalledNewGRFs;
+}
+
+bool ATtdGameWorldActor::RequestNativeNewGRFParameters(uint32 ActiveGRFIndex)
+{
+    if (!NativeOpenTTDClient || !NativeOpenTTDClient->IsConnected() || NativeOpenTTDClient->HasOutstandingRequest()) return false;
+    NativeNewGRFParameters.Reset();
+    NativeNewGRFParameterTotal = 0;
+    NativeNewGRFParameterFlags = 0;
+    NativeNewGRFParameterGRFIndex = ActiveGRFIndex;
+    if (NativeOpenTTDClient->RequestNewGRFParameters(ActiveGRFIndex, 0)) return true;
+    NativeNewGRFParameterGRFIndex = UINT32_MAX;
+    return false;
+}
+
+bool ATtdGameWorldActor::ModifyNativeNewGRFParameter(uint32 ActiveGRFIndex, uint32 ParameterIndex, uint32 Value)
+{
+    if (!NativeOpenTTDClient || !NativeOpenTTDClient->IsConnected() || NativeOpenTTDClient->HasOutstandingRequest() ||
+        !NativeOpenTTDClient->RequestSetNewGRFParameter(ActiveGRFIndex, ParameterIndex, Value)) return false;
+    PendingNativeNewGRFOperation = 6;
+    NativeNewGRFParameterGRFIndex = ActiveGRFIndex;
+    return true;
+}
+
+bool ATtdGameWorldActor::RequestNativeNewGRFContentRefresh()
+{
+    if (!NativeOpenTTDClient || !NativeOpenTTDClient->IsConnected() || NativeOpenTTDClient->HasOutstandingRequest() ||
+        !NativeOpenTTDClient->RequestRefreshNewGRFContent()) return false;
+    NativeNewGRFOnlineContent.Reset();
+    NativeNewGRFOnlineContentTotalCount = 0;
+    NativeNewGRFOnlineContentState = Ttd3dBridge::NewGRFContentLoading;
+    NativeNewGRFContentNextPollOffset = 0;
+    NativeNewGRFContentPollSeconds = -1.0f;
+    NativeNewGRFContentDownloadTotalFiles = 0;
+    NativeNewGRFContentDownloadCompletedFiles = 0;
+    NativeNewGRFContentDownloadTotalBytes = 0;
+    NativeNewGRFContentDownloadedBytes = 0;
+    return true;
+}
+
+bool ATtdGameWorldActor::SetNativeNewGRFContentSelected(uint32 ContentId, bool bSelected)
+{
+    if (!NativeOpenTTDClient || !NativeOpenTTDClient->IsConnected() || NativeOpenTTDClient->HasOutstandingRequest() ||
+        !NativeOpenTTDClient->RequestSelectNewGRFContent(ContentId, bSelected)) return false;
+    NativeNewGRFContentNextPollOffset = 0;
+    NativeNewGRFContentPollSeconds = -1.0f;
+    return true;
+}
+
+bool ATtdGameWorldActor::DownloadNativeNewGRFContent()
+{
+    if (!NativeOpenTTDClient || !NativeOpenTTDClient->IsConnected() || NativeOpenTTDClient->HasOutstandingRequest() ||
+        !NativeOpenTTDClient->RequestDownloadNewGRFContent()) return false;
+    NativeNewGRFOnlineContentState = Ttd3dBridge::NewGRFContentDownloading;
+    NativeNewGRFContentPollSeconds = -1.0f;
+    return true;
+}
+
+bool ATtdGameWorldActor::CancelNativeNewGRFContentDownload()
+{
+    if (!NativeOpenTTDClient || !NativeOpenTTDClient->IsConnected() || NativeOpenTTDClient->HasOutstandingRequest() ||
+        !NativeOpenTTDClient->RequestCancelNewGRFContentDownload()) return false;
+    NativeNewGRFContentPollSeconds = -1.0f;
+    return true;
 }
 
 bool ATtdGameWorldActor::RequestNativeFileList(uint8 FileType, uint32 Offset)
@@ -4704,6 +5532,20 @@ bool ATtdGameWorldActor::RequestNativeFileList(uint8 FileType, uint32 Offset)
     }
     PendingNativeFileListType = -1;
     return true;
+}
+
+bool ATtdGameWorldActor::RequestNativeScenarioPreview(const FString& FilePath)
+{
+    if (!NativeOpenTTDClient || !IsNativeBridgeConnected() || bNativeScenarioPreviewPending) return false;
+    NativeScenarioPreview = {};
+    NativeScenarioPreview.Error = TEXT("Reading scenario details from OpenTTD...");
+    NativeScenarioPreviewPath = FilePath;
+    bNativeScenarioPreviewPending = NativeOpenTTDClient->RequestScenarioPreview(FilePath);
+    if (!bNativeScenarioPreviewPending)
+    {
+        NativeScenarioPreview.Error = TEXT("OpenTTD is busy with another request.");
+    }
+    return bNativeScenarioPreviewPending;
 }
 
 bool ATtdGameWorldActor::BrowseNativeFileDirectory(uint8 FileType, int32 Index)
@@ -5694,7 +6536,7 @@ FString ATtdGameWorldActor::DescribeTileEntity(ttd3d::sim::TileCoord Tile) const
         uint32 TotalWait = 0;
         for (uint32 W : St.waiting_cargo) TotalWait += W;
         Desc += FString::Printf(TEXT("\n%s | Waiting: %u | Rating: %u%%"),
-            *GetStationName(static_cast<uint32>(StId)), TotalWait, (St.ratings[1] * 100u) / 255u);
+            *GetStationName(static_cast<uint32>(StId)), TotalWait, (static_cast<uint32>(St.ratings[1]) * 101u) >> 8);
     }
     if (const int32 DpId = FindDepotAtTile(Tile); DpId >= 0)
     {
@@ -5822,7 +6664,7 @@ FString ATtdGameWorldActor::GetNativeTileDescription(ttd3d::sim::TileCoord Tile)
                 }
                 return Ids.IsEmpty() ? FString(TEXT("none")) : Ids;
             };
-            const uint32 AverageRatingPercent = Entity->metric_d == 0 ? 0 : (Entity->metric_c * 100u) / 255u;
+            const uint32 AverageRatingPercent = Entity->metric_d == 0 ? 0 : (Entity->metric_c * 101u) >> 8;
             Details += FString::Printf(TEXT(" | %s | station ID %u | facilities 0x%02x | owner %u | waiting %u | average rating %u%% (%u cargo types) | accepted cargo IDs %s | rated cargo IDs %s"),
                 *FString(Name.Length(), Name.Get()), Entity->id, Entity->metric_a, Entity->owner, Entity->metric_b,
                 AverageRatingPercent, Entity->metric_d, *CargoIds(Entity->cargo_acceptance_mask), *CargoIds(Entity->cargo_rating_mask));
@@ -5835,7 +6677,7 @@ FString ATtdGameWorldActor::GetNativeTileDescription(ttd3d::sim::TileCoord Tile)
                 if (ShownCargoRows >= 8) continue;
                 const bool bAccepted = (Cargo.flags & 0x01) != 0;
                 const bool bHasRating = (Cargo.flags & 0x02) != 0;
-                const uint32 RatingPercent = bHasRating ? (static_cast<uint32>(Cargo.rating) * 100u) / 255u : 0u;
+                const uint32 RatingPercent = bHasRating ? (static_cast<uint32>(Cargo.rating) * 101u) >> 8 : 0u;
                 Details += FString::Printf(TEXT(" | cargo %u waiting %u%s"), Cargo.cargo_type, Cargo.waiting,
                     bHasRating ? *FString::Printf(TEXT(" rating %u%%"), RatingPercent) : TEXT(""));
                 if (bAccepted) Details += TEXT(" accepted");

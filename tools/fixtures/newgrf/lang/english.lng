@@ -1,0 +1,9 @@
+##grflangid 0x01
+STR_GRF_NAME : TTD3D Action14 Parameter Fixture
+STR_GRF_DESC : Parameter fixture for isolated TTD3D conformance checks.
+STR_PARAM_NAME : Integer Fixture Value
+STR_PARAM_DESC : Verifies staged integer parameter metadata and value round trips.
+STR_BOOL_NAME : Boolean Fixture Toggle
+STR_BOOL_DESC : Verifies staged boolean parameter metadata and toggle round trips.
+STR_LEGACY_NAME : TTD3D Legacy Parameter Fixture
+STR_LEGACY_DESC : Legacy parameter fixture for isolated TTD3D conformance checks.

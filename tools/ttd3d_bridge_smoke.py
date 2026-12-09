@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import hashlib
 import os
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 from pathlib import Path
@@ -124,6 +126,11 @@ class VehicleDetailRecord(ctypes.Structure):
         ("timetable_start_year", ctypes.c_int32), ("timetable_start_month", ctypes.c_uint8),
         ("timetable_start_day", ctypes.c_uint8), ("timetable_start_reserved", ctypes.c_uint8 * 2),
         ("lateness_counter", ctypes.c_int32),
+        ("unit_number", ctypes.c_uint32), ("age_days", ctypes.c_uint32),
+        ("time_to_live_days", ctypes.c_uint32), ("max_speed", ctypes.c_uint16),
+        ("total_length", ctypes.c_uint16), ("total_value", ctypes.c_int64),
+        ("cargo_capacity_by_type", ctypes.c_uint32 * 64),
+        ("display_name", ctypes.c_char * 128),
     ]
 
 
@@ -148,6 +155,21 @@ class CompanyFinanceYearRecord(ctypes.Structure):
         ("economy_year", ctypes.c_int32),
         ("category_amounts", ctypes.c_int64 * 13),
     ]
+
+
+class SubsidyRecord(ctypes.Structure):
+    _fields_ = [
+        ("id", ctypes.c_uint16), ("remaining_months", ctypes.c_uint16),
+        ("source_tile", ctypes.c_uint32), ("destination_tile", ctypes.c_uint32),
+        ("cargo_type", ctypes.c_uint8), ("source_type", ctypes.c_uint8),
+        ("destination_type", ctypes.c_uint8), ("awarded_company", ctypes.c_uint8),
+        ("cargo_name", ctypes.c_char * 64), ("source_name", ctypes.c_char * 64),
+        ("destination_name", ctypes.c_char * 64), ("company_name", ctypes.c_char * 64),
+    ]
+
+
+if ctypes.sizeof(SubsidyRecord) != 272:
+    raise RuntimeError(f"Python SubsidyRecord ABI mismatch: {ctypes.sizeof(SubsidyRecord)} != 272")
 
 
 class MapOverviewRecord(ctypes.Structure):
@@ -209,6 +231,15 @@ class NewGameSettingsRecord(ctypes.Structure):
                 ("water_border_preset", ctypes.c_uint8), ("freeform_edges", ctypes.c_uint8)]
 
 
+class ObjectSpecRecord(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_uint16), ("width", ctypes.c_uint8), ("height", ctypes.c_uint8),
+                ("views", ctypes.c_uint8), ("flags", ctypes.c_uint8), ("name", ctypes.c_char * 128)]
+
+
+if ctypes.sizeof(ObjectSpecRecord) != 134:
+    raise RuntimeError(f"Python ObjectSpecRecord ABI mismatch: {ctypes.sizeof(ObjectSpecRecord)} != 134")
+
+
 class HighScoreRecord(ctypes.Structure):
     _fields_ = [("score", ctypes.c_uint16), ("profile", ctypes.c_uint8), ("reserved", ctypes.c_uint8),
                 ("name", ctypes.c_char * 96)]
@@ -223,12 +254,51 @@ class NewsRecord(ctypes.Structure):
 class GameOptionRecord(ctypes.Structure):
     _fields_ = [("name", ctypes.c_char * 96), ("title", ctypes.c_char * 512), ("help", ctypes.c_char * 1024),
                 ("value", ctypes.c_int32), ("minimum", ctypes.c_int32),
-                ("maximum", ctypes.c_int32), ("default_value", ctypes.c_int32), ("step", ctypes.c_int32),
-                ("flags", ctypes.c_uint16)]
+                ("maximum", ctypes.c_int32), ("default_value", ctypes.c_int32), ("newgame_value", ctypes.c_int32),
+                ("step", ctypes.c_int32),
+                ("flags", ctypes.c_uint16), ("choice_count", ctypes.c_uint8), ("category", ctypes.c_uint8),
+                ("choice_labels", (ctypes.c_char * 128) * 32)]
 
 
-if ctypes.sizeof(GameOptionRecord) != 1656:
-    raise RuntimeError(f"Python GameOptionRecord ABI mismatch: {ctypes.sizeof(GameOptionRecord)} != 1656")
+if ctypes.sizeof(GameOptionRecord) != 5756:
+    raise RuntimeError(f"Python GameOptionRecord ABI mismatch: {ctypes.sizeof(GameOptionRecord)} != 5756")
+
+
+class NewGRFRecord(ctypes.Structure):
+    _fields_ = [("catalog_index", ctypes.c_uint32), ("grfid", ctypes.c_uint32),
+                ("version", ctypes.c_uint32), ("flags", ctypes.c_uint32),
+                ("parameter_count", ctypes.c_uint16), ("status", ctypes.c_uint8),
+                ("reserved", ctypes.c_uint8), ("md5sum", ctypes.c_uint8 * 16),
+                ("name", ctypes.c_char * 128), ("description", ctypes.c_char * 256),
+                ("filename", ctypes.c_char * 256)]
+
+
+if ctypes.sizeof(NewGRFRecord) != 676:
+    raise RuntimeError(f"Python NewGRFRecord ABI mismatch: {ctypes.sizeof(NewGRFRecord)} != 676")
+
+
+class NewGRFParameterRecord(ctypes.Structure):
+    _fields_ = [("index", ctypes.c_uint32), ("value", ctypes.c_uint32),
+                ("default_value", ctypes.c_uint32), ("minimum", ctypes.c_uint32),
+                ("maximum", ctypes.c_uint32), ("type", ctypes.c_uint8),
+                ("flags", ctypes.c_uint8), ("reserved", ctypes.c_uint16),
+                ("name", ctypes.c_char * 128), ("description", ctypes.c_char * 256)]
+
+
+if ctypes.sizeof(NewGRFParameterRecord) != 408:
+    raise RuntimeError(f"Python NewGRFParameterRecord ABI mismatch: {ctypes.sizeof(NewGRFParameterRecord)} != 408")
+
+
+class NewGRFContentRecord(ctypes.Structure):
+    _fields_ = [("content_id", ctypes.c_uint32), ("grfid", ctypes.c_uint32),
+                ("file_size", ctypes.c_uint32), ("state", ctypes.c_uint32),
+                ("flags", ctypes.c_uint32), ("md5sum", ctypes.c_uint8 * 16),
+                ("name", ctypes.c_char * 128), ("version", ctypes.c_char * 64),
+                ("description", ctypes.c_char * 256), ("url", ctypes.c_char * 256)]
+
+
+if ctypes.sizeof(NewGRFContentRecord) != 740:
+    raise RuntimeError(f"Python NewGRFContentRecord ABI mismatch: {ctypes.sizeof(NewGRFContentRecord)} != 740")
 
 
 class SharedState(ctypes.Structure):
@@ -242,7 +312,7 @@ class SharedState(ctypes.Structure):
         ("request_x", ctypes.c_int32), ("request_y", ctypes.c_int32),
         ("request_width", ctypes.c_uint32), ("request_height", ctypes.c_uint32),
         ("request_argument", ctypes.c_uint32), ("request_game_option_name", ctypes.c_char * 96),
-        ("tile_count", ctypes.c_uint32),
+        ("request_network_client_name", ctypes.c_char * 25), ("tile_count", ctypes.c_uint32),
         ("vehicle_count", ctypes.c_uint32), ("vehicles_truncated", ctypes.c_uint32),
         ("server_epoch", ctypes.c_uint32),
         ("map_generation", ctypes.c_uint32),
@@ -292,6 +362,10 @@ class SharedState(ctypes.Structure):
         ("map_overview_count", ctypes.c_uint32), ("map_overview", MapOverviewRecord * MAP_OVERVIEW_CELLS),
         ("refit_options_vehicle_id", ctypes.c_uint32), ("refit_option_count", ctypes.c_uint32),
         ("refit_options", RefitOptionRecord * 16384),
+        ("autoreplace_candidate_from_engine", ctypes.c_uint32),
+        ("autoreplace_candidate_count", ctypes.c_uint32), ("autoreplace_candidates_truncated", ctypes.c_uint32),
+        ("autoreplace_candidates", ctypes.c_uint16 * 4096),
+        ("autoreplace_candidate_source_name", ctypes.c_char * 128),
         ("entity_directory_total_count", ctypes.c_uint32), ("entity_directory_offset", ctypes.c_uint32),
         ("command_error_text", ctypes.c_char * 512), ("command_extra_error_text", ctypes.c_char * 512),
         ("new_game_settings", NewGameSettingsRecord), ("native_game_mode", ctypes.c_uint32),
@@ -308,15 +382,48 @@ class SharedState(ctypes.Structure):
         ("native_game_option_count", ctypes.c_uint32), ("native_game_option_total_count", ctypes.c_uint32),
         ("native_game_options_truncated", ctypes.c_uint32),
         ("native_game_options", GameOptionRecord * 1024),
+        ("scenario_preview_valid", ctypes.c_uint32),
+        ("scenario_preview_checkable", ctypes.c_uint32),
+        ("scenario_preview_map_width", ctypes.c_uint32),
+        ("scenario_preview_map_height", ctypes.c_uint32),
+        ("scenario_preview_starting_year", ctypes.c_int32),
+        ("scenario_preview_landscape", ctypes.c_uint8),
+        ("scenario_preview_grf_compatibility", ctypes.c_uint8),
+        ("scenario_preview_grf_count", ctypes.c_uint16),
+        ("scenario_preview_error", ctypes.c_char * 512),
+        ("object_spec_count", ctypes.c_uint32), ("object_spec_total_count", ctypes.c_uint32),
+        ("object_specs_truncated", ctypes.c_uint32),
+        ("object_specs", ObjectSpecRecord * 1024),
+        ("object_spec_offset", ctypes.c_uint32),
+        ("object_spec_available_count", ctypes.c_uint32),
+        ("newgrf_count", ctypes.c_uint32), ("newgrf_total_count", ctypes.c_uint32),
+        ("newgrf_offset", ctypes.c_uint32), ("newgrf_truncated", ctypes.c_uint32),
+        ("newgrf_catalog_kind", ctypes.c_uint32), ("newgrfs", NewGRFRecord * 128),
+        ("newgrf_parameter_count", ctypes.c_uint32), ("newgrf_parameter_total_count", ctypes.c_uint32),
+        ("newgrf_parameter_offset", ctypes.c_uint32), ("newgrf_parameter_truncated", ctypes.c_uint32),
+        ("newgrf_parameter_catalog_index", ctypes.c_uint32), ("newgrf_parameter_flags", ctypes.c_uint32),
+        ("newgrf_parameters", NewGRFParameterRecord * 128),
+        ("newgrf_content_state", ctypes.c_uint32), ("newgrf_content_count", ctypes.c_uint32),
+        ("newgrf_content_total_count", ctypes.c_uint32), ("newgrf_content_offset", ctypes.c_uint32),
+        ("newgrf_content_truncated", ctypes.c_uint32),
+        ("newgrf_content_download_total_files", ctypes.c_uint32),
+        ("newgrf_content_download_completed_files", ctypes.c_uint32),
+        ("newgrf_content_download_total_bytes", ctypes.c_uint64),
+        ("newgrf_content_downloaded_bytes", ctypes.c_uint64),
+        ("newgrf_content", NewGRFContentRecord * 128),
+        ("subsidy_count", ctypes.c_uint32), ("subsidy_total_count", ctypes.c_uint32),
+        ("subsidies_truncated", ctypes.c_uint32), ("subsidies", SubsidyRecord * 256),
+        ("native_company_name", ctypes.c_char * 128),
+        ("native_president_name", ctypes.c_char * 128),
     ]
 
 
-MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v121"
-REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v121.RequestMutex"
-SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v121.ServerMutex"
+MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v142"
+REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v142.RequestMutex"
+SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v142.ServerMutex"
 FILE_MAP_ALL_ACCESS = 0xF001F
 EXPECTED_MAGIC = 0x33445454
-EXPECTED_VERSION = 121
+EXPECTED_VERSION = 142
 SURFACE_SNOW = 0x20
 SURFACE_DESERT = 0x40
 SURFACE_RAINFOREST = 0x80
@@ -347,6 +454,14 @@ def main() -> int:
     parser.add_argument("--canal-only", action="store_true", help="Run the native canal quote, diagonal build, and removal conformance case.")
     parser.add_argument("--lock-only", action="store_true", help="Run the native lock quote, slope-derived build, and removal conformance case.")
     parser.add_argument("--intro-startup", action="store_true", help="Test native intro/menu startup and transitions; requires --new-game-only.")
+    parser.add_argument("--multiplayer-join", metavar="ADDRESS", help="Join an already-running OpenTTD server from intro mode and verify native network/map state.")
+    parser.add_argument("--multiplayer-password", default="", help="Optional password for --multiplayer-join.")
+    parser.add_argument("--multiplayer-client-name", default="TTD3D conformance", help="Native client name for --multiplayer-join.")
+    parser.add_argument("--multiplayer-spectator", action="store_true", help="Join the --multiplayer-join server as a spectator.")
+    parser.add_argument("--multiplayer-expect-failure", action="store_true", help="Verify an unsuccessful password/server join never reaches networked map state.")
+    parser.add_argument("--online-content-only", action="store_true", help="Exercise native BaNaNaS NewGRF listing, selection, and temporary download; requires --intro-startup.")
+    parser.add_argument("--online-catalog-only", action="store_true", help="Exercise native BaNaNaS listing and selection without downloading; requires --intro-startup.")
+    parser.add_argument("--online-download-timeout", type=float, default=180.0, help="Maximum seconds to wait for BaNaNaS download completion in --online-content-only mode.")
     parser.add_argument("--file-catalogs-only", action="store_true", help="Inspect the native savegame, scenario and heightmap file catalogs.")
     parser.add_argument("--scenario-editor-only", action="store_true", help="Verify native scenario catalogs and loading the empty fixture into Scenario Editor without attempting Play Scenario.")
     parser.add_argument(
@@ -356,6 +471,14 @@ def main() -> int:
     args = parser.parse_args()
     if args.intro_startup and (not args.new_game_only or args.mode != "singleplayer"):
         parser.error("--intro-startup requires --new-game-only and --mode singleplayer")
+    if args.multiplayer_join and not args.intro_startup:
+        parser.error("--multiplayer-join requires --intro-startup")
+    if args.multiplayer_expect_failure and not args.multiplayer_join:
+        parser.error("--multiplayer-expect-failure requires --multiplayer-join")
+    if (args.online_content_only or args.online_catalog_only) and not args.intro_startup:
+        parser.error("online content checks require --intro-startup")
+    if args.online_download_timeout <= 0:
+        parser.error("--online-download-timeout must be positive")
     if args.scenario_editor_only and (not args.file_catalogs_only or args.mode != "singleplayer"):
         parser.error("--scenario-editor-only requires --file-catalogs-only and --mode singleplayer")
     if args.canal_only and args.mode != "singleplayer":
@@ -368,9 +491,9 @@ def main() -> int:
         if not (runtime / folder).is_dir():
             parser.error(f"{runtime} is missing {folder}; stage matching OpenTTD data beside the executable")
 
-    if ctypes.sizeof(TileRecord) != 48 or ctypes.sizeof(VehicleRecord) != 40 or ctypes.sizeof(GroupRecord) != 136 or ctypes.sizeof(AutoReplaceRuleRecord) != 264 or ctypes.sizeof(NativeEntityRecord) != 152 or ctypes.sizeof(StationCargoRecord) != 12 or ctypes.sizeof(VehicleDetailRecord) != 192 or ctypes.sizeof(VehicleOrderRecord) != 32 or ctypes.sizeof(CompanyFinanceYearRecord) != 112 or ctypes.sizeof(MapOverviewRecord) != 12 or ctypes.sizeof(EngineRecord) != 176 or ctypes.sizeof(CargoRecord) != 132 or ctypes.sizeof(AirportRecord) != 136 or ctypes.sizeof(RailTypeRecord) != 132 or ctypes.sizeof(RefitOptionRecord) != 160:
+    if ctypes.sizeof(TileRecord) != 48 or ctypes.sizeof(VehicleRecord) != 40 or ctypes.sizeof(GroupRecord) != 136 or ctypes.sizeof(AutoReplaceRuleRecord) != 264 or ctypes.sizeof(NativeEntityRecord) != 152 or ctypes.sizeof(StationCargoRecord) != 12 or ctypes.sizeof(VehicleDetailRecord) != 600 or ctypes.sizeof(VehicleOrderRecord) != 32 or ctypes.sizeof(CompanyFinanceYearRecord) != 112 or ctypes.sizeof(MapOverviewRecord) != 12 or ctypes.sizeof(EngineRecord) != 176 or ctypes.sizeof(CargoRecord) != 132 or ctypes.sizeof(AirportRecord) != 136 or ctypes.sizeof(RailTypeRecord) != 132 or ctypes.sizeof(RefitOptionRecord) != 160:
         raise RuntimeError("Python ABI layout does not match the bridge record sizes")
-    if SharedState.tiles.offset != 192:
+    if SharedState.tiles.offset != 224:
         raise RuntimeError(f"Python SharedState tile offset is {SharedState.tiles.offset}, expected 192")
 
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -403,6 +526,18 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="ttd3d-bridge-smoke-") as temp:
         temp_path = Path(temp)
         config = temp_path / "openttd.cfg"
+        if args.intro_startup:
+            # Put deterministic NewGRF fixtures under the private working
+            # directory selected by -c. This never touches the user's GRF
+            # installation and lets the native scanner discover real files.
+            fixture_source = Path(__file__).parent / "fixtures" / "newgrf"
+            fixture_dir = temp_path / "newgrf"
+            fixture_dir.mkdir(parents=True, exist_ok=True)
+            for filename in ("ttd3d_parameter_fixture.grf", "ttd3d_legacy_fixture.grf"):
+                source = fixture_source / filename
+                if not source.is_file():
+                    parser.error(f"Missing NewGRF parameter conformance fixture: {source}")
+                (fixture_dir / filename).write_bytes(source.read_bytes())
         mode_index = {"days": 0, "seconds": 1, "ticks": 2}.get(args.timetable_mode)
         # A private config must select base media explicitly. Otherwise
         # OpenTTD can stop in first-run setup before the game loop publishes
@@ -473,6 +608,7 @@ def main() -> int:
         request_mutex = None
         owns_request_mutex = False
         file_catalogs_completed = False
+        online_content_completed = False
         try:
             deadline = time.monotonic() + 30
             while mapping is None and time.monotonic() < deadline:
@@ -511,7 +647,10 @@ def main() -> int:
                 sequence = 0
 
                 def intro_request(kind: int, x: int = 0, y: int = 0,
-                                  options: dict[str, int] | None = None) -> None:
+                                  options: dict[str, int] | None = None, argument: int = 0,
+                                  request_width: int = 0, request_height: int = 0,
+                                  filename: str | None = None, setting_name: str | None = None,
+                                  client_name: str | None = None, timeout_seconds: float = 5.0) -> None:
                     nonlocal sequence
                     lock_result = kernel32.WaitForSingleObject(request_mutex, 0)
                     if lock_result not in (0, 0x80):
@@ -520,44 +659,420 @@ def main() -> int:
                     state.request_x = x
                     state.request_y = y
                     state.request_width = 0
-                    state.request_height = 0
-                    state.request_argument = 0
-                    state.request_filename = b""
+                    state.request_height = request_height
+                    state.request_argument = argument
+                    state.request_width = request_width
+                    state.request_filename = filename.encode("utf-8") if filename else b""
+                    state.request_game_option_name = setting_name.encode("utf-8") if setting_name else b""
+                    state.request_network_client_name = client_name.encode("utf-8") if client_name else b""
                     for name, value in (options or {}).items():
                         setattr(state.new_game_settings, name, value)
                     state.request_kind = kind
                     kernel32.FlushProcessWriteBuffers()
                     state.request_sequence = sequence
-                    deadline = time.monotonic() + 5
+                    deadline = time.monotonic() + timeout_seconds
                     while state.response_sequence != sequence and time.monotonic() < deadline:
                         time.sleep(0.02)
                     if state.response_sequence != sequence:
-                        raise TimeoutError(f"OpenTTD did not complete intro request kind {kind}")
-                    if kind in (56, 61, 63) and (state.status != 4 or state.command_result != 1):
+                        raise TimeoutError(f"OpenTTD did not complete intro request kind {kind}; response={state.response_sequence}, status={state.status}, command_result={state.command_result}, error={state.command_error:#x}, mode={state.native_game_mode}, paused={state.native_paused}, game_speed={state.native_game_speed}, company_valid={state.company_valid}")
+                    if kind in (56, 61, 63, 105) and (state.status != 4 or state.command_result != 1):
                         raise RuntimeError(
                             f"OpenTTD rejected intro request kind {kind}: "
                             f"status={state.status}, result={state.command_result}, error={state.command_error:#x}"
                         )
+                    if kind == 67 and (state.status != 4 or state.command_result != 1):
+                        raise RuntimeError(f"OpenTTD rejected intro setting request: result={state.command_result}, error={state.command_error:#x}")
+                    if kind == 1 and state.status != 1:
+                        raise RuntimeError(f"OpenTTD returned invalid region-snapshot status {state.status}")
+                    if kind == 39 and state.status != 7:
+                        raise RuntimeError(f"OpenTTD returned invalid multiplayer map-overview status {state.status}")
+                    if kind in (2, 3) and state.status != 4:
+                        raise RuntimeError(f"OpenTTD returned invalid multiplayer gameplay-command status {state.status}")
                     if kind == 64 and state.status != 10:
                         raise RuntimeError(f"OpenTTD returned invalid runtime-state status {state.status}")
+                    if kind == 97 and state.status != 14:
+                        raise RuntimeError(f"OpenTTD returned invalid NewGRF catalog status {state.status}")
+                    if kind == 99 and state.status != 15:
+                        raise RuntimeError(f"OpenTTD returned invalid NewGRF parameter status {state.status}")
+                    if kind == 101 and state.status != 16:
+                        raise RuntimeError(f"OpenTTD returned invalid online NewGRF content status {state.status}")
+                    if kind == 98 and (state.status != 4 or state.command_result != 1):
+                        raise RuntimeError(f"OpenTTD rejected NewGRF staging operation: result={state.command_result}, error={state.command_error:#x}")
                     kernel32.ReleaseMutex(request_mutex)
 
                 def wait_for_mode(mode: int, timeout: float = 90.0) -> None:
                     deadline = time.monotonic() + timeout
                     while time.monotonic() < deadline:
                         intro_request(64)
-                        if state.native_game_mode == mode:
+                        if (state.native_game_mode & 0xFF) == mode:
                             return
                         time.sleep(0.2)
                     raise TimeoutError(f"OpenTTD did not enter game mode {mode}; last mode={state.native_game_mode}")
 
+                def read_newgrf_parameters(grf_index: int) -> tuple[list[NewGRFParameterRecord], int]:
+                    rows: list[NewGRFParameterRecord] = []
+                    total: int | None = None
+                    flags: int | None = None
+                    while total is None or len(rows) < total:
+                        offset = len(rows)
+                        intro_request(99, grf_index, offset, argument=1)
+                        if state.newgrf_parameter_catalog_index != grf_index or state.newgrf_parameter_offset != offset or state.newgrf_parameter_count > 1:
+                            raise RuntimeError("OpenTTD returned inconsistent NewGRF parameter catalog metadata")
+                        if total is None:
+                            total = state.newgrf_parameter_total_count
+                            flags = state.newgrf_parameter_flags
+                        elif total != state.newgrf_parameter_total_count:
+                            raise RuntimeError("NewGRF parameter count changed during paging")
+                        page = [NewGRFParameterRecord.from_buffer_copy(state.newgrf_parameters[i])
+                                for i in range(state.newgrf_parameter_count)]
+                        if total > offset and not page:
+                            raise RuntimeError("OpenTTD NewGRF parameter paging stopped early")
+                        rows.extend(page)
+                    return rows, flags or 0
+
                 intro_request(64)
-                if state.native_game_mode != 0:
+                if (state.native_game_mode & 0xFF) != 0:
                     raise RuntimeError(f"OpenTTD did not start at its native intro menu: mode={state.native_game_mode}")
+                company_default = next((state.native_game_options[i] for i in range(state.native_game_option_count)
+                    if bytes(state.native_game_options[i].name).split(b"\0", 1)[0].decode("utf-8") == "company.engine_renew"), None)
+                if company_default is None or not company_default.flags & (1 << 9) or not company_default.flags & 1:
+                    raise RuntimeError("OpenTTD intro menu did not expose editable company settings defaults")
+                original_company_default = company_default.value
+                selected_company_default = 0 if original_company_default else 1
+                intro_request(67, selected_company_default, argument=4, setting_name="company.engine_renew")
                 if state.highscore_count != 20:
                     raise RuntimeError(f"OpenTTD intro highscore query returned {state.highscore_count} records, expected 20")
                 if any(record.profile > 3 for record in state.highscores[:state.highscore_count]):
                     raise RuntimeError("OpenTTD returned an invalid highscore profile")
+                intro_request(97, 0, 0, argument=128)
+                original_newgame_set = [(state.newgrfs[i].grfid, bytes(state.newgrfs[i].md5sum))
+                                         for i in range(state.newgrf_count)]
+                intro_request(97, 0, 1, argument=128)
+                installed_rows = [NewGRFRecord.from_buffer_copy(state.newgrfs[i]) for i in range(state.newgrf_count)]
+                valid_rows = []
+                seen_newgrf_ids = {grfid for grfid, _ in original_newgame_set}
+                for record in installed_rows:
+                    if record.flags & ((1 << 0) | (1 << 1)) or record.grfid in seen_newgrf_ids:
+                        continue
+                    valid_rows.append(record)
+                    seen_newgrf_ids.add(record.grfid)
+                if args.intro_startup:
+                    def fixture_name(record: NewGRFRecord) -> str:
+                        return bytes(record.filename).split(b"\0", 1)[0].decode("utf-8", errors="replace").lower()
+
+                    fixture_names = ("ttd3d_parameter_fixture.grf", "ttd3d_legacy_fixture.grf")
+                    found_fixture_names = {fixture_name(record) for record in valid_rows}
+                    if any(name not in found_fixture_names for name in fixture_names):
+                        raise RuntimeError(f"OpenTTD did not discover both isolated NewGRF parameter fixtures: {sorted(found_fixture_names)}")
+                    valid_rows.sort(key=lambda record: fixture_names.index(fixture_name(record))
+                                    if fixture_name(record) in fixture_names else len(fixture_names))
+                if len(valid_rows) >= 2:
+                    intro_request(98, 0, valid_rows[0].catalog_index)
+                    intro_request(98, 0, valid_rows[1].catalog_index)
+                    intro_request(97, 0, 0, argument=128)
+                    staged = [(state.newgrfs[i].grfid, bytes(state.newgrfs[i].md5sum))
+                              for i in range(state.newgrf_count)]
+                    expected = original_newgame_set + [
+                        (valid_rows[0].grfid, bytes(valid_rows[0].md5sum)),
+                        (valid_rows[1].grfid, bytes(valid_rows[1].md5sum))]
+                    if staged != expected:
+                        raise RuntimeError("Adding installed NewGRFs did not append the selected configurations in order")
+                    first_added = len(original_newgame_set)
+                    parameters_verified = 0
+                    for active_index, installed_record in ((first_added, valid_rows[0]), (first_added + 1, valid_rows[1])):
+                        parameters, parameter_flags = read_newgrf_parameters(active_index)
+                        if len(parameters) != installed_record.parameter_count:
+                            raise RuntimeError("Installed and active NewGRF parameter counts disagree")
+                        if args.intro_startup and "ttd3d_parameter_fixture.grf" in bytes(installed_record.filename).split(b"\0", 1)[0].decode("utf-8", errors="replace").lower():
+                            if len(parameters) != 2 or not (parameter_flags & 1):
+                                raise RuntimeError("Action 14 fixture did not publish both parameter rows")
+                            integer_parameter, boolean_parameter = parameters
+                            integer_name = bytes(integer_parameter.name).split(b"\0", 1)[0].decode("utf-8", errors="replace")
+                            integer_description = bytes(integer_parameter.description).split(b"\0", 1)[0].decode("utf-8", errors="replace")
+                            boolean_name = bytes(boolean_parameter.name).split(b"\0", 1)[0].decode("utf-8", errors="replace")
+                            boolean_description = bytes(boolean_parameter.description).split(b"\0", 1)[0].decode("utf-8", errors="replace")
+                            if (integer_parameter.value, integer_parameter.default_value, integer_parameter.minimum,
+                                    integer_parameter.maximum, integer_parameter.type) != (4, 4, 2, 9, 0):
+                                raise RuntimeError("Action 14 integer current/default value, range, or type did not match the fixture")
+                            if (boolean_parameter.value, boolean_parameter.default_value, boolean_parameter.minimum,
+                                    boolean_parameter.maximum, boolean_parameter.type) != (1, 1, 0, 0xFFFFFFFF, 1):
+                                actual_boolean_metadata = (boolean_parameter.value, boolean_parameter.default_value,
+                                                           boolean_parameter.minimum, boolean_parameter.maximum,
+                                                           boolean_parameter.type)
+                                raise RuntimeError(f"Action 14 boolean metadata did not match the fixture: {actual_boolean_metadata}")
+                            if "Integer Fixture Value" not in integer_name or "round trips" not in integer_description:
+                                raise RuntimeError("Action 14 integer name or description did not resolve from NewGRF text")
+                            if "Boolean Fixture Toggle" not in boolean_name or "toggle round trips" not in boolean_description:
+                                raise RuntimeError("Action 14 boolean name or description did not resolve from NewGRF text")
+                            for parameter, low_request, low_result, high_request, high_result in (
+                                    (integer_parameter, 0, 2, 100, 9),):
+                                for requested, expected_value in ((low_request, low_result), (high_request, high_result)):
+                                    intro_request(98, 6, active_index, argument=requested, request_width=parameter.index)
+                                    clamped, _ = read_newgrf_parameters(active_index)
+                                    if clamped[parameter.index].value != expected_value:
+                                        raise RuntimeError("OpenTTD did not clamp the Action 14 integer value to its native range")
+                                intro_request(98, 6, active_index, argument=parameter.value, request_width=parameter.index)
+                        if parameters:
+                            parameter = parameters[0]
+                            candidate = (0 if parameter.value else 1) if parameter.type == 1 else (
+                                parameter.value + 1 if parameter.value < parameter.maximum else
+                                parameter.value - 1 if parameter.value > parameter.minimum else parameter.value)
+                            if candidate != parameter.value:
+                                intro_request(98, 6, active_index, argument=candidate, request_width=parameter.index)
+                                changed, _ = read_newgrf_parameters(active_index)
+                                if changed[0].value != candidate:
+                                    raise RuntimeError("OpenTTD did not retain the staged NewGRF parameter update")
+                                intro_request(98, 6, active_index, argument=parameter.value, request_width=parameter.index)
+                                restored_parameters, _ = read_newgrf_parameters(active_index)
+                                if restored_parameters[0].value != parameter.value:
+                                    raise RuntimeError("OpenTTD did not restore the original staged NewGRF parameter value")
+                            parameters_verified += len(parameters)
+                        elif not (parameter_flags & 1):
+                            intro_request(98, 7, active_index)
+                            legacy_parameters, _ = read_newgrf_parameters(active_index)
+                            if len(legacy_parameters) != 1:
+                                raise RuntimeError("Adding a legacy NewGRF parameter did not create one editable row")
+                            intro_request(98, 6, active_index, argument=42, request_width=0)
+                            changed, _ = read_newgrf_parameters(active_index)
+                            if changed[0].value != 42:
+                                raise RuntimeError("OpenTTD did not retain an edited legacy NewGRF parameter")
+                            intro_request(98, 6, active_index, argument=0, request_width=0)
+                            intro_request(98, 8, active_index)
+                            legacy_parameters, _ = read_newgrf_parameters(active_index)
+                            if legacy_parameters:
+                                raise RuntimeError("Removing the final legacy NewGRF parameter left a row behind")
+                            parameters_verified += 1
+                    intro_request(98, 3, first_added)
+                    intro_request(97, 0, 0, argument=128)
+                    reordered = [(state.newgrfs[i].grfid, bytes(state.newgrfs[i].md5sum))
+                                 for i in range(state.newgrf_count)]
+                    if reordered != original_newgame_set + expected[-2:][::-1]:
+                        raise RuntimeError("NewGRF move-down did not reorder the staged configuration")
+                    intro_request(98, 2, first_added + 1)
+                    intro_request(98, 1, first_added)
+                    intro_request(97, 0, 0, argument=128)
+                    after_remove = [(state.newgrfs[i].grfid, bytes(state.newgrfs[i].md5sum))
+                                    for i in range(state.newgrf_count)]
+                    if after_remove != original_newgame_set + expected[-1:]:
+                        raise RuntimeError("Removing a staged NewGRF did not preserve the remaining set")
+                    intro_request(98, 5)
+                    intro_request(97, 0, 0, argument=128)
+                    restored = [(state.newgrfs[i].grfid, bytes(state.newgrfs[i].md5sum))
+                                for i in range(state.newgrf_count)]
+                    if restored != original_newgame_set:
+                        raise RuntimeError("Discarding staged NewGRFs changed the committed active New Game set")
+                    print(f"PASS: NewGRF staging add, reorder, remove, discard, and parameter validation preserved the committed set ({parameters_verified} parameter rows inspected)")
+                elif valid_rows:
+                    intro_request(98, 0, valid_rows[0].catalog_index)
+                    intro_request(98, 5)
+                    intro_request(97, 0, 0, argument=128)
+                    restored = [(state.newgrfs[i].grfid, bytes(state.newgrfs[i].md5sum))
+                                for i in range(state.newgrf_count)]
+                    if restored != original_newgame_set:
+                        raise RuntimeError("Discarding staged NewGRFs changed the committed active New Game set")
+                    print("PASS: NewGRF staging add and discard preserved the committed New Game set")
+                else:
+                    print("PASS: NewGRF catalog is readable; no valid installed GRF fixture was available to exercise staging")
+
+                if args.online_content_only or args.online_catalog_only:
+                    intro_request(100)
+                    if state.status != 4 or state.command_result != 1:
+                        raise RuntimeError(f"OpenTTD rejected the BaNaNaS content refresh: status={state.status}, result={state.command_result}")
+
+                    def read_content_page(offset: int) -> tuple[int, int, list[NewGRFContentRecord]]:
+                        intro_request(101, offset, argument=128)
+                        if state.status != 16 or state.newgrf_content_offset != offset or state.newgrf_content_count > 128:
+                            raise RuntimeError("OpenTTD returned inconsistent online NewGRF catalog paging")
+                        page = [NewGRFContentRecord.from_buffer_copy(state.newgrf_content[i])
+                                for i in range(state.newgrf_content_count)]
+                        if state.newgrf_content_count > state.newgrf_content_total_count - min(offset, state.newgrf_content_total_count):
+                            raise RuntimeError("OpenTTD online NewGRF page exceeds its reported total")
+                        return state.newgrf_content_state, state.newgrf_content_total_count, page
+
+                    content_deadline = time.monotonic() + 90
+                    content_state = 1
+                    content_total = 0
+                    content_first_page: list[NewGRFContentRecord] = []
+                    while time.monotonic() < content_deadline:
+                        content_state, content_total, content_first_page = read_content_page(0)
+                        if content_state in (2, 3):
+                            break
+                        time.sleep(0.25)
+                    if content_state == 3:
+                        raise RuntimeError("OpenTTD could not connect to the BaNaNaS NewGRF content service")
+                    if content_state != 2:
+                        raise TimeoutError(f"BaNaNaS NewGRF catalog did not settle within 90 seconds: state={content_state}, total={content_total}")
+
+                    online_content = list(content_first_page)
+                    while len(online_content) < content_total:
+                        page_state, next_total, page = read_content_page(len(online_content))
+                        if page_state != 2 or next_total != content_total or not page:
+                            raise RuntimeError("OpenTTD online NewGRF catalog changed or stopped during paging")
+                        online_content.extend(page)
+                    content_ids = [record.content_id for record in online_content]
+                    if len(set(content_ids)) != len(content_ids):
+                        raise RuntimeError("OpenTTD online NewGRF catalog contained duplicate server IDs")
+                    downloadable = [(index, record) for index, record in enumerate(online_content)
+                                    if record.state == 0 and record.file_size > 0]
+                    if not downloadable:
+                        raise RuntimeError("BaNaNaS catalog contained no downloadable NewGRF for isolated verification")
+                    selected_index, selected_record = min(downloadable, key=lambda item: item[1].file_size)
+                    selected_offset = (selected_index // 128) * 128
+                    intro_request(102, argument=selected_record.content_id, request_width=1)
+                    if state.status != 4 or state.command_result != 1:
+                        raise RuntimeError("OpenTTD rejected selecting a downloadable NewGRF")
+                    _, _, selected_page = read_content_page(selected_offset)
+                    selected_matches = [row for row in selected_page if row.content_id == selected_record.content_id]
+                    if not selected_matches or selected_matches[0].state != 1:
+                        raise RuntimeError("OpenTTD did not reflect the selected online NewGRF in its native state")
+                    if args.online_catalog_only:
+                        print(f"PASS: BaNaNaS listed {content_total} NewGRFs and selected content ID "
+                              f"{selected_record.content_id} ({selected_record.file_size} bytes), GRFID "
+                              f"{selected_record.grfid:08X}", flush=True)
+                        online_content_completed = True
+                        return 0
+
+                    intro_request(103)
+                    if state.status != 4 or state.command_result != 1:
+                        raise RuntimeError("OpenTTD did not start downloading the selected NewGRF and dependency set")
+                    if state.newgrf_content_download_total_files == 0 or state.newgrf_content_state != 4:
+                        raise RuntimeError("OpenTTD did not publish the native NewGRF download state and file count")
+                    download_deadline = time.monotonic() + args.online_download_timeout
+                    while time.monotonic() < download_deadline:
+                        content_state = state.newgrf_content_state
+                        if content_state in (5, 6):
+                            break
+                        time.sleep(0.25)
+                    if content_state != 5:
+                        raise TimeoutError(
+                            f"OpenTTD NewGRF download did not complete: state={content_state}, "
+                            f"files={state.newgrf_content_download_completed_files}/"
+                            f"{state.newgrf_content_download_total_files}, bytes="
+                            f"{state.newgrf_content_downloaded_bytes}/"
+                            f"{state.newgrf_content_download_total_bytes}"
+                        )
+                    if state.newgrf_content_download_completed_files != state.newgrf_content_download_total_files:
+                        raise RuntimeError("OpenTTD marked the download complete before all selected dependencies finished")
+                    completed_download_files = state.newgrf_content_download_completed_files
+                    downloaded_archives = list((temp_path / "content_download" / "newgrf").glob("*.tar"))
+                    if len(downloaded_archives) < completed_download_files:
+                        raise RuntimeError("OpenTTD reported completion but did not retain each downloaded NewGRF archive")
+                    expected_grfid = f"{selected_record.grfid:08x}"
+                    selected_archive_found = False
+                    for archive_path in downloaded_archives:
+                        if not archive_path.name.lower().startswith(expected_grfid):
+                            continue
+                        try:
+                            with tarfile.open(archive_path, mode="r:") as archive:
+                                selected_archive_found |= any(
+                                    member.isfile()
+                                    and Path(member.name).suffix.lower() == ".grf"
+                                    for member in archive.getmembers()
+                                )
+                        except (tarfile.TarError, OSError) as exc:
+                            raise RuntimeError(f"OpenTTD retained an invalid NewGRF tar archive: {archive_path}") from exc
+                    if not selected_archive_found:
+                        raise RuntimeError(f"OpenTTD did not retain a valid tar member for selected GRFID {selected_record.grfid:08X}")
+                    intro_request(100)
+                    if state.status != 4 or state.command_result != 1:
+                        raise RuntimeError("OpenTTD rejected the post-download BaNaNaS refresh")
+                    refreshed_state = 1
+                    refreshed_total = 0
+                    refreshed_first_page: list[NewGRFContentRecord] = []
+                    refresh_deadline = time.monotonic() + 60
+                    while time.monotonic() < refresh_deadline:
+                        refreshed_state, refreshed_total, refreshed_first_page = read_content_page(0)
+                        if refreshed_state in (2, 3):
+                            break
+                        time.sleep(0.25)
+                    if refreshed_state != 2:
+                        raise TimeoutError(f"BaNaNaS post-download refresh did not settle: state={refreshed_state}")
+                    refreshed_content = list(refreshed_first_page)
+                    while len(refreshed_content) < refreshed_total:
+                        page_state, next_total, page = read_content_page(len(refreshed_content))
+                        if page_state != 2 or next_total != refreshed_total or not page:
+                            raise RuntimeError("OpenTTD post-download content refresh changed while paging")
+                        refreshed_content.extend(page)
+                    installed_matches = [row for row in refreshed_content if row.content_id == selected_record.content_id]
+                    if len(installed_matches) != 1 or installed_matches[0].state != 3:
+                        raise RuntimeError("OpenTTD's deferred NewGRF scan did not mark the downloaded archive as already installed")
+                    print(f"PASS: BaNaNaS listed {content_total} NewGRFs, selected {selected_record.grfid:08X}, and downloaded {completed_download_files} valid NewGRF archive(s); post-refresh state is already installed")
+                    online_content_completed = True
+                    return 0
+                if args.multiplayer_join:
+                    intro_request(105, argument=1 if args.multiplayer_spectator else 0,
+                                  filename=args.multiplayer_join, setting_name=args.multiplayer_password,
+                                  client_name=args.multiplayer_client_name)
+                    join_deadline = time.monotonic() + (20 if args.multiplayer_expect_failure else 60)
+                    while time.monotonic() < join_deadline:
+                        intro_request(64)
+                        networked = bool(state.native_game_mode & 0x100)
+                        synchronized = state.map_width >= 16 and state.map_height >= 16 and (
+                            args.multiplayer_spectator or state.company_valid != 0)
+                        if networked and synchronized:
+                            if args.multiplayer_expect_failure:
+                                raise RuntimeError("OpenTTD joined a server although the smoke expected join rejection")
+                            if args.multiplayer_spectator:
+                                print(f"PASS: native multiplayer spectator join reached mode={state.native_game_mode & 0xFF}, map={state.map_width}x{state.map_height}, company_valid={bool(state.company_valid)}")
+                                return 0
+                            intro_request(39, timeout_seconds=30)
+                            if state.map_overview_count != 256 * 256:
+                                raise RuntimeError(f"OpenTTD multiplayer overview returned {state.map_overview_count} records, expected 65536")
+                            overview_candidates = [index for index, overview in enumerate(state.map_overview[:state.map_overview_count])
+                                                   if overview.feature_flags & 1]
+                            overview_candidates.sort(key=lambda index: abs(index % 256 - 128) + abs(index // 256 - 128))
+                            if not overview_candidates:
+                                raise RuntimeError("OpenTTD multiplayer overview found no clear tile candidates")
+                            build_tile = None
+                            for overview_index in overview_candidates[:128]:
+                                overview_x = overview_index % 256
+                                overview_y = overview_index // 256
+                                tile_x = (overview_x * state.map_width) // 256
+                                tile_y = (overview_y * state.map_height) // 256
+                                tile_end_x = ((overview_x + 1) * state.map_width) // 256
+                                tile_end_y = ((overview_y + 1) * state.map_height) // 256
+                                cell_width = max(1, tile_end_x - tile_x)
+                                cell_height = max(1, tile_end_y - tile_y)
+                                intro_request(1, x=tile_x, y=tile_y, request_width=cell_width,
+                                              request_height=cell_height, timeout_seconds=15)
+                                candidates = [tile for tile in state.tiles[:state.tile_count]
+                                              if tile.tile_type == 0 and tile.slope == 0]
+                                for tile in candidates:
+                                    intro_request(2, x=tile.x, y=tile.y, argument=0, timeout_seconds=30)
+                                    if state.command_result == 1:
+                                        build_tile = (tile.x, tile.y)
+                                        break
+                                if build_tile is not None:
+                                    break
+                            if build_tile is None:
+                                raise RuntimeError(f"OpenTTD rejected network rail construction in all {min(len(overview_candidates), 128)} clear overview cells")
+                            # Map-overview and tile-region queries do not refresh company
+                            # finance fields. Read the authoritative runtime snapshot
+                            # immediately before measuring the network command delta.
+                            intro_request(64)
+                            initial_money = state.company_money
+                            intro_request(1, x=build_tile[0], y=build_tile[1], request_width=1, request_height=1, timeout_seconds=15)
+                            if state.tile_count != 1 or state.tiles[0].tile_type != 1 or state.tiles[0].rail_track_bits == 0:
+                                raise RuntimeError(f"Network rail command did not converge to the authoritative OpenTTD tile at {build_tile}")
+                            built_money = state.company_money
+                            if built_money >= initial_money:
+                                raise RuntimeError(f"Network rail command did not debit company funds: before={initial_money}, after={built_money}")
+                            intro_request(3, x=build_tile[0], y=build_tile[1], argument=0, timeout_seconds=30)
+                            if state.command_result != 1:
+                                raise RuntimeError(f"OpenTTD rejected network rail removal at {build_tile}: error={state.command_error:#x}")
+                            intro_request(1, x=build_tile[0], y=build_tile[1], request_width=1, request_height=1, timeout_seconds=15)
+                            if state.tile_count != 1 or state.tiles[0].tile_type != 0:
+                                raise RuntimeError(f"Network rail removal did not converge to native clear state at {build_tile}")
+                            print(f"PASS: native multiplayer company joined mode={state.native_game_mode & 0xFF}, map={state.map_width}x{state.map_height}; network rail build/remove converged at {build_tile}, cash {initial_money}->{built_money}")
+                            return 0
+                        time.sleep(0.25)
+                    if args.multiplayer_expect_failure:
+                        if state.native_game_mode & 0x100:
+                            raise TimeoutError(f"Failed multiplayer join left OpenTTD in network state: mode={state.native_game_mode}, map={state.map_width}x{state.map_height}")
+                        print(f"PASS: OpenTTD rejected the multiplayer join and remained disconnected from {args.multiplayer_join!r}")
+                        return 0
+                    raise TimeoutError(f"OpenTTD did not join and synchronize with {args.multiplayer_join!r}: mode={state.native_game_mode}, map={state.map_width}x{state.map_height}, company_valid={state.company_valid}")
+
                 options = {"custom_town_number": 15, "custom_industry_number": 25, "land_generator": 1,
                     "tgen_smoothness": 1, "variety": 2, "landscape": 1, "number_towns": 2,
                     "industry_density": 4, "average_height": 0, "amount_of_rivers": 2, "terrain_type": 1,
@@ -567,6 +1082,11 @@ def main() -> int:
                     "water_border_preset": 1, "freeform_edges": 1}
                 intro_request(56, 7, 7, options)
                 wait_for_mode(1)
+                company_value = next((state.native_game_options[i].value for i in range(state.native_game_option_count)
+                    if bytes(state.native_game_options[i].name).split(b"\0", 1)[0].decode("utf-8") == "company.engine_renew"), None)
+                if company_value != selected_company_default:
+                    raise RuntimeError(f"New company did not inherit OpenTTD company defaults: {company_value} != {selected_company_default}")
+                print("PASS: company setting default changed in the intro menu, inherited by the new company, and restored")
                 if state.native_generation_seed != options["generation_seed"]:
                     raise RuntimeError("OpenTTD did not apply the menu-started custom generation seed")
                 if state.native_starting_year != options["starting_year"]:
@@ -580,6 +1100,7 @@ def main() -> int:
                 wait_for_mode(2)
                 intro_request(63)
                 wait_for_mode(0)
+                intro_request(67, original_company_default, argument=4, setting_name="company.engine_renew")
                 print("PASS: OpenTTD started at its native intro menu, generated a seeded game, entered Scenario Editor, and returned to menu")
                 return 0
 
@@ -622,11 +1143,14 @@ def main() -> int:
                 )
 
             expected_start_mode = 0 if args.intro_startup else 1
-            if state.native_game_mode != expected_start_mode:
+            if (state.native_game_mode & 0xFF) != expected_start_mode:
                 raise RuntimeError(
                     f"OpenTTD startup mode mismatch: expected {expected_start_mode} "
                     f"(intro/menu=0, game=1), received {state.native_game_mode}"
                 )
+            native_networking = bool(state.native_game_mode & 0x100)
+            if native_networking != (args.mode == "dedicated"):
+                raise RuntimeError(f"OpenTTD network-state bit mismatch for {args.mode}: native_game_mode={state.native_game_mode}")
 
             if args.timetable_mode is not None:
                 expected_timetable_mode = {"days": 0, "seconds": 1, "ticks": 2}[args.timetable_mode]
@@ -639,6 +1163,24 @@ def main() -> int:
             surface_clear_rows, surface_snow_rows, surface_desert_rows = validate_native_tile_surface_metadata(
                 state.tiles[:state.tile_count], state.native_landscape
             )
+            if (state.subsidy_count > 256 or state.subsidy_total_count < state.subsidy_count or
+                    state.subsidies_truncated not in (0, 1)):
+                raise RuntimeError("OpenTTD published invalid subsidy count or truncation metadata")
+            subsidies = list(state.subsidies[:state.subsidy_count])
+            subsidy_ids = [record.id for record in subsidies]
+            map_tile_count = state.map_width * state.map_height
+            if len(subsidy_ids) != len(set(subsidy_ids)) or any(
+                record.cargo_type == 0xFF or record.source_type not in (0, 1) or record.destination_type not in (0, 1) or
+                record.source_tile >= map_tile_count or record.destination_tile >= map_tile_count or
+                not bytes(record.cargo_name).split(b"\0", 1)[0] or
+                not bytes(record.source_name).split(b"\0", 1)[0] or
+                not bytes(record.destination_name).split(b"\0", 1)[0] or
+                (record.awarded_company != 0xFF and
+                    (record.awarded_company >= 15 or not bytes(record.company_name).split(b"\0", 1)[0]))
+                for record in subsidies
+            ):
+                raise RuntimeError("OpenTTD subsidy list contains duplicate or malformed native records")
+            print(f"PASS: native subsidy list contains {state.subsidy_count}/{state.subsidy_total_count} unique localized records")
             if state.airport_count > 128 or state.airports_truncated not in (0, 1):
                 raise RuntimeError("OpenTTD published an invalid airport catalog count or truncation flag")
             airport_catalog = list(state.airports[:state.airport_count])
@@ -718,6 +1260,11 @@ def main() -> int:
             detail_ids = [detail.id for detail in state.vehicle_details[:state.vehicle_detail_count]]
             if len(detail_ids) != len(set(detail_ids)) or any(vehicle_id not in vehicle_ids for vehicle_id in detail_ids):
                 raise RuntimeError("Native vehicle details contain duplicate or unmatched vehicle IDs")
+            for detail in state.vehicle_details[:state.vehicle_detail_count]:
+                if detail.unit_number == 0 or not detail.display_name:
+                    raise RuntimeError("Native vehicle sort metadata is missing its unit number or localized name")
+                if detail.name and detail.name not in detail.display_name:
+                    raise RuntimeError("Native localized vehicle-list name does not preserve the custom vehicle name")
             if any(detail.manual_order_count > detail.order_count or detail.current_order_type > 8 or detail.state_flags & ~0x3F or
                    (detail.order_count > 0 and detail.current_order_index >= detail.order_count)
                    for detail in state.vehicle_details[:state.vehicle_detail_count]):
@@ -780,8 +1327,8 @@ def main() -> int:
                     industry_type_rows += 1
                 if tile.tile_type == 2 and tile.feature_flags & 0x02:
                     native_tram_tiles += 1
-                    if tile.signal_reserved & ~0x0F or (tile.signal_reserved & 0x0F) == 0:
-                        raise RuntimeError(f"Native tram tile {tile.x},{tile.y} has invalid tram RoadBits {tile.signal_reserved:#x}")
+                    if tile.signal_reserved & 0x00F0 or (tile.signal_reserved & 0x000F) == 0:
+                        raise RuntimeError(f"Native tram tile {tile.x},{tile.y} has invalid tram RoadBits {tile.signal_reserved & 0xFF:#x}")
                 if tile.tile_type == 5 and tile.station_type == 1:
                     if tile.reserved > 7:
                         raise RuntimeError(f"Native airport tile {tile.x},{tile.y} has invalid rotation {tile.reserved}")
@@ -838,19 +1385,24 @@ def main() -> int:
             rail_pair = next(
                 (((x, y), (x + 1, y)) for x, y in clear_tiles
                  if (x + 1, y) in clear_tiles
+                 and (x + 2, y) in clear_tiles
                  and (x, y) != (build_tile.x, build_tile.y)
                  and (x + 1, y) != (build_tile.x, build_tile.y)
+                 and (x + 2, y) != (build_tile.x, build_tile.y)
                  and (x, y) not in road_pair
-                 and (x + 1, y) not in road_pair),
+                 and (x + 1, y) not in road_pair
+                 and (x + 2, y) not in road_pair),
                 None,
             )
             if rail_pair is None:
-                raise RuntimeError("Snapshot did not contain another adjacent clear, flat rail test pair")
+                raise RuntimeError("Snapshot did not contain a clear two-tile rail route with an adjacent depot site")
+            reservation_depot_tile = (rail_pair[1][0] + 1, rail_pair[1][1])
             station_pair = next(
                 (((x, y), (x + 1, y)) for x, y in clear_tiles
                  if (x + 1, y) in clear_tiles
                  and (x, y) not in road_pair and (x + 1, y) not in road_pair
                  and (x, y) not in rail_pair and (x + 1, y) not in rail_pair
+                 and (x, y) != reservation_depot_tile and (x + 1, y) != reservation_depot_tile
                  and (x, y) != (build_tile.x, build_tile.y)
                  and (x + 1, y) != (build_tile.x, build_tile.y)),
                 None,
@@ -861,6 +1413,7 @@ def main() -> int:
                 (tuple((x + dx, y + dy) for dy in range(2) for dx in range(3)) for x, y in clear_tiles
                  if all((x + dx, y + dy) in clear_tiles for dy in range(2) for dx in range(3))
                  and all((x + dx, y + dy) not in road_pair and (x + dx, y + dy) not in rail_pair
+                         and (x + dx, y + dy) != reservation_depot_tile
                          and (x + dx, y + dy) != (build_tile.x, build_tile.y)
                          for dy in range(2) for dx in range(3))),
                 None,
@@ -873,13 +1426,14 @@ def main() -> int:
                  if (x, y + 1) in clear_tiles
                  and (x, y) not in road_pair and (x, y + 1) not in road_pair
                  and (x, y) not in rail_pair and (x, y + 1) not in rail_pair
+                 and (x, y) != reservation_depot_tile and (x, y + 1) != reservation_depot_tile
                  and (x, y) not in station_rectangle and (x, y + 1) not in station_rectangle
                  and abs(x - station_pair[0][0]) + abs(y - station_pair[0][1]) > 20),
                 None,
             )
             if second_station_pair is None:
                 raise RuntimeError("Snapshot did not contain a separate clear pair for a second native rail station")
-            used_tiles = set(road_pair) | set(rail_pair) | set(station_rectangle) | set(second_station_pair) | {(build_tile.x, build_tile.y)}
+            used_tiles = set(road_pair) | set(rail_pair) | {reservation_depot_tile} | set(station_rectangle) | set(second_station_pair) | {(build_tile.x, build_tile.y)}
             hq_rectangle = next(
                 (tuple((x + dx, y + dy) for dy in range(2) for dx in range(2)) for x, y in clear_tiles
                  if all((x + dx, y + dy) in clear_tiles and (x + dx, y + dy) not in used_tiles
@@ -891,6 +1445,7 @@ def main() -> int:
             tree_to_clear = next((item for item in native_tree_tiles if (item.x, item.y) not in used_tiles), None)
             if tree_to_clear is None:
                 raise RuntimeError("Snapshot did not contain a tree tile for native demolition verification")
+            tree_to_clear_position = (int(tree_to_clear.x), int(tree_to_clear.y))
             terraform_tiles = sorted(
                 ((x, y) for x, y in clear_tiles if x > 8 and y > 8 and (x, y) not in used_tiles
                  and (x + 1, y) not in used_tiles and (x, y + 1) not in used_tiles),
@@ -907,9 +1462,7 @@ def main() -> int:
             )
             if level_land_pair is None:
                 raise RuntimeError("Snapshot did not contain adjacent clear tiles at different heights for native leveling")
-            depot_tile = next((point for point in clear_tiles if point not in used_tiles), None)
-            if depot_tile is None:
-                raise RuntimeError("Snapshot did not contain an additional clear tile for a native train depot")
+            depot_tile = reservation_depot_tile
             road_depot_tile = next((point for point in clear_tiles if point not in used_tiles and point != depot_tile), None)
             if road_depot_tile is None:
                 raise RuntimeError("Snapshot did not contain a separate clear tile for a native road depot")
@@ -977,6 +1530,34 @@ def main() -> int:
                     raise TimeoutError("Native refit option query did not complete for the requested vehicle")
                 return options
 
+            def request_autoreplace_candidates(from_engine: int) -> tuple[list[int], bool, bytes]:
+                nonlocal sequence, owns_request_mutex
+                mutex_result = kernel32.WaitForSingleObject(request_mutex, 0)
+                if mutex_result not in (0, 0x80):
+                    raise TimeoutError("Another bridge client owns the shared request slot")
+                owns_request_mutex = True
+                sequence += 1
+                state.request_x = from_engine
+                state.request_y = 0
+                state.request_argument = 0
+                state.request_kind = 107
+                kernel32.FlushProcessWriteBuffers()
+                state.request_sequence = sequence
+                deadline = time.monotonic() + 5
+                while state.response_sequence != sequence and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                ready = (state.response_sequence == sequence and state.status == 17 and
+                         state.autoreplace_candidate_count <= 4096)
+                candidates = list(state.autoreplace_candidates[:state.autoreplace_candidate_count]) if ready else []
+                truncated = bool(state.autoreplace_candidates_truncated) if ready else False
+                source_name = bytes(state.autoreplace_candidate_source_name).split(b"\0", 1)[0] if ready else b""
+                actual_from = state.autoreplace_candidate_from_engine if ready else -1
+                kernel32.ReleaseMutex(request_mutex)
+                owns_request_mutex = False
+                if not ready or actual_from != from_engine:
+                    raise TimeoutError("Native autoreplace candidate query did not complete for the requested engine")
+                return candidates, truncated, source_name
+
             def request_entity_directory(kind: int = 0, offset: int = 0, limit: int = MAX_REGION_ENTITIES) -> tuple[int, list[NativeEntityRecord]]:
                 nonlocal sequence, owns_request_mutex
                 mutex_result = kernel32.WaitForSingleObject(request_mutex, 0)
@@ -1001,6 +1582,81 @@ def main() -> int:
                 if not ready or state.entity_directory_offset != offset:
                     raise TimeoutError("Native entity directory request did not complete at the requested offset")
                 return total, rows
+
+            def request_object_spec_page(offset: int = 0, limit: int = 1024) -> tuple[int, int, list[ObjectSpecRecord], bool]:
+                nonlocal sequence, owns_request_mutex
+                mutex_result = kernel32.WaitForSingleObject(request_mutex, 0)
+                if mutex_result not in (0, 0x80):
+                    raise TimeoutError("Another bridge client owns the shared request slot")
+                owns_request_mutex = True
+                sequence += 1
+                state.request_x = offset
+                state.request_y = 0
+                state.request_argument = limit
+                state.request_kind = 96  # ListObjectSpecs
+                kernel32.FlushProcessWriteBuffers()
+                state.request_sequence = sequence
+                deadline = time.monotonic() + 5
+                while state.response_sequence != sequence and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                ready = (state.response_sequence == sequence and state.status == 13 and
+                         state.object_spec_count <= min(limit, 1024))
+                registered = state.object_spec_total_count if ready else 0
+                available = state.object_spec_available_count if ready else 0
+                response_offset = state.object_spec_offset if ready else 0
+                rows = [ObjectSpecRecord.from_buffer_copy(state.object_specs[index])
+                        for index in range(state.object_spec_count)] if ready else []
+                truncated = bool(state.object_specs_truncated) if ready else False
+                kernel32.ReleaseMutex(request_mutex)
+                owns_request_mutex = False
+                if not ready or response_offset != offset:
+                    raise TimeoutError(f"Native object catalog page did not complete at requested offset {offset}")
+                if len(rows) > min(limit, 1024) or response_offset + len(rows) > available:
+                    raise RuntimeError(f"Native object catalog page metadata is inconsistent at offset {offset}")
+                if truncated != (response_offset + len(rows) < available):
+                    raise RuntimeError("Native object catalog page has an incorrect truncation flag")
+                return registered, available, rows, truncated
+
+            def request_newgrf_page(kind: int, offset: int = 0, limit: int = 1) -> tuple[int, list[NewGRFRecord], bool]:
+                nonlocal sequence, owns_request_mutex
+                mutex_result = kernel32.WaitForSingleObject(request_mutex, 0)
+                if mutex_result not in (0, 0x80):
+                    raise TimeoutError("Another bridge client owns the shared request slot")
+                owns_request_mutex = True
+                sequence += 1
+                state.request_x, state.request_y, state.request_argument = offset, kind, limit
+                state.request_kind = 97  # ListNewGRFs
+                kernel32.FlushProcessWriteBuffers()
+                state.request_sequence = sequence
+                deadline = time.monotonic() + 5
+                while state.response_sequence != sequence and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                ready = (state.response_sequence == sequence and state.status == 14 and
+                         state.newgrf_count <= min(limit, 128))
+                total = state.newgrf_total_count if ready else 0
+                response_offset = state.newgrf_offset if ready else -1
+                rows = [NewGRFRecord.from_buffer_copy(state.newgrfs[i]) for i in range(state.newgrf_count)] if ready else []
+                truncated = bool(state.newgrf_truncated) if ready else False
+                response_kind = state.newgrf_catalog_kind
+                kernel32.ReleaseMutex(request_mutex)
+                owns_request_mutex = False
+                if not ready or response_offset != offset or response_kind != kind:
+                    raise TimeoutError(f"OpenTTD NewGRF catalog page failed at kind={kind}, offset={offset}, status={state.status}")
+                if truncated != (offset + len(rows) < total):
+                    raise RuntimeError("OpenTTD NewGRF catalog page has inconsistent truncation metadata")
+                return total, rows, truncated
+
+            def request_newgrf_catalog(kind: int) -> list[NewGRFRecord]:
+                total, page, truncated = request_newgrf_page(kind)
+                records = list(page)
+                while truncated:
+                    next_total, page, truncated = request_newgrf_page(kind, len(records))
+                    if next_total != total or not page:
+                        raise RuntimeError("OpenTTD NewGRF catalog changed or returned an empty page while paging")
+                    records.extend(page)
+                if len(records) != total or len({r.catalog_index for r in records}) != total:
+                    raise RuntimeError(f"OpenTTD NewGRF catalog returned {len(records)} unique rows for total {total}")
+                return records
 
             def request_file_page(file_type: int, offset: int = 0, kind: int = 16,
                                   entry_name: str = "") -> tuple[list[tuple[str, int]], int, int]:
@@ -1032,6 +1688,43 @@ def main() -> int:
                 if len(entries) > 128 or total_count < response_offset + len(entries):
                     raise RuntimeError(f"OpenTTD returned inconsistent paged file catalog metadata: offset={response_offset}, page={len(entries)}, total={total_count}")
                 return entries, response_offset, total_count
+
+            def request_scenario_preview(filename: str) -> dict[str, object]:
+                nonlocal sequence, owns_request_mutex
+                mutex_result = kernel32.WaitForSingleObject(request_mutex, 0)
+                if mutex_result not in (0, 0x80):
+                    raise TimeoutError("Another bridge client owns the shared request slot")
+                owns_request_mutex = True
+                sequence += 1
+                state.request_x = 0
+                state.request_y = 0
+                state.request_width = 0
+                state.request_height = 0
+                state.request_argument = 1
+                state.request_filename = filename.encode("utf-8")
+                state.request_kind = 94  # PreviewScenario
+                kernel32.FlushProcessWriteBuffers()
+                state.request_sequence = sequence
+                deadline = time.monotonic() + 15
+                while state.response_sequence != sequence and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                ready = state.response_sequence == sequence and state.status == 12
+                result = {
+                    "valid": bool(state.scenario_preview_valid),
+                    "checkable": bool(state.scenario_preview_checkable),
+                    "width": state.scenario_preview_map_width,
+                    "height": state.scenario_preview_map_height,
+                    "starting_year": state.scenario_preview_starting_year,
+                    "landscape": state.scenario_preview_landscape,
+                    "grf_compatibility": state.scenario_preview_grf_compatibility,
+                    "grf_count": state.scenario_preview_grf_count,
+                    "error": bytes(state.scenario_preview_error).split(b"\0", 1)[0].decode("utf-8"),
+                }
+                kernel32.ReleaseMutex(request_mutex)
+                owns_request_mutex = False
+                if not ready:
+                    raise TimeoutError(f"OpenTTD scenario preview did not complete (status={state.status})")
+                return result
 
             def request_file_entries(file_type: int = 0, kind: int = 16, entry_name: str = "") -> list[tuple[str, int]]:
                 return request_file_page(file_type, 0, kind, entry_name)[0]
@@ -1093,6 +1786,75 @@ def main() -> int:
                         f"request={state.request_sequence}, response={state.response_sequence}, "
                         f"kind={state.request_kind}, status={state.status}, process_exit={process.poll()}"
                     )
+                for tile in state.tiles[:state.tile_count]:
+                    reserved_tracks = (tile.signal_reserved >> 8) & 0x3F
+                    b_rail_depot = tile.tile_type == 1 and bool(tile.feature_flags & 0x08)
+                    if tile.tile_type in (1, 2) and not b_rail_depot and reserved_tracks & ~tile.rail_track_bits:
+                        raise RuntimeError(
+                            f"Native reserved TrackBits exceed published rail geometry at "
+                            f"{tile.x},{tile.y}: reserved={reserved_tracks:#04x}, tracks={tile.rail_track_bits:#04x}"
+                        )
+
+            if args.mode == "singleplayer" and state.company_valid:
+                original_company_name = bytes(state.native_company_name).split(b"\0", 1)[0].decode("utf-8")
+                original_president_name = bytes(state.native_president_name).split(b"\0", 1)[0].decode("utf-8")
+                if not original_company_name or not original_president_name:
+                    raise RuntimeError("OpenTTD omitted the active company's native company or president name")
+                company_probe = "TTD3D Company Probe"
+                president_probe = "TTD3D President Probe"
+                result, error, _, _ = request_command(112, 0, 0, 0, filename=company_probe)
+                if result != 1 or error not in (0, 65535):
+                    raise RuntimeError(f"OpenTTD rejected company rename probe: {result}/{error}")
+                result, error, _, _ = request_command(113, 0, 0, 0, filename=president_probe)
+                if result != 1 or error not in (0, 65535):
+                    raise RuntimeError(f"OpenTTD rejected president rename probe: {result}/{error}")
+                request_snapshot(0, 0)
+                if (bytes(state.native_company_name).split(b"\0", 1)[0].decode("utf-8") != company_probe or
+                        bytes(state.native_president_name).split(b"\0", 1)[0].decode("utf-8") != president_probe):
+                    raise RuntimeError("OpenTTD rename commands did not round-trip through the authoritative snapshot")
+                for kind in (112, 113):
+                    result, error, _, _ = request_command(kind, 0, 0, 0)
+                    if result != 1 or error not in (0, 65535):
+                        raise RuntimeError(f"OpenTTD rejected native identity reset request {kind}: {result}/{error}")
+                request_snapshot(0, 0)
+                reset_company_name = bytes(state.native_company_name).split(b"\0", 1)[0].decode("utf-8")
+                reset_president_name = bytes(state.native_president_name).split(b"\0", 1)[0].decode("utf-8")
+                if (not reset_company_name or not reset_president_name or
+                        reset_company_name == company_probe or reset_president_name == president_probe):
+                    raise RuntimeError("OpenTTD identity reset commands did not restore native default display names")
+                result, error, _, _ = request_command(112, 0, 0, 0, filename=original_company_name)
+                if result != 1 or error not in (0, 65535):
+                    raise RuntimeError(f"OpenTTD failed to restore the company name after the rename probe: {result}/{error}")
+                result, error, _, _ = request_command(113, 0, 0, 0, filename=original_president_name)
+                if result != 1 or error not in (0, 65535):
+                    raise RuntimeError(f"OpenTTD failed to restore the president name after the rename probe: {result}/{error}")
+                request_snapshot(0, 0)
+                if (bytes(state.native_company_name).split(b"\0", 1)[0].decode("utf-8") != original_company_name or
+                        bytes(state.native_president_name).split(b"\0", 1)[0].decode("utf-8") != original_president_name):
+                    raise RuntimeError("OpenTTD rename probe did not restore the original visible company identity")
+                print("PASS: native company and president rename/reset commands round-trip and restore the original display names")
+
+            def verify_native_quote(kind: int, argument: int, x: int, y: int,
+                                    footprint: list[tuple[int, int]], label: str,
+                                    allow_rejected: bool = False) -> int | None:
+                request_snapshot(x, y)
+                before_tiles = {(item.x, item.y): item for item in state.tiles[:state.tile_count]}
+                before_cash = state.company_money
+                result, error, cost, _ = request_command(kind, argument | (1 << 16), x, y)
+                if result != 1 or cost <= 0 or error not in (0, 65535):
+                    if allow_rejected:
+                        return None
+                    raise RuntimeError(f"OpenTTD rejected {label} QueryCost quote: {result}/{error}/{cost}")
+                request_snapshot(x, y)
+                after_tiles = {(item.x, item.y): item for item in state.tiles[:state.tile_count]}
+                fields = tuple(name for name, _ in TileRecord._fields_ if name not in ("x", "y"))
+                changed = [point for point in footprint if point not in before_tiles or point not in after_tiles or
+                           any(getattr(before_tiles[point], field) != getattr(after_tiles[point], field)
+                               for field in fields)]
+                if state.company_money != before_cash or changed:
+                    raise RuntimeError(f"{label} QueryCost changed map/cash: tiles={changed[:4]}, cash={before_cash}->{state.company_money}")
+                print(f"PASS: native {label} QueryCost quote={cost} returned without map or cash changes")
+                return cost
 
             def native_terrain_signature() -> tuple[tuple[int, ...], ...]:
                 return tuple(
@@ -1103,6 +1865,12 @@ def main() -> int:
                     )
                     for tile in state.tiles[:state.tile_count]
                 )
+
+            active_newgrfs = request_newgrf_catalog(0)
+            installed_newgrfs = request_newgrf_catalog(1)
+            if any(not (record.flags & 1) for record in active_newgrfs):
+                raise RuntimeError("Active NewGRF catalog contains a row not marked active")
+            print(f"PASS: NewGRF catalogs paged successfully: active={len(active_newgrfs)}, installed={len(installed_newgrfs)}")
 
             if args.mode == "singleplayer" and unavailable_rail_type is not None:
                 money_before_rail_type_probe = state.company_money
@@ -1246,6 +2014,22 @@ def main() -> int:
                     raise RuntimeError(f"Browsing the native heightmap directory did not reveal {fixture_name}: {nested_entries}")
                 if not any(name.endswith("\\" + empty_scenario_fixture_name) for name in scenarios):
                     raise RuntimeError(f"Native scenario catalog omitted valid empty fixture {empty_scenario_fixture_name}: {scenarios}")
+                scenario_file_path = next(name for name in scenarios if name.endswith("\\" + empty_scenario_fixture_name))
+                preview_map_generation = state.map_generation
+                preview_map_signature = native_terrain_signature()
+                scenario_preview = request_scenario_preview(scenario_file_path)
+                if (not scenario_preview["valid"] or not scenario_preview["checkable"] or
+                        not 1 <= scenario_preview["width"] <= 4096 or not 1 <= scenario_preview["height"] <= 4096 or
+                        scenario_preview["landscape"] > 3 or not scenario_preview["starting_year"]):
+                    raise RuntimeError(f"OpenTTD returned incomplete scenario preview data: {scenario_preview}")
+                if state.map_generation != preview_map_generation or native_terrain_signature() != preview_map_signature:
+                    raise RuntimeError("Scenario metadata preview changed the active native world")
+                rejected_preview = request_scenario_preview(str(temp_path / "scenario" / "ttd3d_missing_preview.scn"))
+                if rejected_preview["valid"] or not rejected_preview["error"]:
+                    raise RuntimeError(f"OpenTTD did not report a useful error for a missing scenario preview: {rejected_preview}")
+                if state.map_generation != preview_map_generation or native_terrain_signature() != preview_map_signature:
+                    raise RuntimeError("Rejected scenario preview changed the active native world")
+                print(f"PASS: native scenario preview reports {scenario_preview['width']}x{scenario_preview['height']} landscape={scenario_preview['landscape']} year={scenario_preview['starting_year']} GRFs={scenario_preview['grf_count']}, with no world mutation")
                 previous_generation = state.map_generation
                 heightmap_result, heightmap_error, _, _ = request_command(18, 2, 0, 0, filename=nested_heightmap_file)
                 if heightmap_result != 1:
@@ -1269,10 +2053,12 @@ def main() -> int:
                 empty_generation, empty_signature = load_scenario_transition(
                     True, state.map_generation, scenario_name=empty_scenario_fixture_name
                 )
+                if (state.map_width, state.map_height) != (scenario_preview["width"], scenario_preview["height"]):
+                    raise RuntimeError(f"Scenario preview dimensions {scenario_preview['width']}x{scenario_preview['height']} did not match loaded native world {state.map_width}x{state.map_height}")
                 if empty_signature == heightmap_signature:
                     raise RuntimeError("Edit Scenario left the generated heightmap unchanged")
                 if args.scenario_editor_only:
-                    if state.native_game_mode != 2:
+                    if (state.native_game_mode & 0xFF) != 2:
                         raise RuntimeError(f"Water-class conformance did not remain in Scenario Editor: mode={state.native_game_mode}")
 
                     def verify_editor_water_kind(water_kind: int, native_class: int, require_zero_height: bool) -> None:
@@ -1507,6 +2293,103 @@ def main() -> int:
                           f"{len(multi_layout_types)} have multiple layouts; placed industry {industry.type} "
                           f"({bytes(industry.name).split(bytes([0]), 1)[0].decode('utf-8', 'replace')}) "
                           f"layout {layout} at {(site.x, site.y)} for {cost}")
+                    # A one-record page forces multi-page traversal even with the vanilla catalog.
+                    object_page_limit = 1
+                    registered_objects, available_object_count, object_specs, object_specs_truncated = request_object_spec_page(0, object_page_limit)
+                    page_offset = len(object_specs)
+                    while object_specs_truncated:
+                        next_registered, next_available, page, object_specs_truncated = request_object_spec_page(page_offset, object_page_limit)
+                        if next_registered != registered_objects or next_available != available_object_count or not page:
+                            raise RuntimeError("Scenario Editor object catalog changed or returned an empty page during paging")
+                        object_specs.extend(page)
+                        page_offset += len(page)
+                    if len(object_specs) != available_object_count:
+                        raise RuntimeError(
+                            f"Scenario Editor native object catalog paging stopped at {len(object_specs)} "
+                            f"of {available_object_count} enabled object types")
+                    if len({record.type for record in object_specs}) != len(object_specs):
+                        raise RuntimeError(
+                            "Scenario Editor native object catalog paging returned duplicate types: "
+                            f"{[record.type for record in object_specs]}")
+                    end_registered, end_available, end_page, end_truncated = request_object_spec_page(
+                        available_object_count, object_page_limit)
+                    if (end_registered != registered_objects or end_available != available_object_count or
+                            end_page or end_truncated):
+                        raise RuntimeError("Scenario Editor object catalog end offset returned unexpected records")
+                    named_objects = [item for item in object_specs if item.views > 0 and
+                                     bytes(item.name).split(b"\0", 1)[0]]
+                    if not named_objects:
+                        raise RuntimeError("Scenario Editor has no named native map objects")
+                    single_view = next((item for item in named_objects if item.views == 1), None)
+                    if single_view is not None:
+                        invalid_site = next((tile for tile in state.tiles[:state.tile_count]
+                                             if tile.tile_type == 0 and tile.x > 2 and tile.y > 2 and
+                                             tile.x < state.map_width - 3 and tile.y < state.map_height - 3), None)
+                        if invalid_site is not None:
+                            before_money = state.company_money
+                            before_signature = native_terrain_signature()
+                            bad_view_result, bad_view_error, _, _ = request_command(
+                                95, single_view.type | (1 << 16), invalid_site.x, invalid_site.y)
+                            if bad_view_result != 0 or bad_view_error != INVALID_REQUEST:
+                                raise RuntimeError(
+                                    f"OpenTTD accepted an invalid view for object {single_view.type}: "
+                                    f"{bad_view_result}/{bad_view_error:#x}")
+                            if state.company_money != before_money or native_terrain_signature() != before_signature:
+                                raise RuntimeError("Rejected object view changed Scenario Editor map or finances")
+                    placed_object = None
+                    last_object_error = 0
+                    clear_sites = [type(tile).from_buffer_copy(tile) for tile in state.tiles[:state.tile_count]
+                                   if tile.tile_type == 0 and tile.x > 2 and tile.y > 2 and
+                                   tile.x < state.map_width - 3 and tile.y < state.map_height - 3]
+                    for obj in named_objects:
+                        for object_site in clear_sites[:64]:
+                            result, error, object_cost, _ = request_command(
+                                95, obj.type, object_site.x, object_site.y)
+                            if result == 1:
+                                placed_object = (obj, object_site, object_cost)
+                                break
+                            last_object_error = error
+                        if placed_object:
+                            break
+                    if placed_object is None:
+                        raise RuntimeError(
+                            f"OpenTTD rejected native Scenario Editor object placement at sampled sites "
+                            f"(last error {last_object_error:#x})")
+                    obj, object_site, object_cost = placed_object
+                    request_snapshot(object_site.x, object_site.y)
+                    if not any(tile.tile_type == 10 and tile.raw_type == obj.type and
+                               abs(tile.x - object_site.x) <= 12 and abs(tile.y - object_site.y) <= 12
+                               for tile in state.tiles[:state.tile_count]):
+                        raise RuntimeError("OpenTTD accepted object placement but native tile snapshot omitted its object type")
+                    object_name = bytes(obj.name).split(bytes([0]), 1)[0].decode('utf-8', 'replace')
+                    print(f"PASS: Scenario Editor native object catalog has {len(named_objects)} entries "
+                          f"({registered_objects} registered, {available_object_count} available across all pages); placed object {obj.type} "
+                          f"({object_name}) "
+                          f"{obj.width}x{obj.height}, {obj.views} view(s), at {(object_site.x, object_site.y)} for {object_cost}")
+                    object_width = obj.width
+                    object_height = obj.height
+                    object_clear_result, object_clear_error, object_clear_cost, _ = request_command(
+                        55, 0, object_site.x, object_site.y,
+                        object_site.x + object_width - 1, object_site.y + object_height - 1)
+                    if object_clear_result != 1:
+                        raise RuntimeError(
+                            f"OpenTTD rejected native Scenario Editor object demolition: "
+                            f"{object_clear_result}/{object_clear_error:#x}")
+                    request_snapshot(object_site.x, object_site.y)
+                    object_footprint = {
+                        (object_site.x + dx, object_site.y + dy)
+                        for dx in range(object_width) for dy in range(object_height)
+                    }
+                    remaining_object_tiles = [
+                        (tile.x, tile.y) for tile in state.tiles[:state.tile_count]
+                        if (tile.x, tile.y) in object_footprint and tile.tile_type == 10
+                    ]
+                    if remaining_object_tiles:
+                        raise RuntimeError(
+                            f"OpenTTD accepted object demolition but left native object tiles: "
+                            f"{remaining_object_tiles}")
+                    print(f"PASS: Scenario Editor native object demolition cleared its {object_width}x{object_height} "
+                          f"footprint through OpenTTD ClearArea for {object_clear_cost}")
                     print(
                         f"PASS: OpenTTD native catalogs returned {len(saves)} saves, {len(scenarios)} scenarios and {len(heightmaps)} heightmaps; "
                         f"BMP generated terrain with {len(heights)} sampled height levels; empty fixture loaded in Scenario Editor "
@@ -1581,7 +2464,18 @@ def main() -> int:
                 kernel32.ReleaseMutex(request_mutex)
                 owns_request_mutex = False
                 if not ready or state.tile_count != 0 or state.engine_count > 4096 or state.group_count > 1024 or state.autoreplace_rule_count > 4096:
-                    raise TimeoutError("Map-wide vehicle snapshot did not complete as a fleet-only response")
+                    log_parts = []
+                    for log in (stdout, stderr):
+                        try:
+                            log_parts.append(Path(log.name).read_text(errors="replace")[-1600:])
+                        except OSError:
+                            continue
+                    log_tail = "\n".join(log_part for log_part in log_parts if log_part)
+                    raise TimeoutError(
+                        "Map-wide vehicle snapshot did not complete as a fleet-only response "
+                        f"(response={state.response_sequence}/{sequence}, status={state.status}, "
+                        f"tiles={state.tile_count}, process_exit={process.poll()})\n{log_tail}"
+                    )
                 if state.groups_truncated not in (0, 1):
                     raise RuntimeError("Native group snapshot has invalid truncation state")
                 engine_rows = state.engines[:state.engine_count]
@@ -1591,6 +2485,15 @@ def main() -> int:
                     raise RuntimeError("Native autoreplace rule snapshot has invalid truncation state")
                 if any(rule.flags & ~0x01 for rule in state.autoreplace_rules[:state.autoreplace_rule_count]):
                     raise RuntimeError("Native autoreplace rule snapshot contains unsupported flags")
+
+            def wait_for_fleet_state(predicate, description: str, timeout: float = 3.0) -> None:
+                deadline = time.monotonic() + timeout
+                while time.monotonic() < deadline:
+                    request_fleet_snapshot()
+                    if predicate():
+                        return
+                    time.sleep(0.05)
+                raise TimeoutError(f"OpenTTD fleet snapshot did not converge: {description}")
 
             def wait_for_vehicle_absent(vehicle_id: int) -> None:
                 deadline = time.monotonic() + 5
@@ -1876,7 +2779,7 @@ def main() -> int:
                         f"generation={previous_generation}->{state.map_generation}, size={state.map_width}x{state.map_height}, "
                         f"tiles={state.tile_count}, status={state.status}"
                     )
-                if args.intro_startup and state.native_game_mode != 1:
+                if args.intro_startup and (state.native_game_mode & 0xFF) != 1:
                     raise RuntimeError(f"Starting a native new game did not leave the intro menu: mode={state.native_game_mode}")
                 if (state.map_width, state.map_height, state.native_landscape) != (128, 128, 1):
                     raise RuntimeError(
@@ -2191,18 +3094,31 @@ def main() -> int:
                         f"generation={previous_editor_generation}->{state.map_generation}, tiles={state.tile_count}, "
                         f"company_valid={state.company_valid}, status={state.status}"
                     )
+                editor_hq_result, editor_hq_error, _, _ = request_command(54, 0, 1, 1)
+                editor_borrow_result, editor_borrow_error, _, _ = request_command(20, 0, 0, 0)
+                editor_repay_result, editor_repay_error, _, _ = request_command(21, 0, 0, 0)
+                if (editor_hq_result != 0 or editor_hq_error != INVALID_REQUEST or
+                        editor_borrow_result != 0 or editor_borrow_error != INVALID_REQUEST or
+                        editor_repay_result != 0 or editor_repay_error != INVALID_REQUEST):
+                    raise RuntimeError(
+                        "Scenario Editor no-company state accepted HQ/loan command: "
+                        f"hq={editor_hq_result}/{editor_hq_error:#x}, "
+                        f"borrow={editor_borrow_result}/{editor_borrow_error:#x}, "
+                        f"repay={editor_repay_result}/{editor_repay_error:#x}"
+                    )
+                print("PASS: no-company Scenario Editor state cleanly rejected BuildCompanyHQ, IncreaseLoan, and DecreaseLoan with INVALID_REQUEST")
                 if args.intro_startup:
                     menu_result, menu_error, _, _ = request_command(63, 0, 0, 0)  # ReturnToMenu
                     if menu_result != 1 or menu_error not in (0, 0xFFFF):
                         raise RuntimeError(f"Native return-to-menu request failed: {menu_result}/{menu_error:#x}")
                     menu_deadline = time.monotonic() + 45
-                    while state.native_game_mode != 0 and time.monotonic() < menu_deadline:
+                    while (state.native_game_mode & 0xFF) != 0 and time.monotonic() < menu_deadline:
                         time.sleep(0.2)
                         try:
                             request_snapshot(0, 0)
                         except TimeoutError:
                             continue
-                    if state.native_game_mode != 0:
+                    if (state.native_game_mode & 0xFF) != 0:
                         raise TimeoutError(f"OpenTTD did not return to its native intro menu: mode={state.native_game_mode}")
                     print("PASS: OpenTTD entered and exited a generated game/editor through its native intro menu")
                 for bridge_type in range(13):
@@ -2269,17 +3185,18 @@ def main() -> int:
                 raise RuntimeError("Native settings text contains OpenTTD formatting control codes that the Unreal UI cannot render")
             supported_setting_groups = ("difficulty.", "game_creation.", "construction.", "ai.", "script.", "pf.",
                                         "order.", "vehicle.", "economy.", "linkgraph.", "station.", "locale.",
-                                        "gui.", "network.", "sound.", "music.", "news_display.")
+                                        "gui.", "network.", "sound.", "music.", "news_display.", "company.")
             if len(option_names) != len(set(option_names)) or any(not name.startswith(supported_setting_groups) for name in option_names):
-                raise RuntimeError("Native Game Options catalog contains duplicate names or out-of-scope settings")
+                duplicates = sorted(name for name in set(option_names) if option_names.count(name) > 1)
+                outside = sorted(name for name in option_names if not name.startswith(supported_setting_groups))
+                raise RuntimeError(f"Native Game Options catalog contains duplicate names or out-of-scope settings: duplicates={duplicates[:12]}, outside={outside[:12]}")
             if "game_creation.generation_seed" in option_names:
                 raise RuntimeError("Unsigned/random native generation seed must use its dedicated seed control")
             option_groups = {name.split(".", 1)[0] for name in option_names}
-            if not {"difficulty", "economy", "construction", "vehicle", "station", "gui"}.issubset(option_groups):
+            if not {"difficulty", "economy", "construction", "vehicle", "station", "gui", "company"}.issubset(option_groups):
                 raise RuntimeError(f"Native Settings catalog did not cover expected game/client groups: {sorted(option_groups)}")
             if not any(option.flags & (1 << 8) for option in native_options):
                 raise RuntimeError("Native Settings catalog did not mark any ClientSettings entries")
-            print(f"PASS: OpenTTD Settings catalog contains {len(option_names)} untruncated signed integer/boolean entries with localized titles/help across groups {sorted(option_groups)}")
             invalid_options = [option for option in native_options if option.step < 1 or option.minimum > option.maximum or not option.minimum <= option.value <= option.maximum]
             if invalid_options:
                 invalid_details = [
@@ -2288,13 +3205,50 @@ def main() -> int:
                     for option in invalid_options[:12]
                 ]
                 raise RuntimeError(f"Native Game Options catalog contains invalid range/value/step records: {invalid_details}")
+            for option in native_options:
+                if bool(option.flags & (1 << 10)) != (option.value != option.default_value):
+                    raise RuntimeError(f"Changed-against-default filter flag mismatch for {bytes(option.name).split(bytes([0]), 1)[0]!r}")
+                if bool(option.flags & (1 << 11)) != (option.value != option.newgame_value):
+                    raise RuntimeError(f"Changed-against-new-game filter flag mismatch for {bytes(option.name).split(bytes([0]), 1)[0]!r}")
+            invalid_categories = [bytes(option.name).split(b"\0", 1)[0].decode("utf-8")
+                for option in native_options if option.category & ~0x7]
+            if invalid_categories:
+                raise RuntimeError(f"Native Settings catalog contains invalid OpenTTD category masks: {invalid_categories[:12]}")
+            category_counts = {mask: sum(bool(option.category & mask) for option in native_options) for mask in (1, 2, 4)}
+            if not (category_counts[1] <= category_counts[2] <= category_counts[4]):
+                raise RuntimeError(f"Native OpenTTD Basic/Advanced/Expert settings filters are not inclusive: {category_counts}")
             if any(option.step != 1 for option in native_options if option.flags & ((1 << 1) | (1 << 2))):
                 raise RuntimeError("Boolean and dropdown Game Options must advance by one native value")
             option_by_name = {name: option for name, option in zip(option_names, native_options)}
             for native_name in ("difficulty.vehicle_breakdowns", "difficulty.disasters", "economy.inflation"):
                 option = option_by_name.get(native_name)
-                if option is None or option.minimum > option.value or option.value > option.maximum or option.flags & ~0x1FF:
+                if option is None or option.minimum > option.value or option.value > option.maximum or option.flags & ~0xFFF:
                     raise RuntimeError(f"Native Game Options catalog omitted or malformed {native_name}")
+            dropdown_options = [option for option in native_options if option.flags & (1 << 2)]
+            dropdown_ranges_over_limit = []
+            for option in dropdown_options:
+                range_size = option.maximum - option.minimum + 1
+                if range_size > 32:
+                    dropdown_ranges_over_limit.append((bytes(option.name).split(b"\0", 1)[0].decode("utf-8"), range_size))
+                expected_count = range_size if 0 < range_size <= 32 else 0
+                name = bytes(option.name).split(b"\0", 1)[0].decode("utf-8")
+                if option.choice_count != expected_count:
+                    raise RuntimeError(f"Native dropdown choice count mismatch for {name}: {option.choice_count} != {expected_count}")
+                labels = [bytes(option.choice_labels[index]).split(b"\0", 1)[0].decode("utf-8")
+                          for index in range(option.choice_count)]
+                if any(not label for label in labels):
+                    raise RuntimeError(f"Native dropdown contains an empty localized choice label: {name}")
+            breakdown_dropdown = next((option for option in dropdown_options
+                if bytes(option.name).split(b"\0", 1)[0].decode("utf-8") == "difficulty.vehicle_breakdowns"), None)
+            if breakdown_dropdown is None or breakdown_dropdown.choice_count != 3:
+                raise RuntimeError("Vehicle-breakdown dropdown did not publish all three OpenTTD choices")
+            palette_dropdown = next((option for option in dropdown_options
+                if bytes(option.name).split(b"\0", 1)[0].decode("utf-8") == "gui.newgrf_default_palette"), None)
+            palette_choices = [] if palette_dropdown is None else [ctypes.string_at(ctypes.addressof(palette_dropdown.choice_labels[index]), 128).split(bytes([0]), 1)[0].decode("utf-8")
+                for index in range(palette_dropdown.choice_count)]
+            if palette_dropdown is not None and palette_choices != ["0", "1"]:
+                raise RuntimeError(f"Unlabeled OpenTTD dropdown did not retain its native numeric choice values: {palette_choices}")
+            print(f"PASS: OpenTTD Settings catalog contains {len(option_names)} entries, Basic/Advanced/All filters {category_counts[1]}/{category_counts[2]}/{category_counts[4]}, and {len(dropdown_options) - len(dropdown_ranges_over_limit)}/{len(dropdown_options)} dropdowns within the 32-choice native menu bound across groups {sorted(option_groups)}; oversized={dropdown_ranges_over_limit}")
             for native_name in ("difficulty.vehicle_breakdowns", "sound.confirm"):
                 option = option_by_name[native_name]
                 title = bytes(option.title).split(b"\0", 1)[0].decode("utf-8")
@@ -2316,7 +3270,48 @@ def main() -> int:
                     candidate = option.value - step
                 return candidate if option.minimum <= candidate <= option.maximum and candidate != option.value else None
 
+            company_setting = option_record_by_name("company.engine_renew")
+            if company_setting is None or not company_setting.flags & (1 << 9) or company_setting.flags & (1 << 8):
+                raise RuntimeError("OpenTTD did not publish engine renewal as a company-scoped setting")
+            if args.mode == "dedicated" and company_setting.flags & 1:
+                raise RuntimeError("Dedicated mode exposed company defaults as editable without a local company")
+
             if args.mode == "singleplayer":
+                original_company_setting = company_setting.value
+                selected_company_setting = advance_option_value(company_setting)
+                if selected_company_setting is None:
+                    raise RuntimeError("Company engine renewal setting has no alternate legal value")
+                company_result, company_error, _, _ = request_command(67, 4, selected_company_setting, 0,
+                    setting_name="company.engine_renew")
+                if company_result != 1:
+                    raise RuntimeError(f"OpenTTD rejected company engine renewal setting: {company_error:#x}")
+                setting_deadline = time.monotonic() + 5
+                while time.monotonic() < setting_deadline:
+                    request_snapshot()
+                    refreshed = option_record_by_name("company.engine_renew")
+                    if refreshed is not None and refreshed.value == selected_company_setting:
+                        break
+                    time.sleep(0.05)
+                if refreshed is None or refreshed.value != selected_company_setting:
+                    raise TimeoutError("Company setting did not converge to requested value")
+                if not refreshed.flags & (1 << 10) or not refreshed.flags & (1 << 11):
+                    raise RuntimeError("Changed company setting did not enter OpenTTD's changed filters")
+                restore_result, restore_error, _, _ = request_command(67, 4, original_company_setting, 0,
+                    setting_name="company.engine_renew")
+                if restore_result != 1:
+                    raise RuntimeError(f"OpenTTD rejected company setting restoration: {restore_error:#x}")
+                setting_deadline = time.monotonic() + 5
+                while time.monotonic() < setting_deadline:
+                    request_snapshot()
+                    refreshed = option_record_by_name("company.engine_renew")
+                    if refreshed is not None and refreshed.value == original_company_setting:
+                        break
+                    time.sleep(0.05)
+                if refreshed is None or refreshed.value != original_company_setting:
+                    raise TimeoutError("Company setting did not return to its original value")
+                if refreshed.flags & ((1 << 10) | (1 << 11)):
+                    raise RuntimeError("Restored company setting remained in OpenTTD's changed filters")
+                print("PASS: company engine renewal setting changed and restored through OpenTTD's company command")
                 original_breakdowns = state.native_vehicle_breakdowns
                 if original_breakdowns > 2:
                     raise RuntimeError(f"OpenTTD published invalid vehicle-breakdown setting {original_breakdowns}")
@@ -2350,6 +3345,9 @@ def main() -> int:
                 original_inflation = state.native_economy_inflation
                 if original_inflation not in (0, 1):
                     raise RuntimeError(f"OpenTTD published invalid inflation setting {original_inflation}")
+                inflation_option = option_record_by_name("economy.inflation")
+                if inflation_option is None or inflation_option.newgame_value != original_inflation:
+                    raise RuntimeError("OpenTTD did not publish the native new-game inflation value")
                 unknown_setting_result, unknown_setting_error, _, _ = request_command(67, 4, 1, 0,
                     setting_name="difficulty.ttd3d_unknown_setting")
                 if unknown_setting_result != 0 or unknown_setting_error != INVALID_REQUEST:
@@ -2374,6 +3372,9 @@ def main() -> int:
                     time.sleep(0.05)
                 if state.native_economy_inflation != selected_inflation:
                     raise TimeoutError("Native inflation setting did not converge after the accepted request")
+                inflation_option = option_record_by_name("economy.inflation")
+                if inflation_option is None or not inflation_option.flags & (1 << 11):
+                    raise RuntimeError("Changed inflation setting did not enter the changed-against-new-game filter")
                 restore_result, restore_error, _, _ = request_command(67, 4, original_inflation, 0,
                     setting_name="economy.inflation")
                 if restore_result != 1:
@@ -2386,6 +3387,9 @@ def main() -> int:
                     time.sleep(0.05)
                 if state.native_economy_inflation != original_inflation:
                     raise TimeoutError("Native inflation setting did not return to its original value")
+                inflation_option = option_record_by_name("economy.inflation")
+                if inflation_option is None or inflation_option.flags & (1 << 11):
+                    raise RuntimeError("Restored inflation setting remained in the changed-against-new-game filter")
                 print("PASS: native inflation option changed through OpenTTD and converged to requested and restored values")
                 original_disasters = state.native_difficulty_disasters
                 if original_disasters not in (0, 1):
@@ -2480,6 +3484,11 @@ def main() -> int:
                 )
                 if industry_result != 0 or industry_error != NETWORK_COMMAND_NOT_SUPPORTED:
                     raise RuntimeError("Dedicated mode accepted local Scenario Editor industry placement")
+                object_result, object_error, _, _ = request_command(
+                    95, 0, state.map_width - 1, state.map_height - 1
+                )
+                if object_result != 0 or object_error != NETWORK_COMMAND_NOT_SUPPORTED:
+                    raise RuntimeError("Dedicated mode accepted local Scenario Editor object placement")
 
             speed_result, speed_error, _, _ = request_command(13, 1, 0, 0)  # SetFastForward(true)
             if args.mode == "singleplayer":
@@ -2585,6 +3594,23 @@ def main() -> int:
                 raise RuntimeError("Dedicated mode accepted a local waypoint removal request")
 
             # Commands run only against this isolated, disposable generated world.
+            if args.mode == "singleplayer":
+                request_snapshot(single_rail_tile[0], single_rail_tile[1])
+                rail_before_quote = next((tile for tile in state.tiles[:state.tile_count]
+                    if (tile.x, tile.y) == single_rail_tile), None)
+                if rail_before_quote is None:
+                    raise RuntimeError("Native single-rail quote tile was absent from the pre-quote snapshot")
+                rail_before_quote_state = (rail_before_quote.tile_type, rail_before_quote.rail_track_bits, state.company_money)
+                quote_result, quote_error, quote_cost, _ = request_command(
+                    2, 1 << 16, single_rail_tile[0], single_rail_tile[1])  # BuildSingleRail QueryCost-only flag.
+                if quote_result != 1 or quote_cost <= 0:
+                    raise RuntimeError(f"Native single-rail quote failed: result={quote_result}, error={quote_error:#x}, cost={quote_cost}")
+                request_snapshot(single_rail_tile[0], single_rail_tile[1])
+                rail_after_quote = next((tile for tile in state.tiles[:state.tile_count]
+                    if (tile.x, tile.y) == single_rail_tile), None)
+                if rail_after_quote is None or (rail_after_quote.tile_type, rail_after_quote.rail_track_bits, state.company_money) != rail_before_quote_state:
+                    raise RuntimeError("Single-rail QueryCost quote changed native tile state or company cash")
+                print(f"PASS: OpenTTD single-rail QueryCost quote={quote_cost} returned with no tile or cash mutation")
             rail_result, rail_error, rail_cost, rail_extra = request_command(2, 0, single_rail_tile[0], single_rail_tile[1])  # BuildSingleRail, Track::X
             signal_result, signal_error, signal_cost, signal_extra = request_command(
                 8, 0, single_rail_tile[0], single_rail_tile[1]
@@ -2694,6 +3720,50 @@ def main() -> int:
             )  # BuildRailLine, Track::X
             if args.mode == "singleplayer":
                 request_snapshot()
+                signal_line_tiles = {
+                    (state.tiles[index].x, state.tiles[index].y): state.tiles[index]
+                    for index in range(state.tile_count)
+                    if (state.tiles[index].x, state.tiles[index].y) in rail_pair
+                }
+                if len(signal_line_tiles) != 2 or any(tile.signal_trackdirs for tile in signal_line_tiles.values()):
+                    raise RuntimeError("Signal-line fixture did not start with two unsignalled native rail tiles")
+                signal_line_money_before_quote = state.company_money
+                signal_line_quote_result, signal_line_quote_error, signal_line_quote_cost, _ = request_command(
+                    110, 1 << 16, rail_pair[0][0], rail_pair[0][1], rail_pair[1][0], rail_pair[1][1]
+                )  # BuildSignalLong QueryCost with OpenTTD's native spacing settings.
+                if signal_line_quote_result != 1 or signal_line_quote_cost <= 0:
+                    raise RuntimeError(f"Native drag-signal quote failed: {signal_line_quote_result}/{signal_line_quote_error}, cost={signal_line_quote_cost}")
+                request_snapshot()
+                if state.company_money != signal_line_money_before_quote or any(
+                    tile.signal_trackdirs for tile in state.tiles[:state.tile_count]
+                    if (tile.x, tile.y) in rail_pair
+                ):
+                    raise RuntimeError("Drag-signal QueryCost changed signals or company cash")
+                signal_line_result, signal_line_error, signal_line_cost, _ = request_command(
+                    110, 0, rail_pair[0][0], rail_pair[0][1], rail_pair[1][0], rail_pair[1][1]
+                )  # BuildSignalLong using OpenTTD drag density and spacing settings.
+                if signal_line_result != 1:
+                    raise RuntimeError(f"OpenTTD rejected native signal-line construction: {signal_line_result}/{signal_line_error}")
+                request_snapshot()
+                signals_after_line = {
+                    (state.tiles[index].x, state.tiles[index].y): state.tiles[index]
+                    for index in range(state.tile_count)
+                    if (state.tiles[index].x, state.tiles[index].y) in rail_pair
+                }
+                if not any(tile.signal_trackdirs for tile in signals_after_line.values()):
+                    raise RuntimeError("Native BuildSignalLong completed without directional signals on the route")
+                signal_line_remove_result, signal_line_remove_error, _, _ = request_command(
+                    111, 0, rail_pair[0][0], rail_pair[0][1], rail_pair[1][0], rail_pair[1][1]
+                )  # RemoveSignalLong over the same native route.
+                if signal_line_remove_result != 1:
+                    raise RuntimeError(f"OpenTTD rejected native signal-line removal: {signal_line_remove_result}/{signal_line_remove_error}")
+                request_snapshot()
+                if any(tile.signal_trackdirs for tile in state.tiles[:state.tile_count]
+                       if (tile.x, tile.y) in rail_pair):
+                    raise RuntimeError("Native RemoveSignalLong left signals on the test route")
+                print(f"PASS: native signal drag QueryCost={signal_line_quote_cost} is non-mutating; OpenTTD built and removed signal lines at cost={signal_line_cost}")
+
+                request_snapshot()
                 built_waypoint = next((state.tiles[index] for index in range(state.tile_count)
                                        if (state.tiles[index].x, state.tiles[index].y) == single_rail_tile), None)
                 if built_waypoint is None or built_waypoint.station_type != 7 or built_waypoint.rail_track_bits != straight_rail.rail_track_bits:
@@ -2757,6 +3827,27 @@ def main() -> int:
                 if any(rail_after_dynamite.get(point) is None or rail_after_dynamite[point].tile_type != 0 or
                        rail_after_dynamite[point].rail_track_bits != 0 for point in rail_pair):
                     raise RuntimeError(f"Native dynamite did not clear both rail tiles: {[(p, rail_after_dynamite.get(p).tile_type if rail_after_dynamite.get(p) else None) for p in rail_pair]}")
+            if args.mode == "singleplayer":
+                request_snapshot(road_start[0], road_start[1])
+                road_before_quote = {
+                    (tile.x, tile.y): (tile.road_bits, tile.road_type)
+                    for tile in state.tiles[:state.tile_count]
+                    if (tile.x, tile.y) in (road_pair[0], road_pair[1])
+                }
+                cash_before_quote = state.company_money
+                quote_result, quote_error, quote_cost, _ = request_command(
+                    4, 1 << 16, road_start[0], road_start[1], road_end[0], road_end[1])  # BuildRoadLong QueryCost-only flag.
+                if quote_result != 1 or quote_cost <= 0:
+                    raise RuntimeError(f"Native road quote failed: result={quote_result}, error={quote_error:#x}, cost={quote_cost}")
+                request_snapshot(road_start[0], road_start[1])
+                road_after_quote = {
+                    (tile.x, tile.y): (tile.road_bits, tile.road_type)
+                    for tile in state.tiles[:state.tile_count]
+                    if (tile.x, tile.y) in (road_pair[0], road_pair[1])
+                }
+                if road_after_quote != road_before_quote or state.company_money != cash_before_quote:
+                    raise RuntimeError("Road QueryCost quote changed native tile state or company cash")
+                print(f"PASS: OpenTTD road QueryCost quote={quote_cost} returned with no tile or cash mutation")
             road_result, road_error, road_cost, road_extra = request_command(4, 0, road_start[0], road_start[1], road_end[0], road_end[1])  # Build road drag, Axis::X
             if args.mode == "singleplayer":
                 request_snapshot()
@@ -2797,6 +3888,28 @@ def main() -> int:
                 if any(road_after_dynamite.get(point) is None or road_after_dynamite[point].tile_type != 0 or
                        road_after_dynamite[point].road_bits != 0 for point in road_pair):
                     raise RuntimeError(f"Native dynamite did not clear both road tiles: {[(p, road_after_dynamite.get(p).tile_type if road_after_dynamite.get(p) else None) for p in road_pair]}")
+            if args.mode == "singleplayer":
+                request_snapshot()
+                station_quote_tiles_before = {(item.x, item.y): item for item in state.tiles[:state.tile_count]}
+                station_quote_cash_before = state.company_money
+                station_quote_result, station_quote_error, station_quote_cost, _ = request_command(
+                    10, 4 | (1 << 16), station_rectangle[0][0], station_rectangle[0][1],
+                    station_rectangle[5][0], station_rectangle[5][1]
+                )
+                if station_quote_result != 1 or station_quote_cost <= 0 or station_quote_error not in (0, 65535):
+                    raise RuntimeError(f"OpenTTD rejected native 2-platform rail station quote: {station_quote_result}/{station_quote_error}/{station_quote_cost}")
+                request_snapshot()
+                station_quote_tiles_after = {(item.x, item.y): item for item in state.tiles[:state.tile_count]}
+                station_footprint = station_rectangle
+                station_fields = tuple(name for name, _ in TileRecord._fields_ if name not in ("x", "y"))
+                if state.company_money != station_quote_cash_before or any(
+                    (tile := station_quote_tiles_before.get(point)) is None or
+                    (after := station_quote_tiles_after.get(point)) is None or
+                    any(getattr(tile, field) != getattr(after, field) for field in station_fields)
+                    for point in station_footprint
+                ):
+                    raise RuntimeError("Rail station QueryCost quote changed its footprint or company cash")
+                print(f"PASS: native 2-platform x 3-tile rail station QueryCost quote={station_quote_cost} returned without footprint or cash changes")
             station_result, station_error, station_cost, station_extra = request_command(
                 10, 4, station_rectangle[0][0], station_rectangle[0][1],
                 station_rectangle[5][0], station_rectangle[5][1]
@@ -2856,9 +3969,40 @@ def main() -> int:
                 }
                 if any(station_tiles_after_remove.get(tile) == 5 for tile in station_rectangle):
                     raise RuntimeError(f"Native rail station removal left station tiles at {station_rectangle}")
-                depot_result, depot_error, _, _ = request_command(22, 3, depot_tile[0], depot_tile[1])
+                reservation_rail_result, reservation_rail_error, _, _ = request_command(
+                    6, 0, rail_pair[0][0], rail_pair[0][1], rail_pair[1][0], rail_pair[1][1]
+                )
+                if reservation_rail_result != 1:
+                    raise RuntimeError(f"Could not build the deterministic path-reservation route: {reservation_rail_result}/{reservation_rail_error}")
+                verify_native_quote(22, 0, depot_tile[0], depot_tile[1], [depot_tile], "train depot")
+                depot_result, depot_error, _, _ = request_command(22, 0, depot_tile[0], depot_tile[1])
                 if depot_result != 1:
                     raise RuntimeError(f"OpenTTD rejected a clear flat train depot: {depot_result}/{depot_error}")
+                reservation_station_result, reservation_station_error, _, _ = request_command(
+                    10, 2, rail_pair[0][0], rail_pair[0][1], rail_pair[0][0], rail_pair[0][1]
+                )  # Build a one-tile native rail station at the far end of the route.
+                if reservation_station_result != 1:
+                    raise RuntimeError(f"Could not build the path-reservation destination station: {reservation_station_result}/{reservation_station_error}")
+                reservation_signal_result, reservation_signal_error, _, _ = request_command(
+                    8, (4 << 3), rail_pair[1][0], rail_pair[1][1]
+                )  # Two-way path signal on the track immediately outside the depot.
+                if reservation_signal_result != 1:
+                    raise RuntimeError(f"Could not build the path-reservation signal: {reservation_signal_result}/{reservation_signal_error}")
+                request_snapshot(rail_pair[0][0], rail_pair[0][1])
+                reservation_station_tile = next(
+                    (item for item in state.tiles[:state.tile_count]
+                     if (item.x, item.y) == rail_pair[0] and item.tile_type == 5 and item.station_type == 0),
+                    None,
+                )
+                if reservation_station_tile is None:
+                    raise RuntimeError("OpenTTD did not publish the reservation destination station tile")
+                reservation_station_id = int(reservation_station_tile.entity_id)
+                if not any(entity.kind == 1 and entity.id == reservation_station_id
+                           for entity in state.entities[:state.entity_count]):
+                    raise RuntimeError(
+                        f"Reservation destination lacks a native Station record: tile={rail_pair[0]}, "
+                        f"station_id={reservation_station_id}, entities={[(entity.kind, entity.id) for entity in state.entities[:state.entity_count] if entity.kind == 1]}"
+                    )
                 request_fleet_snapshot()
                 published_cargo_types = [item.cargo_type for item in state.cargos[:state.cargo_count]]
                 if len(set(published_cargo_types)) != len(published_cargo_types):
@@ -2910,6 +4054,8 @@ def main() -> int:
                             break
                 if ship_depot_tile is None:
                     raise RuntimeError("Snapshot did not contain two adjacent flat water tiles for a ship depot")
+                verify_native_quote(41, 0, ship_depot_tile[0], ship_depot_tile[1],
+                                    [ship_depot_tile, (ship_depot_tile[0] + 1, ship_depot_tile[1])], "ship depot")
                 ship_depot_result, ship_depot_error, _, _ = request_command(
                     41, 0, ship_depot_tile[0], ship_depot_tile[1]
                 )
@@ -2992,6 +4138,9 @@ def main() -> int:
                                for dx, dy in coast_offsets):
                             candidates.append((x, y))
                     for candidate in candidates:
+                        dock_quote = verify_native_quote(40, 0, candidate[0], candidate[1], [candidate], "dock", allow_rejected=True)
+                        if dock_quote is None:
+                            continue
                         dock_result, _, _, _ = request_command(40, 0, candidate[0], candidate[1])
                         if dock_result == 1:
                             dock_build_tile = candidate
@@ -3246,7 +4395,7 @@ def main() -> int:
                 request_snapshot()
                 depot_record = next((item for item in state.tiles[:state.tile_count]
                                      if (item.x, item.y) == depot_tile), None)
-                if depot_record is None or (depot_record.feature_flags & 0x08) == 0 or depot_record.reserved != 3:
+                if depot_record is None or (depot_record.feature_flags & 0x08) == 0 or depot_record.reserved != 0:
                     raise RuntimeError("Native depot tile snapshot omitted the depot marker or entrance direction")
                 visible_vehicle_ids = {vehicle.id for vehicle in state.vehicles[:state.vehicle_count]}
                 train = next((vehicle for vehicle in state.vehicles[:state.vehicle_count]
@@ -3279,20 +4428,33 @@ def main() -> int:
                     raise RuntimeError(f"Native group rename did not converge in the fleet snapshot: id={group_id}, name={None if created_group is None else bytes(created_group.name)!r}, groups={[(g.id, bytes(g.name).split(bytes([0]), 1)[0]) for g in state.groups[:state.group_count]]}")
                 train_engines = [engine for engine in state.engines[:state.engine_count]
                                  if engine.vehicle_type == 0 and bool(engine.flags & 0x01) == bool(train_engine.flags & 0x01)]
+                train_engines_by_id = {engine.id: engine for engine in train_engines}
                 autoreplace_pair = None
                 for old_engine in train_engines:
-                    for new_engine in train_engines:
-                        if old_engine.id == new_engine.id:
-                            continue
-                        replace_result, _, _, _ = request_command(
-                            76, 0, group_id, old_engine.id, command_width=new_engine.id)
-                        if replace_result == 1:
-                            autoreplace_pair = (old_engine.id, new_engine.id)
-                            break
+                    candidates, candidates_truncated, source_name = request_autoreplace_candidates(old_engine.id)
+                    candidate_set = set(candidates)
+                    if candidates_truncated:
+                        raise RuntimeError("Native autoreplace candidate list unexpectedly truncated")
+                    if not source_name:
+                        raise RuntimeError("OpenTTD did not return a localized name for the autoreplace source engine")
+                    if any(candidate not in train_engines_by_id or
+                           bool(train_engines_by_id[candidate].flags & 0x01) != bool(old_engine.flags & 0x01)
+                           for candidate in candidates):
+                        raise RuntimeError("OpenTTD returned an autoreplace candidate with an invalid engine/wagon class")
+                    new_engine = next((engine for engine in train_engines
+                                       if engine.id in candidate_set and engine.id != old_engine.id), None)
+                    if new_engine is not None:
+                        autoreplace_pair = (old_engine.id, new_engine.id)
+                        break
                     if autoreplace_pair is not None:
                         break
                 if autoreplace_pair is None:
-                    raise RuntimeError("No compatible native train engine pair accepted an autoreplace rule")
+                    raise RuntimeError("Native candidate query did not return a compatible train engine pair")
+                print(f"PASS: OpenTTD returned {len(candidates)} valid autoreplace target(s) for engine {old_engine.id}; candidate IDs exclude self and incompatible vehicle classes")
+                replace_result, _, _, _ = request_command(
+                    76, 0, group_id, autoreplace_pair[0], command_width=autoreplace_pair[1])
+                if replace_result != 1:
+                    raise RuntimeError("OpenTTD rejected a target selected from its native autoreplace candidate list")
                 request_fleet_snapshot()
                 old_engine_id, new_engine_id = autoreplace_pair
                 rule = next((entry for entry in state.autoreplace_rules[:state.autoreplace_rule_count]
@@ -3498,6 +4660,7 @@ def main() -> int:
                 request_fleet_snapshot()
                 if any(vehicle.id == second_wagon_id for vehicle in state.vehicles[:state.vehicle_count]):
                     raise RuntimeError("Sold train wagon remained in the authoritative fleet snapshot")
+                verify_native_quote(28, 1, road_depot_tile[0], road_depot_tile[1], [road_depot_tile], "road depot")
                 road_depot_result, road_depot_error, _, _ = request_command(28, 1, road_depot_tile[0], road_depot_tile[1])
                 if road_depot_result != 1:
                     raise RuntimeError(f"OpenTTD rejected a clear flat road depot: {road_depot_result}/{road_depot_error}")
@@ -3579,6 +4742,7 @@ def main() -> int:
                 road_stop_type = 0 if road_vehicle_is_bus else 1
                 expected_road_station_type = 3 if road_vehicle_is_bus else 2
                 road_stop_tile = road_pair[0]
+                verify_native_quote(30, road_stop_type, road_stop_tile[0], road_stop_tile[1], [road_stop_tile], "road stop")
                 road_stop_result, road_stop_error, _, _ = request_command(
                     30, road_stop_type, road_stop_tile[0], road_stop_tile[1]
                 )
@@ -3749,8 +4913,58 @@ def main() -> int:
                                     if order.vehicle_id == train.id]
                 if train_detail is None or train_detail.manual_order_count != 0 or remaining_orders:
                     raise RuntimeError("Native clear-orders action left station orders on the train")
+                reservation_order_result, reservation_order_error, _, _ = request_command(
+                    24, 0, train.id, reservation_station_id
+                )
+                if reservation_order_result != 1:
+                    raise RuntimeError(
+                        f"Could not route the train to native station {reservation_station_id}: "
+                        f"{reservation_order_result}/{reservation_order_error}, train={train.id}, "
+                        f"tile={rail_pair[0]}, state_station={reservation_station_tile.station_type}"
+                    )
+                reservation_start_result, reservation_start_error, _, _ = request_command(25, 0, train.id, 0)
+                if reservation_start_result != 1:
+                    raise RuntimeError(f"Could not start the train on the path-reservation route: {reservation_start_result}/{reservation_start_error}")
+                request_command(13, 1, 0, 0)  # Fast-forward while waiting for the OpenTTD pathfinder.
+                reservation_tiles = []
+                reservation_deadline = time.monotonic() + 12
+                while time.monotonic() < reservation_deadline:
+                    request_snapshot(rail_pair[0][0], rail_pair[0][1])
+                    reservation_tiles = [
+                        item for item in state.tiles[:state.tile_count]
+                        if (item.x, item.y) in rail_pair and ((item.signal_reserved >> 8) & 0x3F)
+                    ]
+                    if reservation_tiles:
+                        break
+                    time.sleep(0.2)
+                request_command(13, 0, 0, 0)  # Restore normal game speed.
+                if not reservation_tiles:
+                    vehicle_state = next((item for item in state.vehicles[:state.vehicle_count] if item.id == train.id), None)
+                    raise RuntimeError(
+                        "OpenTTD did not publish a live path reservation on the route; "
+                        f"depot={depot_tile}, route={rail_pair}, signal={rail_pair[1]}, "
+                        f"station={rail_pair[0]}, train={None if vehicle_state is None else (vehicle_state.x, vehicle_state.y, vehicle_state.speed)}, "
+                        f"tile_reservations={[(item.x, item.y, item.signal_reserved >> 8) for item in state.tiles[:state.tile_count] if item.signal_reserved >> 8]}"
+                    )
+                reserved_track_mask = 0
+                for item in reservation_tiles:
+                    native_reserved = (item.signal_reserved >> 8) & 0x3F
+                    reserved_track_mask |= native_reserved
+                    b_rail_depot = item.tile_type == 1 and bool(item.feature_flags & 0x08)
+                    b_has_standard_track_data = item.tile_type in (1, 2) and not b_rail_depot
+                    if b_has_standard_track_data and native_reserved & ~item.rail_track_bits:
+                        raise RuntimeError(
+                            f"Live reservation bits do not match rail geometry at {item.x},{item.y}: "
+                            f"reserved={native_reserved:#04x}, tracks={item.rail_track_bits:#04x}, "
+                            f"tile_type={item.tile_type}, flags={item.feature_flags:#04x}"
+                        )
+                print(
+                    f"PASS: live OpenTTD path reservations reached the native tile snapshot on "
+                    f"{[(item.x, item.y, (item.signal_reserved >> 8) & 0x3F) for item in reservation_tiles]}; "
+                    f"reserved TrackBits mask={reserved_track_mask:#04x}"
+                )
             else:
-                depot_result, depot_error, _, _ = request_command(22, 3, depot_tile[0], depot_tile[1])
+                depot_result, depot_error, _, _ = request_command(22, 0, depot_tile[0], depot_tile[1])
                 buy_train_result, buy_train_error, _, _ = request_command(23, 0xFFFFFFFF, depot_tile[0], depot_tile[1])
                 insert_order_result, insert_order_error, _, _ = request_command(24, 0, 0, 0)
                 start_stop_result, start_stop_error, _, _ = request_command(25, 0, 0, 0)
@@ -3784,19 +4998,28 @@ def main() -> int:
                 refit_result, refit_error, _, _ = request_command(44, 0, 0, 0)
                 if refit_result != 0 or refit_error != NETWORK_COMMAND_NOT_SUPPORTED:
                     raise RuntimeError("Dedicated mode accepted a local vehicle refit command")
+                rail_depot_quote_result, rail_depot_quote_error, _, _ = request_command(22, 3 | (1 << 16), depot_tile[0], depot_tile[1])
                 road_depot_result, road_depot_error, _, _ = request_command(28, 1, road_depot_tile[0], road_depot_tile[1])
+                road_depot_quote_result, road_depot_quote_error, _, _ = request_command(28, 1 | (1 << 16), road_depot_tile[0], road_depot_tile[1])
                 buy_road_result, buy_road_error, _, _ = request_command(29, 0xFFFFFFFF, road_depot_tile[0], road_depot_tile[1])
                 road_stop_result, road_stop_error, _, _ = request_command(30, 0, road_start[0], road_start[1])
+                road_stop_quote_result, road_stop_quote_error, _, _ = request_command(30, 1 << 16, road_start[0], road_start[1])
+                dock_quote_result, dock_quote_error, _, _ = request_command(40, 1 << 16, road_start[0], road_start[1])
+                ship_depot_quote_result, ship_depot_quote_error, _, _ = request_command(41, 1 << 16, road_start[0], road_start[1])
                 sell_road_result, sell_road_error, _, _ = request_command(31, 0, 0, 0)
                 if any(result != 0 or error != NETWORK_COMMAND_NOT_SUPPORTED for result, error in (
-                    (road_depot_result, road_depot_error), (buy_road_result, buy_road_error),
-                    (road_stop_result, road_stop_error), (sell_road_result, sell_road_error)
+                    (rail_depot_quote_result, rail_depot_quote_error),
+                    (road_depot_result, road_depot_error), (road_depot_quote_result, road_depot_quote_error),
+                    (buy_road_result, buy_road_error), (road_stop_result, road_stop_error),
+                    (road_stop_quote_result, road_stop_quote_error), (dock_quote_result, dock_quote_error),
+                    (ship_depot_quote_result, ship_depot_quote_error), (sell_road_result, sell_road_error)
                 )):
                     raise RuntimeError("Dedicated mode did not reject road infrastructure and vehicle commands via native network authority")
                 airport_result, airport_error, _, _ = request_command(47, 0, 0, 0)
+                airport_quote_result, airport_quote_error, _, _ = request_command(47, 1 << 16, 0, 0)
                 aircraft_result, aircraft_error, _, _ = request_command(48, 0xFFFFFFFF, 0, 0)
                 if any(result != 0 or error != NETWORK_COMMAND_NOT_SUPPORTED for result, error in (
-                    (airport_result, airport_error), (aircraft_result, aircraft_error)
+                    (airport_result, airport_error), (airport_quote_result, airport_quote_error), (aircraft_result, aircraft_error)
                 )):
                     raise RuntimeError("Dedicated mode accepted a local airport or aircraft command")
                 sell_aircraft_result, sell_aircraft_error, _, _ = request_command(49, 0, 0, 0)
@@ -3840,19 +5063,22 @@ def main() -> int:
                         f"Fleet snapshots dropped the native airport catalog: "
                         f"initial={len(airport_catalog)}, fleet={state.airport_count}"
                     )
-                clear_result, clear_error, _, _ = request_command(55, 0, tree_to_clear.x, tree_to_clear.y)
+                clear_result, clear_error, _, _ = request_command(55, 0, *tree_to_clear_position)
                 if clear_result != 1:
                     raise RuntimeError(f"OpenTTD rejected native single-tile tree demolition: {clear_result}/{clear_error}")
                 request_snapshot()
                 cleared_native_tile = next((item for item in state.tiles[:state.tile_count]
-                                            if (item.x, item.y) == (tree_to_clear.x, tree_to_clear.y)), None)
+                                            if (item.x, item.y) == tree_to_clear_position), None)
                 if cleared_native_tile is None or cleared_native_tile.tile_type != 0:
-                    raise RuntimeError("Native ClearArea command did not replace the selected tree tile with clear terrain")
+                    raise RuntimeError(
+                        f"Native ClearArea command did not replace selected tree tile {tree_to_clear_position} "
+                        f"with clear terrain: observed={None if cleared_native_tile is None else cleared_native_tile.tile_type}"
+                    )
                 request_snapshot()
                 land_candidate = next(
                     (item for item in state.tiles[:state.tile_count]
                      if item.tile_type == 0 and item.slope == 0 and item.owner == 16
-                     and (item.x, item.y) != (tree_to_clear.x, tree_to_clear.y)),
+                     and (item.x, item.y) != tree_to_clear_position),
                     None,
                 )
                 if land_candidate is None:
@@ -4069,12 +5295,29 @@ def main() -> int:
                             f"OpenTTD accepted out-of-range airport layout 255: "
                             f"result={invalid_layout_result}, error={invalid_layout_error}"
                         )
+                    request_snapshot(candidate[0], candidate[1])
+                    airport_quote_before = {(item.x, item.y): item for item in state.tiles[:state.tile_count]}
+                    airport_cash_before = state.company_money
+                    quote_result, quote_error, quote_cost, _ = request_command(47, 1 << 16, candidate[0], candidate[1])
+                    if quote_result != 1 or quote_cost <= 0 or quote_error not in (0, 65535):
+                        continue
+                    request_snapshot(candidate[0], candidate[1])
+                    airport_quote_after = {(item.x, item.y): item for item in state.tiles[:state.tile_count]}
+                    footprint = [(candidate[0] + dx, candidate[1] + dy) for dx in range(4) for dy in range(3)]
+                    tile_fields = tuple(name for name, _ in TileRecord._fields_ if name not in ("x", "y"))
+                    changed = [point for point in footprint
+                               if point not in airport_quote_before or point not in airport_quote_after or any(
+                                   getattr(airport_quote_before[point], field) != getattr(airport_quote_after[point], field)
+                                   for field in tile_fields)]
+                    if state.company_money != airport_cash_before or changed:
+                        raise RuntimeError(f"Airport QueryCost quote changed footprint/cash: changed={changed[:4]}, cash={airport_cash_before}->{state.company_money}")
                     airport_result, airport_error, _, _ = request_command(47, 0, candidate[0], candidate[1])
                     if airport_result == 1:
                         airport_site = candidate
                         break
                 if airport_site is None:
                     raise RuntimeError(f"OpenTTD rejected all candidate small-airport sites: {airport_candidates[:8]}")
+                print(f"PASS: native small-airport QueryCost quote={quote_cost} returned without footprint or cash changes")
                 request_snapshot(airport_site[0], airport_site[1])
                 airport_tile_records = [item for item in state.tiles[:state.tile_count]
                                         if item.tile_type == 5 and item.station_type == 1]
@@ -4230,11 +5473,15 @@ def main() -> int:
                     51, 1 | (7 << 8), aircraft.id, 0)
                 if aircraft_wait_result != 1 or aircraft_travel_result != 1:
                     raise RuntimeError(f"OpenTTD rejected aircraft timetable edits: {aircraft_wait_result}/{aircraft_wait_error}, {aircraft_travel_result}/{aircraft_travel_error}")
-                request_fleet_snapshot()
-                aircraft_order = next((order for order in state.vehicle_orders[:state.vehicle_order_count]
-                                       if order.vehicle_id == aircraft.id and order.order_index == 0), None)
                 timetable_mode_used = state.native_timetable_mode
                 ticks_per_unit = 74 if timetable_mode_used == 0 else 37 if timetable_mode_used == 1 else 1
+                wait_for_fleet_state(lambda: any(
+                    order.vehicle_id == aircraft.id and order.order_index == 0 and
+                    order.wait_time == 5 * ticks_per_unit and order.travel_time == 7 * ticks_per_unit and
+                    (order.flags & 0x03) == 0x03
+                    for order in state.vehicle_orders[:state.vehicle_order_count]), "aircraft timetable edits")
+                aircraft_order = next((order for order in state.vehicle_orders[:state.vehicle_order_count]
+                                       if order.vehicle_id == aircraft.id and order.order_index == 0), None)
                 print(f"Timetable verification mode={timetable_mode_used}; stored wait/travel={aircraft_order.wait_time if aircraft_order else -1}/{aircraft_order.travel_time if aircraft_order else -1}; scale={ticks_per_unit}")
                 if (aircraft_order is None or aircraft_order.wait_time != 5 * ticks_per_unit or
                         aircraft_order.travel_time != 7 * ticks_per_unit or (aircraft_order.flags & 0x03) != 0x03):
@@ -4249,7 +5496,12 @@ def main() -> int:
                     88, 1 | (6 << 8), aircraft.id, 0)
                 if bulk_wait_result != 1 or bulk_travel_result != 1:
                     raise RuntimeError(f"OpenTTD rejected bulk aircraft timetable edits: {bulk_wait_result}/{bulk_wait_error}, {bulk_travel_result}/{bulk_travel_error}")
-                request_fleet_snapshot()
+                wait_for_fleet_state(lambda: all(
+                    any(order.vehicle_id == aircraft.id and order.order_index == index and
+                        order.wait_time == 4 * ticks_per_unit and order.travel_time == 6 * ticks_per_unit and
+                        (order.flags & 0x03) == 0x03
+                        for order in state.vehicle_orders[:state.vehicle_order_count])
+                    for index in range(2)), "bulk aircraft timetable edits")
                 aircraft_bulk_orders = [order for order in state.vehicle_orders[:state.vehicle_order_count]
                                          if order.vehicle_id == aircraft.id and order.order_index < 2]
                 aircraft_bulk_orders.sort(key=lambda order: order.order_index)
@@ -4260,7 +5512,10 @@ def main() -> int:
                 autofill_result, autofill_error, _, _ = request_command(89, 3, aircraft.id, 0)
                 if autofill_result != 1:
                     raise RuntimeError(f"OpenTTD rejected enabling wait-preserving timetable autofill: {autofill_result}/{autofill_error}")
-                request_fleet_snapshot()
+                wait_for_fleet_state(lambda: any(
+                    detail.id == aircraft.id and (detail.state_flags & 0x40) != 0 and
+                    (detail.state_flags & 0x80) == 0
+                    for detail in state.vehicle_details[:state.vehicle_detail_count]), "timetable autofill enable")
                 aircraft_detail = next((detail for detail in state.vehicle_details[:state.vehicle_detail_count]
                                          if detail.id == aircraft.id), None)
                 if aircraft_detail is None or (aircraft_detail.state_flags & 0x40) == 0 or (aircraft_detail.state_flags & 0x80) != 0:
@@ -4268,7 +5523,9 @@ def main() -> int:
                 stop_autofill_result, stop_autofill_error, _, _ = request_command(89, 0, aircraft.id, 0)
                 if stop_autofill_result != 1:
                     raise RuntimeError(f"OpenTTD rejected stopping timetable autofill: {stop_autofill_result}/{stop_autofill_error}")
-                request_fleet_snapshot()
+                wait_for_fleet_state(lambda: any(
+                    detail.id == aircraft.id and (detail.state_flags & 0x40) == 0
+                    for detail in state.vehicle_details[:state.vehicle_detail_count]), "timetable autofill disable")
                 aircraft_detail = next((detail for detail in state.vehicle_details[:state.vehicle_detail_count]
                                          if detail.id == aircraft.id), None)
                 if aircraft_detail is None or (aircraft_detail.state_flags & 0x40) != 0:
@@ -4298,7 +5555,9 @@ def main() -> int:
                     36, 0, aircraft.id, 1)
                 if aircraft_delete_result != 1:
                     raise RuntimeError(f"OpenTTD rejected deleting an aircraft order: {aircraft_delete_result}/{aircraft_delete_error}")
-                request_fleet_snapshot()
+                wait_for_fleet_state(lambda: any(
+                    detail.id == aircraft.id and detail.manual_order_count == 1
+                    for detail in state.vehicle_details[:state.vehicle_detail_count]), "aircraft order deletion")
                 aircraft_detail = next((detail for detail in state.vehicle_details[:state.vehicle_detail_count]
                                         if detail.id == aircraft.id), None)
                 if aircraft_detail is None or aircraft_detail.manual_order_count != 1:
@@ -4307,7 +5566,9 @@ def main() -> int:
                     27, 0, aircraft.id, 0)
                 if aircraft_clear_result != 1:
                     raise RuntimeError(f"OpenTTD rejected clearing aircraft orders: {aircraft_clear_result}/{aircraft_clear_error}")
-                request_fleet_snapshot()
+                wait_for_fleet_state(lambda: any(
+                    detail.id == aircraft.id and detail.manual_order_count == 0
+                    for detail in state.vehicle_details[:state.vehicle_detail_count]), "aircraft clear orders")
                 aircraft_detail = next((detail for detail in state.vehicle_details[:state.vehicle_detail_count]
                                         if detail.id == aircraft.id), None)
                 if aircraft_detail is None or aircraft_detail.manual_order_count != 0:
@@ -4497,6 +5758,120 @@ def main() -> int:
                 native_options = dict(legal_options, number_towns=4, custom_town_number=12,
                     industry_density=6, custom_industry_number=24, average_height=3, amount_of_rivers=3,
                     terrain_type=5, custom_terrain_type=42, sea_lakes=4, custom_sea_level=12)
+                replacement_target = next((engine for engine in train_engines
+                                           if engine.id in set(request_autoreplace_candidates(train_engine.id)[0]) and
+                                           engine.id != train_engine.id), None)
+                if replacement_target is None:
+                    raise RuntimeError("OpenTTD offered no compatible replacement target for the train purchase fixture")
+                scope_replace_result, scope_replace_error, _, _ = request_command(
+                    76, 0, 0xFFFD, train_engine.id, command_width=replacement_target.id)
+                if scope_replace_result != 1:
+                    raise RuntimeError(f"OpenTTD rejected temporary all-vehicle autoreplace rule: {scope_replace_result}/{scope_replace_error}")
+                request_fleet_snapshot()
+                before_replacement_ids = {vehicle.id for vehicle in state.vehicles[:state.vehicle_count]}
+                replacement_purchase_result, replacement_purchase_error, _, _ = request_command(
+                    23, train_engine.id, depot_tile[0], depot_tile[1])
+                if replacement_purchase_result != 1:
+                    raise RuntimeError(f"OpenTTD rejected replacement fixture train purchase: {replacement_purchase_result}/{replacement_purchase_error}")
+                request_fleet_snapshot()
+                replacement_fixture = next((vehicle for vehicle in state.vehicles[:state.vehicle_count]
+                                             if vehicle.owner == state.local_company and vehicle.vehicle_type == 0 and
+                                             vehicle.role_flags & 0x01 and vehicle.id not in before_replacement_ids), None)
+                if replacement_fixture is None:
+                    raise RuntimeError("Replacement fixture train was not published after purchase")
+                replacement_fixture_detail = next((detail for detail in state.vehicle_details[:state.vehicle_detail_count]
+                                                    if detail.id == replacement_fixture.id), None)
+                if replacement_fixture_detail is None or not (replacement_fixture_detail.state_flags & 0x10):
+                    raise RuntimeError("Replacement fixture train was not reported stopped in its depot")
+                replacement_quote_result, replacement_quote_error, replacement_quote_cost, _ = request_command(
+                    108, 1 << 16, replacement_fixture.id, 0)
+                if replacement_quote_result != 1:
+                    raise RuntimeError(f"OpenTTD rejected a replacement QueryCost preview: {replacement_quote_result}/{replacement_quote_error}")
+                request_fleet_snapshot()
+                unchanged_fixture = next((vehicle for vehicle in state.vehicles[:state.vehicle_count]
+                                          if vehicle.id == replacement_fixture.id), None)
+                if unchanged_fixture is None or unchanged_fixture.engine_id != train_engine.id:
+                    raise RuntimeError("Replacement QueryCost changed or removed the source train")
+                replacement_result, replacement_error, replacement_cost, _ = request_command(
+                    108, 0, replacement_fixture.id, 0)
+                if replacement_result != 1:
+                    native_error = bytes(state.command_error_text).split(b"\0", 1)[0].decode("utf-8", errors="replace")
+                    raise RuntimeError(f"OpenTTD rejected native in-depot autoreplace: {replacement_result}/{replacement_error}, {native_error!r}")
+                wait_for_vehicle_absent(replacement_fixture.id)
+                request_fleet_snapshot()
+                replacement_output = next((vehicle for vehicle in state.vehicles[:state.vehicle_count]
+                                           if vehicle.owner == state.local_company and vehicle.vehicle_type == 0 and
+                                           vehicle.role_flags & 0x01 and vehicle.engine_id == replacement_target.id and
+                                           vehicle.id not in before_replacement_ids), None)
+                if replacement_output is None:
+                    raise RuntimeError("Native in-depot autoreplace did not publish a train with the selected replacement engine")
+                print(f"PASS: native autoreplace quote={replacement_quote_cost}; in-depot command replaced train {replacement_fixture.id} with engine {replacement_target.id} at cost={replacement_cost}")
+                before_mass_purchase_ids = {vehicle.id for vehicle in state.vehicles[:state.vehicle_count]}
+                mass_source_ids: list[int] = []
+                for _ in range(2):
+                    mass_purchase_result, mass_purchase_error, _, _ = request_command(
+                        23, train_engine.id, depot_tile[0], depot_tile[1])
+                    if mass_purchase_result != 1:
+                        raise RuntimeError(f"OpenTTD rejected a depot mass-replacement fixture train purchase: {mass_purchase_result}/{mass_purchase_error}")
+                    request_fleet_snapshot()
+                    fixture = next((vehicle for vehicle in state.vehicles[:state.vehicle_count]
+                                    if vehicle.owner == state.local_company and vehicle.vehicle_type == 0 and
+                                    vehicle.role_flags & 0x01 and vehicle.engine_id == train_engine.id and
+                                    vehicle.id not in before_mass_purchase_ids and vehicle.id not in mass_source_ids), None)
+                    if fixture is None:
+                        raise RuntimeError("A source train for the depot mass-replacement fixture was not published")
+                    fixture_detail = next((detail for detail in state.vehicle_details[:state.vehicle_detail_count]
+                                           if detail.id == fixture.id), None)
+                    if fixture_detail is None or not (fixture_detail.state_flags & 0x10):
+                        raise RuntimeError("A depot mass-replacement fixture train was not stopped in the depot")
+                    mass_source_ids.append(fixture.id)
+                depot_mass_source_ids = [vehicle.id for vehicle in state.vehicles[:state.vehicle_count]
+                                         if vehicle.owner == state.local_company and vehicle.vehicle_type == 0 and
+                                         vehicle.role_flags & 0x01 and vehicle.engine_id == train_engine.id and
+                                         vehicle.x // 16 == depot_tile[0] and vehicle.y // 16 == depot_tile[1] and
+                                         any(detail.id == vehicle.id and detail.state_flags & 0x10
+                                             for detail in state.vehicle_details[:state.vehicle_detail_count])]
+                if not set(mass_source_ids).issubset(depot_mass_source_ids):
+                    raise RuntimeError(f"Mass-replacement source vehicles were not all found in the depot cohort: fixtures={mass_source_ids}, cohort={depot_mass_source_ids}")
+                individual_quote_costs = []
+                for vehicle_id in depot_mass_source_ids:
+                    quote_result, quote_error, quote_cost, _ = request_command(108, 1 << 16, vehicle_id, 0)
+                    if quote_result != 1:
+                        raise RuntimeError(f"OpenTTD rejected an individual replacement cost probe: {quote_result}/{quote_error}")
+                    individual_quote_costs.append(quote_cost)
+                mass_quote_result, mass_quote_error, mass_quote_cost, _ = request_command(
+                    109, 1 << 16, mass_source_ids[0], 0)
+                if mass_quote_result != 1 or mass_quote_cost != sum(individual_quote_costs):
+                    raise RuntimeError(f"Depot mass-autoreplace quote did not equal the individual native quotes: mass={mass_quote_result}/{mass_quote_error}/{mass_quote_cost}, individual={individual_quote_costs}")
+                request_fleet_snapshot()
+                if any(not any(vehicle.id == vehicle_id and vehicle.engine_id == train_engine.id
+                               for vehicle in state.vehicles[:state.vehicle_count]) for vehicle_id in depot_mass_source_ids):
+                    raise RuntimeError("Depot mass-autoreplace QueryCost changed one of its source trains")
+                target_count_before_mass = sum(1 for vehicle in state.vehicles[:state.vehicle_count]
+                                               if vehicle.owner == state.local_company and vehicle.vehicle_type == 0 and
+                                               vehicle.role_flags & 0x01 and vehicle.engine_id == replacement_target.id and
+                                               vehicle.x // 16 == depot_tile[0] and vehicle.y // 16 == depot_tile[1])
+                mass_result, mass_error, mass_cost, _ = request_command(109, 0, mass_source_ids[0], 0)
+                if mass_result != 1 or mass_cost != mass_quote_cost:
+                    raise RuntimeError(f"OpenTTD depot mass-autoreplace failed or diverged from its quote: {mass_result}/{mass_error}, cost={mass_cost}, quote={mass_quote_cost}")
+                wait_for_fleet_state(
+                    lambda: all(not any(vehicle.id == vehicle_id and vehicle.engine_id == train_engine.id
+                                        for vehicle in state.vehicles[:state.vehicle_count])
+                                for vehicle_id in depot_mass_source_ids),
+                    f"depot mass-autoreplace changed all source engines {depot_mass_source_ids}")
+                request_fleet_snapshot()
+                mass_outputs = [vehicle for vehicle in state.vehicles[:state.vehicle_count]
+                                if vehicle.owner == state.local_company and vehicle.vehicle_type == 0 and
+                                vehicle.role_flags & 0x01 and vehicle.engine_id == replacement_target.id and
+                                vehicle.x // 16 == depot_tile[0] and vehicle.y // 16 == depot_tile[1]]
+                if len(mass_outputs) < target_count_before_mass + len(depot_mass_source_ids):
+                    raise RuntimeError(f"OpenTTD mass replacement did not publish replacements for every source: sources={depot_mass_source_ids}, target_count_before={target_count_before_mass}, outputs={[vehicle.id for vehicle in mass_outputs]}")
+                print(f"PASS: native depot mass-autoreplace quote={mass_quote_cost} matched individual quotes {individual_quote_costs}; replaced {len(depot_mass_source_ids)} trains at aggregate cost={mass_cost}")
+                remove_scope_rule_result, remove_scope_rule_error, _, _ = request_command(
+                    76, 0, 0xFFFD, train_engine.id, command_width=0xFFFF)
+                if remove_scope_rule_result != 1:
+                    raise RuntimeError(f"OpenTTD rejected removal of temporary autoreplace rule: {remove_scope_rule_result}/{remove_scope_rule_error}")
+
                 new_game_result, new_game_error, _, _ = request_command(56, 1, 7, 7, command_new_game_options=native_options)
                 if new_game_result != 1:
                     raise RuntimeError(f"Native new game request failed: {new_game_result}/{new_game_error}")
@@ -4581,7 +5956,7 @@ def main() -> int:
                 )
                 if level_land_result != 0 or level_land_error != NETWORK_COMMAND_NOT_SUPPORTED:
                     raise RuntimeError("Dedicated mode accepted local area leveling command")
-                clear_result, clear_error, _, _ = request_command(55, 0, tree_to_clear.x, tree_to_clear.y)
+                clear_result, clear_error, _, _ = request_command(55, 0, *tree_to_clear_position)
                 if clear_result != 0 or clear_error != NETWORK_COMMAND_NOT_SUPPORTED:
                     raise RuntimeError("Dedicated mode accepted local area demolition command")
                 buy_land_result, buy_land_error, _, _ = request_command(
@@ -4608,18 +5983,41 @@ def main() -> int:
                 build_lock_result, build_lock_error, _, _ = request_command(71, 0, terraform_tile[0], terraform_tile[1])
                 if build_lock_result != 0 or build_lock_error != NETWORK_COMMAND_NOT_SUPPORTED:
                     raise RuntimeError("Dedicated mode accepted local lock construction command")
+                station_quote_result, station_quote_error, _, _ = request_command(
+                    10, 4 | (1 << 16), station_rectangle[0][0], station_rectangle[0][1],
+                    station_rectangle[5][0], station_rectangle[5][1]
+                )
+                if station_quote_result != 0 or station_quote_error != NETWORK_COMMAND_NOT_SUPPORTED:
+                    raise RuntimeError("Dedicated mode accepted a local quote-only station request")
+                tunnel_quote_result, tunnel_quote_error, _, _ = request_command(57, (1 << 16), terraform_tile[0], terraform_tile[1])
+                if tunnel_quote_result != 0 or tunnel_quote_error != NETWORK_COMMAND_NOT_SUPPORTED:
+                    raise RuntimeError("Dedicated mode accepted a local quote-only tunnel request")
+                bridge_quote_result, bridge_quote_error, _, _ = request_command(58, (1 << 16), terraform_tile[0], terraform_tile[1], terraform_tile[0] + 1, terraform_tile[1])
+                if bridge_quote_result != 0 or bridge_quote_error != NETWORK_COMMAND_NOT_SUPPORTED:
+                    raise RuntimeError("Dedicated mode accepted a local quote-only bridge request")
                 hq_result, hq_error, _, _ = request_command(54, 0, *hq_rectangle[0])
                 if hq_result != 0 or hq_error != NETWORK_COMMAND_NOT_SUPPORTED:
                     raise RuntimeError("Dedicated mode accepted local company HQ construction")
                 loan_result, loan_error, _, _ = request_command(20, 0, 0, 0)
-                if loan_result != 0 or loan_error != NETWORK_COMMAND_NOT_SUPPORTED:
+                repay_result, repay_error, _, _ = request_command(21, 0, 0, 0)
+                if (loan_result != 0 or loan_error != NETWORK_COMMAND_NOT_SUPPORTED or
+                        repay_result != 0 or repay_error != NETWORK_COMMAND_NOT_SUPPORTED):
                     raise RuntimeError("Dedicated mode accepted local loan command")
                 rename_result, rename_error, _, _ = request_command(38, 0, 0, 0, filename="not allowed")
                 if rename_result != 0 or rename_error != NETWORK_COMMAND_NOT_SUPPORTED:
                     raise RuntimeError("Dedicated mode accepted local vehicle rename")
+                company_rename_result, company_rename_error, _, _ = request_command(112, 0, 0, 0, filename="not allowed")
+                president_rename_result, president_rename_error, _, _ = request_command(113, 0, 0, 0, filename="not allowed")
+                if (company_rename_result != 0 or company_rename_error != NETWORK_COMMAND_NOT_SUPPORTED or
+                        president_rename_result != 0 or president_rename_error != NETWORK_COMMAND_NOT_SUPPORTED):
+                    raise RuntimeError("Dedicated mode accepted local company or president rename")
                 new_game_result, new_game_error, _, _ = request_command(56, 0, 8, 8)  # StartNewGame
                 if new_game_result != 0 or new_game_error != NETWORK_COMMAND_NOT_SUPPORTED:
                     raise RuntimeError("Dedicated mode accepted a local new-game request")
+                company_option_result, company_option_error, _, _ = request_command(
+                    67, 4, company_setting.value, 0, setting_name="company.engine_renew")
+                if company_option_result != 0 or company_option_error != NETWORK_COMMAND_NOT_SUPPORTED:
+                    raise RuntimeError("Dedicated mode accepted a company setting without a local company")
                 editor_result, editor_error, _, _ = request_command(61, 0, 0, 0)  # StartScenarioEditor
                 if editor_result != 0 or editor_error != NETWORK_COMMAND_NOT_SUPPORTED:
                     raise RuntimeError("Dedicated mode accepted a local Scenario Editor request")
@@ -4628,10 +6026,33 @@ def main() -> int:
                 if (autoreplace_result != 0 or autoreplace_error != NETWORK_COMMAND_NOT_SUPPORTED or
                         group_flag_result != 0 or group_flag_error != NETWORK_COMMAND_NOT_SUPPORTED):
                     raise RuntimeError("Dedicated mode accepted local autoreplace or vehicle-group settings")
+                replace_quote_result, replace_quote_error, _, _ = request_command(108, 1 << 16, 0, 0)
+                replace_now_result, replace_now_error, _, _ = request_command(108, 0, 0, 0)
+                mass_quote_result, mass_quote_error, _, _ = request_command(109, 1 << 16, 0, 0)
+                mass_replace_result, mass_replace_error, _, _ = request_command(109, 0, 0, 0)
+                signal_line_quote_result, signal_line_quote_error, _, _ = request_command(
+                    110, 1 << 16, 1, 1, 2, 1
+                )
+                signal_line_remove_result, signal_line_remove_error, _, _ = request_command(
+                    111, 0, 1, 1, 2, 1
+                )
+                if (replace_quote_result != 0 or replace_quote_error != NETWORK_COMMAND_NOT_SUPPORTED or
+                        replace_now_result != 0 or replace_now_error != NETWORK_COMMAND_NOT_SUPPORTED or
+                        mass_quote_result != 0 or mass_quote_error != NETWORK_COMMAND_NOT_SUPPORTED or
+                        mass_replace_result != 0 or mass_replace_error != NETWORK_COMMAND_NOT_SUPPORTED or
+                        signal_line_quote_result != 0 or signal_line_quote_error != NETWORK_COMMAND_NOT_SUPPORTED or
+                        signal_line_remove_result != 0 or signal_line_remove_error != NETWORK_COMMAND_NOT_SUPPORTED):
+                    raise RuntimeError("Dedicated mode accepted a local autoreplace or signal-line request")
                 group_parent_result, group_parent_error, _, _ = request_command(78, 0, 0, 0xFFFF)
                 if group_parent_result != 0 or group_parent_error != NETWORK_COMMAND_NOT_SUPPORTED:
                     raise RuntimeError("Dedicated mode accepted local vehicle-group reparenting")
-                print("PASS: dedicated authority rejected local StartNewGame, Scenario Editor, autoreplace, group settings and reparenting")
+                newgrf_result, newgrf_error, _, _ = request_command(98, 0, 5, 0)
+                if newgrf_result != 0 or newgrf_error != NETWORK_COMMAND_NOT_SUPPORTED:
+                    raise RuntimeError("Dedicated mode accepted a local NewGRF configuration change")
+                connect_result, connect_error, _, _ = request_command(105, 0, 0, 0, filename="127.0.0.1:3979")
+                if connect_result != 0 or connect_error != NETWORK_COMMAND_NOT_SUPPORTED:
+                    raise RuntimeError("Dedicated mode accepted a local multiplayer client join request")
+                print("PASS: dedicated authority rejected local company/president/vehicle rename, StartNewGame, Scenario Editor, quote-only depots/docks/stops/stations/airports/tunnels/bridges, autoreplace setup/single/depot-mass quote and execution, signal-line quote/removal, group settings, reparenting and NewGRF edits")
 
             if args.mode == "dedicated":
                 move_rail_result, move_rail_error, _, _ = request_command(33, 1, 0, 0)
@@ -4676,6 +6097,15 @@ def main() -> int:
                     }
                     tunnel_start = None
                     for candidate in tunnel_candidates:
+                        cash_before_quote = state.company_money
+                        quote_result, quote_error, quote_cost, _ = request_command(57, transport | (1 << 16), candidate.x, candidate.y)
+                        if quote_result != 1 or quote_cost <= 0 or quote_error not in (0, 65535):
+                            continue
+                        request_snapshot(0, 0)
+                        quote_tile = next((item for item in state.tiles[:state.tile_count]
+                                           if (item.x, item.y) == (candidate.x, candidate.y)), None)
+                        if quote_tile is None or quote_tile.tile_type != candidate.tile_type or state.company_money != cash_before_quote:
+                            raise RuntimeError(f"Native {label} tunnel quote changed map or cash at {candidate.x},{candidate.y}")
                         build_result, build_error, _, _ = request_command(57, transport, candidate.x, candidate.y)
                         if build_result == 1:
                             tunnel_start = candidate
@@ -4709,7 +6139,7 @@ def main() -> int:
                                          if (tile.x, tile.y) == (tunnel_start.x, tunnel_start.y)), None)
                     if start_record is None or start_record.tile_type == 9:
                         raise RuntimeError(f"Native {label} tunnel demolition left its entrance in the map region")
-                    print(f"PASS: native {label} tunnel built from {tunnel_start.x},{tunnel_start.y}, published {len(tunnel_portals)} portal tiles in-region, then removed through OpenTTD")
+                    print(f"PASS: native {label} tunnel QueryCost quote={quote_cost} returned without map/cash changes; built from {tunnel_start.x},{tunnel_start.y}, published {len(tunnel_portals)} portal tiles in-region, then removed through OpenTTD")
 
                 # Exercise both bridge transports on clear straight spans. The
                 # native command chooses the bridge geometry and owns every
@@ -4741,6 +6171,24 @@ def main() -> int:
                     built_bridge = None
                     for start, end in bridge_candidates[:128]:
                         packed = (0 << 1) | transport
+                        cash_before_quote = state.company_money
+                        quote_result, quote_error, quote_cost, _ = request_command(58, packed | (1 << 16), *start, *end)
+                        if quote_result != 1 or quote_cost <= 0 or quote_error not in (0, 65535):
+                            continue
+                        request_snapshot(0, 0)
+                        quoted_tiles = {(item.x, item.y): item for item in state.tiles[:state.tile_count]}
+                        bridge_span = [(x, y)
+                                       for x in range(min(start[0], end[0]), max(start[0], end[0]) + 1)
+                                       for y in range(min(start[1], end[1]), max(start[1], end[1]) + 1)]
+                        tile_fields = tuple(name for name, _ in TileRecord._fields_ if name not in ("x", "y"))
+                        changed_positions = [position for position in bridge_span
+                                             if (position not in quoted_tiles or any(
+                                                 getattr(current_tiles[position], field) != getattr(quoted_tiles[position], field)
+                                                 for field in tile_fields))]
+                        if changed_positions:
+                            raise RuntimeError(f"Native {label} bridge quote changed map tiles {changed_positions[:4]}")
+                        if state.company_money != cash_before_quote:
+                            raise RuntimeError(f"Native {label} bridge quote changed company cash")
                         result, error, _, _ = request_command(58, packed, *start, *end)
                         if result == 1:
                             built_bridge = (start, end)
@@ -4854,6 +6302,18 @@ def main() -> int:
                     process.wait()
             stdout.close()
             stderr.close()
+            if args.online_content_only and not online_content_completed:
+                stdout_tail = (temp_path / "stdout.log").read_bytes()[-12000:].decode("utf-8", errors="replace")
+                stderr_tail = (temp_path / "stderr.log").read_bytes()[-12000:].decode("utf-8", errors="replace")
+                staged_downloads = [f"{item.relative_to(temp_path)} ({item.stat().st_size} bytes, "
+                                    f"sha256={hashlib.sha256(item.read_bytes()).hexdigest()})"
+                                    for item in (temp_path / "content_download").rglob("*") if item.is_file()]
+                if staged_downloads:
+                    print("OpenTTD temporary downloads on failure: " + ", ".join(staged_downloads), file=sys.stderr)
+                if stdout_tail:
+                    print(f"OpenTTD stdout tail on online-content failure:\n{stdout_tail}", file=sys.stderr)
+                if stderr_tail:
+                    print(f"OpenTTD stderr tail on online-content failure:\n{stderr_tail}", file=sys.stderr)
             if args.file_catalogs_only and not file_catalogs_completed:
                 stdout_tail = (temp_path / "stdout.log").read_bytes()[-8192:].decode("utf-8", errors="replace")
                 stderr_tail = (temp_path / "stderr.log").read_bytes()[-8192:].decode("utf-8", errors="replace")
@@ -4871,5 +6331,3 @@ def main() -> int:
 
 if __name__ == "__main__" and os.name == "nt":
     raise SystemExit(main())
-
-

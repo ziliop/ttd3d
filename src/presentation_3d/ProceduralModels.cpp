@@ -1,6 +1,7 @@
 #include "presentation_3d/ProceduralModels.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace ttd3d::presentation {
@@ -299,6 +300,29 @@ void AppendEllipsoid(
     }
 }
 
+// Add low-amplitude, deterministic color breakup to foliage surfaces. The
+// pattern is evaluated in model space so duplicate triangle vertices agree
+// exactly and instanced trees keep stable shading as they rotate.
+void ApplyFoliageVariation(
+    MeshData& mesh,
+    size_t first_vertex,
+    const Vec3f& center,
+    const Vec3f& radii,
+    float amount) {
+    for (size_t vertex = first_vertex; vertex < mesh.positions.size(); ++vertex) {
+        const Vec3f& p = mesh.positions[vertex];
+        const float x = (p.x - center.x) / std::max(radii.x, 1.0f);
+        const float y = (p.y - center.y) / std::max(radii.y, 1.0f);
+        const float z = (p.z - center.z) / std::max(radii.z, 1.0f);
+        const float broad = std::sin(5.7f * x + 2.3f * z) * std::sin(4.9f * y - 1.7f * z);
+        const float fine = std::sin(15.0f * x + 8.0f * y + 4.0f * z);
+        const float underside = std::clamp(-z, 0.0f, 1.0f) * 0.16f;
+        const float shade = std::clamp(1.0f + amount * (0.68f * broad + 0.32f * fine) - underside,
+            0.70f, 1.12f);
+        mesh.colors[vertex] = mesh.colors[vertex] * shade;
+    }
+}
+
 void AppendPitchedRoof(
     MeshData& mesh,
     const Vec3f& base_center,
@@ -406,6 +430,443 @@ void AppendFacadeWindow(
     AppendBox(mesh, sill_center, sill_size, frame_color);
 }
 
+void AppendSmoothTriUE5(
+    MeshData& mesh,
+    const Vec3f& a,
+    Vec3f b,
+    Vec3f c,
+    const Vec3f& na,
+    Vec3f nb,
+    Vec3f nc,
+    const Vec2f& uv0,
+    Vec2f uv1,
+    Vec2f uv2,
+    const Vec3f& color) {
+    if (Vec3f::Cross(c - a, b - a).LengthSquared() <= 1e-8f) {
+        return;
+    }
+
+    const Vec3f una = na.Normalized();
+    Vec3f unb = nb.Normalized();
+    Vec3f unc = nc.Normalized();
+    Vec3f avg_n = una + unb + unc;
+    if (avg_n.LengthSquared() <= 1e-6f) {
+        avg_n = una;
+    } else {
+        avg_n = avg_n.Normalized();
+    }
+
+    if (Dot(Vec3f::Cross(c - a, b - a), avg_n) < 0.0f) {
+        std::swap(b, c);
+        std::swap(unb, unc);
+        std::swap(uv1, uv2);
+    }
+
+    const uint32_t base = static_cast<uint32_t>(mesh.positions.size());
+    mesh.positions.push_back(a);
+    mesh.positions.push_back(b);
+    mesh.positions.push_back(c);
+
+    mesh.normals.push_back(una);
+    mesh.normals.push_back(unb);
+    mesh.normals.push_back(unc);
+
+    mesh.uvs.push_back(uv0);
+    mesh.uvs.push_back(uv1);
+    mesh.uvs.push_back(uv2);
+
+    mesh.colors.push_back(color);
+    mesh.colors.push_back(color);
+    mesh.colors.push_back(color);
+
+    mesh.indices.push_back(base + 0u);
+    mesh.indices.push_back(base + 1u);
+    mesh.indices.push_back(base + 2u);
+}
+
+void AppendSmoothQuadUE5(
+    MeshData& mesh,
+    const Vec3f& a,
+    const Vec3f& b,
+    const Vec3f& c,
+    const Vec3f& d,
+    const Vec3f& na,
+    const Vec3f& nb,
+    const Vec3f& nc,
+    const Vec3f& nd,
+    const Vec2f& uva,
+    const Vec2f& uvb,
+    const Vec2f& uvc,
+    const Vec2f& uvd,
+    const Vec3f& color) {
+    AppendSmoothTriUE5(mesh, a, b, c, na, nb, nc, uva, uvb, uvc, color);
+    AppendSmoothTriUE5(mesh, a, c, d, na, nc, nd, uva, uvc, uvd, color);
+}
+
+struct LoftRingX {
+    float x = 0.0f;
+    float center_y = 0.0f;
+    float center_z = 0.0f;
+    float radius_y = 0.0f;
+    float radius_z_top = 0.0f;
+    float radius_z_bot = 0.0f;
+};
+
+[[nodiscard]] bool IsDegenerateRing(const LoftRingX& r) noexcept {
+    return r.radius_y <= 1e-4f && r.radius_z_top <= 1e-4f && r.radius_z_bot <= 1e-4f;
+}
+
+[[nodiscard]] Vec3f EvalLoftRingPoint(const LoftRingX& r, float angle) noexcept {
+    const float ca = std::cos(angle);
+    const float sa = std::sin(angle);
+    const float rz = (sa >= 0.0f) ? r.radius_z_top : r.radius_z_bot;
+    return {
+        r.x,
+        r.center_y + ca * r.radius_y,
+        r.center_z + sa * rz,
+    };
+}
+
+[[nodiscard]] Vec3f EvalLoftRingTangentA(const LoftRingX& r, float angle) noexcept {
+    const float ca = std::cos(angle);
+    const float sa = std::sin(angle);
+    const float rz = (std::abs(sa) < 1e-4f)
+        ? 0.5f * (r.radius_z_top + r.radius_z_bot)
+        : ((sa > 0.0f) ? r.radius_z_top : r.radius_z_bot);
+    return {
+        0.0f,
+        -sa * r.radius_y,
+        ca * rz,
+    };
+}
+
+template <typename ColorFn>
+void AppendEllipticalLoftX(
+    MeshData& mesh,
+    const std::vector<LoftRingX>& rings,
+    int segments,
+    ColorFn&& color_fn) {
+    if (rings.size() < 2u || segments < 3) {
+        return;
+    }
+
+    const size_t ring_count = rings.size();
+    const size_t seg_count = ring_count - 1u;
+    const float step = (2.0f * kPi) / static_cast<float>(segments);
+
+    std::vector<std::vector<Vec3f>> pts(ring_count, std::vector<Vec3f>(static_cast<size_t>(segments)));
+    for (size_t s = 0; s < ring_count; ++s) {
+        for (int i = 0; i < segments; ++i) {
+            pts[s][static_cast<size_t>(i)] = EvalLoftRingPoint(rings[s], static_cast<float>(i) * step);
+        }
+    }
+
+    // Outward segment normals computed from Cross(dP/da, dP/ds) so exterior
+    // walls, intake lips, inner ducts, and nose/tail cones all orient outward.
+    std::vector<std::vector<Vec3f>> seg_n(seg_count, std::vector<Vec3f>(static_cast<size_t>(segments)));
+    for (size_t s = 0; s < seg_count; ++s) {
+        const bool z0 = IsDegenerateRing(rings[s]);
+        const bool z1 = IsDegenerateRing(rings[s + 1u]);
+        for (int i = 0; i < segments; ++i) {
+            const float angle = static_cast<float>(i) * step;
+            const Vec3f d_axial = pts[s + 1u][static_cast<size_t>(i)] - pts[s][static_cast<size_t>(i)];
+            Vec3f t_ang{};
+            if (!z0 && !z1) {
+                t_ang = EvalLoftRingTangentA(rings[s], angle) + EvalLoftRingTangentA(rings[s + 1u], angle);
+            } else if (!z0) {
+                t_ang = EvalLoftRingTangentA(rings[s], angle);
+            } else if (!z1) {
+                t_ang = EvalLoftRingTangentA(rings[s + 1u], angle);
+            }
+            const Vec3f cross = Vec3f::Cross(t_ang, d_axial);
+            if (cross.LengthSquared() > 1e-8f) {
+                seg_n[s][static_cast<size_t>(i)] = cross.Normalized();
+            } else {
+                seg_n[s][static_cast<size_t>(i)] = {0.0f, std::cos(angle), std::sin(angle)};
+            }
+        }
+    }
+
+    auto vertex_normal = [&](size_t s, size_t ring_idx, int i) -> Vec3f {
+        const size_t ui = static_cast<size_t>(i);
+        const Vec3f cur = seg_n[s][ui];
+        if (ring_idx == s && s > 0u) {
+            const Vec3f prev = seg_n[s - 1u][ui];
+            if (Dot(prev, cur) > 0.55f) {
+                return (prev + cur).Normalized();
+            }
+        } else if (ring_idx == s + 1u && s + 1u < seg_count) {
+            const Vec3f next = seg_n[s + 1u][ui];
+            if (Dot(cur, next) > 0.55f) {
+                return (cur + next).Normalized();
+            }
+        }
+        return cur;
+    };
+
+    auto apex_normal = [&](size_t s) -> Vec3f {
+        Vec3f sum{0.0f, 0.0f, 0.0f};
+        for (int i = 0; i < segments; ++i) {
+            sum = sum + seg_n[s][static_cast<size_t>(i)];
+        }
+        if (sum.LengthSquared() > 1e-6f) {
+            return sum.Normalized();
+        }
+        return (rings[s + 1u].x >= rings[s].x) ? Vec3f{1.0f, 0.0f, 0.0f} : Vec3f{-1.0f, 0.0f, 0.0f};
+    };
+
+    for (size_t s = 0; s < seg_count; ++s) {
+        const bool z0 = IsDegenerateRing(rings[s]);
+        const bool z1 = IsDegenerateRing(rings[s + 1u]);
+        if (z0 && z1) {
+            continue;
+        }
+        const float u0 = rings[s].x / 200.0f;
+        const float u1 = rings[s + 1u].x / 200.0f;
+
+        if (z0) {
+            const Vec3f apex = pts[s][0];
+            const Vec3f n_apex = apex_normal(s);
+            for (int i = 0; i < segments; ++i) {
+                const int i1 = (i + 1) % segments;
+                const float mid_angle = (static_cast<float>(i) + 0.5f) * step;
+                const Vec3f p1 = pts[s + 1u][static_cast<size_t>(i)];
+                const Vec3f p2 = pts[s + 1u][static_cast<size_t>(i1)];
+                const Vec3f mid = (apex + p1 + p2) * (1.0f / 3.0f);
+                const Vec3f col = color_fn(s, mid_angle, mid);
+                const float v0 = static_cast<float>(i) / static_cast<float>(segments);
+                const float v1 = static_cast<float>(i + 1) / static_cast<float>(segments);
+                AppendSmoothTriUE5(mesh, apex, p1, p2,
+                    n_apex, vertex_normal(s, s + 1u, i), vertex_normal(s, s + 1u, i1),
+                    {u0, 0.5f * (v0 + v1)}, {u1, v0}, {u1, v1}, col);
+            }
+        } else if (z1) {
+            const Vec3f apex = pts[s + 1u][0];
+            const Vec3f n_apex = apex_normal(s);
+            for (int i = 0; i < segments; ++i) {
+                const int i1 = (i + 1) % segments;
+                const float mid_angle = (static_cast<float>(i) + 0.5f) * step;
+                const Vec3f p0 = pts[s][static_cast<size_t>(i)];
+                const Vec3f p3 = pts[s][static_cast<size_t>(i1)];
+                const Vec3f mid = (p0 + apex + p3) * (1.0f / 3.0f);
+                const Vec3f col = color_fn(s, mid_angle, mid);
+                const float v0 = static_cast<float>(i) / static_cast<float>(segments);
+                const float v1 = static_cast<float>(i + 1) / static_cast<float>(segments);
+                AppendSmoothTriUE5(mesh, p0, apex, p3,
+                    vertex_normal(s, s, i), n_apex, vertex_normal(s, s, i1),
+                    {u0, v0}, {u1, 0.5f * (v0 + v1)}, {u0, v1}, col);
+            }
+        } else {
+            for (int i = 0; i < segments; ++i) {
+                const int i1 = (i + 1) % segments;
+                const float mid_angle = (static_cast<float>(i) + 0.5f) * step;
+                const Vec3f p00 = pts[s][static_cast<size_t>(i)];
+                const Vec3f p10 = pts[s + 1u][static_cast<size_t>(i)];
+                const Vec3f p11 = pts[s + 1u][static_cast<size_t>(i1)];
+                const Vec3f p01 = pts[s][static_cast<size_t>(i1)];
+                const Vec3f mid = (p00 + p10 + p11 + p01) * 0.25f;
+                const Vec3f col = color_fn(s, mid_angle, mid);
+                const float v0 = static_cast<float>(i) / static_cast<float>(segments);
+                const float v1 = static_cast<float>(i + 1) / static_cast<float>(segments);
+                AppendSmoothQuadUE5(mesh, p00, p10, p11, p01,
+                    vertex_normal(s, s, i),
+                    vertex_normal(s, s + 1u, i),
+                    vertex_normal(s, s + 1u, i1),
+                    vertex_normal(s, s, i1),
+                    {u0, v0}, {u1, v0}, {u1, v1}, {u0, v1}, col);
+            }
+        }
+    }
+}
+
+struct AirfoilSection {
+    Vec3f leading_edge{};
+    float chord = 100.0f;
+    float thickness = 16.0f;
+    Vec3f normal_dir{0.0f, 0.0f, 1.0f};
+    bool cambered = true;
+};
+
+[[nodiscard]] std::array<Vec3f, 6> BuildAirfoilProfile(const AirfoilSection& sec) noexcept {
+    const Vec3f u = sec.normal_dir.Normalized();
+    const float t_up = sec.thickness * (sec.cambered ? 0.62f : 0.50f);
+    const float t_lo = sec.thickness * (sec.cambered ? 0.38f : 0.50f);
+    const Vec3f le = sec.leading_edge;
+    const float c = sec.chord;
+    return {
+        le,
+        le + Vec3f{-0.26f * c, 0.0f, 0.0f} + u * t_up,
+        le + Vec3f{-0.68f * c, 0.0f, 0.0f} + u * (0.58f * t_up),
+        le + Vec3f{-1.00f * c, 0.0f, 0.0f},
+        le + Vec3f{-0.68f * c, 0.0f, 0.0f} - u * (0.58f * t_lo),
+        le + Vec3f{-0.26f * c, 0.0f, 0.0f} - u * t_lo,
+    };
+}
+
+void AppendSweptAirfoil(
+    MeshData& mesh,
+    const AirfoilSection& a,
+    const AirfoilSection& b,
+    const Vec3f& color,
+    bool cap_a,
+    bool cap_b) {
+    const auto pa = BuildAirfoilProfile(a);
+    const auto pb = BuildAirfoilProfile(b);
+
+    Vec3f ca{0.0f, 0.0f, 0.0f};
+    Vec3f cb{0.0f, 0.0f, 0.0f};
+    for (size_t k = 0; k < 6u; ++k) {
+        ca = ca + pa[k];
+        cb = cb + pb[k];
+    }
+    ca = ca * (1.0f / 6.0f);
+    cb = cb * (1.0f / 6.0f);
+    const Vec3f spine_mid = (ca + cb) * 0.5f;
+
+    const float span_u = (cb - ca).Length() / 200.0f;
+    for (size_t k = 0; k < 6u; ++k) {
+        const size_t k1 = (k + 1u) % 6u;
+        const Vec3f mid = (pa[k] + pa[k1] + pb[k1] + pb[k]) * 0.25f;
+        Vec3f n = Vec3f::Cross(pa[k1] - pa[k], pb[k] - pa[k]);
+        if (n.LengthSquared() <= 1e-8f) {
+            n = Vec3f::Cross(pb[k1] - pa[k1], pb[k] - pa[k1]);
+        }
+        if (n.LengthSquared() <= 1e-8f) {
+            continue;
+        }
+        n = n.Normalized();
+        if (Dot(n, mid - spine_mid) < 0.0f) {
+            n = n * -1.0f;
+        }
+        const float v0 = static_cast<float>(k) / 6.0f;
+        const float v1 = static_cast<float>(k + 1u) / 6.0f;
+        AppendQuadUE5(mesh, pa[k], pa[k1], pb[k1], pb[k], n,
+            {0.0f, v0}, {0.0f, v1}, {span_u, v1}, {span_u, v0}, color);
+    }
+
+    auto append_cap = [&](const std::array<Vec3f, 6>& p, const AirfoilSection& sec, const Vec3f& outward_hint) {
+        Vec3f n = Vec3f::Cross(Vec3f{-1.0f, 0.0f, 0.0f}, sec.normal_dir.Normalized());
+        if (n.LengthSquared() <= 1e-8f) {
+            n = outward_hint.Normalized();
+        } else {
+            n = n.Normalized();
+            if (Dot(n, outward_hint) < 0.0f) {
+                n = n * -1.0f;
+            }
+        }
+        for (size_t k = 1u; k < 5u; ++k) {
+            AppendTriUE5(mesh, p[0], p[k], p[k + 1u], n,
+                {0.0f, 0.5f},
+                {static_cast<float>(k) / 5.0f, 1.0f},
+                {static_cast<float>(k + 1u) / 5.0f, 0.0f},
+                color);
+        }
+    };
+
+    if (cap_a) {
+        append_cap(pa, a, ca - cb);
+    }
+    if (cap_b) {
+        append_cap(pb, b, cb - ca);
+    }
+}
+
+void AppendOrientedHullQuad(
+    MeshData& mesh,
+    const Vec3f& a,
+    const Vec3f& b,
+    const Vec3f& c,
+    const Vec3f& d,
+    const Vec3f& outward_hint,
+    const Vec3f& color) {
+    Vec3f n = Vec3f::Cross(b - a, d - a);
+    if (n.LengthSquared() <= 1e-8f) {
+        n = Vec3f::Cross(c - b, d - b);
+    }
+    if (n.LengthSquared() <= 1e-8f) {
+        return;
+    }
+    n = n.Normalized();
+    if (Dot(n, outward_hint) < 0.0f) {
+        n = n * -1.0f;
+    }
+    const float u = (b - a).Length() / 200.0f;
+    const float v = (d - a).Length() / 200.0f;
+    AppendQuadUE5(mesh, a, b, c, d, n, {0.0f, 0.0f}, {u, 0.0f}, {u, v}, {0.0f, v}, color);
+}
+
+void AppendOrientedHullTri(
+    MeshData& mesh,
+    const Vec3f& a,
+    const Vec3f& b,
+    const Vec3f& c,
+    const Vec3f& outward_hint,
+    const Vec3f& color) {
+    Vec3f n = Vec3f::Cross(b - a, c - a);
+    if (n.LengthSquared() <= 1e-8f) {
+        return;
+    }
+    n = n.Normalized();
+    if (Dot(n, outward_hint) < 0.0f) {
+        n = n * -1.0f;
+    }
+    AppendTriUE5(mesh, a, b, c, n, {0.0f, 0.0f}, {1.0f, 0.0f}, {0.5f, 1.0f}, color);
+}
+
+void AppendCleanEllipsoid(
+    MeshData& mesh,
+    const Vec3f& center,
+    const Vec3f& radii,
+    int longitude_segments,
+    int latitude_segments,
+    const Vec3f& color) {
+    const auto point = [&](int lat, int lon) -> Vec3f {
+        const float v = static_cast<float>(lat) / static_cast<float>(latitude_segments);
+        const float u = static_cast<float>(lon) / static_cast<float>(longitude_segments);
+        const float phi = -0.5f * kPi + v * kPi;
+        const float theta = u * 2.0f * kPi;
+        const float cp = std::cos(phi);
+        return {
+            center.x + radii.x * cp * std::cos(theta),
+            center.y + radii.y * cp * std::sin(theta),
+            center.z + radii.z * std::sin(phi),
+        };
+    };
+    const auto normal_at = [&](const Vec3f& p) -> Vec3f {
+        return Vec3f{
+            (p.x - center.x) / (radii.x * radii.x),
+            (p.y - center.y) / (radii.y * radii.y),
+            (p.z - center.z) / (radii.z * radii.z),
+        }.Normalized();
+    };
+
+    for (int lat = 0; lat < latitude_segments; ++lat) {
+        const float v0 = static_cast<float>(lat) / static_cast<float>(latitude_segments);
+        const float v1 = static_cast<float>(lat + 1) / static_cast<float>(latitude_segments);
+        for (int lon = 0; lon < longitude_segments; ++lon) {
+            const float u0 = static_cast<float>(lon) / static_cast<float>(longitude_segments);
+            const float u1 = static_cast<float>(lon + 1) / static_cast<float>(longitude_segments);
+            const Vec3f a = point(lat, lon);
+            const Vec3f b = point(lat, lon + 1);
+            const Vec3f c = point(lat + 1, lon + 1);
+            const Vec3f d = point(lat + 1, lon);
+            if (lat == 0) {
+                AppendSmoothTriUE5(mesh, a, c, d,
+                    {0.0f, 0.0f, -1.0f}, normal_at(c), normal_at(d),
+                    {0.5f * (u0 + u1), v0}, {u1, v1}, {u0, v1}, color);
+            } else if (lat + 1 == latitude_segments) {
+                AppendSmoothTriUE5(mesh, a, b, c,
+                    normal_at(a), normal_at(b), {0.0f, 0.0f, 1.0f},
+                    {u0, v0}, {u1, v0}, {0.5f * (u0 + u1), v1}, color);
+            } else {
+                AppendSmoothQuadUE5(mesh, a, b, c, d,
+                    normal_at(a), normal_at(b), normal_at(c), normal_at(d),
+                    {u0, v0}, {u1, v0}, {u1, v1}, {u0, v1}, color);
+            }
+        }
+    }
+}
+
 }  // namespace
 
 MeshData ProceduralModels::BuildLocomotiveMesh(uint8_t model_id) {
@@ -439,8 +900,8 @@ MeshData ProceduralModels::BuildLocomotiveMesh(uint8_t model_id) {
             AppendWheelPair(m, static_cast<float>(i) * 145.0f + 25.0f, 82.0f, 36.0f, 20.0f, tire_col, body_col);
         }
         AppendWheelPair(m, 235.0f, 82.0f, 24.0f, 16.0f, tire_col, hub_col);
-        AppendBox(m, {25.0f, -95.0f, 36.0f}, {340.0f, 10.0f, 14.0f}, hub_col);
-        AppendBox(m, {25.0f,  95.0f, 36.0f}, {340.0f, 10.0f, 14.0f}, hub_col);
+        AppendBox(m, {25.0f, -95.0f, 82.0f}, {320.0f, 8.0f, 12.0f}, hub_col);
+        AppendBox(m, {25.0f,  95.0f, 82.0f}, {320.0f, 8.0f, 12.0f}, hub_col);
         // Boiler + smokebox + brass bands
         AppendCylinderX(m, {40.0f, 0.0f, 145.0f}, 76.0f, 340.0f, 16, body_col);
         AppendCylinderX(m, {230.0f, 0.0f, 145.0f}, 78.0f, 100.0f, 16, chassis_col);
@@ -450,9 +911,16 @@ MeshData ProceduralModels::BuildLocomotiveMesh(uint8_t model_id) {
         AppendBox(m, {55.0f, -98.0f, 86.0f}, {400.0f, 24.0f, 12.0f}, chassis_col);
         AppendBox(m, {55.0f,  98.0f, 86.0f}, {400.0f, 24.0f, 12.0f}, chassis_col);
         // Cab
-        AppendBox(m, {-190.0f, 0.0f, 165.0f}, {170.0f, 210.0f, 200.0f}, body_col);
-        AppendBox(m, {-190.0f, 0.0f, 210.0f}, {125.0f, 216.0f, 55.0f}, glass_col);
-        AppendBox(m, {-190.0f, 0.0f, 270.0f}, {200.0f, 228.0f, 18.0f}, chassis_col);
+        AppendBox(m, {-190.0f, 0.0f, 162.0f}, {165.0f, 206.0f, 195.0f}, body_col);
+        for (float side : {-1.0f, 1.0f}) {
+            const float y = side * 106.0f;
+            for (float x : {-232.0f, -150.0f}) {
+                AppendBox(m, {x, y, 210.0f}, {52.0f, 8.0f, 68.0f}, glass_col);
+                AppendBox(m, {x, side * 111.0f, 210.0f}, {58.0f, 3.0f, 74.0f}, brass_col);
+                AppendBox(m, {x, side * 113.0f, 210.0f}, {5.0f, 3.5f, 70.0f}, body_col);
+            }
+        }
+        AppendPitchedRoof(m, {-190.0f, 0.0f, 258.0f}, 205.0f, 224.0f, 38.0f, chassis_col);
         // Tall chimney and steam dome for distinctive silhouette
         AppendCylinderZ(m, {230.0f, 0.0f, 210.0f}, 22.0f, 32.0f, 90.0f, 12, chassis_col);
         AppendCylinderZ(m, {40.0f, 0.0f, 210.0f}, 28.0f, 22.0f, 45.0f, 12, brass_col);
@@ -907,11 +1375,20 @@ MeshData ProceduralModels::BuildIndustryMesh(uint8_t cargo_slot) {
 
 MeshData ProceduralModels::BuildTreeMesh() {
     MeshData m;
-    // Tapered bark trunk and overlapping rounded evergreen crowns.
+    // Tapered bark trunk, dense irregular crown lobes and subtle leaf-color
+    // breakup. Overlapping volumes are kept inside a shared species silhouette.
     AppendCylinderZ(m, {0.0f, 0.0f, 0.0f}, 34.0f, 20.0f, 185.0f, 8, {0.40f, 0.26f, 0.15f});
-    AppendEllipsoid(m, {0.0f, 0.0f, 235.0f}, {142.0f, 128.0f, 186.0f}, 24, 12, {0.14f, 0.39f, 0.14f});
-    AppendEllipsoid(m, {-54.0f, 34.0f, 288.0f}, {103.0f, 92.0f, 128.0f}, 20, 10, {0.18f, 0.46f, 0.16f});
-    AppendEllipsoid(m, {48.0f, -32.0f, 326.0f}, {94.0f, 88.0f, 116.0f}, 20, 10, {0.22f, 0.50f, 0.18f});
+    auto AddCrownLobe = [&m](const Vec3f& center, const Vec3f& radii, const Vec3f& color, int segments) {
+        const size_t first = m.positions.size();
+        AppendEllipsoid(m, center, radii, segments, std::max(8, segments / 2), color);
+        ApplyFoliageVariation(m, first, center, radii, 0.16f);
+    };
+    AddCrownLobe({0.0f, 0.0f, 238.0f}, {142.0f, 128.0f, 178.0f}, {0.14f, 0.39f, 0.14f}, 24);
+    AddCrownLobe({-58.0f, 26.0f, 284.0f}, {101.0f, 94.0f, 126.0f}, {0.18f, 0.45f, 0.15f}, 20);
+    AddCrownLobe({54.0f, -36.0f, 300.0f}, {102.0f, 88.0f, 124.0f}, {0.20f, 0.48f, 0.16f}, 20);
+    AddCrownLobe({-18.0f, -58.0f, 336.0f}, {82.0f, 76.0f, 98.0f}, {0.17f, 0.43f, 0.14f}, 18);
+    AddCrownLobe({68.0f, 42.0f, 350.0f}, {78.0f, 73.0f, 96.0f}, {0.23f, 0.50f, 0.17f}, 18);
+    AddCrownLobe({-4.0f, 8.0f, 390.0f}, {58.0f, 56.0f, 79.0f}, {0.24f, 0.51f, 0.18f}, 16);
     return m;
 }
 
@@ -1008,44 +1485,445 @@ MeshData ProceduralModels::BuildTruckMesh(uint8_t cargo_slot) {
 
 MeshData ProceduralModels::BuildShipMesh() {
     MeshData m;
-    const Vec3f hull{0.08f, 0.16f, 0.24f};
-    const Vec3f deck{0.78f, 0.72f, 0.56f};
-    const Vec3f cabin{0.88f, 0.88f, 0.82f};
-    const Vec3f glass{0.12f, 0.30f, 0.42f};
-    const Vec3f trim{0.78f, 0.16f, 0.10f};
+    const Vec3f hull_lower{0.58f, 0.16f, 0.14f};
+    const Vec3f waterline_col{0.91f, 0.91f, 0.87f};
+    const Vec3f hull_upper{0.10f, 0.21f, 0.32f};
+    const Vec3f bulwark_col{0.90f, 0.90f, 0.86f};
+    const Vec3f main_deck{0.66f, 0.56f, 0.42f};
+    const Vec3f fore_deck{0.44f, 0.47f, 0.49f};
+    const Vec3f cabin{0.91f, 0.91f, 0.88f};
+    const Vec3f cabin_trim{0.76f, 0.78f, 0.80f};
+    const Vec3f glass{0.11f, 0.28f, 0.42f};
+    const Vec3f steel_dark{0.22f, 0.25f, 0.28f};
+    const Vec3f hatch_oxide{0.58f, 0.24f, 0.16f};
+    const Vec3f funnel_red{0.80f, 0.16f, 0.12f};
+    const Vec3f accent_gold{0.92f, 0.72f, 0.18f};
+    const Vec3f lifeboat_orange{0.92f, 0.36f, 0.08f};
+    const Vec3f cargo_blue{0.18f, 0.44f, 0.62f};
+    const Vec3f cargo_ochre{0.78f, 0.55f, 0.20f};
 
-    // Long waterline hull, tapering bow, stern and upper deck.
-    AppendBox(m, {-5.0f, 0.0f, 54.0f}, {500.0f, 150.0f, 48.0f}, hull);
-    AppendTriUE5(m, {245.0f, -75.0f, 30.0f}, {245.0f, 75.0f, 30.0f},
-        {345.0f, 0.0f, 43.0f}, {0.0f, 0.0f, -1.0f}, {0.0f, 0.0f}, {1.0f, 0.0f}, {0.5f, 1.0f}, hull);
-    AppendBox(m, {-8.0f, 0.0f, 82.0f}, {478.0f, 132.0f, 18.0f}, deck);
-    AppendBox(m, {-18.0f, 0.0f, 118.0f}, {170.0f, 112.0f, 76.0f}, cabin);
-    AppendBox(m, {8.0f, 0.0f, 136.0f}, {128.0f, 116.0f, 32.0f}, glass);
-    AppendBox(m, {-18.0f, 0.0f, 160.0f}, {190.0f, 124.0f, 14.0f}, cabin);
-    AppendBox(m, {-208.0f, 0.0f, 108.0f}, {112.0f, 122.0f, 48.0f}, trim);
-    AppendCylinderZ(m, {-72.0f, 0.0f, 176.0f}, 12.0f, 12.0f, 58.0f, 8, {0.22f, 0.24f, 0.26f});
-    AppendBox(m, {-65.0f, 0.0f, 211.0f}, {46.0f, 46.0f, 10.0f}, {0.92f, 0.72f, 0.18f});
+    // Multi-station maritime hull from stern transom (-X) to flared, raked bow stem (+X).
+    struct HullSection {
+        Vec3f keel;
+        Vec3f bilge;
+        Vec3f water;
+        Vec3f boot_top;
+        Vec3f deck;
+        Vec3f rail;
+    };
+
+    const std::array<HullSection, 10> stations = {{
+        // Stern transom (-X)
+        {{-292.0f, 24.0f, 42.0f}, {-292.0f, 42.0f, 52.0f}, {-292.0f, 46.0f, 58.0f},
+         {-292.0f, 48.0f, 64.0f}, {-292.0f, 58.0f, 90.0f}, {-292.0f, 58.0f, 100.0f}},
+        // Aft counter
+        {{-248.0f, 46.0f, 30.0f}, {-248.0f, 66.0f, 44.0f}, {-248.0f, 70.0f, 58.0f},
+         {-248.0f, 71.0f, 64.0f}, {-248.0f, 76.0f, 88.0f}, {-248.0f, 76.0f, 98.0f}},
+        // Aft shoulder
+        {{-180.0f, 64.0f, 28.0f}, {-180.0f, 80.0f, 42.0f}, {-180.0f, 82.0f, 58.0f},
+         {-180.0f, 83.0f, 64.0f}, {-180.0f, 86.0f, 86.0f}, {-180.0f, 86.0f, 95.0f}},
+        // Aft midbody
+        {{-80.0f, 68.0f, 28.0f},  {-80.0f, 83.0f, 42.0f},  {-80.0f, 85.0f, 58.0f},
+         {-80.0f, 86.0f, 64.0f},  {-80.0f, 88.0f, 84.0f},  {-80.0f, 88.0f, 93.0f}},
+        // Forward midbody
+        {{70.0f, 68.0f, 28.0f},   {70.0f, 83.0f, 42.0f},   {70.0f, 85.0f, 58.0f},
+         {70.0f, 86.0f, 64.0f},   {70.0f, 88.0f, 84.0f},   {70.0f, 88.0f, 93.0f}},
+        // Fore shoulder
+        {{155.0f, 56.0f, 28.0f},  {155.0f, 73.0f, 42.0f},  {155.0f, 76.0f, 58.0f},
+         {155.0f, 78.0f, 64.0f},  {155.0f, 83.0f, 87.0f},  {155.0f, 83.0f, 97.0f}},
+        // Forecastle break (sheer lift + bow flare)
+        {{220.0f, 36.0f, 30.0f},  {220.0f, 53.0f, 44.0f},  {220.0f, 56.0f, 58.0f},
+         {220.0f, 59.0f, 64.0f},  {220.0f, 70.0f, 95.0f},  {220.0f, 70.0f, 108.0f}},
+        // Flared bow cheeks
+        {{275.0f, 14.0f, 36.0f},  {275.0f, 30.0f, 48.0f},  {275.0f, 32.0f, 59.0f},
+         {275.0f, 36.0f, 65.0f},  {275.0f, 48.0f, 100.0f}, {275.0f, 48.0f, 113.0f}},
+        // Fine bow entry
+        {{320.0f, 3.0f, 48.0f},   {320.0f, 9.0f, 56.0f},   {320.0f, 10.0f, 62.0f},
+         {320.0f, 13.0f, 68.0f},  {320.0f, 22.0f, 104.0f}, {320.0f, 22.0f, 117.0f}},
+        // Raked bow stem (overhanging flare at deck and gunwale)
+        {{326.0f, 0.0f, 50.0f},   {332.0f, 0.0f, 57.0f},   {337.0f, 0.0f, 62.0f},
+         {340.0f, 0.0f, 68.0f},   {350.0f, 0.0f, 106.0f},  {354.0f, 0.0f, 119.0f}},
+    }};
+
+    auto mirror_y = [](const Vec3f& p, float side) -> Vec3f {
+        return {p.x, p.y * side, p.z};
+    };
+
+    auto inset_y = [](const Vec3f& p, float side, float amount) -> Vec3f {
+        const float mag = std::max(0.0f, p.y - amount);
+        return {p.x, mag * side, p.z};
+    };
+
+    for (size_t s = 0; s + 1u < stations.size(); ++s) {
+        const HullSection& a = stations[s];
+        const HullSection& b = stations[s + 1u];
+        const bool is_bow_tip = (s + 2u == stations.size());
+
+        // Keel bottom plate (-Z)
+        if (is_bow_tip) {
+            AppendOrientedHullTri(m,
+                mirror_y(a.keel, -1.0f), mirror_y(a.keel, 1.0f), b.keel,
+                {0.0f, 0.0f, -1.0f}, hull_lower);
+        } else {
+            AppendOrientedHullQuad(m,
+                mirror_y(a.keel, -1.0f), mirror_y(a.keel, 1.0f),
+                mirror_y(b.keel, 1.0f), mirror_y(b.keel, -1.0f),
+                {0.0f, 0.0f, -1.0f}, hull_lower);
+        }
+
+        // Conforming weather deck (+Z), forecastle transitions to anti-slip grey
+        const Vec3f deck_col = (a.deck.x >= 219.0f) ? fore_deck : main_deck;
+        if (is_bow_tip) {
+            AppendOrientedHullTri(m,
+                mirror_y(a.deck, -1.0f), mirror_y(a.deck, 1.0f), b.deck,
+                {0.0f, 0.0f, 1.0f}, deck_col);
+        } else {
+            AppendOrientedHullQuad(m,
+                mirror_y(a.deck, -1.0f), mirror_y(a.deck, 1.0f),
+                mirror_y(b.deck, 1.0f), mirror_y(b.deck, -1.0f),
+                {0.0f, 0.0f, 1.0f}, deck_col);
+        }
+
+        // Port and starboard hull strakes + raised bulwark wall and gunwale cap
+        for (float side : {-1.0f, 1.0f}) {
+            const Vec3f out_hint{is_bow_tip ? 0.35f : 0.0f, side, 0.0f};
+            const Vec3f in_hint{0.0f, -side, 0.0f};
+            AppendOrientedHullQuad(m,
+                mirror_y(a.keel, side), mirror_y(b.keel, side),
+                mirror_y(b.bilge, side), mirror_y(a.bilge, side),
+                {0.0f, side, -0.35f}, hull_lower);
+            AppendOrientedHullQuad(m,
+                mirror_y(a.bilge, side), mirror_y(b.bilge, side),
+                mirror_y(b.water, side), mirror_y(a.water, side),
+                out_hint, hull_lower);
+            AppendOrientedHullQuad(m,
+                mirror_y(a.water, side), mirror_y(b.water, side),
+                mirror_y(b.boot_top, side), mirror_y(a.boot_top, side),
+                out_hint, waterline_col);
+            AppendOrientedHullQuad(m,
+                mirror_y(a.boot_top, side), mirror_y(b.boot_top, side),
+                mirror_y(b.deck, side), mirror_y(a.deck, side),
+                out_hint, hull_upper);
+
+            // Outer bulwark, inner bulwark, and top gunwale cap
+            const Vec3f a_rail_out = mirror_y(a.rail, side);
+            const Vec3f b_rail_out = mirror_y(b.rail, side);
+            const Vec3f a_rail_in = inset_y(a.rail, side, 5.5f);
+            const Vec3f b_rail_in = inset_y(b.rail, side, 5.5f);
+            const Vec3f a_deck_in = inset_y(a.deck, side, 5.5f);
+            const Vec3f b_deck_in = inset_y(b.deck, side, 5.5f);
+
+            AppendOrientedHullQuad(m,
+                mirror_y(a.deck, side), mirror_y(b.deck, side),
+                b_rail_out, a_rail_out, out_hint, bulwark_col);
+            AppendOrientedHullQuad(m,
+                a_deck_in, b_deck_in, b_rail_in, a_rail_in, in_hint, cabin_trim);
+            if (is_bow_tip) {
+                AppendOrientedHullTri(m, a_rail_out, b_rail_out, a_rail_in, {0.0f, 0.0f, 1.0f}, cabin_trim);
+            } else {
+                AppendOrientedHullQuad(m, a_rail_out, b_rail_out, b_rail_in, a_rail_in,
+                    {0.0f, 0.0f, 1.0f}, cabin_trim);
+            }
+        }
+    }
+
+    // Closed stern transom (-X) and stern gunwale rail
+    const HullSection& st = stations[0];
+    const Vec3f stern_n{-1.0f, 0.0f, 0.0f};
+    AppendOrientedHullQuad(m,
+        mirror_y(st.keel, -1.0f), mirror_y(st.keel, 1.0f),
+        mirror_y(st.bilge, 1.0f), mirror_y(st.bilge, -1.0f), stern_n, hull_lower);
+    AppendOrientedHullQuad(m,
+        mirror_y(st.bilge, -1.0f), mirror_y(st.bilge, 1.0f),
+        mirror_y(st.water, 1.0f), mirror_y(st.water, -1.0f), stern_n, hull_lower);
+    AppendOrientedHullQuad(m,
+        mirror_y(st.water, -1.0f), mirror_y(st.water, 1.0f),
+        mirror_y(st.boot_top, 1.0f), mirror_y(st.boot_top, -1.0f), stern_n, waterline_col);
+    AppendOrientedHullQuad(m,
+        mirror_y(st.boot_top, -1.0f), mirror_y(st.boot_top, 1.0f),
+        mirror_y(st.deck, 1.0f), mirror_y(st.deck, -1.0f), stern_n, hull_upper);
+    AppendOrientedHullQuad(m,
+        mirror_y(st.deck, -1.0f), mirror_y(st.deck, 1.0f),
+        mirror_y(st.rail, 1.0f), mirror_y(st.rail, -1.0f), stern_n, bulwark_col);
+    AppendBox(m, {-288.5f, 0.0f, 95.0f}, {6.0f, 110.0f, 10.0f}, bulwark_col);
+
+    // Forecastle deck equipment: 3D breakwater V-shield, foremast, windlass, bollards, bow anchors.
+    for (float side : {-1.0f, 1.0f}) {
+        const Vec3f f0{236.0f, side * 46.0f, 95.0f};
+        const Vec3f f1{252.0f, 0.0f, 97.0f};
+        const Vec3f f2{252.0f, 0.0f, 110.0f};
+        const Vec3f f3{236.0f, side * 46.0f, 108.0f};
+        const Vec3f b0 = f0 + Vec3f{-3.5f, 0.0f, 0.0f};
+        const Vec3f b1 = f1 + Vec3f{-3.5f, 0.0f, 0.0f};
+        const Vec3f b2 = f2 + Vec3f{-3.5f, 0.0f, 0.0f};
+        const Vec3f b3 = f3 + Vec3f{-3.5f, 0.0f, 0.0f};
+        AppendOrientedHullQuad(m, f0, f1, f2, f3, {1.0f, side * 0.4f, 0.0f}, cabin);
+        AppendOrientedHullQuad(m, b0, b1, b2, b3, {-1.0f, -side * 0.4f, 0.0f}, cabin_trim);
+        AppendOrientedHullQuad(m, f3, f2, b2, b3, {0.0f, 0.0f, 1.0f}, cabin_trim);
+        // Bow anchor stowed against flared bow cheek
+        AppendBox(m, {294.0f, side * 34.0f, 84.0f}, {16.0f, 8.0f, 18.0f}, steel_dark);
+        // Mooring bollards (bow and stern)
+        AppendCylinderZ(m, {298.0f, side * 20.0f, 101.0f}, 4.5f, 4.5f, 11.0f, 8, steel_dark);
+        AppendCylinderZ(m, {-270.0f, side * 38.0f, 89.0f}, 4.5f, 4.5f, 11.0f, 8, steel_dark);
+    }
+    AppendCylinderY(m, {282.0f, 0.0f, 109.0f}, 8.5f, 34.0f, 10, steel_dark);
+    AppendBox(m, {282.0f, -18.0f, 104.0f}, {16.0f, 6.0f, 14.0f}, steel_dark);
+    AppendBox(m, {282.0f,  18.0f, 104.0f}, {16.0f, 6.0f, 14.0f}, steel_dark);
+    AppendCylinderZ(m, {254.0f, 0.0f, 98.0f}, 5.0f, 2.6f, 108.0f, 8, cabin);
+    AppendBox(m, {254.0f, 0.0f, 184.0f}, {5.0f, 40.0f, 4.0f}, cabin_trim);
+    AppendCleanEllipsoid(m, {254.0f, 0.0f, 208.0f}, {4.5f, 4.5f, 4.5f}, 8, 6, accent_gold);
+
+    // Midships twin cargo holds with coamings, ribbed steel hatch covers, and deck cargo.
+    auto append_hatch = [&](float cx, float len_x, float wid_y, float base_z) {
+        AppendBox(m, {cx, 0.0f, base_z + 8.0f}, {len_x, wid_y, 16.0f}, steel_dark);
+        AppendBox(m, {cx, 0.0f, base_z + 19.0f}, {len_x + 4.0f, wid_y + 4.0f, 7.0f}, hatch_oxide);
+        for (int r = -1; r <= 1; ++r) {
+            AppendBox(m, {cx + static_cast<float>(r) * (len_x * 0.28f), 0.0f, base_z + 24.0f},
+                {7.0f, wid_y + 2.0f, 4.0f}, steel_dark);
+        }
+    };
+    append_hatch(-18.0f, 104.0f, 102.0f, 84.0f);
+    append_hatch(134.0f, 106.0f, 94.0f, 86.0f);
+
+    // Two cargo containers secured on the aft hatch cover.
+    AppendBox(m, {-22.0f, -23.0f, 121.0f}, {74.0f, 34.0f, 26.0f}, cargo_blue);
+    AppendBox(m, {-12.0f,  23.0f, 121.0f}, {64.0f, 34.0f, 26.0f}, cargo_ochre);
+
+    // Midships cargo deck crane between the two holds.
+    AppendCylinderZ(m, {58.0f, 0.0f, 84.0f}, 14.0f, 11.0f, 58.0f, 10, steel_dark);
+    AppendBox(m, {54.0f, 0.0f, 152.0f}, {32.0f, 26.0f, 22.0f}, accent_gold);
+    AppendBox(m, {67.0f, 10.0f, 153.0f}, {10.0f, 10.0f, 13.0f}, glass);
+    {
+        const size_t boom_start = m.positions.size();
+        const Vec3f boom_pivot{62.0f, 0.0f, 154.0f};
+        constexpr float boom_len = 110.0f;
+        constexpr float boom_rad = 0.78f;
+        AppendCylinderZ(m, boom_pivot, 6.5f, 3.8f, boom_len, 8, accent_gold);
+        AppendBox(m, {boom_pivot.x, 0.0f, boom_pivot.z + boom_len}, {10.0f, 10.0f, 10.0f}, steel_dark);
+        RotateMeshRangeAroundY(m, boom_start, boom_pivot, boom_rad);
+        // Short hoist cable hanging vertically below the rotated boom tip
+        const float tip_x = boom_pivot.x + std::sin(boom_rad) * boom_len;
+        const float tip_z = boom_pivot.z + std::cos(boom_rad) * boom_len;
+        AppendBox(m, {tip_x, 0.0f, tip_z - 22.0f}, {3.0f, 3.0f, 44.0f}, steel_dark);
+    }
+
+    // Aft stepped white superstructure, cabin portholes, lifeboats, bridge wings, radar mast, and raked funnel.
+    AppendBox(m, {-166.0f, 0.0f, 112.0f}, {152.0f, 122.0f, 54.0f}, cabin);
+    for (float side : {-1.0f, 1.0f}) {
+        for (int w = 0; w < 4; ++w) {
+            const float wx = -216.0f + static_cast<float>(w) * 34.0f;
+            AppendBox(m, {wx, side * 62.0f, 118.0f}, {20.0f, 3.0f, 16.0f}, glass);
+        }
+    }
+    AppendBox(m, {-156.0f, 0.0f, 156.0f}, {116.0f, 100.0f, 36.0f}, cabin);
+    // Port and starboard lifeboats on davit brackets.
+    for (float side : {-1.0f, 1.0f}) {
+        AppendCleanEllipsoid(m, {-172.0f, side * 60.0f, 152.0f}, {26.0f, 9.5f, 9.5f}, 12, 8, lifeboat_orange);
+        AppendBox(m, {-188.0f, side * 54.0f, 152.0f}, {5.0f, 14.0f, 6.0f}, steel_dark);
+        AppendBox(m, {-156.0f, side * 54.0f, 152.0f}, {5.0f, 14.0f, 6.0f}, steel_dark);
+    }
+
+    // Navigation bridge wheelhouse with overhanging bridge wings and mullioned panoramic glazing.
+    AppendBox(m, {-132.0f, 0.0f, 190.0f}, {58.0f, 92.0f, 32.0f}, cabin);
+    AppendBox(m, {-126.0f, 0.0f, 181.0f}, {32.0f, 152.0f, 14.0f}, cabin);
+    AppendBox(m, {-112.0f, 0.0f, 190.0f}, {6.0f, 150.0f, 12.0f}, cabin_trim);
+    AppendBox(m, {-102.0f, 0.0f, 194.0f}, {6.0f, 84.0f, 14.0f}, glass);
+    for (float my : {-24.0f, 0.0f, 24.0f}) {
+        AppendBox(m, {-100.0f, my, 194.0f}, {4.0f, 4.0f, 15.0f}, cabin);
+    }
+    for (float side : {-1.0f, 1.0f}) {
+        AppendBox(m, {-130.0f, side * 46.5f, 194.0f}, {46.0f, 3.0f, 14.0f}, glass);
+    }
+    AppendBox(m, {-130.0f, 0.0f, 209.0f}, {68.0f, 102.0f, 7.0f}, cabin);
+
+    // Bridge radar & signal mast.
+    AppendCylinderZ(m, {-134.0f, 0.0f, 212.0f}, 6.0f, 3.0f, 66.0f, 8, cabin);
+    AppendBox(m, {-134.0f, 0.0f, 248.0f}, {6.0f, 54.0f, 4.0f}, cabin_trim);
+    AppendBox(m, {-124.0f, 0.0f, 256.0f}, {8.0f, 42.0f, 6.0f}, cabin);
+    AppendCleanEllipsoid(m, {-134.0f, 0.0f, 280.0f}, {4.5f, 4.5f, 4.5f}, 8, 6, accent_gold);
+
+    // Raked maritime funnel aft of the bridge.
+    AppendBox(m, {-196.0f, 0.0f, 174.0f}, {38.0f, 36.0f, 16.0f}, cabin);
+    {
+        const size_t funnel_start = m.positions.size();
+        const Vec3f funnel_pivot{-196.0f, 0.0f, 174.0f};
+        AppendCylinderZ(m, funnel_pivot, 19.0f, 15.0f, 42.0f, 12, funnel_red);
+        AppendCylinderZ(m, {-196.0f, 0.0f, 206.0f}, 16.5f, 15.5f, 12.0f, 12, accent_gold);
+        AppendCylinderZ(m, {-196.0f, 0.0f, 218.0f}, 15.5f, 13.5f, 18.0f, 12, steel_dark);
+        AppendCylinderZ(m, {-196.0f, -5.0f, 232.0f}, 3.5f, 3.5f, 12.0f, 8, steel_dark);
+        AppendCylinderZ(m, {-196.0f,  5.0f, 232.0f}, 3.5f, 3.5f, 12.0f, 8, steel_dark);
+        RotateMeshRangeAroundY(m, funnel_start, funnel_pivot, -0.16f);
+    }
+
     return m;
 }
 
 MeshData ProceduralModels::BuildAircraftMesh() {
     MeshData m;
-    const Vec3f fuselage{0.82f, 0.84f, 0.86f};
-    const Vec3f wing{0.72f, 0.75f, 0.78f};
-    const Vec3f glass{0.08f, 0.18f, 0.30f};
-    const Vec3f accent{0.78f, 0.12f, 0.10f};
+    const Vec3f fuselage_top{0.92f, 0.93f, 0.95f};
+    const Vec3f fuselage_belly{0.68f, 0.71f, 0.75f};
+    const Vec3f wing_col{0.78f, 0.80f, 0.84f};
+    const Vec3f glass{0.08f, 0.19f, 0.32f};
+    const Vec3f accent{0.80f, 0.14f, 0.12f};
+    const Vec3f metal_bright{0.84f, 0.86f, 0.90f};
+    const Vec3f metal_dark{0.24f, 0.26f, 0.30f};
+    const Vec3f intake_dark{0.11f, 0.13f, 0.16f};
 
-    // Fuselage points along +X; swept main wing and tail provide clear silhouette from the 3D camera.
-    AppendCylinderX(m, {0.0f, 0.0f, 124.0f}, 42.0f, 600.0f, 16, fuselage);
-    AppendBox(m, {15.0f, 0.0f, 120.0f}, {225.0f, 980.0f, 28.0f}, wing);
-    AppendBox(m, {-235.0f, 0.0f, 138.0f}, {122.0f, 338.0f, 22.0f}, wing);
-    AppendBox(m, {-242.0f, 0.0f, 182.0f}, {82.0f, 28.0f, 112.0f}, accent);
-    AppendBox(m, {235.0f, 0.0f, 146.0f}, {92.0f, 72.0f, 26.0f}, accent);
-    AppendBox(m, {246.0f, 0.0f, 158.0f}, {66.0f, 56.0f, 18.0f}, glass);
-    AppendBox(m, {18.0f, 0.0f, 166.0f}, {188.0f, 72.0f, 10.0f}, accent);
-    // Twin engine nacelles below the wings.
-    AppendCylinderX(m, {58.0f, -218.0f, 76.0f}, 25.0f, 144.0f, 12, {0.30f, 0.32f, 0.35f});
-    AppendCylinderX(m, {58.0f, 218.0f, 76.0f}, 25.0f, 144.0f, 12, {0.30f, 0.32f, 0.35f});
+    // Smooth tapered fuselage along +X: upswept tail cone, oval cabin barrel,
+    // contoured cockpit brow, and rounded radome nose.
+    const std::vector<LoftRingX> fuselage_rings = {
+        {-335.0f, 0.0f, 148.0f,  0.0f,  0.0f,  0.0f},
+        {-316.0f, 0.0f, 147.0f,  8.5f,  9.5f,  8.0f},
+        {-264.0f, 0.0f, 142.0f, 20.0f, 23.0f, 18.0f},
+        {-202.0f, 0.0f, 133.0f, 31.0f, 35.0f, 29.0f},
+        {-138.0f, 0.0f, 125.0f, 39.0f, 43.0f, 38.0f},
+        { -20.0f, 0.0f, 124.0f, 40.0f, 44.0f, 40.0f},
+        {  95.0f, 0.0f, 124.0f, 40.0f, 44.0f, 40.0f},
+        { 198.0f, 0.0f, 124.0f, 40.0f, 44.0f, 40.0f},
+        { 236.0f, 0.0f, 122.0f, 38.0f, 42.0f, 38.0f},
+        { 266.0f, 0.0f, 119.0f, 33.0f, 34.0f, 34.0f},
+        { 298.0f, 0.0f, 116.0f, 24.5f, 23.5f, 25.0f},
+        { 322.0f, 0.0f, 114.0f, 15.0f, 14.0f, 15.0f},
+        { 338.0f, 0.0f, 113.0f,  7.0f,  6.5f,  7.0f},
+        { 346.0f, 0.0f, 113.0f,  0.0f,  0.0f,  0.0f},
+    };
+
+    AppendEllipticalLoftX(m, fuselage_rings, 20, [&](size_t /*s*/, float mid_angle, const Vec3f& mid) {
+        if (mid.x > 316.0f) {
+            return metal_dark;  // Weather radar nose cap
+        }
+        if (mid.x < -312.0f) {
+            return metal_dark;  // Tail APU exhaust cone
+        }
+        const float sa = std::sin(mid_angle);
+        if (sa >= -0.32f && sa <= 0.02f && mid.x > -288.0f && mid.x < 292.0f) {
+            return accent;  // Classic airline cheatline stripe
+        }
+        if (sa < -0.32f) {
+            return fuselage_belly;
+        }
+        return fuselage_top;
+    });
+
+    // Wing-body belly fairing smoothly blending swept wing roots into the fuselage.
+    AppendCleanEllipsoid(m, {10.0f, 0.0f, 94.0f}, {118.0f, 44.0f, 18.0f}, 16, 8, fuselage_belly);
+
+    // Flush, wrap-around multi-pane cockpit windshield conforming to the cockpit brow.
+    const LoftRingX& brow_aft = fuselage_rings[8];   // x = 236
+    const LoftRingX& brow_fwd = fuselage_rings[9];   // x = 266
+    struct AngleSpan {
+        float a0;
+        float a1;
+    };
+    const std::array<AngleSpan, 4> cockpit_panes = {{
+        {0.58f, 1.00f},   // Starboard side flight-deck window
+        {1.06f, 1.50f},   // Starboard front windshield
+        {1.64f, 2.08f},   // Port front windshield
+        {2.14f, 2.56f},   // Port side flight-deck window
+    }};
+    for (const AngleSpan& span : cockpit_panes) {
+        const float a0 = span.a0;
+        const float a1 = span.a1;
+        const auto pane_pt = [&](const LoftRingX& r, float a) -> Vec3f {
+            const Vec3f p = EvalLoftRingPoint(r, a);
+            const Vec3f out = Vec3f{0.25f, p.y - r.center_y, p.z - r.center_z}.Normalized();
+            return p + out * 1.8f;
+        };
+        const Vec3f p00 = pane_pt(brow_aft, a0);
+        const Vec3f p10 = pane_pt(brow_fwd, a0);
+        const Vec3f p11 = pane_pt(brow_fwd, a1);
+        const Vec3f p01 = pane_pt(brow_aft, a1);
+        const Vec3f out_hint = Vec3f{0.35f, std::cos(0.5f * (a0 + a1)), std::sin(0.5f * (a0 + a1))};
+        AppendOrientedHullQuad(m, p00, p10, p11, p01, out_hint, glass);
+    }
+
+    // Crisp passenger cabin window row along both sides above the cheatline.
+    for (int w = 0; w < 13; ++w) {
+        const float wx = -112.0f + static_cast<float>(w) * 24.0f;
+        for (float side : {-1.0f, 1.0f}) {
+            AppendBox(m, {wx, side * 39.2f, 134.0f}, {11.0f, 3.0f, 12.0f}, glass);
+        }
+    }
+
+    // Swept, tapered, cambered main wings with dihedral, upturned winglets,
+    // underwing flap-track fairings, and twin sculpted turbofan nacelles on swept pylons.
+    for (float side : {-1.0f, 1.0f}) {
+        const AirfoilSection wing_root{{112.0f, side * 32.0f, 102.0f}, 186.0f, 24.0f, {0.0f, 0.0f, 1.0f}, true};
+        const AirfoilSection wing_mid{{36.0f, side * 205.0f, 114.0f}, 122.0f, 16.0f, {0.0f, 0.0f, 1.0f}, true};
+        const AirfoilSection wing_tip{{-98.0f, side * 484.0f, 134.0f}, 52.0f, 9.0f, {0.0f, 0.0f, 1.0f}, true};
+        AppendSweptAirfoil(m, wing_root, wing_mid, wing_col, true, false);
+        AppendSweptAirfoil(m, wing_mid, wing_tip, wing_col, false, true);
+
+        // Blended upturned winglet in airline livery accent.
+        const Vec3f winglet_n = Vec3f{0.0f, -side * 0.94f, 0.34f}.Normalized();
+        const AirfoilSection wl_base{{-100.0f, side * 484.0f, 134.0f}, 46.0f, 7.0f, winglet_n, false};
+        const AirfoilSection wl_top{{-124.0f, side * 504.0f, 186.0f}, 22.0f, 4.0f, winglet_n, false};
+        AppendSweptAirfoil(m, wl_base, wl_top, accent, true, true);
+
+        // Navigation wingtip light (red port -Y, green starboard +Y).
+        const Vec3f nav_col = (side < 0.0f) ? Vec3f{0.94f, 0.16f, 0.14f} : Vec3f{0.16f, 0.88f, 0.28f};
+        AppendCleanEllipsoid(m, {-96.0f, side * 487.0f, 135.0f}, {4.5f, 4.0f, 4.0f}, 8, 6, nav_col);
+
+        // Underwing flap-track canoe fairings.
+        AppendCleanEllipsoid(m, {-76.0f, side * 124.0f, 102.0f}, {26.0f, 5.5f, 5.5f}, 10, 6, fuselage_belly);
+        AppendCleanEllipsoid(m, {-104.0f, side * 265.0f, 112.0f}, {22.0f, 4.8f, 4.8f}, 10, 6, fuselage_belly);
+        AppendCleanEllipsoid(m, {-132.0f, side * 375.0f, 121.0f}, {18.0f, 4.2f, 4.2f}, 8, 6, fuselage_belly);
+
+        // Swept engine mounting pylon bridging nacelle up into wing underside.
+        const float eng_y = side * 195.0f;
+        const AirfoilSection pylon_bot{{90.0f, eng_y, 96.0f}, 106.0f, 10.0f, {0.0f, 1.0f, 0.0f}, false};
+        const AirfoilSection pylon_top{{46.0f, eng_y, 116.0f}, 112.0f, 12.0f, {0.0f, 1.0f, 0.0f}, false};
+        AppendSweptAirfoil(m, pylon_bot, pylon_top, fuselage_belly, true, true);
+
+        // Watertight sculpted underwing turbofan nacelle (exhaust -> cowling -> silver intake lip -> recessed fan + spinner).
+        const float eng_z = 78.0f;
+        const std::vector<LoftRingX> nacelle_rings = {
+            {-34.0f, eng_y, eng_z,  0.0f,  0.0f,  0.0f},  // Exhaust plug apex
+            {-18.0f, eng_y, eng_z,  9.0f,  9.0f,  9.0f},  // Exhaust plug base
+            {-14.0f, eng_y, eng_z, 15.0f, 15.0f, 15.0f},  // Core nozzle exit
+            { 12.0f, eng_y, eng_z, 19.0f, 19.0f, 19.0f},  // Core nozzle root
+            { 14.0f, eng_y, eng_z, 23.0f, 23.0f, 23.0f},  // Bypass cowl aft
+            { 62.0f, eng_y, eng_z, 27.0f, 27.0f, 27.0f},  // Bypass cowl mid
+            {108.0f, eng_y, eng_z, 26.0f, 26.0f, 26.0f},  // Bypass cowl forward
+            {122.0f, eng_y, eng_z, 24.0f, 24.0f, 24.0f},  // Intake lip outer
+            {126.0f, eng_y, eng_z, 21.0f, 21.0f, 21.0f},  // Intake lip crest
+            {122.0f, eng_y, eng_z, 18.0f, 18.0f, 18.0f},  // Intake lip inner
+            {108.0f, eng_y, eng_z, 18.0f, 18.0f, 18.0f},  // Inner intake barrel
+            {108.0f, eng_y, eng_z,  6.5f,  6.5f,  6.5f},  // Recessed fan face
+            {118.0f, eng_y, eng_z,  0.0f,  0.0f,  0.0f},  // Spinner cone apex
+        };
+
+        AppendEllipticalLoftX(m, nacelle_rings, 16, [&](size_t s, float /*angle*/, const Vec3f& /*mid*/) {
+            if (s <= 2u) {
+                return metal_dark;    // Core exhaust nozzle & plug
+            }
+            if (s <= 5u) {
+                return fuselage_top;  // Main painted nacelle cowling
+            }
+            if (s <= 8u) {
+                return metal_bright;  // Polished metallic intake lip
+            }
+            if (s <= 10u) {
+                return intake_dark;   // Recessed inner duct & dark fan blades
+            }
+            return metal_bright;      // Central intake spinner cone
+        });
+
+        // Swept horizontal tailplane (elevator).
+        const AirfoilSection hstab_root{{-216.0f, side * 12.0f, 144.0f}, 96.0f, 12.0f, {0.0f, 0.0f, 1.0f}, false};
+        const AirfoilSection hstab_tip{{-300.0f, side * 184.0f, 155.0f}, 42.0f, 7.0f, {0.0f, 0.0f, 1.0f}, false};
+        AppendSweptAirfoil(m, hstab_root, hstab_tip, wing_col, true, true);
+    }
+
+    // Swept vertical tail fin (stabilizer + rudder) with dorsal fillet and livery stripe.
+    const AirfoilSection vfin_root{{-162.0f, 0.0f, 150.0f}, 156.0f, 18.0f, {0.0f, 1.0f, 0.0f}, false};
+    const AirfoilSection vfin_mid{{-222.0f, 0.0f, 206.0f}, 108.0f, 13.0f, {0.0f, 1.0f, 0.0f}, false};
+    const AirfoilSection vfin_stripe{{-236.0f, 0.0f, 222.0f}, 94.0f, 11.5f, {0.0f, 1.0f, 0.0f}, false};
+    const AirfoilSection vfin_tip{{-268.0f, 0.0f, 266.0f}, 62.0f, 9.0f, {0.0f, 1.0f, 0.0f}, false};
+    AppendSweptAirfoil(m, vfin_root, vfin_mid, accent, true, false);
+    AppendSweptAirfoil(m, vfin_mid, vfin_stripe, fuselage_top, false, false);
+    AppendSweptAirfoil(m, vfin_stripe, vfin_tip, accent, false, true);
+
     return m;
 }
 
@@ -1072,6 +1950,43 @@ MeshData ProceduralModels::BuildHQMesh() {
     }
     AppendBox(m, {0.0f, 0.0f, 610.0f}, {460.0f, 460.0f, 180.0f}, {0.78f, 0.77f, 0.75f});
     AppendCylinderZ(m, {0.0f, 0.0f, 700.0f}, 18.0f, 8.0f, 240.0f, 8, {0.90f, 0.74f, 0.24f});
+    return m;
+}
+
+MeshData ProceduralModels::BuildMapObjectMesh(uint16_t native_type) {
+    MeshData m;
+    const Vec3f concrete{0.60f, 0.59f, 0.54f};
+    const Vec3f metal{0.38f, 0.42f, 0.44f};
+    if (native_type == 0) { // Transmitter
+        AppendBox(m, {0.0f, 0.0f, 28.0f}, {1040.0f, 1040.0f, 56.0f}, concrete);
+        AppendCylinderZ(m, {0.0f, 0.0f, 56.0f}, 100.0f, 45.0f, 1920.0f, 12, metal);
+        for (int i = 0; i < 5; ++i) {
+            const float z = 320.0f + static_cast<float>(i) * 320.0f;
+            const float width = 420.0f - static_cast<float>(i) * 55.0f;
+            AppendBox(m, {0.0f, 0.0f, z}, {width, 30.0f, 28.0f}, {0.66f, 0.68f, 0.64f});
+            AppendBox(m, {0.0f, 0.0f, z}, {30.0f, width, 28.0f}, {0.66f, 0.68f, 0.64f});
+        }
+        AppendEllipsoid(m, {0.0f, 0.0f, 2010.0f}, {60.0f, 60.0f, 60.0f}, 12, 8, {0.92f, 0.22f, 0.12f});
+    } else if (native_type == 1) { // Lighthouse
+        AppendCylinderZ(m, {0.0f, 0.0f, 0.0f}, 440.0f, 360.0f, 120.0f, 20, concrete);
+        AppendCylinderZ(m, {0.0f, 0.0f, 120.0f}, 300.0f, 210.0f, 1120.0f, 20, {0.88f, 0.83f, 0.67f});
+        AppendCylinderZ(m, {0.0f, 0.0f, 400.0f}, 258.0f, 235.0f, 100.0f, 20, {0.76f, 0.17f, 0.13f});
+        AppendCylinderZ(m, {0.0f, 0.0f, 900.0f}, 230.0f, 217.0f, 90.0f, 20, {0.76f, 0.17f, 0.13f});
+        AppendCylinderZ(m, {0.0f, 0.0f, 1240.0f}, 350.0f, 350.0f, 34.0f, 20, metal);
+        AppendCylinderZ(m, {0.0f, 0.0f, 1274.0f}, 265.0f, 265.0f, 250.0f, 20, {0.70f, 0.80f, 0.82f});
+        AppendCylinderZ(m, {0.0f, 0.0f, 1524.0f}, 285.0f, 0.0f, 150.0f, 20, {0.78f, 0.16f, 0.12f});
+    } else if (native_type == 2) { // Town statue
+        AppendBox(m, {0.0f, 0.0f, 45.0f}, {850.0f, 850.0f, 90.0f}, concrete);
+        AppendBox(m, {0.0f, 0.0f, 250.0f}, {510.0f, 510.0f, 320.0f}, {0.64f, 0.58f, 0.43f});
+        AppendCylinderZ(m, {0.0f, 0.0f, 410.0f}, 145.0f, 105.0f, 360.0f, 12, {0.42f, 0.43f, 0.40f});
+        AppendEllipsoid(m, {0.0f, 0.0f, 845.0f}, {190.0f, 170.0f, 220.0f}, 12, 10, {0.48f, 0.48f, 0.44f});
+    } else {
+        // Neutral NewGRF/object fallback. Its dimensions still come from the
+        // native ObjectSpec, while OpenTTD's original sprites remain the visual authority.
+        AppendBox(m, {0.0f, 0.0f, 38.0f}, {1180.0f, 1180.0f, 76.0f}, concrete);
+        AppendBox(m, {0.0f, 0.0f, 440.0f}, {860.0f, 860.0f, 730.0f}, {0.54f, 0.58f, 0.57f});
+        AppendPitchedRoof(m, {0.0f, 0.0f, 805.0f}, 920.0f, 920.0f, 280.0f, {0.35f, 0.40f, 0.40f});
+    }
     return m;
 }
 
@@ -1266,12 +2181,51 @@ MeshData ProceduralModels::BuildTallFlatsMesh() {
 
 MeshData ProceduralModels::BuildBroadleafTreeMesh() {
     MeshData m;
-    // Tapered oak trunk and overlapping organic canopy volumes.
+    // Tapered oak trunk and an irregular crown with stable, low-amplitude
+    // pigment variation to avoid a single smooth plastic-looking surface.
     AppendCylinderZ(m, {0.0f, 0.0f, 0.0f}, 38.0f, 22.0f, 195.0f, 8, {0.38f, 0.25f, 0.14f});
-    AppendEllipsoid(m, {0.0f, 0.0f, 270.0f}, {154.0f, 145.0f, 126.0f}, 24, 12, {0.18f, 0.45f, 0.15f});
-    AppendEllipsoid(m, {-72.0f, 48.0f, 312.0f}, {104.0f, 91.0f, 92.0f}, 20, 10, {0.22f, 0.52f, 0.17f});
-    AppendEllipsoid(m, {76.0f, -50.0f, 300.0f}, {102.0f, 90.0f, 88.0f}, 20, 10, {0.16f, 0.42f, 0.14f});
-    AppendEllipsoid(m, {0.0f, 12.0f, 360.0f}, {96.0f, 90.0f, 78.0f}, 20, 10, {0.25f, 0.56f, 0.19f});
+    auto AddCanopyLobe = [&m](const Vec3f& center, const Vec3f& radii, const Vec3f& color, int segments) {
+        const size_t first = m.positions.size();
+        AppendEllipsoid(m, center, radii, segments, std::max(8, segments / 2), color);
+        ApplyFoliageVariation(m, first, center, radii, 0.20f);
+    };
+    AddCanopyLobe({0.0f, 0.0f, 270.0f}, {150.0f, 142.0f, 126.0f}, {0.18f, 0.45f, 0.15f}, 24);
+    AddCanopyLobe({-78.0f, 42.0f, 310.0f}, {102.0f, 93.0f, 88.0f}, {0.22f, 0.51f, 0.17f}, 20);
+    AddCanopyLobe({74.0f, -54.0f, 300.0f}, {100.0f, 88.0f, 86.0f}, {0.16f, 0.43f, 0.14f}, 20);
+    AddCanopyLobe({-24.0f, -76.0f, 324.0f}, {88.0f, 82.0f, 77.0f}, {0.20f, 0.48f, 0.16f}, 18);
+    AddCanopyLobe({64.0f, 66.0f, 336.0f}, {90.0f, 79.0f, 82.0f}, {0.24f, 0.54f, 0.18f}, 18);
+    AddCanopyLobe({2.0f, 10.0f, 366.0f}, {86.0f, 82.0f, 74.0f}, {0.25f, 0.56f, 0.19f}, 18);
+    return m;
+}
+
+MeshData ProceduralModels::BuildDyingTreeMesh() {
+    MeshData m;
+    const Vec3f bark{0.34f, 0.24f, 0.16f};
+    const Vec3f amber{0.68f, 0.37f, 0.10f};
+    const Vec3f gold{0.79f, 0.55f, 0.14f};
+    AppendCylinderZ(m, {0.0f, 0.0f, 0.0f}, 38.0f, 18.0f, 500.0f, 10, bark);
+    // Sparse late-season foliage keeps the native dying stages visibly
+    // distinct from healthy green canopies without shrinking the tree away.
+    AppendEllipsoid(m, {0.0f, 0.0f, 284.0f}, {132.0f, 116.0f, 94.0f}, 18, 9, amber);
+    AppendEllipsoid(m, {-75.0f, 34.0f, 330.0f}, {76.0f, 70.0f, 70.0f}, 14, 8, gold);
+    AppendEllipsoid(m, {78.0f, -42.0f, 306.0f}, {72.0f, 68.0f, 66.0f}, 14, 8, amber);
+    AppendEllipsoid(m, {10.0f, 8.0f, 390.0f}, {54.0f, 52.0f, 48.0f}, 12, 7, gold);
+    return m;
+}
+
+MeshData ProceduralModels::BuildDeadTreeMesh() {
+    MeshData m;
+    const Vec3f bark{0.34f, 0.27f, 0.21f};
+    AppendCylinderZ(m, {0.0f, 0.0f, 0.0f}, 38.0f, 13.0f, 500.0f, 10, bark);
+    auto append_branch = [&m, &bark](const Vec3f& center, float length, float radians) {
+        const size_t first_vertex = m.positions.size();
+        AppendCylinderX(m, center, 18.0f, length, 8, bark);
+        RotateMeshRangeAroundY(m, first_vertex, center, radians);
+    };
+    append_branch({-8.0f, 0.0f, 175.0f}, 210.0f, 0.58f);
+    append_branch({12.0f, 0.0f, 250.0f}, 230.0f, -0.52f);
+    append_branch({-4.0f, 0.0f, 332.0f}, 175.0f, 0.64f);
+    append_branch({8.0f, 0.0f, 402.0f}, 132.0f, -0.60f);
     return m;
 }
 

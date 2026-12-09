@@ -65,6 +65,7 @@ enum class ETtdToolMode : uint8
     ConvertRail = 41,
     ConvertRoad = 42,
     BuildIndustry = 43,
+    BuildEditorObject = 44,
 };
 
 UCLASS()
@@ -96,6 +97,9 @@ public:
     void CycleNativeIndustryLayout(int32 Direction);
     FString GetNativeIndustryTypeLabel() const;
     FString GetNativeIndustryLayoutLabel() const;
+    void CycleNativeEditorObject(int32 Direction);
+    void CycleNativeEditorObjectView(int32 Direction);
+    FString GetNativeEditorObjectLabel() const;
     uint8 GetNativeTreeTypeForPlant() const;
     FString GetNativeTreeTypeLabel() const;
 
@@ -105,11 +109,17 @@ public:
 
     // Floating OpenTTD window toggles
     bool bShowGameMenu = false;
+    bool bShowNativeNewGRFManager = false;
+    int32 NativeNewGRFActiveSelection = 0;
+    int32 NativeNewGRFInstalledSelection = 0;
+    int32 NativeNewGRFParameterSelection = 0;
+    int32 NativeNewGRFOnlineContentSelection = 0;
     bool bShowHighScoreTable = false;
     uint8 NativeHighScoreProfile = 3;
     bool bShowNativeSaveLoadWindow = false;
     bool bNativeSaveLoadDialogForSaving = true;
     uint8 NativeFileDialogKind = 0;
+    int32 NativeSelectedScenarioIndex = INDEX_NONE;
     bool bNativeScenarioEditDialog = false;
     bool bShowOptionsWindow = false;
     bool bShowTownListWindow = false;
@@ -120,6 +130,7 @@ public:
     bool bShowRoadToolbar = false;
     bool bShowLandscapeToolbar = false;
     bool bShowFinancesWindow = false;
+    bool bShowNativeSubsidyWindow = false;
     bool bShowTrainListWindow = false;
     bool bShowNativeGroupWindow = false;
     uint16 SelectedNativeGroupId = UINT16_MAX;
@@ -173,6 +184,8 @@ public:
     uint8 SelectedNativeRoadType = 0;
     uint8 SelectedNativeIndustryType = 0;
     uint8 SelectedNativeIndustryLayout = 0;
+    uint16 SelectedNativeEditorObject = UINT16_MAX;
+    uint8 SelectedNativeEditorObjectView = 0;
     int32 OpenStationId = -1;
 
     void CloseAllWindows();

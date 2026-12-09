@@ -1,0 +1,26 @@
+grf {
+	grfid: "3DPA";
+	name: string(STR_GRF_NAME);
+	desc: string(STR_GRF_DESC);
+	version: 1;
+	min_compatible_version: 0;
+	param 0 {
+		fixture_integer {
+			type: int;
+			name: string(STR_PARAM_NAME);
+			desc: string(STR_PARAM_DESC);
+			min_value: 2;
+			max_value: 9;
+			def_value: 4;
+		}
+	}
+	param 1 {
+		fixture_boolean {
+			type: bool;
+			name: string(STR_BOOL_NAME);
+			desc: string(STR_BOOL_DESC);
+			def_value: 1;
+			bit: 0;
+		}
+	}
+}

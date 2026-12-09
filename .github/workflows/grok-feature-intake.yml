@@ -5,6 +5,7 @@ on:
     types: [opened, labeled]
 
 permissions:
+  contents: write
   issues: write
 
 concurrency:
@@ -35,11 +36,42 @@ jobs:
               return;
             }
 
+            const slug = context.payload.issue.title
+              .toLowerCase()
+              .replace(/^\[feature\]\s*/, '')
+              .replace(/[^a-z0-9]+/g, '-')
+              .replace(/^-+|-+$/g, '')
+              .slice(0, 48)
+              .replace(/-+$/g, '') || 'work';
+            const branchName = `feature/issue-${issue_number}-${slug}`;
+            const main = await github.rest.git.getRef({ owner, repo, ref: 'heads/main' });
+            let branchSha = main.data.object.sha;
+            let createdFromMain = false;
+            try {
+              const existing = await github.rest.git.getRef({ owner, repo, ref: `heads/${branchName}` });
+              branchSha = existing.data.object.sha;
+            } catch (error) {
+              if (error.status !== 404) throw error;
+              await github.rest.git.createRef({
+                owner,
+                repo,
+                ref: `refs/heads/${branchName}`,
+                sha: main.data.object.sha,
+              });
+              createdFromMain = true;
+            }
+
+            const branchNote = createdFromMain
+              ? `Created from the latest \`main\` at \`${main.data.object.sha.slice(0, 12)}\`.`
+              : `Reusing the existing branch at \`${branchSha.slice(0, 12)}\`.`;
+
             const body = [
               marker,
               '@Build Please implement this feature as the Grok Build cloud agent.',
               '',
-              'Read the complete issue and repository guidance. Work from the latest `main` in a feature branch named `feature/issue-' + issue_number + '-<short-description>`. Implement the stated acceptance criteria, keep changes within the issue scope, and do not include NewGRF replacement assets. Run the relevant focused tests and `git diff --check`, then open a pull request targeting `main` with `Closes #' + issue_number + '`. Leave the PR open for Codex review; do not merge it. In the PR, summarize files changed, test results, and limitations.',
+              `Feature branch: \`${branchName}\`. ${branchNote} Use this exact branch; do not create another branch.`,
+              '',
+              'Read the complete issue and repository guidance. Implement the stated acceptance criteria on the prepared branch, keep changes within the issue scope, and do not include NewGRF replacement assets. Run the relevant focused tests and `git diff --check`, then open a pull request targeting `main` with `Closes #' + issue_number + '`. Leave the PR open for Codex review; do not merge it. In the PR, summarize files changed, test results, and limitations.',
             ].join('\n');
 
             await github.rest.issues.createComment({ owner, repo, issue_number, body });
