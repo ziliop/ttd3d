@@ -4057,6 +4057,14 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 					out.signal_reserved = GetRoadBits(tile, RoadTramType::Tram).base();
 				}
 			}
+			if (tile_type == TileType::Road && !IsRoadDepot(tile)) {
+				const TownID town_id = GetTownIndex(tile);
+				if (Town::IsValidID(town_id)) {
+					out.parent_id = Ttd3dBridge::ROAD_PARENT_HAS_TOWN_FLAG |
+						(HasTownOwnedRoad(tile) ? Ttd3dBridge::ROAD_PARENT_TOWN_OWNED_FLAG : 0u) |
+						town_id.base();
+				}
+			}
 			if (IsRailDepotTile(tile)) {
 				out.feature_flags |= 0x08;
 				out.reserved = static_cast<uint8_t>(GetRailDepotDirection(tile));
@@ -4574,14 +4582,10 @@ void PublishMapOverview(int32_t sequence) noexcept
 			for (uint32_t tile_y = cell_y_start; tile_y < cell_y_end; ++tile_y) {
 				for (uint32_t tile_x = cell_x_start; tile_x < cell_x_end; ++tile_x) {
 					const TileIndex covered_tile = TileXY(tile_x, tile_y);
-					const TileType native_tile_type = GetTileType(covered_tile);
-					const uint8_t tile_type = static_cast<uint8_t>(native_tile_type);
+					const uint8_t tile_type = static_cast<uint8_t>(GetTileType(covered_tile));
 					if (tile_type < 16) record.feature_flags |= static_cast<uint16_t>(1u << tile_type);
 					++cell_tile_count;
-					if (authority_town == nullptr) continue;
-					if (native_tile_type == TileType::House) {
-						if (Town::GetByTile(covered_tile) == authority_town) ++authority_zone_tile_count;
-					} else if (DistanceManhattan(covered_tile, authority_town->xy) < authority_distance &&
+					if (authority_town != nullptr &&
 						ClosestTownFromTile(covered_tile, authority_distance) == authority_town) {
 						++authority_zone_tile_count;
 					}

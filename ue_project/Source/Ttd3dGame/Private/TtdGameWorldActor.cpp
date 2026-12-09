@@ -4055,33 +4055,34 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
         if (const Ttd3dBridge::TownDetailRecord* TownDetail = GetNativeTownDetail(NativeTownAuthorityZoneTownId))
         {
             const int32 AuthorityDistance = TownDetail->reserved;
-            if (AuthorityDistance > 0)
+            TArray<ttd3d::presentation::TownCenter> TownCenters;
+            TownCenters.Reserve(NativeEntityDirectory.Num());
+            const int32 CandidateLimit = FMath::Max(0, AuthorityDistance * 2);
+            for (const Ttd3dBridge::NativeEntityRecord& Entity : NativeEntityDirectory)
             {
-                TArray<ttd3d::presentation::TownCenter> TownCenters;
-                TownCenters.Reserve(NativeEntityDirectory.Num());
-                const int32 CandidateLimit = AuthorityDistance * 2;
-                for (const Ttd3dBridge::NativeEntityRecord& Entity : NativeEntityDirectory)
+                if (Entity.kind != static_cast<uint8>(Ttd3dBridge::EntityKind::Town)) continue;
+                const int32 DeltaX = FMath::Abs(Entity.tile_x - TownDetail->tile_x);
+                const int32 DeltaY = FMath::Abs(Entity.tile_y - TownDetail->tile_y);
+                if (DeltaX + DeltaY > CandidateLimit) continue;
+                TownCenters.Add({Entity.id, Entity.tile_x, Entity.tile_y});
+            }
+            if (!TownCenters.ContainsByPredicate([this](const auto& Center)
+                { return Center.id == NativeTownAuthorityZoneTownId; }))
+            {
+                TownCenters.Add({NativeTownAuthorityZoneTownId, TownDetail->tile_x, TownDetail->tile_y});
+            }
+            static_assert(ttd3d::presentation::kRoadParentHasTownFlag == Ttd3dBridge::ROAD_PARENT_HAS_TOWN_FLAG);
+            static_assert(ttd3d::presentation::kRoadParentTownOwnedFlag == Ttd3dBridge::ROAD_PARENT_TOWN_OWNED_FLAG);
+            static_assert(ttd3d::presentation::kRoadParentTownIdMask == Ttd3dBridge::ROAD_PARENT_TOWN_ID_MASK);
+            const std::span<const ttd3d::presentation::TownCenter> TownSpan(TownCenters.GetData(), TownCenters.Num());
+            for (const Ttd3dBridge::TileRecord& Tile : NativeOpenTTDSnapshot.Tiles)
+            {
+                const ttd3d::presentation::DecodedAuthorityTile Decoded =
+                    ttd3d::presentation::DecodeAuthorityTile(Tile.tile_type, Tile.feature_flags, Tile.parent_id);
+                if (ttd3d::presentation::IsInTownAuthorityZone(NativeTownAuthorityZoneTownId,
+                    Tile.x, Tile.y, Decoded.kind, Decoded.owned_town_id, AuthorityDistance, TownSpan))
                 {
-                    if (Entity.kind != static_cast<uint8>(Ttd3dBridge::EntityKind::Town)) continue;
-                    const int32 DeltaX = FMath::Abs(Entity.tile_x - TownDetail->tile_x);
-                    const int32 DeltaY = FMath::Abs(Entity.tile_y - TownDetail->tile_y);
-                    if (DeltaX + DeltaY > CandidateLimit) continue;
-                    TownCenters.Add({Entity.id, Entity.tile_x, Entity.tile_y});
-                }
-                if (!TownCenters.ContainsByPredicate([this](const auto& Center)
-                    { return Center.id == NativeTownAuthorityZoneTownId; }))
-                {
-                    TownCenters.Add({NativeTownAuthorityZoneTownId, TownDetail->tile_x, TownDetail->tile_y});
-                }
-                for (const Ttd3dBridge::TileRecord& Tile : NativeOpenTTDSnapshot.Tiles)
-                {
-                    const bool bHouse = Tile.tile_type == 3;
-                    if (ttd3d::presentation::IsInTownAuthorityZone(NativeTownAuthorityZoneTownId,
-                        Tile.x, Tile.y, bHouse, Tile.parent_id, AuthorityDistance,
-                        std::span<const ttd3d::presentation::TownCenter>(TownCenters.GetData(), TownCenters.Num())))
-                    {
-                        NativeAuthorityZoneTiles.Add(FIntPoint(Tile.x, Tile.y));
-                    }
+                    NativeAuthorityZoneTiles.Add(FIntPoint(Tile.x, Tile.y));
                 }
             }
         }

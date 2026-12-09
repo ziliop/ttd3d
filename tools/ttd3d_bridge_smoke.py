@@ -18,6 +18,9 @@ MAX_REGION_ENTITIES = 8192
 MAP_OVERVIEW_SIDE = 256
 MAP_OVERVIEW_CELLS = MAP_OVERVIEW_SIDE * MAP_OVERVIEW_SIDE
 REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1 << 31
+ROAD_PARENT_HAS_TOWN_FLAG = 1 << 30
+ROAD_PARENT_TOWN_OWNED_FLAG = 1 << 31
+ROAD_PARENT_TOWN_ID_MASK = 0xFFFF
 
 
 class TileRecord(ctypes.Structure):
@@ -2088,7 +2091,7 @@ def main() -> int:
                 return [cell.feature_flags for cell in state.map_overview]
 
             def verify_native_authority_overview() -> None:
-                _, towns = request_entity_directory(3)
+                town_total, towns = request_entity_directory(3, 0, MAX_REGION_ENTITIES)
                 if not towns:
                     raise RuntimeError("Authority overview conformance requires a populated town directory")
                 town = towns[0]
@@ -2106,13 +2109,110 @@ def main() -> int:
                 if center_coverage == 0 or not any(value == 0 for value in coverage):
                     raise RuntimeError("Native authority overview must cover the town center and leave outside cells clear")
 
+                verified_towns = 1
+                town_owned_road_count = 0
+                if len(towns) == town_total and state.map_width <= 256 and state.map_height <= 256:
+                    prev_origin = (state.tiles[0].x, state.tiles[0].y) if state.tile_count > 0 else None
+                    map_w, map_h = state.map_width, state.map_height
+                    tile_meta: list[tuple[int, int, int] | None] = [None] * (map_w * map_h)
+                    try:
+                        for origin_y in range(0, map_h, 128):
+                            for origin_x in range(0, map_w, 128):
+                                request_snapshot(origin_x, origin_y)
+                                for tile in state.tiles[:state.tile_count]:
+                                    tile_meta[tile.y * map_w + tile.x] = (tile.tile_type, tile.feature_flags, tile.parent_id)
+                    finally:
+                        if prev_origin is not None:
+                            request_snapshot(*prev_origin)
+                    if any(entry is None for entry in tile_meta):
+                        raise RuntimeError("Failed to gather complete tile map for authority overview parity verification")
+
+                    town_centers = [(t.id, t.tile_x, t.tile_y) for t in towns]
+                    authority_distance = detail.reserved
+
+                    def expected_authority_overview(selected_id: int, sel_x: int, sel_y: int) -> tuple[list[int], int]:
+                        expected = [0] * MAP_OVERVIEW_CELLS
+                        owned_roads = 0
+                        other_towns = [
+                            (oid, ox, oy) for oid, ox, oy in town_centers
+                            if oid != selected_id and abs(ox - sel_x) + abs(oy - sel_y) < authority_distance * 2
+                        ]
+                        side = MAP_OVERVIEW_SIDE
+                        for cell_y in range(side):
+                            y0 = cell_y * map_h // side
+                            y1 = max(y0 + 1, (cell_y + 1) * map_h // side)
+                            for cell_x in range(side):
+                                x0 = cell_x * map_w // side
+                                x1 = max(x0 + 1, (cell_x + 1) * map_w // side)
+                                covered = 0
+                                total = 0
+                                for ty in range(y0, y1):
+                                    row_offset = ty * map_w
+                                    for tx in range(x0, x1):
+                                        total += 1
+                                        ttype, fflags, pid = tile_meta[row_offset + tx]  # type: ignore[misc]
+                                        in_zone = False
+                                        if ttype == 3:
+                                            in_zone = (pid == selected_id)
+                                        elif ttype == 2 and (fflags & 0x10) == 0:
+                                            if pid != 0xFFFFFFFF and (pid & ROAD_PARENT_HAS_TOWN_FLAG):
+                                                road_tid = pid & ROAD_PARENT_TOWN_ID_MASK
+                                                if road_tid != 0xFFFF:
+                                                    if pid & ROAD_PARENT_TOWN_OWNED_FLAG:
+                                                        in_zone = (road_tid == selected_id)
+                                                        if in_zone:
+                                                            owned_roads += 1
+                                                    else:
+                                                        in_zone = (road_tid == selected_id and
+                                                            abs(tx - sel_x) + abs(ty - sel_y) < authority_distance)
+                                        else:
+                                            sel_dist = abs(tx - sel_x) + abs(ty - sel_y)
+                                            if sel_dist < authority_distance:
+                                                in_zone = True
+                                                for oid, ox, oy in other_towns:
+                                                    odist = abs(tx - ox) + abs(ty - oy)
+                                                    if odist < sel_dist or (odist == sel_dist and oid < selected_id):
+                                                        in_zone = False
+                                                        break
+                                        if in_zone:
+                                            covered += 1
+                                if covered > 0 and total > 0:
+                                    expected[cell_y * side + cell_x] = max(1, (covered * 255 + total // 2) // total)
+                        return expected, owned_roads
+
+                    expected_primary, town_owned_road_count = expected_authority_overview(town.id, detail.tile_x, detail.tile_y)
+                    if coverage != expected_primary:
+                        mismatch = next(idx for idx in range(MAP_OVERVIEW_CELLS) if coverage[idx] != expected_primary[idx])
+                        raise RuntimeError(
+                            f"Native authority overview mismatch for town {town.id} at cell {mismatch}: "
+                            f"got {coverage[mismatch]}, expected {expected_primary[mismatch]}"
+                        )
+                    if town_owned_road_count == 0:
+                        raise RuntimeError(f"Expected town {town.id} to publish at least one town-owned road tile in native snapshot")
+
+                    if len(towns) >= 2:
+                        second = towns[1]
+                        second_detail = request_town_detail(second.id)
+                        if not second_detail.valid:
+                            raise RuntimeError(f"Town {second.id} detail unavailable for secondary authority overview check")
+                        request_map_overview(second.id)
+                        second_coverage = [cell.reserved for cell in state.map_overview]
+                        expected_second, _ = expected_authority_overview(second.id, second_detail.tile_x, second_detail.tile_y)
+                        if second_coverage != expected_second or second_coverage == coverage:
+                            raise RuntimeError(f"Secondary town {second.id} authority overview failed exact parity or distinctness check")
+                        verified_towns = 2
+
                 request_map_overview(0xFFFF)
                 if any(cell.reserved for cell in state.map_overview):
                     raise RuntimeError("Invalid town ID produced Local Authority overview coverage")
                 request_map_overview()
                 if any(cell.reserved for cell in state.map_overview):
                     raise RuntimeError("Unselected native map overview retained town-zone coverage")
-                print(f"PASS: native authority overview covers town {town.id} center, leaves outside cells clear, rejects invalid town IDs, and clears when disabled")
+                print(
+                    f"PASS: native authority overview matches ClosestTownFromTile across all {MAP_OVERVIEW_CELLS} cells "
+                    f"for {verified_towns} town(s) (town {town.id} road_tiles={town_owned_road_count}), "
+                    f"rejects invalid town IDs, and clears when disabled"
+                )
 
             def verify_town_and_industry_management() -> None:
                 town_total, town_rows = request_entity_directory(3, 0, MAX_REGION_ENTITIES)

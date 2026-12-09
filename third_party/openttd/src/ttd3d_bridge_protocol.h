@@ -21,6 +21,10 @@ inline constexpr uint32_t VERSION = 143;
 /** request_argument bit used by native build requests that should only quote QueryCost. */
 inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
 inline constexpr uint32_t REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1u << 31;
+/** Non-depot road TileRecord::parent_id flags for OpenTTD ClosestTownFromTile authority semantics. */
+inline constexpr uint32_t ROAD_PARENT_HAS_TOWN_FLAG = 1u << 30;
+inline constexpr uint32_t ROAD_PARENT_TOWN_OWNED_FLAG = 1u << 31;
+inline constexpr uint32_t ROAD_PARENT_TOWN_ID_MASK = 0xFFFFu;
 inline constexpr uint32_t MAX_GROUPS = 1024;
 inline constexpr uint32_t MAX_GROUP_NAME_BYTES = 128;
 inline constexpr uint32_t MAX_AUTOREPLACE_RULES = 4096;
@@ -267,7 +271,7 @@ struct TileRecord {
 	uint16_t signal_reserved; // Low byte: tile-kind data (tram RoadBits in low nibble); high byte: native reserved rail TrackBits.
 	uint64_t signal_type_by_trackdir; // Three bits per Trackdir, values from SignalType.
 	uint32_t entity_id; // Tile-kind data: station/industry ID, house/tree type, paired tunnelbridge endpoint TileIndex, or clear-field stage[0:3].
-	uint32_t parent_id; // House town ID; tree state; clear fields farm/fence data; bridge tile BridgeType.
+	uint32_t parent_id; // House town ID; non-depot road town ID (bit 30 valid, bit 31 town-owned); tree state; clear fields farm/fence data; bridge tile BridgeType.
 };
 
 struct VehicleRecord {
