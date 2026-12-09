@@ -24,6 +24,8 @@ private:
     TSharedRef<SWidget> BuildNativeCompanyIdentityEditor();
     TSharedRef<SWidget> BuildNativeMapLegend();
     TSharedRef<SWidget> BuildStationWindow(bool bNative);
+    TSharedRef<SWidget> BuildNativeTownDetailWindow();
+    TSharedRef<SWidget> BuildNativeIndustryDetailWindow();
     uint16 GetNativeAutoReplaceGroupId() const;
     uint8 GetNativeAutoReplaceVehicleType() const;
     void RefreshNativeFleetFilterCache() const;
@@ -100,6 +102,12 @@ private:
     EVisibility GetTrainWindowVisibility() const;
     EVisibility GetStationWindowVisibility() const;
     EVisibility GetNativeStationWindowVisibility() const;
+    EVisibility GetNativeTownDetailVisibility() const;
+    EVisibility GetNativeIndustryDetailVisibility() const;
+    FText GetNativeTownDetailText() const;
+    FText GetNativeTownAuthorityRatingsText() const;
+    FText GetNativeTownAuthorityActionInfoText() const;
+    FText GetNativeIndustryDetailText() const;
 
     FText GetStatusBarText() const;
     FText GetBottomDateText() const;

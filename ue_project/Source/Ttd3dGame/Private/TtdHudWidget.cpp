@@ -2870,6 +2870,16 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
         [ BuildStationWindow(true) ]
         + SOverlay::Slot()
         .HAlign(HAlign_Right)
+        .VAlign(VAlign_Center)
+        .Padding(FMargin(12.0f, 0.0f, 18.0f, 0.0f))
+        [ BuildNativeTownDetailWindow() ]
+        + SOverlay::Slot()
+        .HAlign(HAlign_Right)
+        .VAlign(VAlign_Center)
+        .Padding(FMargin(12.0f, 0.0f, 18.0f, 0.0f))
+        [ BuildNativeIndustryDetailWindow() ]
+        + SOverlay::Slot()
+        .HAlign(HAlign_Right)
         .VAlign(VAlign_Top)
         .Padding(12.0f, 66.0f, 12.0f, 0.0f)
         [ BuildNativeNewsPanel() ]
@@ -5044,6 +5054,75 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeEntityDirectoryWidget()
                 [ SNew(SScrollBox) + SScrollBox::Slot()[ Rows ] ]
                 + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
                 [ SNew(STextBlock).Text(this, &STtdHudWidget::GetNativeEntityDirectoryDetailsText).AutoWrapText(true) ]
+                + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                [
+                    SNew(SHorizontalBox)
+                    + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+                    [
+                        SNew(SButton)
+                        .IsEnabled_Lambda([this]()
+                        {
+                            const auto* PC = OwnerController.Get();
+                            return PC && PC->SelectedNativeEntityId != UINT32_MAX &&
+                                (PC->SelectedNativeEntityKind == 1 || PC->SelectedNativeEntityKind == 2 || PC->SelectedNativeEntityKind == 3);
+                        })
+                        .OnClicked_Lambda([this]() -> FReply
+                        {
+                            if (auto* PC = OwnerController.Get())
+                            {
+                                if (PC->SelectedNativeEntityKind == 3 && PC->SelectedNativeEntityId != UINT32_MAX)
+                                {
+                                    PC->bShowNativeTownAuthoritySection = false;
+                                    PC->OpenNativeTownDetail(PC->SelectedNativeEntityId, true);
+                                }
+                                else if (PC->SelectedNativeEntityKind == 2 && PC->SelectedNativeEntityId != UINT32_MAX)
+                                {
+                                    PC->OpenNativeIndustryDetail(PC->SelectedNativeEntityId, true);
+                                }
+                                else if (PC->SelectedNativeEntityKind == 1 && PC->SelectedNativeEntityId != UINT32_MAX)
+                                {
+                                    PC->OpenNativeTownId = -1;
+                                    PC->OpenNativeIndustryId = -1;
+                                    PC->OpenStationId = static_cast<int32>(PC->SelectedNativeEntityId);
+                                }
+                            }
+                            return FReply::Handled();
+                        })
+                        [
+                            SNew(STextBlock).Text_Lambda([this]()
+                            {
+                                const auto* PC = OwnerController.Get();
+                                if (PC && PC->SelectedNativeEntityKind == 3) return FText::FromString(TEXT("Open Town Details"));
+                                if (PC && PC->SelectedNativeEntityKind == 2) return FText::FromString(TEXT("Open Industry Details"));
+                                if (PC && PC->SelectedNativeEntityKind == 1) return FText::FromString(TEXT("Open Station Details"));
+                                return FText::FromString(TEXT("Open Details"));
+                            })
+                        ]
+                    ]
+                    + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+                    [
+                        SNew(SButton)
+                        .Visibility_Lambda([this]()
+                        {
+                            const auto* PC = OwnerController.Get();
+                            return PC && PC->SelectedNativeEntityKind == 3 && PC->SelectedNativeEntityId != UINT32_MAX
+                                ? EVisibility::Visible : EVisibility::Collapsed;
+                        })
+                        .OnClicked_Lambda([this]() -> FReply
+                        {
+                            if (auto* PC = OwnerController.Get())
+                            {
+                                if (PC->SelectedNativeEntityKind == 3 && PC->SelectedNativeEntityId != UINT32_MAX)
+                                {
+                                    PC->bShowNativeTownAuthoritySection = true;
+                                    PC->OpenNativeTownDetail(PC->SelectedNativeEntityId, true);
+                                }
+                            }
+                            return FReply::Handled();
+                        })
+                        [ SNew(STextBlock).Text(FText::FromString(TEXT("Local Authority"))) ]
+                    ]
+                ]
                 + SVerticalBox::Slot().AutoHeight()
                 [
                     SNew(SHorizontalBox)
@@ -5732,6 +5811,336 @@ TSharedRef<SWidget> STtdHudWidget::BuildStationWindow(bool bNative)
         ];
 }
 
+namespace
+{
+const TCHAR* FormatNativeTownRatingTier(int16 Rating)
+{
+    if (Rating > 800) return TEXT("Outstanding");
+    if (Rating > 600) return TEXT("Excellent");
+    if (Rating > 400) return TEXT("Very Good");
+    if (Rating > 200) return TEXT("Good");
+    if (Rating > 0) return TEXT("Mediocre");
+    if (Rating > -200) return TEXT("Poor");
+    if (Rating > -400) return TEXT("Very Poor");
+    return TEXT("Appalling");
+}
+}
+
+TSharedRef<SWidget> STtdHudWidget::BuildNativeTownDetailWindow()
+{
+    TSharedRef<SVerticalBox> ActionButtons = SNew(SVerticalBox);
+    for (uint8 ActionIdx = 0; ActionIdx < Ttd3dBridge::MAX_TOWN_ACTIONS; ++ActionIdx)
+    {
+        ActionButtons->AddSlot().AutoHeight().Padding(0.0f, 1.0f)
+        [
+            SNew(SButton)
+            .Visibility_Lambda([this, ActionIdx]()
+            {
+                const auto* PC = OwnerController.Get();
+                const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                const auto* Detail = (PC && WA && PC->OpenNativeTownId >= 0) ? WA->GetNativeTownDetail(static_cast<uint32>(PC->OpenNativeTownId)) : nullptr;
+                if (!Detail || ActionIdx >= Detail->action_count) return EVisibility::Collapsed;
+                return (Detail->actions[ActionIdx].flags & 0x01u) != 0 ? EVisibility::Visible : EVisibility::Collapsed;
+            })
+            .ButtonColorAndOpacity_Lambda([this, ActionIdx]()
+            {
+                const auto* PC = OwnerController.Get();
+                const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                const auto* Detail = (PC && WA && PC->OpenNativeTownId >= 0) ? WA->GetNativeTownDetail(static_cast<uint32>(PC->OpenNativeTownId)) : nullptr;
+                if (PC && PC->SelectedNativeTownAction == ActionIdx) return FLinearColor(0.18f, 0.45f, 0.52f, 1.0f);
+                if (Detail && ActionIdx < Detail->action_count && (Detail->actions[ActionIdx].flags & 0x02u) != 0)
+                    return FLinearColor(0.95f, 0.85f, 0.65f, 1.0f);
+                return FLinearColor(0.55f, 0.55f, 0.55f, 1.0f);
+            })
+            .OnClicked_Lambda([this, ActionIdx]() -> FReply
+            {
+                if (auto* PC = OwnerController.Get()) PC->SelectedNativeTownAction = ActionIdx;
+                return FReply::Handled();
+            })
+            [
+                SNew(STextBlock).Text_Lambda([this, ActionIdx]()
+                {
+                    const auto* PC = OwnerController.Get();
+                    const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                    const auto* Detail = (PC && WA && PC->OpenNativeTownId >= 0) ? WA->GetNativeTownDetail(static_cast<uint32>(PC->OpenNativeTownId)) : nullptr;
+                    if (!Detail || ActionIdx >= Detail->action_count) return FText::GetEmpty();
+                    const auto& Act = Detail->actions[ActionIdx];
+                    const bool bAvailable = (Act.flags & 0x02u) != 0;
+                    return FText::FromString(FString::Printf(TEXT("%s  ($%lld)  [%s]"),
+                        UTF8_TO_TCHAR(Act.name), Act.cost, bAvailable ? TEXT("Available") : TEXT("Unavailable")));
+                })
+            ]
+        ];
+    }
+
+    return SNew(SBorder)
+        .Visibility(this, &STtdHudWidget::GetNativeTownDetailVisibility)
+        .BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
+        .BorderBackgroundColor(FLinearColor(0.05f, 0.08f, 0.10f, 0.97f))
+        .Padding(FMargin(12.0f, 10.0f))
+        [
+            SNew(SBox).WidthOverride(500.0f).MaxDesiredHeight(660.0f)
+            [
+                SNew(SVerticalBox)
+                + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)
+                [
+                    SNew(SHorizontalBox)
+                    + SHorizontalBox::Slot().FillWidth(1.0f)
+                    [
+                        SNew(STextBlock)
+                        .Font(FCoreStyle::GetDefaultFontStyle("Bold", 15))
+                        .Text_Lambda([this]()
+                        {
+                            const auto* PC = OwnerController.Get();
+                            const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                            if (!PC || !WA || PC->OpenNativeTownId < 0) return FText::FromString(TEXT("Town"));
+                            if (const auto* Detail = WA->GetNativeTownDetail(static_cast<uint32>(PC->OpenNativeTownId)))
+                            {
+                                const bool bCity = (Detail->flags & Ttd3dBridge::TOWN_ENTITY_FLAG_IS_CITY) != 0;
+                                return FText::FromString(FString::Printf(TEXT("%s: %s"),
+                                    bCity ? TEXT("City") : TEXT("Town"), UTF8_TO_TCHAR(Detail->name)));
+                            }
+                            return FText::FromString(FString::Printf(TEXT("Town #%d"), PC->OpenNativeTownId));
+                        })
+                    ]
+                    + SHorizontalBox::Slot().AutoWidth().Padding(2.0f, 0.0f)
+                    [
+                        SNew(SButton)
+                        .OnClicked_Lambda([this]() -> FReply
+                        {
+                            if (auto* PC = OwnerController.Get())
+                            {
+                                if (auto* WA = PC->GetWorldActor())
+                                {
+                                    if (const auto* Detail = PC->OpenNativeTownId >= 0 ? WA->GetNativeTownDetail(static_cast<uint32>(PC->OpenNativeTownId)) : nullptr)
+                                        PC->JumpCameraToTile(ttd3d::sim::TileCoord{Detail->tile_x, Detail->tile_y});
+                                }
+                            }
+                            return FReply::Handled();
+                        })
+                        [ SNew(STextBlock).Text(FText::FromString(TEXT("Center"))) ]
+                    ]
+                    + SHorizontalBox::Slot().AutoWidth().Padding(2.0f, 0.0f)
+                    [
+                        SNew(SButton)
+                        .OnClicked_Lambda([this]() -> FReply
+                        {
+                            if (auto* PC = OwnerController.Get())
+                            {
+                                PC->bShowNativeTownAuthoritySection = !PC->bShowNativeTownAuthoritySection;
+                                if (auto* WA = PC->GetWorldActor(); WA && PC->OpenNativeTownId >= 0)
+                                    WA->RequestNativeTownDetail(static_cast<uint32>(PC->OpenNativeTownId), true);
+                            }
+                            return FReply::Handled();
+                        })
+                        [
+                            SNew(STextBlock).Text_Lambda([this]()
+                            {
+                                const auto* PC = OwnerController.Get();
+                                return FText::FromString(PC && PC->bShowNativeTownAuthoritySection ? TEXT("Hide Authority") : TEXT("Local Authority"));
+                            })
+                        ]
+                    ]
+                    + SHorizontalBox::Slot().AutoWidth().Padding(2.0f, 0.0f)
+                    [
+                        SNew(SButton)
+                        .OnClicked_Lambda([this]() -> FReply
+                        {
+                            if (auto* PC = OwnerController.Get())
+                            {
+                                if (auto* WA = PC->GetWorldActor(); WA && PC->OpenNativeTownId >= 0)
+                                    WA->RequestNativeTownDetail(static_cast<uint32>(PC->OpenNativeTownId), true);
+                            }
+                            return FReply::Handled();
+                        })
+                        [ SNew(STextBlock).Text(FText::FromString(TEXT("Refresh"))) ]
+                    ]
+                    + SHorizontalBox::Slot().AutoWidth().Padding(2.0f, 0.0f)
+                    [
+                        SNew(SButton)
+                        .OnClicked_Lambda([this]() -> FReply
+                        {
+                            if (auto* PC = OwnerController.Get()) PC->OpenNativeTownId = -1;
+                            return FReply::Handled();
+                        })
+                        [ SNew(STextBlock).Text(FText::FromString(TEXT("X"))) ]
+                    ]
+                ]
+                + SVerticalBox::Slot().FillHeight(1.0f)
+                [
+                    SNew(SScrollBox)
+                    + SScrollBox::Slot()
+                    [
+                        SNew(SVerticalBox)
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                        [ SNew(STextBlock).Text(this, &STtdHudWidget::GetNativeTownDetailText).AutoWrapText(true) ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 6.0f, 0.0f, 2.0f)
+                        [
+                            SNew(SVerticalBox)
+                            .Visibility_Lambda([this]()
+                            {
+                                const auto* PC = OwnerController.Get();
+                                return PC && PC->bShowNativeTownAuthoritySection ? EVisibility::Visible : EVisibility::Collapsed;
+                            })
+                            + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                            [ SNew(STextBlock).Text(FText::FromString(TEXT("--- Local Authority ---"))).Font(FCoreStyle::GetDefaultFontStyle("Bold", 12)) ]
+                            + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                            [ SNew(STextBlock).Text(this, &STtdHudWidget::GetNativeTownAuthorityRatingsText).AutoWrapText(true) ]
+                            + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
+                            [ ActionButtons ]
+                            + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
+                            [ SNew(STextBlock).Text(this, &STtdHudWidget::GetNativeTownAuthorityActionInfoText).AutoWrapText(true) ]
+                            + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
+                            [
+                                SNew(SHorizontalBox)
+                                + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+                                [
+                                    SNew(SButton)
+                                    .IsEnabled_Lambda([this]()
+                                    {
+                                        const auto* PC = OwnerController.Get();
+                                        const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                                        if (!PC || !WA || PC->OpenNativeTownId < 0) return false;
+                                        const auto& Snap = WA->GetNativeOpenTTDSnapshot();
+                                        const auto* Detail = WA->GetNativeTownDetail(static_cast<uint32>(PC->OpenNativeTownId));
+                                        return Snap.bCompanyValid && Snap.NativeGameMode == 1 && Detail &&
+                                            PC->SelectedNativeTownAction < Detail->action_count &&
+                                            (Detail->actions[PC->SelectedNativeTownAction].flags & 0x01u) != 0;
+                                    })
+                                    .OnClicked_Lambda([this]() -> FReply
+                                    {
+                                        if (auto* PC = OwnerController.Get())
+                                            if (auto* WA = PC->GetWorldActor(); WA && PC->OpenNativeTownId >= 0)
+                                                WA->RequestNativeTownAction(static_cast<uint32>(PC->OpenNativeTownId), PC->SelectedNativeTownAction, true);
+                                        return FReply::Handled();
+                                    })
+                                    [ SNew(STextBlock).Text(FText::FromString(TEXT("Query Cost"))) ]
+                                ]
+                                + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+                                [
+                                    SNew(SButton)
+                                    .IsEnabled_Lambda([this]()
+                                    {
+                                        const auto* PC = OwnerController.Get();
+                                        const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                                        if (!PC || !WA || PC->OpenNativeTownId < 0) return false;
+                                        const auto& Snap = WA->GetNativeOpenTTDSnapshot();
+                                        const auto* Detail = WA->GetNativeTownDetail(static_cast<uint32>(PC->OpenNativeTownId));
+                                        return Snap.bCompanyValid && Snap.NativeGameMode == 1 && Detail &&
+                                            PC->SelectedNativeTownAction < Detail->action_count &&
+                                            (Detail->actions[PC->SelectedNativeTownAction].flags & 0x02u) != 0;
+                                    })
+                                    .OnClicked_Lambda([this]() -> FReply
+                                    {
+                                        if (auto* PC = OwnerController.Get())
+                                            if (auto* WA = PC->GetWorldActor(); WA && PC->OpenNativeTownId >= 0)
+                                                WA->RequestNativeTownAction(static_cast<uint32>(PC->OpenNativeTownId), PC->SelectedNativeTownAction, false);
+                                        return FReply::Handled();
+                                    })
+                                    [ SNew(STextBlock).Text(FText::FromString(TEXT("Do It"))) ]
+                                ]
+                            ]
+                        ]
+                    ]
+                ]
+            ]
+        ];
+}
+
+TSharedRef<SWidget> STtdHudWidget::BuildNativeIndustryDetailWindow()
+{
+    return SNew(SBorder)
+        .Visibility(this, &STtdHudWidget::GetNativeIndustryDetailVisibility)
+        .BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
+        .BorderBackgroundColor(FLinearColor(0.06f, 0.07f, 0.09f, 0.97f))
+        .Padding(FMargin(12.0f, 10.0f))
+        [
+            SNew(SBox).WidthOverride(480.0f).MaxDesiredHeight(560.0f)
+            [
+                SNew(SVerticalBox)
+                + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)
+                [
+                    SNew(SHorizontalBox)
+                    + SHorizontalBox::Slot().FillWidth(1.0f)
+                    [
+                        SNew(STextBlock)
+                        .Font(FCoreStyle::GetDefaultFontStyle("Bold", 15))
+                        .Text_Lambda([this]()
+                        {
+                            const auto* PC = OwnerController.Get();
+                            const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                            if (!PC || !WA || PC->OpenNativeIndustryId < 0) return FText::FromString(TEXT("Industry"));
+                            if (const auto* Detail = WA->GetNativeIndustryDetail(static_cast<uint32>(PC->OpenNativeIndustryId)))
+                                return FText::FromString(FString::Printf(TEXT("%s (%s)"), UTF8_TO_TCHAR(Detail->name), UTF8_TO_TCHAR(Detail->type_name)));
+                            return FText::FromString(FString::Printf(TEXT("Industry #%d"), PC->OpenNativeIndustryId));
+                        })
+                    ]
+                    + SHorizontalBox::Slot().AutoWidth().Padding(2.0f, 0.0f)
+                    [
+                        SNew(SButton)
+                        .OnClicked_Lambda([this]() -> FReply
+                        {
+                            if (auto* PC = OwnerController.Get())
+                                if (auto* WA = PC->GetWorldActor(); WA && PC->OpenNativeIndustryId >= 0)
+                                    if (const auto* Detail = WA->GetNativeIndustryDetail(static_cast<uint32>(PC->OpenNativeIndustryId)))
+                                        PC->JumpCameraToTile(ttd3d::sim::TileCoord{Detail->centre_tile_x, Detail->centre_tile_y});
+                            return FReply::Handled();
+                        })
+                        [ SNew(STextBlock).Text(FText::FromString(TEXT("Center"))) ]
+                    ]
+                    + SHorizontalBox::Slot().AutoWidth().Padding(2.0f, 0.0f)
+                    [
+                        SNew(SButton)
+                        .IsEnabled_Lambda([this]()
+                        {
+                            const auto* PC = OwnerController.Get();
+                            const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                            const auto* Detail = (PC && WA && PC->OpenNativeIndustryId >= 0) ? WA->GetNativeIndustryDetail(static_cast<uint32>(PC->OpenNativeIndustryId)) : nullptr;
+                            return Detail && Detail->town_id != UINT32_MAX;
+                        })
+                        .OnClicked_Lambda([this]() -> FReply
+                        {
+                            if (auto* PC = OwnerController.Get())
+                                if (auto* WA = PC->GetWorldActor(); WA && PC->OpenNativeIndustryId >= 0)
+                                    if (const auto* Detail = WA->GetNativeIndustryDetail(static_cast<uint32>(PC->OpenNativeIndustryId)); Detail && Detail->town_id != UINT32_MAX)
+                                        PC->OpenNativeTownDetail(Detail->town_id, true);
+                            return FReply::Handled();
+                        })
+                        [ SNew(STextBlock).Text(FText::FromString(TEXT("Town"))) ]
+                    ]
+                    + SHorizontalBox::Slot().AutoWidth().Padding(2.0f, 0.0f)
+                    [
+                        SNew(SButton)
+                        .OnClicked_Lambda([this]() -> FReply
+                        {
+                            if (auto* PC = OwnerController.Get())
+                                if (auto* WA = PC->GetWorldActor(); WA && PC->OpenNativeIndustryId >= 0)
+                                    WA->RequestNativeIndustryDetail(static_cast<uint32>(PC->OpenNativeIndustryId), true);
+                            return FReply::Handled();
+                        })
+                        [ SNew(STextBlock).Text(FText::FromString(TEXT("Refresh"))) ]
+                    ]
+                    + SHorizontalBox::Slot().AutoWidth().Padding(2.0f, 0.0f)
+                    [
+                        SNew(SButton)
+                        .OnClicked_Lambda([this]() -> FReply
+                        {
+                            if (auto* PC = OwnerController.Get()) PC->OpenNativeIndustryId = -1;
+                            return FReply::Handled();
+                        })
+                        [ SNew(STextBlock).Text(FText::FromString(TEXT("X"))) ]
+                    ]
+                ]
+                + SVerticalBox::Slot().FillHeight(1.0f)
+                [
+                    SNew(SScrollBox)
+                    + SScrollBox::Slot()
+                    [ SNew(STextBlock).Text(this, &STtdHudWidget::GetNativeIndustryDetailText).AutoWrapText(true) ]
+                ]
+            ]
+        ];
+}
+
 EVisibility STtdHudWidget::GetClassicHudVisibility() const
 {
     const ATtdPlayerController* PC = OwnerController.Get();
@@ -6129,8 +6538,26 @@ FText STtdHudWidget::GetNativeEntityDirectoryRowText(int32 RowIndex) const
     const auto* Entity = GetNativeEntityDirectoryEntry(RowIndex);
     if (!Entity) return FText::GetEmpty();
     const FString Name = UTF8_TO_TCHAR(Entity->name);
-    if (Entity->kind == 3) return FText::FromString(FString::Printf(TEXT("%s  ·  population %u  ·  houses %u"), *Name, Entity->metric_a, Entity->metric_b));
-    if (Entity->kind == 2) return FText::FromString(FString::Printf(TEXT("%s  ·  production rate %u  ·  waiting %u"), *Name, Entity->metric_a, Entity->metric_b));
+    if (Entity->kind == 3)
+    {
+        const bool bGrowing = (Entity->reserved & Ttd3dBridge::TOWN_ENTITY_FLAG_IS_GROWING) != 0;
+        const bool bCity = (Entity->reserved & Ttd3dBridge::TOWN_ENTITY_FLAG_IS_CITY) != 0;
+        const uint32 GrowthDays = Entity->metric_d >> 16;
+        const bool bHasRating = (Entity->reserved & Ttd3dBridge::TOWN_ENTITY_FLAG_HAS_LOCAL_RATING) != 0;
+        const int16 LocalRating = static_cast<int16>(Entity->metric_d & 0xFFFFu);
+        const FString GrowthStr = bGrowing ? FString::Printf(TEXT("grows %ud"), GrowthDays) : TEXT("stopped");
+        const FString RatingStr = bHasRating ? FString(FormatNativeTownRatingTier(LocalRating)) : TEXT("no rating");
+        return FText::FromString(FString::Printf(TEXT("%s%s  ·  pop %u  ·  houses %u  ·  %s  ·  %s"),
+            *Name, bCity ? TEXT(" (City)") : TEXT(""), Entity->metric_a, Entity->metric_b, *GrowthStr, *RatingStr));
+    }
+    if (Entity->kind == 2)
+    {
+        const uint32 ProdLevel = Entity->metric_c & 0xFFu;
+        const uint32 ProdLevelPct = (ProdLevel * 100u + 8u) / 16u;
+        const bool bClosing = (Entity->reserved & Ttd3dBridge::INDUSTRY_ENTITY_FLAG_CLOSING) != 0;
+        return FText::FromString(FString::Printf(TEXT("%s  ·  rate %u  ·  level %u%%%s  ·  waiting %u"),
+            *Name, Entity->metric_a, ProdLevelPct, bClosing ? TEXT(" [Closing]") : TEXT(""), Entity->metric_b));
+    }
     return FText::FromString(FString::Printf(TEXT("%s  ·  waiting %u  ·  rating %u%%"), *Name, Entity->metric_b, (Entity->metric_c * 101u) >> 8));
 }
 
@@ -6152,9 +6579,44 @@ FText STtdHudWidget::GetNativeEntityDirectoryDetailsText() const
         else ParentName = FString::Printf(TEXT("#%u"), Entity->parent_id);
     }
     if (Entity->kind == 3)
-        return FText::FromString(FString::Printf(TEXT("Town %s | population %u | houses %u | map tile (%d, %d)"), UTF8_TO_TCHAR(Entity->name), Entity->metric_a, Entity->metric_b, Entity->tile_x, Entity->tile_y));
+    {
+        const bool bGrowing = (Entity->reserved & Ttd3dBridge::TOWN_ENTITY_FLAG_IS_GROWING) != 0;
+        const bool bFunded = (Entity->reserved & Ttd3dBridge::TOWN_ENTITY_FLAG_FUNDED_BUILDINGS) != 0;
+        const bool bHasRating = (Entity->reserved & Ttd3dBridge::TOWN_ENTITY_FLAG_HAS_LOCAL_RATING) != 0;
+        const uint16 GrowthRate = static_cast<uint16>(Entity->metric_c & 0xFFFFu);
+        const uint16 GrowCounter = static_cast<uint16>(Entity->metric_c >> 16);
+        const uint32 GrowthDays = Entity->metric_d >> 16;
+        const int16 LocalRating = static_cast<int16>(Entity->metric_d & 0xFFFFu);
+        const FString GrowthDesc = bGrowing
+            ? FString::Printf(TEXT("growing every %u days (rate %u, next %u ticks%s)"), GrowthDays, GrowthRate, GrowCounter, bFunded ? TEXT(", funded") : TEXT(""))
+            : TEXT("not growing");
+        const FString RatingDesc = bHasRating
+            ? FString::Printf(TEXT("%s (%d)"), FormatNativeTownRatingTier(LocalRating), LocalRating)
+            : TEXT("None");
+        return FText::FromString(FString::Printf(
+            TEXT("Town %s | pop %u | houses %u | %s | Local rating: %s | map tile (%d, %d)"),
+            UTF8_TO_TCHAR(Entity->name), Entity->metric_a, Entity->metric_b, *GrowthDesc, *RatingDesc, Entity->tile_x, Entity->tile_y));
+    }
     if (Entity->kind == 2)
-        return FText::FromString(FString::Printf(TEXT("Industry %s | town %s | production rate %u | waiting %u | map tile (%d, %d)"), UTF8_TO_TCHAR(Entity->name), *ParentName, Entity->metric_a, Entity->metric_b, Entity->tile_x, Entity->tile_y));
+    {
+        const uint32 ProdLevel = Entity->metric_c & 0xFFu;
+        const uint32 ProdLevelPct = (ProdLevel * 100u + 8u) / 16u;
+        const uint32 ProdCount = (Entity->metric_c >> 16) & 0xFFu;
+        const uint32 AccCount = (Entity->metric_c >> 24) & 0xFFu;
+        FString Summary = FString::Printf(
+            TEXT("Industry %s | town %s | level %u%% | accepts %u, produces %u cargos | rate sum %u | waiting %u | map tile (%d, %d)"),
+            UTF8_TO_TCHAR(Entity->name), *ParentName, ProdLevelPct, AccCount, ProdCount, Entity->metric_a, Entity->metric_b, Entity->tile_x, Entity->tile_y);
+        if (const auto* Detail = WA->GetNativeIndustryDetail(Entity->id))
+        {
+            for (uint32 i = 0; i < Detail->produced_count; ++i)
+            {
+                const auto& P = Detail->produced[i];
+                Summary += FString::Printf(TEXT("\nProduces %s: %u last period (%u%% transported)"),
+                    UTF8_TO_TCHAR(P.cargo_name), P.production_last_month, P.pct_transported_last_month);
+            }
+        }
+        return FText::FromString(Summary);
+    }
     uint32 AcceptedCargoCount = 0;
     for (uint64 Mask = Entity->cargo_acceptance_mask; Mask != 0; Mask >>= 1) AcceptedCargoCount += Mask & 1;
     FString Details = FString::Printf(TEXT("Station %s | town %s | facilities 0x%X | waiting %u | average rating %u%% | accepted cargos %u | map tile (%d, %d)"), UTF8_TO_TCHAR(Entity->name), *ParentName, Entity->metric_a, Entity->metric_b, (Entity->metric_c * 101u) >> 8, AcceptedCargoCount, Entity->tile_x, Entity->tile_y);
@@ -6182,8 +6644,243 @@ FReply STtdHudWidget::NavigateNativeEntityDirectoryRow(int32 RowIndex)
         PC->SelectedNativeEntityKind = Entity->kind;
         PC->SelectedNativeEntityId = Entity->id;
         PC->JumpCameraToTile(ttd3d::sim::TileCoord{Entity->tile_x, Entity->tile_y});
+        if (auto* WA = PC->GetWorldActor())
+        {
+            if (Entity->kind == 3)
+            {
+                WA->RequestNativeTownDetail(Entity->id, false);
+                if (PC->OpenNativeTownId >= 0) PC->OpenNativeTownDetail(Entity->id, false);
+            }
+            else if (Entity->kind == 2)
+            {
+                WA->RequestNativeIndustryDetail(Entity->id, false);
+                if (PC->OpenNativeIndustryId >= 0) PC->OpenNativeIndustryDetail(Entity->id, false);
+            }
+        }
     }
     return FReply::Handled();
+}
+
+EVisibility STtdHudWidget::GetNativeTownDetailVisibility() const
+{
+    const auto* PC = OwnerController.Get();
+    return PC && PC->IsNativeOpenTTDViewportMode() && PC->OpenNativeTownId >= 0
+        ? EVisibility::Visible : EVisibility::Collapsed;
+}
+
+EVisibility STtdHudWidget::GetNativeIndustryDetailVisibility() const
+{
+    const auto* PC = OwnerController.Get();
+    return PC && PC->IsNativeOpenTTDViewportMode() && PC->OpenNativeIndustryId >= 0
+        ? EVisibility::Visible : EVisibility::Collapsed;
+}
+
+FText STtdHudWidget::GetNativeTownDetailText() const
+{
+    const auto* PC = OwnerController.Get();
+    const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+    if (!PC || !WA || PC->OpenNativeTownId < 0) return FText::GetEmpty();
+    const uint32 TownId = static_cast<uint32>(PC->OpenNativeTownId);
+    const auto* Detail = WA->GetNativeTownDetail(TownId);
+    if (!Detail)
+    {
+        return FText::FromString(WA->IsNativeTownDetailLoading(TownId)
+            ? TEXT("Loading native OpenTTD town details...")
+            : TEXT("Town details unavailable in current OpenTTD state."));
+    }
+    const bool bGrowing = (Detail->flags & Ttd3dBridge::TOWN_ENTITY_FLAG_IS_GROWING) != 0;
+    const bool bFunded = Detail->fund_buildings_months > 0;
+    const bool bCustomGrowth = (Detail->flags & Ttd3dBridge::TOWN_DETAIL_FLAG_CUSTOM_GROWTH) != 0;
+    const bool bWallclock = (Detail->flags & Ttd3dBridge::TOWN_DETAIL_FLAG_WALLCLOCK_UNITS) != 0;
+    const TCHAR* PeriodName = bWallclock ? TEXT("last minute") : TEXT("last month");
+
+    FString Text = FString::Printf(TEXT("Population: %u  |  Houses: %u  |  Tile: (%d, %d)\n"),
+        Detail->population, Detail->num_houses, Detail->tile_x, Detail->tile_y);
+    if (bGrowing)
+    {
+        Text += FString::Printf(TEXT("Growth: Grows every %u days (rate %u ticks, next in %u ticks)"),
+            Detail->growth_days, Detail->growth_rate, Detail->grow_counter);
+        if (bFunded) Text += FString::Printf(TEXT(" [Funded: %u mo]"), Detail->fund_buildings_months);
+        if (bCustomGrowth) Text += TEXT(" [Custom/GS]");
+        Text += TEXT("\n");
+    }
+    else
+    {
+        Text += TEXT("Growth: Town is not growing\n");
+    }
+    if (Detail->road_build_months > 0)
+    {
+        Text += FString::Printf(TEXT("Road reconstruction active: %u months remaining\n"), Detail->road_build_months);
+    }
+    Text += FString::Printf(TEXT("Local company rating: %s"), UTF8_TO_TCHAR(Detail->local_rating_label));
+    if ((Detail->flags & Ttd3dBridge::TOWN_ENTITY_FLAG_HAS_LOCAL_RATING) != 0)
+        Text += FString::Printf(TEXT(" (%d)"), Detail->local_rating);
+    if ((Detail->flags & Ttd3dBridge::TOWN_ENTITY_FLAG_HAS_LOCAL_STATUE) != 0) Text += TEXT(" [Statue]");
+    if ((Detail->flags & Ttd3dBridge::TOWN_ENTITY_FLAG_LOCAL_EXCLUSIVE) != 0)
+        Text += FString::Printf(TEXT(" [Exclusive: %u mo]"), Detail->exclusive_counter);
+    else if ((Detail->flags & Ttd3dBridge::TOWN_ENTITY_FLAG_OTHER_EXCLUSIVE) != 0)
+        Text += FString::Printf(TEXT(" [Other exclusive: %u mo]"), Detail->exclusive_counter);
+    if (Detail->local_unwanted_months > 0)
+        Text += FString::Printf(TEXT(" [Bribe caught: %u mo]"), Detail->local_unwanted_months);
+    Text += TEXT("\n");
+
+    if ((Detail->flags & Ttd3dBridge::TOWN_DETAIL_FLAG_NOISE_ENABLED) != 0)
+    {
+        Text += FString::Printf(TEXT("Airport noise: %u / %u\n"), Detail->noise_reached, Detail->max_noise);
+    }
+
+    if (Detail->supplied_count > 0)
+    {
+        Text += FString::Printf(TEXT("Supplied (%s):\n"), PeriodName);
+        for (uint32 i = 0; i < Detail->supplied_count; ++i)
+        {
+            const auto& S = Detail->supplied[i];
+            Text += FString::Printf(TEXT("  %s: %u / %u (%u%% transported) | current: %u / %u\n"),
+                UTF8_TO_TCHAR(S.cargo_name), S.transported_last_month, S.production_last_month,
+                S.pct_transported_last_month, S.transported_this_month, S.production_this_month);
+        }
+    }
+
+    if (Detail->goal_count > 0)
+    {
+        Text += TEXT("Cargo required for town growth:\n");
+        for (uint32 i = 0; i < Detail->goal_count; ++i)
+        {
+            const auto& G = Detail->goals[i];
+            const bool bGeneral = (G.flags & 0x01u) != 0;
+            const bool bMet = (G.flags & 0x02u) != 0;
+            const bool bWinterOnly = (G.flags & 0x04u) != 0;
+            if (bGeneral)
+            {
+                Text += FString::Printf(TEXT("  %s: %s\n"), UTF8_TO_TCHAR(G.cargo_name),
+                    bMet ? TEXT("delivered") : (bWinterOnly ? TEXT("required in winter") : TEXT("required")));
+            }
+            else
+            {
+                Text += FString::Printf(TEXT("  %s: %u / %u (%s)\n"), UTF8_TO_TCHAR(G.cargo_name),
+                    G.delivered_last_month, G.goal, bMet ? TEXT("met") : TEXT("required"));
+            }
+        }
+    }
+    return FText::FromString(Text.TrimEnd());
+}
+
+FText STtdHudWidget::GetNativeTownAuthorityRatingsText() const
+{
+    const auto* PC = OwnerController.Get();
+    const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+    const auto* Detail = (PC && WA && PC->OpenNativeTownId >= 0) ? WA->GetNativeTownDetail(static_cast<uint32>(PC->OpenNativeTownId)) : nullptr;
+    if (!Detail) return FText::FromString(TEXT("Ratings unavailable."));
+    if (Detail->rating_count == 0) return FText::FromString(TEXT("No companies have a rating in this town yet."));
+    FString Text = TEXT("Company ratings:\n");
+    for (uint32 i = 0; i < Detail->rating_count; ++i)
+    {
+        const auto& R = Detail->ratings[i];
+        Text += FString::Printf(TEXT("  %s: %s (%d)"), UTF8_TO_TCHAR(R.company_name), UTF8_TO_TCHAR(R.rating_label), R.rating);
+        if ((R.flags & 0x01u) != 0) Text += TEXT(" [You]");
+        if ((R.flags & 0x02u) != 0) Text += TEXT(" [Exclusive]");
+        if ((R.flags & 0x04u) != 0) Text += TEXT(" [Statue]");
+        if ((R.flags & 0x08u) != 0) Text += TEXT(" [Unwanted]");
+        Text += TEXT("\n");
+    }
+    return FText::FromString(Text.TrimEnd());
+}
+
+FText STtdHudWidget::GetNativeTownAuthorityActionInfoText() const
+{
+    const auto* PC = OwnerController.Get();
+    const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+    const auto* Detail = (PC && WA && PC->OpenNativeTownId >= 0) ? WA->GetNativeTownDetail(static_cast<uint32>(PC->OpenNativeTownId)) : nullptr;
+    if (!Detail || PC->SelectedNativeTownAction >= Detail->action_count)
+        return FText::FromString(TEXT("Select a Local Authority action above."));
+    const uint32 TownId = static_cast<uint32>(PC->OpenNativeTownId);
+    const auto& Act = Detail->actions[PC->SelectedNativeTownAction];
+    const auto& Snap = WA->GetNativeOpenTTDSnapshot();
+    FString Text = FString::Printf(TEXT("%s\nNative cost: $%lld"), UTF8_TO_TCHAR(Act.description), Act.cost);
+    if (!Snap.bCompanyValid || Snap.NativeGameMode != 1)
+    {
+        Text += TEXT("\nActions require an active company in a normal game.");
+    }
+    else if ((Act.flags & 0x02u) == 0)
+    {
+        Text += TEXT("\nCurrently unavailable according to OpenTTD Local Authority rules.");
+    }
+    int64 QuoteCost = 0;
+    bool bQuoteAllowed = false;
+    FString QuoteError;
+    if (WA->HasNativeTownActionQuote(TownId, PC->SelectedNativeTownAction, QuoteCost, bQuoteAllowed, QuoteError))
+    {
+        Text += bQuoteAllowed
+            ? FString::Printf(TEXT("\nLast OpenTTD quote: $%lld (allowed, not executed)"), QuoteCost)
+            : FString::Printf(TEXT("\nLast OpenTTD quote: rejected (%s)"), *QuoteError);
+    }
+    const FString Feedback = WA->GetLastNativeTownActionFeedback(TownId);
+    if (!Feedback.IsEmpty()) Text += FString::Printf(TEXT("\nLast result: %s"), *Feedback);
+    return FText::FromString(Text);
+}
+
+FText STtdHudWidget::GetNativeIndustryDetailText() const
+{
+    const auto* PC = OwnerController.Get();
+    const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+    if (!PC || !WA || PC->OpenNativeIndustryId < 0) return FText::GetEmpty();
+    const uint32 IndustryId = static_cast<uint32>(PC->OpenNativeIndustryId);
+    const auto* Detail = WA->GetNativeIndustryDetail(IndustryId);
+    if (!Detail)
+    {
+        return FText::FromString(WA->IsNativeIndustryDetailLoading(IndustryId)
+            ? TEXT("Loading native OpenTTD industry details...")
+            : TEXT("Industry details unavailable in current OpenTTD state."));
+    }
+    const bool bClosing = (Detail->flags & Ttd3dBridge::INDUSTRY_ENTITY_FLAG_CLOSING) != 0;
+    const bool bWallclock = (Detail->flags & Ttd3dBridge::INDUSTRY_DETAIL_FLAG_WALLCLOCK_UNITS) != 0;
+    const TCHAR* PeriodName = bWallclock ? TEXT("last minute") : TEXT("last month");
+    FString Text;
+    if (bClosing) Text += TEXT("WARNING: Industry has announced imminent closure!\n");
+    Text += FString::Printf(TEXT("Type: %s  |  Town: %s\n"),
+        UTF8_TO_TCHAR(Detail->type_name),
+        Detail->town_name[0] != '\0' ? UTF8_TO_TCHAR(Detail->town_name) : TEXT("None"));
+    Text += FString::Printf(TEXT("Footprint: %u x %u at (%d, %d)  |  Centre: (%d, %d)\n"),
+        Detail->width, Detail->height, Detail->tile_x, Detail->tile_y, Detail->centre_tile_x, Detail->centre_tile_y);
+    Text += FString::Printf(TEXT("Production level: %u%% (native level %u)\n"), Detail->prod_level_pct, Detail->prod_level);
+
+    if (Detail->accepted_count > 0)
+    {
+        Text += TEXT("\nCargo accepted:\n");
+        for (uint32 i = 0; i < Detail->accepted_count; ++i)
+        {
+            const auto& A = Detail->accepted[i];
+            const bool bStockpiling = (A.flags & 0x01u) != 0;
+            const bool bHasHistory = (A.flags & 0x02u) != 0;
+            Text += FString::Printf(TEXT("  %s"), UTF8_TO_TCHAR(A.cargo_name));
+            if (bStockpiling) Text += FString::Printf(TEXT("  (waiting: %u)"), A.waiting);
+            if (bHasHistory) Text += FString::Printf(TEXT("  [%s: %u, current: %u]"), PeriodName, A.accepted_last_month, A.accepted_this_month);
+            Text += TEXT("\n");
+        }
+    }
+    else
+    {
+        Text += TEXT("\nCargo accepted: None\n");
+    }
+
+    if (Detail->produced_count > 0)
+    {
+        Text += FString::Printf(TEXT("\nCargo produced (%s):\n"), PeriodName);
+        for (uint32 i = 0; i < Detail->produced_count; ++i)
+        {
+            const auto& P = Detail->produced[i];
+            Text += FString::Printf(
+                TEXT("  %s: %u produced, %u transported (%u%%) | current: %u/%u | rate %u | waiting %u\n"),
+                UTF8_TO_TCHAR(P.cargo_name), P.production_last_month, P.transported_last_month,
+                P.pct_transported_last_month, P.transported_this_month, P.production_this_month,
+                P.rate, P.waiting);
+        }
+    }
+    else
+    {
+        Text += TEXT("\nCargo produced: None\n");
+    }
+    return FText::FromString(Text.TrimEnd());
 }
 
 EVisibility STtdHudWidget::GetNativeEntityDirectoryVisibility() const

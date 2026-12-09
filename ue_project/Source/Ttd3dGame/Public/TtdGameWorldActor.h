@@ -448,6 +448,15 @@ public:
     bool IsNativeEntityDirectoryComplete() const { return bNativeEntityDirectoryLoaded && NativeEntityDirectory.Num() >= static_cast<int32>(NativeEntityDirectoryTotalCount); }
     uint32 GetNativeEntityDirectoryRevision() const { return NativeEntityDirectoryRevision; }
     bool RequestNativeEntityDirectory();
+    bool RequestNativeTownDetail(uint32 TownId, bool bForceRefresh = false);
+    bool RequestNativeIndustryDetail(uint32 IndustryId, bool bForceRefresh = false);
+    bool RequestNativeTownAction(uint32 TownId, uint8 Action, bool bQuoteOnly = false);
+    const Ttd3dBridge::TownDetailRecord* GetNativeTownDetail(uint32 TownId) const;
+    bool IsNativeTownDetailLoading(uint32 TownId) const;
+    const Ttd3dBridge::IndustryDetailRecord* GetNativeIndustryDetail(uint32 IndustryId) const;
+    bool IsNativeIndustryDetailLoading(uint32 IndustryId) const;
+    bool HasNativeTownActionQuote(uint32 TownId, uint8 Action, int64& OutCost, bool& bOutAllowed, FString& OutError) const;
+    FString GetLastNativeTownActionFeedback(uint32 TownId) const;
     const ttd3d::sim::SimulationEngine* GetEngine() const { return Engine.get(); }
     const ttd3d::presentation::WorldScaleConfig& GetWorldScaleConfig() const { return TrainController.Config(); }
     ttd3d::sim::TileCoord WorldToTile(const FVector& WorldPos) const;
@@ -559,6 +568,23 @@ private:
     float NativeEntityDirectoryPendingSeconds = 0.0f;
     bool bNativeEntityDirectoryLoaded = false;
     uint32 NativeEntityDirectoryRevision = 0;
+    Ttd3dBridge::TownDetailRecord NativeTownDetail{};
+    uint32 NativeTownDetailId = UINT32_MAX;
+    uint32 NativeTownDetailRequestedId = UINT32_MAX;
+    bool bNativeTownDetailPending = false;
+    Ttd3dBridge::IndustryDetailRecord NativeIndustryDetail{};
+    uint32 NativeIndustryDetailId = UINT32_MAX;
+    uint32 NativeIndustryDetailRequestedId = UINT32_MAX;
+    bool bNativeIndustryDetailPending = false;
+    uint32 NativeTownActionQuoteTownId = UINT32_MAX;
+    uint8 NativeTownActionQuoteAction = UINT8_MAX;
+    int64 NativeTownActionQuoteCost = 0;
+    bool bNativeTownActionQuoteValid = false;
+    bool bNativeTownActionQuoteAllowed = false;
+    FString NativeTownActionQuoteError;
+    uint32 NativeTownActionFeedbackTownId = UINT32_MAX;
+    FString NativeTownActionFeedback;
+    void ResetNativeTownIndustryDetailCache();
     uint32 NativeRefitOptionsVehicleId = UINT32_MAX;
     uint32 NativeRefitOptionsRequestedVehicleId = UINT32_MAX;
     uint16 NativeAutoReplaceCandidatesFromEngine = UINT16_MAX;

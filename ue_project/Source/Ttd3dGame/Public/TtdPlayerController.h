@@ -187,8 +187,14 @@ public:
     uint16 SelectedNativeEditorObject = UINT16_MAX;
     uint8 SelectedNativeEditorObjectView = 0;
     int32 OpenStationId = -1;
+    int32 OpenNativeTownId = -1;
+    int32 OpenNativeIndustryId = -1;
+    uint8 SelectedNativeTownAction = 0;
+    bool bShowNativeTownAuthoritySection = false;
 
     void CloseAllWindows();
+    void OpenNativeTownDetail(uint32 TownId, bool bJumpCamera = true);
+    void OpenNativeIndustryDetail(uint32 IndustryId, bool bJumpCamera = true);
     void JumpCameraToTile(ttd3d::sim::TileCoord Tile);
     bool GetNativeMapViewportOutline(TArray<FVector2D>& OutTilePoints) const;
     FString GetEstimatedToolCostText() const;

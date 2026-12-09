@@ -301,6 +301,114 @@ if ctypes.sizeof(NewGRFContentRecord) != 740:
     raise RuntimeError(f"Python NewGRFContentRecord ABI mismatch: {ctypes.sizeof(NewGRFContentRecord)} != 740")
 
 
+class TownSuppliedCargoRecord(ctypes.Structure):
+    _fields_ = [
+        ("cargo_type", ctypes.c_uint8), ("pct_transported_last_month", ctypes.c_uint8),
+        ("reserved", ctypes.c_uint16),
+        ("production_last_month", ctypes.c_uint32), ("transported_last_month", ctypes.c_uint32),
+        ("production_this_month", ctypes.c_uint32), ("transported_this_month", ctypes.c_uint32),
+        ("cargo_name", ctypes.c_char * 64),
+    ]
+
+
+class TownCargoGoalRecord(ctypes.Structure):
+    _fields_ = [
+        ("effect", ctypes.c_uint8), ("cargo_type", ctypes.c_uint8),
+        ("flags", ctypes.c_uint8), ("reserved", ctypes.c_uint8),
+        ("delivered_last_month", ctypes.c_uint32), ("goal", ctypes.c_uint32),
+        ("cargo_name", ctypes.c_char * 64),
+    ]
+
+
+class TownCompanyRatingRecord(ctypes.Structure):
+    _fields_ = [
+        ("company_id", ctypes.c_uint8), ("flags", ctypes.c_uint8),
+        ("rating", ctypes.c_int16),
+        ("company_name", ctypes.c_char * 64), ("rating_label", ctypes.c_char * 64),
+    ]
+
+
+class TownActionRecord(ctypes.Structure):
+    _fields_ = [
+        ("action", ctypes.c_uint8), ("flags", ctypes.c_uint8),
+        ("reserved", ctypes.c_uint16), ("reserved2", ctypes.c_uint32),
+        ("cost", ctypes.c_int64),
+        ("name", ctypes.c_char * 96), ("description", ctypes.c_char * 256),
+    ]
+
+
+class TownDetailRecord(ctypes.Structure):
+    _fields_ = [
+        ("valid", ctypes.c_uint32), ("town_id", ctypes.c_uint32),
+        ("tile_x", ctypes.c_int32), ("tile_y", ctypes.c_int32),
+        ("population", ctypes.c_uint32), ("num_houses", ctypes.c_uint32),
+        ("growth_rate", ctypes.c_uint16), ("grow_counter", ctypes.c_uint16),
+        ("growth_days", ctypes.c_uint32),
+        ("flags", ctypes.c_uint16), ("noise_reached", ctypes.c_uint16), ("max_noise", ctypes.c_uint16),
+        ("fund_buildings_months", ctypes.c_uint8), ("road_build_months", ctypes.c_uint8),
+        ("exclusive_company", ctypes.c_uint8), ("exclusive_counter", ctypes.c_uint8),
+        ("local_unwanted_months", ctypes.c_uint8), ("layout", ctypes.c_uint8),
+        ("local_rating", ctypes.c_int16), ("reserved", ctypes.c_uint16),
+        ("name", ctypes.c_char * 96), ("local_rating_label", ctypes.c_char * 64),
+        ("supplied_count", ctypes.c_uint32), ("supplied", TownSuppliedCargoRecord * 16),
+        ("goal_count", ctypes.c_uint32), ("goals", TownCargoGoalRecord * 8),
+        ("rating_count", ctypes.c_uint32), ("ratings", TownCompanyRatingRecord * 16),
+        ("action_count", ctypes.c_uint32), ("actions", TownActionRecord * 8),
+    ]
+
+
+class IndustryProducedCargoRecord(ctypes.Structure):
+    _fields_ = [
+        ("cargo_type", ctypes.c_uint8), ("rate", ctypes.c_uint8),
+        ("pct_transported_last_month", ctypes.c_uint8), ("reserved", ctypes.c_uint8),
+        ("waiting", ctypes.c_uint16),
+        ("production_last_month", ctypes.c_uint16), ("transported_last_month", ctypes.c_uint16),
+        ("production_this_month", ctypes.c_uint16), ("transported_this_month", ctypes.c_uint16),
+        ("reserved2", ctypes.c_uint16), ("cargo_name", ctypes.c_char * 64),
+    ]
+
+
+class IndustryAcceptedCargoRecord(ctypes.Structure):
+    _fields_ = [
+        ("cargo_type", ctypes.c_uint8), ("flags", ctypes.c_uint8),
+        ("waiting", ctypes.c_uint16),
+        ("accepted_last_month", ctypes.c_uint16), ("accepted_this_month", ctypes.c_uint16),
+        ("cargo_name", ctypes.c_char * 64),
+    ]
+
+
+class IndustryDetailRecord(ctypes.Structure):
+    _fields_ = [
+        ("valid", ctypes.c_uint32), ("industry_id", ctypes.c_uint32), ("town_id", ctypes.c_uint32),
+        ("tile_x", ctypes.c_int32), ("tile_y", ctypes.c_int32),
+        ("centre_tile_x", ctypes.c_int32), ("centre_tile_y", ctypes.c_int32),
+        ("width", ctypes.c_uint16), ("height", ctypes.c_uint16),
+        ("industry_type", ctypes.c_uint8), ("prod_level", ctypes.c_uint8),
+        ("ctlflags", ctypes.c_uint8), ("owner", ctypes.c_uint8),
+        ("founder", ctypes.c_uint8), ("exclusive_supplier", ctypes.c_uint8),
+        ("exclusive_consumer", ctypes.c_uint8), ("reserved_byte", ctypes.c_uint8),
+        ("flags", ctypes.c_uint16), ("prod_level_pct", ctypes.c_uint16),
+        ("name", ctypes.c_char * 96), ("type_name", ctypes.c_char * 128), ("town_name", ctypes.c_char * 96),
+        ("produced_count", ctypes.c_uint32), ("produced", IndustryProducedCargoRecord * 16),
+        ("accepted_count", ctypes.c_uint32), ("accepted", IndustryAcceptedCargoRecord * 16),
+        ("reserved_tail", ctypes.c_uint32),
+    ]
+
+
+for _cls, _expected in (
+    (TownSuppliedCargoRecord, 84),
+    (TownCargoGoalRecord, 76),
+    (TownCompanyRatingRecord, 132),
+    (TownActionRecord, 368),
+    (TownDetailRecord, 7232),
+    (IndustryProducedCargoRecord, 80),
+    (IndustryAcceptedCargoRecord, 72),
+    (IndustryDetailRecord, 2808),
+):
+    if ctypes.sizeof(_cls) != _expected:
+        raise RuntimeError(f"Python {_cls.__name__} ABI mismatch: {ctypes.sizeof(_cls)} != {_expected}")
+
+
 class SharedState(ctypes.Structure):
     _fields_ = [
         ("magic", ctypes.c_uint32), ("version", ctypes.c_uint32),
@@ -415,15 +523,21 @@ class SharedState(ctypes.Structure):
         ("subsidies_truncated", ctypes.c_uint32), ("subsidies", SubsidyRecord * 256),
         ("native_company_name", ctypes.c_char * 128),
         ("native_president_name", ctypes.c_char * 128),
+        ("town_detail", TownDetailRecord),
+        ("industry_detail", IndustryDetailRecord),
     ]
 
 
-MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v142"
-REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v142.RequestMutex"
-SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v142.ServerMutex"
+if ctypes.sizeof(SharedState) != 28892520:
+    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != 28892520")
+
+
+MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v143"
+REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v143.RequestMutex"
+SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v143.ServerMutex"
 FILE_MAP_ALL_ACCESS = 0xF001F
 EXPECTED_MAGIC = 0x33445454
-EXPECTED_VERSION = 142
+EXPECTED_VERSION = 143
 SURFACE_SNOW = 0x20
 SURFACE_DESERT = 0x40
 SURFACE_RAINFOREST = 0x80
@@ -453,6 +567,7 @@ def main() -> int:
     parser.add_argument("--new-game-only", action="store_true", help="Run only native new-game settings and validation checks.")
     parser.add_argument("--canal-only", action="store_true", help="Run the native canal quote, diagonal build, and removal conformance case.")
     parser.add_argument("--lock-only", action="store_true", help="Run the native lock quote, slope-derived build, and removal conformance case.")
+    parser.add_argument("--town-industry-only", action="store_true", help="Run only native town/industry detail, Local Authority quote/action round trip, and state-restoration checks.")
     parser.add_argument("--intro-startup", action="store_true", help="Test native intro/menu startup and transitions; requires --new-game-only.")
     parser.add_argument("--multiplayer-join", metavar="ADDRESS", help="Join an already-running OpenTTD server from intro mode and verify native network/map state.")
     parser.add_argument("--multiplayer-password", default="", help="Optional password for --multiplayer-join.")
@@ -1576,12 +1691,63 @@ def main() -> int:
                     time.sleep(0.02)
                 ready = state.response_sequence == sequence and state.status == 9 and state.entity_count <= MAX_REGION_ENTITIES
                 total = state.entity_directory_total_count if ready else 0
-                rows = list(state.entities[:state.entity_count]) if ready else []
+                rows = [NativeEntityRecord.from_buffer_copy(state.entities[idx]) for idx in range(state.entity_count)] if ready else []
                 kernel32.ReleaseMutex(request_mutex)
                 owns_request_mutex = False
                 if not ready or state.entity_directory_offset != offset:
                     raise TimeoutError("Native entity directory request did not complete at the requested offset")
                 return total, rows
+
+            def request_town_detail(town_id: int) -> TownDetailRecord:
+                nonlocal sequence, owns_request_mutex
+                mutex_result = kernel32.WaitForSingleObject(request_mutex, 0)
+                if mutex_result not in (0, 0x80):
+                    raise TimeoutError("Another bridge client owns the shared request slot")
+                owns_request_mutex = True
+                sequence += 1
+                state.request_x = town_id
+                state.request_y = 0
+                state.request_argument = 0
+                state.request_kind = 114  # QueryTownDetail
+                kernel32.FlushProcessWriteBuffers()
+                state.request_sequence = sequence
+                deadline = time.monotonic() + 5
+                while state.response_sequence != sequence and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                ready = (state.response_sequence == sequence and state.status == 18 and
+                         state.town_detail.supplied_count <= 16 and state.town_detail.goal_count <= 8 and
+                         state.town_detail.rating_count <= 16 and state.town_detail.action_count <= 8)
+                detail = TownDetailRecord.from_buffer_copy(state.town_detail) if ready else None
+                kernel32.ReleaseMutex(request_mutex)
+                owns_request_mutex = False
+                if detail is None:
+                    raise TimeoutError(f"Native town detail request did not complete for town {town_id}")
+                return detail
+
+            def request_industry_detail(industry_id: int) -> IndustryDetailRecord:
+                nonlocal sequence, owns_request_mutex
+                mutex_result = kernel32.WaitForSingleObject(request_mutex, 0)
+                if mutex_result not in (0, 0x80):
+                    raise TimeoutError("Another bridge client owns the shared request slot")
+                owns_request_mutex = True
+                sequence += 1
+                state.request_x = industry_id
+                state.request_y = 0
+                state.request_argument = 0
+                state.request_kind = 115  # QueryIndustryDetail
+                kernel32.FlushProcessWriteBuffers()
+                state.request_sequence = sequence
+                deadline = time.monotonic() + 5
+                while state.response_sequence != sequence and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                ready = (state.response_sequence == sequence and state.status == 19 and
+                         state.industry_detail.produced_count <= 16 and state.industry_detail.accepted_count <= 16)
+                detail = IndustryDetailRecord.from_buffer_copy(state.industry_detail) if ready else None
+                kernel32.ReleaseMutex(request_mutex)
+                owns_request_mutex = False
+                if detail is None:
+                    raise TimeoutError(f"Native industry detail request did not complete for industry {industry_id}")
+                return detail
 
             def request_object_spec_page(offset: int = 0, limit: int = 1024) -> tuple[int, int, list[ObjectSpecRecord], bool]:
                 nonlocal sequence, owns_request_mutex
@@ -1833,6 +1999,236 @@ def main() -> int:
                         bytes(state.native_president_name).split(b"\0", 1)[0].decode("utf-8") != original_president_name):
                     raise RuntimeError("OpenTTD rename probe did not restore the original visible company identity")
                 print("PASS: native company and president rename/reset commands round-trip and restore the original display names")
+
+            def verify_town_and_industry_management() -> None:
+                town_total, town_rows = request_entity_directory(3, 0, MAX_REGION_ENTITIES)
+                ind_total, ind_rows = request_entity_directory(2, 0, MAX_REGION_ENTITIES)
+                if town_total == 0 or not town_rows:
+                    raise RuntimeError("Native entity directory returned no towns")
+                if ind_total == 0 or not ind_rows:
+                    raise RuntimeError("Native entity directory returned no industries")
+
+                sample_town = town_rows[0]
+                sample_town_name = bytes(sample_town.name).split(b"\0", 1)[0].decode("utf-8")
+                town_detail = request_town_detail(sample_town.id)
+                if town_detail.valid != 1 or town_detail.town_id != sample_town.id:
+                    raise RuntimeError(f"QueryTownDetail failed for valid town {sample_town.id}")
+                detail_town_name = bytes(town_detail.name).split(b"\0", 1)[0].decode("utf-8")
+                if detail_town_name != sample_town_name or town_detail.population != sample_town.metric_a or town_detail.num_houses != sample_town.metric_b:
+                    raise RuntimeError("QueryTownDetail summary disagrees with NativeEntityRecord")
+                if (sample_town.metric_c & 0xFFFF) != town_detail.growth_rate or ((sample_town.metric_c >> 16) & 0xFFFF) != town_detail.grow_counter:
+                    raise RuntimeError("NativeEntityRecord town growth_rate/grow_counter disagrees with QueryTownDetail")
+                if ((sample_town.metric_d >> 16) & 0xFFFF) != min(town_detail.growth_days, 0xFFFF):
+                    raise RuntimeError("NativeEntityRecord town growth_days disagrees with QueryTownDetail")
+                if (sample_town.reserved & 0x01FF) != (town_detail.flags & 0x01FF):
+                    raise RuntimeError(f"NativeEntityRecord town flags {sample_town.reserved:#x} disagree with QueryTownDetail {town_detail.flags:#x}")
+                if town_detail.supplied_count < 2:
+                    raise RuntimeError(f"QueryTownDetail expected Passengers & Mail supplied entries, got {town_detail.supplied_count}")
+                for sup_idx in range(town_detail.supplied_count):
+                    sup = town_detail.supplied[sup_idx]
+                    sup_name = bytes(sup.cargo_name).split(b"\0", 1)[0].decode("utf-8")
+                    if not sup_name or sup.pct_transported_last_month > 100:
+                        raise RuntimeError(f"Invalid town supplied cargo row: name={sup_name!r}, pct={sup.pct_transported_last_month}")
+                if town_detail.action_count != 8:
+                    raise RuntimeError(f"QueryTownDetail expected 8 Local Authority actions, got {town_detail.action_count}")
+                for act_idx in range(town_detail.action_count):
+                    act = town_detail.actions[act_idx]
+                    act_name = bytes(act.name).split(b"\0", 1)[0].decode("utf-8")
+                    act_desc = bytes(act.description).split(b"\0", 1)[0].decode("utf-8")
+                    if act.action != act_idx or act.cost <= 0 or not act_name or not act_desc:
+                        raise RuntimeError(f"Invalid Local Authority action record {act_idx}: cost={act.cost}, name={act_name!r}")
+                invalid_town = request_town_detail(65000)
+                if invalid_town.valid != 0:
+                    raise RuntimeError("QueryTownDetail returned valid=1 for nonexistent town 65000")
+
+                producing_ind = next((row for row in ind_rows if ((row.metric_c >> 16) & 0xFF) > 0), None)
+                accepting_ind = next((row for row in ind_rows if ((row.metric_c >> 24) & 0xFF) > 0), None)
+                if producing_ind is None or accepting_ind is None:
+                    raise RuntimeError("Expected at least one producing industry and one accepting industry on the generated map")
+                for label, ind_row in (("producing", producing_ind), ("accepting", accepting_ind)):
+                    ind_detail = request_industry_detail(ind_row.id)
+                    if ind_detail.valid != 1 or ind_detail.industry_id != ind_row.id:
+                        raise RuntimeError(f"QueryIndustryDetail failed for {label} industry {ind_row.id}")
+                    ind_name = bytes(ind_detail.name).split(b"\0", 1)[0].decode("utf-8")
+                    ind_type_name = bytes(ind_detail.type_name).split(b"\0", 1)[0].decode("utf-8")
+                    if not ind_name or not ind_type_name or ind_detail.width == 0 or ind_detail.height == 0:
+                        raise RuntimeError(f"Incomplete {label} industry metadata: {ind_name!r} / {ind_type_name!r}")
+                    if ind_row.metric_d != ind_detail.industry_type or (ind_row.metric_c & 0xFF) != ind_detail.prod_level:
+                        raise RuntimeError("NativeEntityRecord industry type or prod_level disagrees with QueryIndustryDetail")
+                    rate_sum = 0
+                    waiting_sum = 0
+                    prod_mask = 0
+                    for p_idx in range(ind_detail.produced_count):
+                        p = ind_detail.produced[p_idx]
+                        p_name = bytes(p.cargo_name).split(b"\0", 1)[0].decode("utf-8")
+                        if p.cargo_type >= 64 or not p_name or p.pct_transported_last_month > 100:
+                            raise RuntimeError(f"Invalid produced cargo row on industry {ind_row.id}: {p_name!r}")
+                        rate_sum += p.rate
+                        waiting_sum += p.waiting
+                        prod_mask |= 1 << p.cargo_type
+                    acc_mask = 0
+                    for a_idx in range(ind_detail.accepted_count):
+                        a = ind_detail.accepted[a_idx]
+                        a_name = bytes(a.cargo_name).split(b"\0", 1)[0].decode("utf-8")
+                        if a.cargo_type >= 64 or not a_name:
+                            raise RuntimeError(f"Invalid accepted cargo row on industry {ind_row.id}: {a_name!r}")
+                        acc_mask |= 1 << a.cargo_type
+                    if rate_sum != ind_row.metric_a or waiting_sum != ind_row.metric_b:
+                        raise RuntimeError("Industry per-cargo sums disagree with NativeEntityRecord rate/waiting totals")
+                    if prod_mask != ind_row.cargo_rating_mask or acc_mask != ind_row.cargo_acceptance_mask:
+                        raise RuntimeError("Industry per-cargo masks disagree with NativeEntityRecord masks")
+                invalid_ind = request_industry_detail(65000)
+                if invalid_ind.valid != 0:
+                    raise RuntimeError("QueryIndustryDetail returned valid=1 for nonexistent industry 65000")
+
+                if args.mode == "dedicated":
+                    if (town_detail.flags & (1 << 4)) != 0 or any((town_detail.actions[i].flags & 0x02) != 0 for i in range(8)):
+                        raise RuntimeError("Dedicated mode reported local company rating or available Local Authority actions")
+                    for arg in (5 | (1 << 16), 5, 4 | (1 << 16), 4):
+                        res, err, _, _ = request_command(116, arg, sample_town.id, 0)
+                        if res != 0 or err != NETWORK_COMMAND_NOT_SUPPORTED:
+                            raise RuntimeError(f"Dedicated mode accepted DoTownAction arg={arg:#x}: {res}/{err:#x}")
+                    print(f"PASS: dedicated mode published populated town ({detail_town_name}) and industry details read-only and rejected DoTownAction with NETWORK_COMMAND_NOT_SUPPORTED")
+                    return
+
+                if not state.company_valid:
+                    raise RuntimeError("Singleplayer town/industry management check expected a valid local company")
+
+                request_snapshot(0, 0)
+                pre_cash = state.company_money
+                pre_loan = state.company_loan
+                target_town = sample_town
+                target_detail = town_detail
+                pre_fund_months = target_detail.fund_buildings_months
+                pre_statue_flag = bool(target_detail.flags & (1 << 5))
+                save_res, save_err, _, _ = request_command(17, 1, 0, 0, filename="ttd3d_town_authority_restore")
+                if save_res != 1:
+                    raise RuntimeError(f"Could not save pre-mutation state before Local Authority check: {save_res}/{save_err:#x}")
+
+                def restore_town_authority_state() -> None:
+                    gen_before_restore = state.map_generation
+                    load_res, load_err, _, _ = request_command(18, 0, 0, 0, filename="ttd3d_town_authority_restore.sav")
+                    if load_res != 1:
+                        raise RuntimeError(f"Could not restore pre-mutation save after Local Authority check: {load_res}/{load_err:#x}")
+                    restore_deadline = time.monotonic() + 15
+                    while state.map_generation == gen_before_restore and time.monotonic() < restore_deadline:
+                        time.sleep(0.05)
+                    if state.map_generation == gen_before_restore:
+                        raise TimeoutError("LoadNamed did not replace map while restoring Local Authority test state")
+                    request_snapshot(0, 0)
+
+                # 1) AdvertiseSmall is affordable with starting cash: verify quote (no mutation) + exec.
+                if (target_detail.actions[0].flags & 0x02) == 0:
+                    raise RuntimeError(f"Expected AdvertiseSmall to be available with starting cash {pre_cash} (cost={target_detail.actions[0].cost})")
+                adv_quote_res, adv_quote_err, adv_quote_cost, _ = request_command(116, 0 | (1 << 16), target_town.id, 0)
+                if adv_quote_res != 1 or adv_quote_cost != target_detail.actions[0].cost or adv_quote_cost <= 0:
+                    raise RuntimeError(f"AdvertiseSmall QueryCost quote failed: {adv_quote_res}/{adv_quote_err:#x}/cost={adv_quote_cost}")
+                request_snapshot(0, 0)
+                if state.company_money != pre_cash:
+                    raise RuntimeError("AdvertiseSmall QueryCost quote mutated company cash")
+                adv_res, adv_err, adv_cost, _ = request_command(116, 0, target_town.id, 0)
+                if adv_res != 1 or adv_cost != adv_quote_cost:
+                    raise RuntimeError(f"AdvertiseSmall execution failed: {adv_res}/{adv_err:#x}/cost={adv_cost}")
+                request_snapshot(0, 0)
+                if state.company_money != pre_cash - adv_cost:
+                    raise RuntimeError(f"AdvertiseSmall did not debit expected cash: {pre_cash} -> {state.company_money} (cost {adv_cost})")
+
+                # 2) Unaffordable FundBuildings must be marked unavailable and rejected before borrowing.
+                if target_detail.actions[5].cost > state.company_money:
+                    unavail_detail = request_town_detail(target_town.id)
+                    if (unavail_detail.actions[5].flags & 0x02) != 0:
+                        raise RuntimeError("QueryTownDetail marked unaffordable FundBuildings as available")
+                    unavail_res, _, _, _ = request_command(116, 5 | (1 << 16), target_town.id, 0)
+                    if unavail_res != 0:
+                        raise RuntimeError("DoTownAction allowed unaffordable FundBuildings quote")
+
+                # 3) Borrow max loan via OpenTTD to fund FundBuildings, verify quote/no-mutation + exec convergence.
+                loan_res, loan_err, _, _ = request_command(20, 1, 0, 0)  # IncreaseLoan(Max)
+                if loan_res != 1:
+                    raise RuntimeError(f"IncreaseLoan(Max) failed before FundBuildings check: {loan_res}/{loan_err:#x}")
+                request_snapshot(0, 0)
+                funded_cash_before = state.company_money
+                funded_pre_detail = request_town_detail(target_town.id)
+                if (funded_pre_detail.actions[5].flags & 0x02) == 0:
+                    raise RuntimeError(f"FundBuildings remained unavailable after IncreaseLoan(Max): cash={funded_cash_before}, cost={funded_pre_detail.actions[5].cost}")
+                fund_quote_res, fund_quote_err, fund_quote_cost, _ = request_command(116, 5 | (1 << 16), target_town.id, 0)
+                if fund_quote_res != 1 or fund_quote_cost != funded_pre_detail.actions[5].cost or fund_quote_cost <= 0:
+                    raise RuntimeError(f"FundBuildings QueryCost quote failed: {fund_quote_res}/{fund_quote_err:#x}/cost={fund_quote_cost}")
+                request_snapshot(0, 0)
+                after_quote_detail = request_town_detail(target_town.id)
+                if state.company_money != funded_cash_before or after_quote_detail.fund_buildings_months != pre_fund_months:
+                    raise RuntimeError("FundBuildings QueryCost quote mutated cash or town state")
+                fund_res, fund_err, fund_cost, _ = request_command(116, 5, target_town.id, 0)
+                if fund_res != 1 or fund_cost != fund_quote_cost:
+                    raise RuntimeError(f"FundBuildings execution failed: {fund_res}/{fund_err:#x}/cost={fund_cost} (expected {fund_quote_cost})")
+                request_snapshot(0, 0)
+                after_fund_detail = request_town_detail(target_town.id)
+                if state.company_money != funded_cash_before - fund_cost:
+                    raise RuntimeError(f"FundBuildings did not debit expected cash: {funded_cash_before} -> {state.company_money} (cost {fund_cost})")
+                if after_fund_detail.fund_buildings_months != 3 or (after_fund_detail.flags & 0x05) != 0x05:
+                    raise RuntimeError(f"FundBuildings did not update town growth/funded state: months={after_fund_detail.fund_buildings_months}, flags={after_fund_detail.flags:#x}")
+
+                # 4) Restore, borrow max loan, and verify BuildStatue + statue flag + duplicate rejection.
+                restore_town_authority_state()
+                loan_res, loan_err, _, _ = request_command(20, 1, 0, 0)  # IncreaseLoan(Max)
+                if loan_res != 1:
+                    raise RuntimeError(f"IncreaseLoan(Max) failed before BuildStatue check: {loan_res}/{loan_err:#x}")
+                request_snapshot(0, 0)
+                statue_town = None
+                statue_pre_detail = None
+                for candidate in town_rows:
+                    cand_detail = request_town_detail(candidate.id)
+                    if cand_detail.valid != 1 or (cand_detail.actions[4].flags & 0x02) == 0:
+                        continue
+                    q_statue, _, q_statue_cost, _ = request_command(116, 4 | (1 << 16), candidate.id, 0)
+                    if q_statue == 1 and q_statue_cost == cand_detail.actions[4].cost:
+                        statue_town = candidate
+                        statue_pre_detail = cand_detail
+                        break
+                if statue_town is None or statue_pre_detail is None:
+                    raise RuntimeError("No town on the generated map accepted a BuildStatue QueryCost quote after IncreaseLoan(Max)")
+                cash_before_statue = state.company_money
+                statue_res, statue_err, statue_cost, _ = request_command(116, 4, statue_town.id, 0)
+                if statue_res != 1 or statue_cost != statue_pre_detail.actions[4].cost:
+                    raise RuntimeError(f"BuildStatue execution failed: {statue_res}/{statue_err:#x}/cost={statue_cost}")
+                request_snapshot(0, 0)
+                after_statue_detail = request_town_detail(statue_town.id)
+                if state.company_money != cash_before_statue - statue_cost:
+                    raise RuntimeError("BuildStatue did not debit expected cash")
+                if (after_statue_detail.flags & (1 << 5)) == 0 or (after_statue_detail.actions[4].flags & 0x02) != 0:
+                    raise RuntimeError("BuildStatue did not update statue flag or mark BuildStatue unavailable")
+                dup_statue_res, _, _, _ = request_command(116, 4 | (1 << 16), statue_town.id, 0)
+                if dup_statue_res != 0:
+                    raise RuntimeError("OpenTTD allowed a duplicate BuildStatue quote after statue construction")
+
+                # 5) Final restore via LoadNamed and verify exact pre-mutation state.
+                restore_town_authority_state()
+                restored_detail = request_town_detail(target_town.id)
+                restored_statue_detail = request_town_detail(statue_town.id)
+                if (state.company_money != pre_cash or state.company_loan != pre_loan or
+                        restored_detail.fund_buildings_months != pre_fund_months or
+                        bool(restored_detail.flags & (1 << 5)) != pre_statue_flag or
+                        bool(restored_statue_detail.flags & (1 << 5))):
+                    raise RuntimeError(
+                        f"Local Authority state restoration mismatch: cash={state.company_money}/{pre_cash}, "
+                        f"loan={state.company_loan}/{pre_loan}, "
+                        f"fund_months={restored_detail.fund_buildings_months}/{pre_fund_months}, "
+                        f"statue={bool(restored_statue_detail.flags & (1 << 5))}"
+                    )
+                restore_save_path = temp_path / "save" / "ttd3d_town_authority_restore.sav"
+                if restore_save_path.exists():
+                    restore_save_path.unlink()
+                target_town_name = bytes(target_detail.name).split(b"\0", 1)[0].decode("utf-8")
+                print(
+                    f"PASS: populated town ({target_town_name}) and industry details verified; Local Authority "
+                    f"AdvertiseSmall (cost={adv_cost}), FundBuildings (cost={fund_cost}) & BuildStatue (cost={statue_cost}) "
+                    f"quote/exec/rejection round-tripped and restored exact state"
+                )
+
+            if not args.intro_startup and not args.file_catalogs_only and not args.canal_only and not args.lock_only and (not args.new_game_only or args.town_industry_only):
+                verify_town_and_industry_management()
+            if args.town_industry_only:
+                return 0
 
             def verify_native_quote(kind: int, argument: int, x: int, y: int,
                                     footprint: list[tuple[int, int]], label: str,
@@ -3097,16 +3493,22 @@ def main() -> int:
                 editor_hq_result, editor_hq_error, _, _ = request_command(54, 0, 1, 1)
                 editor_borrow_result, editor_borrow_error, _, _ = request_command(20, 0, 0, 0)
                 editor_repay_result, editor_repay_error, _, _ = request_command(21, 0, 0, 0)
+                editor_town_quote_res, editor_town_quote_err, _, _ = request_command(116, 5 | (1 << 16), 0, 0)
+                editor_town_exec_res, editor_town_exec_err, _, _ = request_command(116, 5, 0, 0)
                 if (editor_hq_result != 0 or editor_hq_error != INVALID_REQUEST or
                         editor_borrow_result != 0 or editor_borrow_error != INVALID_REQUEST or
-                        editor_repay_result != 0 or editor_repay_error != INVALID_REQUEST):
+                        editor_repay_result != 0 or editor_repay_error != INVALID_REQUEST or
+                        editor_town_quote_res != 0 or editor_town_quote_err != INVALID_REQUEST or
+                        editor_town_exec_res != 0 or editor_town_exec_err != INVALID_REQUEST):
                     raise RuntimeError(
-                        "Scenario Editor no-company state accepted HQ/loan command: "
+                        "Scenario Editor no-company state accepted HQ/loan/town-action command: "
                         f"hq={editor_hq_result}/{editor_hq_error:#x}, "
                         f"borrow={editor_borrow_result}/{editor_borrow_error:#x}, "
-                        f"repay={editor_repay_result}/{editor_repay_error:#x}"
+                        f"repay={editor_repay_result}/{editor_repay_error:#x}, "
+                        f"town_quote={editor_town_quote_res}/{editor_town_quote_err:#x}, "
+                        f"town_exec={editor_town_exec_res}/{editor_town_exec_err:#x}"
                     )
-                print("PASS: no-company Scenario Editor state cleanly rejected BuildCompanyHQ, IncreaseLoan, and DecreaseLoan with INVALID_REQUEST")
+                print("PASS: no-company Scenario Editor state cleanly rejected BuildCompanyHQ, IncreaseLoan, DecreaseLoan, and DoTownAction with INVALID_REQUEST")
                 if args.intro_startup:
                     menu_result, menu_error, _, _ = request_command(63, 0, 0, 0)  # ReturnToMenu
                     if menu_result != 1 or menu_error not in (0, 0xFFFF):

@@ -145,6 +145,8 @@ struct FTtdOpenTTDCommandResult
 	bool bQuoteOnly = false;
 	uint8 NativeWaterClass = 1; // WaterClass: Sea=0, Canal=1, River=2.
 	uint32 VehicleId = UINT32_MAX;
+	uint32 TargetEntityId = UINT32_MAX;
+	uint8 ActionIndex = UINT8_MAX;
 	int64 Cost = 0;
 	uint32 ErrorStringId = 0xFFFFFFFFu;
 	uint32 ExtraErrorStringId = 0xFFFFFFFFu;
@@ -266,6 +268,9 @@ public:
 	bool RequestReplaceVehicle(uint32 VehicleId, bool bQuoteOnly);
 	bool RequestReplaceDepotVehicles(uint32 VehicleId, bool bQuoteOnly);
 	bool RequestEntityDirectory(uint8 Kind, uint32 Offset = 0, uint32 Limit = Ttd3dBridge::MAX_REGION_ENTITIES);
+	bool RequestTownDetail(uint32 TownId);
+	bool RequestIndustryDetail(uint32 IndustryId);
+	bool RequestDoTownAction(uint32 TownId, uint8 Action, bool bQuoteOnly = false);
 	bool RequestObjectSpecs(uint32 Offset = 0, uint32 Limit = Ttd3dBridge::MAX_OBJECT_SPECS);
 	bool RequestNewGRFCatalog(uint8 Kind, uint32 Offset = 0, uint32 Limit = Ttd3dBridge::MAX_NEWGRF_RECORDS);
 	bool RequestNewGRFParameters(uint32 ActiveGRFIndex, uint32 Offset = 0, uint32 Limit = Ttd3dBridge::MAX_NEWGRF_PARAMETERS);
@@ -313,6 +318,8 @@ public:
 	bool TryConsumeAutoReplaceCandidates(uint32& OutFromEngineId, FString& OutFromEngineName,
 		TArray<uint16>& OutCandidates, bool& bOutTruncated);
 	bool TryConsumeEntityDirectory(uint32& OutTotalCount, uint32& OutOffset, TArray<Ttd3dBridge::NativeEntityRecord>& OutEntities);
+	bool TryConsumeTownDetail(Ttd3dBridge::TownDetailRecord& OutDetail);
+	bool TryConsumeIndustryDetail(Ttd3dBridge::IndustryDetailRecord& OutDetail);
 	bool TryConsumeObjectSpecs(uint32& OutRegisteredCount, uint32& OutAvailableCount, uint32& OutOffset,
 		bool& bOutTruncated, TArray<Ttd3dBridge::ObjectSpecRecord>& OutSpecs);
 	bool TryConsumeNewGRFCatalog(uint8& OutKind, uint32& OutTotalCount, uint32& OutOffset,

@@ -13,11 +13,11 @@
 
 namespace Ttd3dBridge {
 
-inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v142";
-inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v142.RequestMutex";
-inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v142.ServerMutex";
+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v143";
+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v143.RequestMutex";
+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v143.ServerMutex";
 inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-inline constexpr uint32_t VERSION = 142;
+inline constexpr uint32_t VERSION = 143;
 /** request_argument bit used by native build requests that should only quote QueryCost. */
 inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
 inline constexpr uint32_t MAX_GROUPS = 1024;
@@ -116,6 +116,8 @@ enum class Status : uint32_t {
 	NewGRFParametersReady = 15,
 	NewGRFContentReady = 16,
 	AutoReplaceCandidatesReady = 17,
+	TownDetailReady = 18,
+	IndustryDetailReady = 19,
 };
 
 enum class RequestKind : uint32_t {
@@ -233,6 +235,9 @@ enum class RequestKind : uint32_t {
 	ReplaceDepotVehicles = 109,
 	BuildSignalLine = 110,
 	RemoveSignalLine = 111,
+	QueryTownDetail = 114,
+	QueryIndustryDetail = 115,
+	DoTownAction = 116,
 };
 
 inline constexpr uint32_t NATIVE_NETWORKING_FLAG = 1u << 8;
@@ -309,21 +314,174 @@ struct NewsRecord {
 
 enum class EntityKind : uint8_t { Station = 1, Industry = 2, Town = 3 };
 
+/** Town entity flags published in NativeEntityRecord::reserved and TownDetailRecord::flags. */
+inline constexpr uint16_t TOWN_ENTITY_FLAG_IS_GROWING = 1u << 0;
+inline constexpr uint16_t TOWN_ENTITY_FLAG_IS_CITY = 1u << 1;
+inline constexpr uint16_t TOWN_ENTITY_FLAG_FUNDED_BUILDINGS = 1u << 2;
+inline constexpr uint16_t TOWN_ENTITY_FLAG_ROAD_REBUILD = 1u << 3;
+inline constexpr uint16_t TOWN_ENTITY_FLAG_HAS_LOCAL_RATING = 1u << 4;
+inline constexpr uint16_t TOWN_ENTITY_FLAG_HAS_LOCAL_STATUE = 1u << 5;
+inline constexpr uint16_t TOWN_ENTITY_FLAG_LOCAL_EXCLUSIVE = 1u << 6;
+inline constexpr uint16_t TOWN_ENTITY_FLAG_OTHER_EXCLUSIVE = 1u << 7;
+inline constexpr uint16_t TOWN_ENTITY_FLAG_LOCAL_UNWANTED = 1u << 8;
+inline constexpr uint16_t TOWN_DETAIL_FLAG_NOISE_ENABLED = 1u << 9;
+inline constexpr uint16_t TOWN_DETAIL_FLAG_WALLCLOCK_UNITS = 1u << 10;
+inline constexpr uint16_t TOWN_DETAIL_FLAG_CUSTOM_GROWTH = 1u << 11;
+
+/** Industry entity flags published in NativeEntityRecord::reserved and IndustryDetailRecord::flags. */
+inline constexpr uint16_t INDUSTRY_ENTITY_FLAG_CLOSING = 1u << 0;
+inline constexpr uint16_t INDUSTRY_ENTITY_FLAG_STOCKPILING = 1u << 1;
+inline constexpr uint16_t INDUSTRY_DETAIL_FLAG_WALLCLOCK_UNITS = 1u << 2;
+
+inline constexpr uint32_t MAX_TOWN_SUPPLIED_CARGOS = 16;
+inline constexpr uint32_t MAX_TOWN_CARGO_GOALS = 8;
+inline constexpr uint32_t MAX_TOWN_COMPANY_RATINGS = 16;
+inline constexpr uint32_t MAX_TOWN_ACTIONS = 8;
+inline constexpr uint32_t MAX_TOWN_ACTION_NAME_BYTES = 96;
+inline constexpr uint32_t MAX_TOWN_ACTION_DESC_BYTES = 256;
+inline constexpr uint32_t MAX_INDUSTRY_PRODUCED_CARGOS = 16;
+inline constexpr uint32_t MAX_INDUSTRY_ACCEPTED_CARGOS = 16;
+
 struct NativeEntityRecord {
 	uint32_t id;
 	uint32_t parent_id;
-	uint32_t metric_a;
-	uint32_t metric_b;
-	uint32_t metric_c;
-	uint32_t metric_d; // Native industry type for Industry entities; otherwise reserved for future metrics.
+	uint32_t metric_a; // Station: facilities; Industry: summed produced rate; Town: population.
+	uint32_t metric_b; // Station: total waiting; Industry: summed produced waiting; Town: num_houses.
+	uint32_t metric_c; // Station: avg rating; Industry: prod_level[0:7] | ctlflags[8:15] | produced_cnt[16:23] | accepted_cnt[24:31]; Town: growth_rate[0:15] | grow_counter[16:31].
+	uint32_t metric_d; // Station: rated_count; Industry: native industry type; Town: local_rating(int16)[0:15] | growth_days[16:31].
 	uint8_t kind;
 	uint8_t owner;
-	uint16_t reserved;
-	uint64_t cargo_acceptance_mask;
-	uint64_t cargo_rating_mask;
+	uint16_t reserved; // Town: TOWN_ENTITY_FLAG_*; Industry: INDUSTRY_ENTITY_FLAG_*.
+	uint64_t cargo_acceptance_mask; // Station/Industry: accepted cargo bitmask.
+	uint64_t cargo_rating_mask; // Station: rated cargo bitmask; Industry: produced cargo bitmask.
 	char name[MAX_ENTITY_NAME_BYTES];
 	int32_t tile_x;
 	int32_t tile_y;
+};
+
+struct TownSuppliedCargoRecord {
+	uint8_t cargo_type;
+	uint8_t pct_transported_last_month; // OpenTTD ToPercent8(history[LAST_MONTH].PctTransported()), 0..100.
+	uint16_t reserved;
+	uint32_t production_last_month;
+	uint32_t transported_last_month;
+	uint32_t production_this_month;
+	uint32_t transported_this_month;
+	char cargo_name[64];
+};
+
+struct TownCargoGoalRecord {
+	uint8_t effect; // Native TownAcceptanceEffect.
+	uint8_t cargo_type;
+	uint8_t flags; // bit 0: general (winter/desert); bit 1: met; bit 2: winter_only.
+	uint8_t reserved;
+	uint32_t delivered_last_month;
+	uint32_t goal;
+	char cargo_name[64];
+};
+
+struct TownCompanyRatingRecord {
+	uint8_t company_id;
+	uint8_t flags; // bit 0: local company; bit 1: exclusive rights; bit 2: statue; bit 3: unwanted.
+	int16_t rating; // OpenTTD raw rating (-1000..1000).
+	char company_name[64];
+	char rating_label[64];
+};
+
+struct TownActionRecord {
+	uint8_t action; // Native TownAction (0..7).
+	uint8_t flags; // bit 0: enabled in settings; bit 1: available via GetMaskOfTownActions; bit 2: affordable.
+	uint16_t reserved;
+	uint32_t reserved2;
+	int64_t cost; // Native OpenTTD cost (_price[Price::TownAction] * GetTownActionCost(action) >> 8).
+	char name[MAX_TOWN_ACTION_NAME_BYTES];
+	char description[MAX_TOWN_ACTION_DESC_BYTES];
+};
+
+struct TownDetailRecord {
+	uint32_t valid;
+	uint32_t town_id;
+	int32_t tile_x;
+	int32_t tile_y;
+	uint32_t population;
+	uint32_t num_houses;
+	uint16_t growth_rate; // Native Town::growth_rate (ticks; 0xFFFF = none).
+	uint16_t grow_counter; // Native Town::grow_counter (ticks remaining).
+	uint32_t growth_days; // RoundDivSU(growth_rate + 1, Ticks::DAY_TICKS) when growing, else 0.
+	uint16_t flags; // TOWN_ENTITY_FLAG_* and TOWN_DETAIL_FLAG_*.
+	uint16_t noise_reached;
+	uint16_t max_noise;
+	uint8_t fund_buildings_months;
+	uint8_t road_build_months;
+	uint8_t exclusive_company; // 0xFF when none.
+	uint8_t exclusive_counter;
+	uint8_t local_unwanted_months;
+	uint8_t layout; // Native TownLayout.
+	int16_t local_rating; // Raw rating when local company has a rating, else 0.
+	uint16_t reserved;
+	char name[MAX_ENTITY_NAME_BYTES];
+	char local_rating_label[64];
+	uint32_t supplied_count;
+	TownSuppliedCargoRecord supplied[MAX_TOWN_SUPPLIED_CARGOS];
+	uint32_t goal_count;
+	TownCargoGoalRecord goals[MAX_TOWN_CARGO_GOALS];
+	uint32_t rating_count;
+	TownCompanyRatingRecord ratings[MAX_TOWN_COMPANY_RATINGS];
+	uint32_t action_count;
+	TownActionRecord actions[MAX_TOWN_ACTIONS];
+};
+
+struct IndustryProducedCargoRecord {
+	uint8_t cargo_type;
+	uint8_t rate; // Native ProducedCargo::rate (0..255).
+	uint8_t pct_transported_last_month; // OpenTTD ToPercent8(history[LAST_MONTH].PctTransported()), 0..100.
+	uint8_t reserved;
+	uint16_t waiting;
+	uint16_t production_last_month;
+	uint16_t transported_last_month;
+	uint16_t production_this_month;
+	uint16_t transported_this_month;
+	uint16_t reserved2;
+	char cargo_name[64];
+};
+
+struct IndustryAcceptedCargoRecord {
+	uint8_t cargo_type;
+	uint8_t flags; // bit 0: stockpiling; bit 1: has_history.
+	uint16_t waiting;
+	uint16_t accepted_last_month;
+	uint16_t accepted_this_month;
+	char cargo_name[64];
+};
+
+struct IndustryDetailRecord {
+	uint32_t valid;
+	uint32_t industry_id;
+	uint32_t town_id; // 0xFFFFFFFF when none.
+	int32_t tile_x;
+	int32_t tile_y;
+	int32_t centre_tile_x;
+	int32_t centre_tile_y;
+	uint16_t width;
+	uint16_t height;
+	uint8_t industry_type;
+	uint8_t prod_level; // Native Industry::prod_level (0=closure, 16=default, 128=max).
+	uint8_t ctlflags;
+	uint8_t owner;
+	uint8_t founder;
+	uint8_t exclusive_supplier;
+	uint8_t exclusive_consumer;
+	uint8_t reserved_byte;
+	uint16_t flags; // INDUSTRY_ENTITY_FLAG_* and INDUSTRY_DETAIL_FLAG_*.
+	uint16_t prod_level_pct; // RoundDivSU(prod_level * 100, PRODLEVEL_DEFAULT).
+	char name[MAX_ENTITY_NAME_BYTES];
+	char type_name[MAX_INDUSTRY_TYPE_NAME_BYTES];
+	char town_name[MAX_ENTITY_NAME_BYTES];
+	uint32_t produced_count;
+	IndustryProducedCargoRecord produced[MAX_INDUSTRY_PRODUCED_CARGOS];
+	uint32_t accepted_count;
+	IndustryAcceptedCargoRecord accepted[MAX_INDUSTRY_ACCEPTED_CARGOS];
+	uint32_t reserved_tail;
 };
 
 struct StationCargoRecord {
@@ -781,6 +939,8 @@ struct SharedState {
 	SubsidyRecord subsidies[MAX_SUBSIDIES];
 	char native_company_name[MAX_COMPANY_NAME_BYTES];
 	char native_president_name[MAX_PRESIDENT_NAME_BYTES];
+	TownDetailRecord town_detail;
+	IndustryDetailRecord industry_detail;
 };
 
 static_assert(sizeof(TileRecord) == 48);
@@ -810,8 +970,18 @@ static_assert(sizeof(NewGRFRecord) == 676);
 static_assert(sizeof(NewGRFParameterRecord) == 408);
 static_assert(sizeof(NewGRFContentRecord) == 740);
 static_assert(sizeof(SharedState::GameOptionRecord) == 5756);
+static_assert(sizeof(TownSuppliedCargoRecord) == 84);
+static_assert(sizeof(TownCargoGoalRecord) == 76);
+static_assert(sizeof(TownCompanyRatingRecord) == 132);
+static_assert(sizeof(TownActionRecord) == 368);
+static_assert(sizeof(TownDetailRecord) == 7232);
+static_assert(sizeof(IndustryProducedCargoRecord) == 80);
+static_assert(sizeof(IndustryAcceptedCargoRecord) == 72);
+static_assert(sizeof(IndustryDetailRecord) == 2808);
 static_assert(std::is_standard_layout_v<TileRecord>);
 static_assert(std::is_standard_layout_v<VehicleRecord>);
+static_assert(std::is_standard_layout_v<TownDetailRecord>);
+static_assert(std::is_standard_layout_v<IndustryDetailRecord>);
 static_assert(std::is_standard_layout_v<SharedState>);
 static_assert(offsetof(SharedState, request_kind) % alignof(uint32_t) == 0);
 static_assert(std::atomic_ref<int32_t>::is_always_lock_free);
@@ -820,7 +990,7 @@ static_assert(offsetof(SharedState, vehicles) % alignof(VehicleRecord) == 0);
 static_assert(offsetof(SharedState, vehicle_details) == 3051160);
 static_assert(offsetof(SharedState, groups) == 12881568);
 static_assert(offsetof(SharedState, engine_count) == 18296496);
-static_assert(sizeof(SharedState) == 28882480);
+static_assert(sizeof(SharedState) == 28892520);
 
 } // namespace Ttd3dBridge
 

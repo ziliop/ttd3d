@@ -559,3 +559,36 @@ TEST_CASE("SimulationEngine handles BuildHQ, BuildRoad, BuildRoadDepot, and BuyR
     CHECK(engine.Companies()[0].has_hq);
     CHECK(engine.RoadVehicles().size() == 3);
 }
+
+TEST_CASE("Vanilla industry fallbacks include distinct landmark construction details", "[presentation_3d][models][industry]") {
+    const auto has_vertex = [](const MeshData& mesh, float x, float y, float z) {
+        return std::any_of(mesh.positions.begin(), mesh.positions.end(), [x, y, z](const Vec3f& p) {
+            return std::abs(p.x - x) < 0.01f && std::abs(p.y - y) < 0.01f && std::abs(p.z - z) < 0.01f;
+        });
+    };
+
+    const MeshData coal_mine = ProceduralModels::BuildIndustryMesh(1);
+    CHECK(has_vertex(coal_mine, 108.0f, -222.0f, 305.0f)); // Mine headframe leg.
+    CHECK(has_vertex(coal_mine, 90.0f, -150.0f, 690.0f)); // Winding-wheel axle.
+    CHECK(coal_mine.positions.size() > 1300);
+
+    const MeshData sawmill = ProceduralModels::BuildIndustryMesh(7);
+    CHECK(has_vertex(sawmill, 175.0f, -206.0f, 26.0f)); // First stacked timber log end.
+    CHECK(sawmill.positions.size() > 1200);
+
+    const MeshData farm = ProceduralModels::BuildIndustryMesh(6);
+    CHECK(has_vertex(farm, 250.0f, 120.0f, 120.0f)); // Silo band cap center.
+    CHECK(farm.positions.size() > 650);
+
+    const MeshData steel_mill = ProceduralModels::BuildIndustryMesh(9);
+    CHECK(has_vertex(steel_mill, -220.0f, -176.0f, 365.0f)); // Hot-stove drum cap.
+    CHECK(steel_mill.positions.size() > 950);
+
+    const MeshData power_station = ProceduralModels::BuildIndustryMesh(2);
+    CHECK(has_vertex(power_station, -290.0f, 190.0f, 208.0f)); // Substation insulator top.
+    CHECK(power_station.positions.size() > 1000);
+
+    const MeshData factory = ProceduralModels::BuildIndustryMesh(5);
+    CHECK(has_vertex(factory, -278.0f, -151.0f, 557.0f)); // Roof light panel corner.
+    CHECK(factory.positions.size() > 450);
+}

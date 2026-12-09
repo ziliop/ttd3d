@@ -496,8 +496,65 @@ void ATtdPlayerController::CloseAllWindows()
     bNativeGroupFlagRecursive = false;
     OpenRoadVehId = -1;
     OpenStationId = -1;
+    OpenNativeTownId = -1;
+    OpenNativeIndustryId = -1;
+    bShowNativeTownAuthoritySection = false;
     bDraggingTool = false;
     ToolMode = ETtdToolMode::Inspect;
+}
+
+void ATtdPlayerController::OpenNativeTownDetail(uint32 TownId, bool bJumpCamera)
+{
+    if (TownId > UINT16_MAX) return;
+    ATtdGameWorldActor* WorldActor = GetWorldActor();
+    OpenNativeTownId = static_cast<int32>(TownId);
+    OpenNativeIndustryId = -1;
+    OpenStationId = -1;
+    SelectedNativeEntityKind = static_cast<uint8>(Ttd3dBridge::EntityKind::Town);
+    SelectedNativeEntityId = TownId;
+    if (WorldActor)
+    {
+        WorldActor->RequestNativeTownDetail(TownId, true);
+        if (bJumpCamera)
+        {
+            if (const auto* Entity = WorldActor->GetNativeEntityDirectory().FindByPredicate([TownId](const auto& Row)
+                { return Row.kind == static_cast<uint8>(Ttd3dBridge::EntityKind::Town) && Row.id == TownId; }))
+            {
+                JumpCameraToTile(ttd3d::sim::TileCoord{Entity->tile_x, Entity->tile_y});
+            }
+            else if (const auto* Detail = WorldActor->GetNativeTownDetail(TownId))
+            {
+                JumpCameraToTile(ttd3d::sim::TileCoord{Detail->tile_x, Detail->tile_y});
+            }
+        }
+    }
+}
+
+void ATtdPlayerController::OpenNativeIndustryDetail(uint32 IndustryId, bool bJumpCamera)
+{
+    if (IndustryId > UINT16_MAX) return;
+    ATtdGameWorldActor* WorldActor = GetWorldActor();
+    OpenNativeIndustryId = static_cast<int32>(IndustryId);
+    OpenNativeTownId = -1;
+    OpenStationId = -1;
+    SelectedNativeEntityKind = static_cast<uint8>(Ttd3dBridge::EntityKind::Industry);
+    SelectedNativeEntityId = IndustryId;
+    if (WorldActor)
+    {
+        WorldActor->RequestNativeIndustryDetail(IndustryId, true);
+        if (bJumpCamera)
+        {
+            if (const auto* Detail = WorldActor->GetNativeIndustryDetail(IndustryId))
+            {
+                JumpCameraToTile(ttd3d::sim::TileCoord{Detail->centre_tile_x, Detail->centre_tile_y});
+            }
+            else if (const auto* Entity = WorldActor->GetNativeEntityDirectory().FindByPredicate([IndustryId](const auto& Row)
+                { return Row.kind == static_cast<uint8>(Ttd3dBridge::EntityKind::Industry) && Row.id == IndustryId; }))
+            {
+                JumpCameraToTile(ttd3d::sim::TileCoord{Entity->tile_x, Entity->tile_y});
+            }
+        }
+    }
 }
 
 void ATtdPlayerController::JumpCameraToTile(ttd3d::sim::TileCoord Tile)
@@ -1568,12 +1625,15 @@ void ATtdPlayerController::HandleLeftPressed()
             OpenShipId = -1;
             OpenAircraftId = -1;
             OpenStationId = -1;
+            OpenNativeTownId = -1;
+            OpenNativeIndustryId = -1;
             const auto& Tiles = WorldActor->GetNativeOpenTTDSnapshot().Tiles;
-            const auto* StationTile = Tiles.FindByPredicate([this](const Ttd3dBridge::TileRecord& Tile)
+            const auto* HoveredNativeTile = Tiles.FindByPredicate([this](const Ttd3dBridge::TileRecord& Tile)
             {
-                return Tile.x == HoveredTile.x && Tile.y == HoveredTile.y &&
-                    Tile.station_type != 0xFF && Tile.station_type != 7;
+                return Tile.x == HoveredTile.x && Tile.y == HoveredTile.y;
             });
+            const auto* StationTile = (HoveredNativeTile && HoveredNativeTile->station_type != 0xFF && HoveredNativeTile->station_type != 7)
+                ? HoveredNativeTile : nullptr;
             if (StationTile)
             {
                 OpenStationId = static_cast<int32>(StationTile->entity_id);
@@ -1589,6 +1649,16 @@ void ATtdPlayerController::HandleLeftPressed()
                     SelectedNativeEntityId = StationTile->entity_id;
                     if (!WorldActor->IsNativeEntityDirectoryComplete()) WorldActor->RequestNativeEntityDirectory();
                 }
+            }
+            else if (HoveredNativeTile && HoveredNativeTile->tile_type == 8)
+            {
+                OpenNativeIndustryDetail(HoveredNativeTile->entity_id, false);
+                if (!WorldActor->IsNativeEntityDirectoryComplete()) WorldActor->RequestNativeEntityDirectory();
+            }
+            else if (HoveredNativeTile && HoveredNativeTile->tile_type == 3 && HoveredNativeTile->parent_id <= UINT16_MAX)
+            {
+                OpenNativeTownDetail(HoveredNativeTile->parent_id, false);
+                if (!WorldActor->IsNativeEntityDirectoryComplete()) WorldActor->RequestNativeEntityDirectory();
             }
             for (const Ttd3dBridge::VehicleRecord& Vehicle : WorldActor->GetNativeOpenTTDSnapshot().Vehicles)
             {

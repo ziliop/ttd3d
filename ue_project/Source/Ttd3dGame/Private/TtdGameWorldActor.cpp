@@ -28,6 +28,7 @@
 #include "TtdPlayerController.h"
 #include "UObject/ConstructorHelpers.h"
 #include "presentation_3d/ProceduralModels.hpp"
+#include "presentation_3d/NativeTerrainAppearance.hpp"
 #include "presentation_3d/TownBuildingModels.hpp"
 
 #if PLATFORM_WINDOWS
@@ -306,11 +307,10 @@ ttd3d::sim::Direction DirectionBetweenTiles(ttd3d::sim::TileCoord A, ttd3d::sim:
 
 FLinearColor NativeTileColor(const Ttd3dBridge::TileRecord& Tile)
 {
-    // Keep terrain tint coherent across groups of tiles. Independent per-tile
-    // noise reads as a checkerboard at overview zoom, while OpenTTD's tile IDs
-    // should control the land class rather than introduce visual tile seams.
-    const uint32 Noise = static_cast<uint32>(Tile.x / 4) * 1664525u + static_cast<uint32>(Tile.y / 4) * 1013904223u;
-    const float Variation = static_cast<float>((Noise >> 24) & 0x1Fu) / 1024.0f;
+    // Layered value noise varies native ground smoothly across the map instead
+    // of repeating the old four-tile color blocks. OpenTTD's tile classes still
+    // select the land cover; noise only supplies low-amplitude natural detail.
+    const float Variation = ttd3d::presentation::NativeTerrainColorVariation(Tile.x, Tile.y);
     if ((Tile.feature_flags & Ttd3dBridge::SurfaceSnow) != 0 && Tile.tile_type != 6)
         return FLinearColor(0.72f + Variation, 0.80f + Variation, 0.84f + Variation, 1.0f);
     if ((Tile.feature_flags & Ttd3dBridge::SurfaceDesert) != 0 && Tile.tile_type != 6)
@@ -971,6 +971,62 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         }
     }
 
+    if (!bNativeTownDetailPending && NativeTownDetailRequestedId != UINT32_MAX &&
+        !NativeOpenTTDClient->HasOutstandingRequest())
+        bNativeTownDetailPending = NativeOpenTTDClient->RequestTownDetail(NativeTownDetailRequestedId);
+    if (bNativeTownDetailPending)
+    {
+        Ttd3dBridge::TownDetailRecord Detail{};
+        if (NativeOpenTTDClient->TryConsumeTownDetail(Detail))
+        {
+            bNativeTownDetailPending = false;
+            if (Detail.valid != 0 && Detail.town_id == NativeTownDetailRequestedId)
+            {
+                NativeTownDetail = Detail;
+                NativeTownDetailId = Detail.town_id;
+            }
+            else if (Detail.valid == 0 && NativeTownDetailId == NativeTownDetailRequestedId)
+            {
+                NativeTownDetail = Ttd3dBridge::TownDetailRecord{};
+                NativeTownDetailId = UINT32_MAX;
+            }
+            NativeTownDetailRequestedId = UINT32_MAX;
+        }
+        else if (!NativeOpenTTDClient->HasOutstandingRequest())
+        {
+            bNativeTownDetailPending = false;
+            NativeTownDetailRequestedId = UINT32_MAX;
+        }
+    }
+
+    if (!bNativeIndustryDetailPending && NativeIndustryDetailRequestedId != UINT32_MAX &&
+        !NativeOpenTTDClient->HasOutstandingRequest())
+        bNativeIndustryDetailPending = NativeOpenTTDClient->RequestIndustryDetail(NativeIndustryDetailRequestedId);
+    if (bNativeIndustryDetailPending)
+    {
+        Ttd3dBridge::IndustryDetailRecord Detail{};
+        if (NativeOpenTTDClient->TryConsumeIndustryDetail(Detail))
+        {
+            bNativeIndustryDetailPending = false;
+            if (Detail.valid != 0 && Detail.industry_id == NativeIndustryDetailRequestedId)
+            {
+                NativeIndustryDetail = Detail;
+                NativeIndustryDetailId = Detail.industry_id;
+            }
+            else if (Detail.valid == 0 && NativeIndustryDetailId == NativeIndustryDetailRequestedId)
+            {
+                NativeIndustryDetail = Ttd3dBridge::IndustryDetailRecord{};
+                NativeIndustryDetailId = UINT32_MAX;
+            }
+            NativeIndustryDetailRequestedId = UINT32_MAX;
+        }
+        else if (!NativeOpenTTDClient->HasOutstandingRequest())
+        {
+            bNativeIndustryDetailPending = false;
+            NativeIndustryDetailRequestedId = UINT32_MAX;
+        }
+    }
+
     uint32 ObjectSpecRegisteredCount = 0;
     uint32 ObjectSpecAvailableCount = 0;
     uint32 ObjectSpecOffset = 0;
@@ -1201,6 +1257,53 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 ? FString::Printf(TEXT("OpenTTD replacement quote: %lld"), CommandResult.Cost)
                 : (CommandResult.ErrorMessage.IsEmpty() ? TEXT("OpenTTD could not quote this replacement.") : CommandResult.ErrorMessage));
         }
+        else if (CommandResult.Kind == Ttd3dBridge::RequestKind::DoTownAction)
+        {
+            FString NativeError = CommandResult.ErrorMessage;
+            if (!CommandResult.ExtraErrorMessage.IsEmpty())
+                NativeError = NativeError.IsEmpty()
+                    ? CommandResult.ExtraErrorMessage
+                    : FString::Printf(TEXT("%s: %s"), *NativeError, *CommandResult.ExtraErrorMessage);
+            if (CommandResult.ErrorStringId == Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED)
+                NativeError = TEXT("Local Authority commands are disabled on dedicated servers.");
+            else if (CommandResult.ErrorStringId == Ttd3dBridge::INVALID_REQUEST)
+                NativeError = TEXT("Local Authority action requires an active company in a normal game.");
+            if (CommandResult.bQuoteOnly)
+            {
+                NativeTownActionQuoteTownId = CommandResult.TargetEntityId;
+                NativeTownActionQuoteAction = CommandResult.ActionIndex;
+                NativeTownActionQuoteCost = CommandResult.Cost;
+                bNativeTownActionQuoteValid = true;
+                bNativeTownActionQuoteAllowed = CommandResult.bSucceeded;
+                NativeTownActionQuoteError = CommandResult.bSucceeded
+                    ? FString()
+                    : (NativeError.IsEmpty() ? TEXT("OpenTTD reports this Local Authority action is currently unavailable.") : NativeError);
+                SetToast(CommandResult.bSucceeded
+                    ? FString::Printf(TEXT("OpenTTD Local Authority quote: $%lld (not executed)"), CommandResult.Cost)
+                    : NativeTownActionQuoteError);
+            }
+            else
+            {
+                NativeTownActionFeedbackTownId = CommandResult.TargetEntityId;
+                if (CommandResult.bSucceeded)
+                {
+                    NativeTownActionFeedback = FString::Printf(TEXT("OpenTTD completed Local Authority action (cost $%lld)."), CommandResult.Cost);
+                    bNativeTownActionQuoteValid = false;
+                    if (CommandResult.TargetEntityId != UINT32_MAX)
+                    {
+                        RequestNativeTownDetail(CommandResult.TargetEntityId, true);
+                    }
+                    RequestNativeEntityDirectory();
+                }
+                else
+                {
+                    NativeTownActionFeedback = NativeError.IsEmpty()
+                        ? TEXT("OpenTTD Local Authority rejected this action.")
+                        : NativeError;
+                }
+                SetToast(NativeTownActionFeedback);
+            }
+        }
         else if (CommandResult.bSucceeded)
         {
             if (CommandResult.Kind == Ttd3dBridge::RequestKind::ModifyNewGRFs)
@@ -1252,6 +1355,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 bNativeEntityDirectoryRequestPending = false;
                 NativeEntityDirectoryPendingSeconds = 0.0f;
                 ++NativeEntityDirectoryRevision;
+                ResetNativeTownIndustryDetailCache();
                 NativeTileHash = UINT32_MAX;
                 bHasNativeFleetSnapshot = false;
                 NativeOpenTTDSnapshot.Vehicles.Reset();
@@ -1374,6 +1478,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 bNativeEntityDirectoryRequestPending = false;
                 NativeEntityDirectoryPendingSeconds = 0.0f;
                 ++NativeEntityDirectoryRevision;
+                ResetNativeTownIndustryDetailCache();
                 NativeTileHash = UINT32_MAX;
                 bHasNativeFleetSnapshot = false;
                 NativeOpenTTDSnapshot.Vehicles.Reset();
@@ -1572,6 +1677,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             bNativeEntityDirectoryRequestPending = false;
             NativeEntityDirectoryPendingSeconds = 0.0f;
             ++NativeEntityDirectoryRevision;
+            ResetNativeTownIndustryDetailCache();
             NativeTileHash = UINT32_MAX;
             bHasNativeFleetSnapshot = false;
             NativeOpenTTDSnapshot = FTtdOpenTTDRegionSnapshot{};
@@ -2583,6 +2689,7 @@ void ATtdGameWorldActor::InvalidateNativeOpenTTDSession(const FString& Reason)
     bNativeEntityDirectoryLoaded = false;
     NativeEntityDirectoryPendingSeconds = 0.0f;
     ++NativeEntityDirectoryRevision;
+    ResetNativeTownIndustryDetailCache();
     NativeOpenTTDSnapshot = FTtdOpenTTDRegionSnapshot{};
     NativeVehiclePresentations.Reset();
     SyncNativeOpenTTDVehicles();
@@ -3079,6 +3186,104 @@ bool ATtdGameWorldActor::RequestNativeAutoReplaceCandidates(uint16 FromEngineId)
     if (!NativeOpenTTDClient->HasOutstandingRequest())
         bNativeAutoReplaceCandidatesPending = NativeOpenTTDClient->RequestAutoReplaceCandidates(FromEngineId);
     return true;
+}
+
+void ATtdGameWorldActor::ResetNativeTownIndustryDetailCache()
+{
+    NativeTownDetail = Ttd3dBridge::TownDetailRecord{};
+    NativeTownDetailId = UINT32_MAX;
+    NativeTownDetailRequestedId = UINT32_MAX;
+    bNativeTownDetailPending = false;
+    NativeIndustryDetail = Ttd3dBridge::IndustryDetailRecord{};
+    NativeIndustryDetailId = UINT32_MAX;
+    NativeIndustryDetailRequestedId = UINT32_MAX;
+    bNativeIndustryDetailPending = false;
+    NativeTownActionQuoteTownId = UINT32_MAX;
+    NativeTownActionQuoteAction = UINT8_MAX;
+    NativeTownActionQuoteCost = 0;
+    bNativeTownActionQuoteValid = false;
+    bNativeTownActionQuoteAllowed = false;
+    NativeTownActionQuoteError.Reset();
+    NativeTownActionFeedbackTownId = UINT32_MAX;
+    NativeTownActionFeedback.Reset();
+}
+
+bool ATtdGameWorldActor::RequestNativeTownDetail(uint32 TownId, bool bForceRefresh)
+{
+    if (!NativeOpenTTDClient || !NativeOpenTTDClient->IsConnected() || TownId > UINT16_MAX) return false;
+    if (!bForceRefresh && ((bNativeTownDetailPending && NativeTownDetailRequestedId == TownId) ||
+        (NativeTownDetailId == TownId && NativeTownDetail.valid != 0 && NativeTownDetailRequestedId == UINT32_MAX)))
+        return true;
+    NativeTownDetailRequestedId = TownId;
+    if (bForceRefresh && NativeTownDetailId != TownId)
+    {
+        NativeTownDetail = Ttd3dBridge::TownDetailRecord{};
+        NativeTownDetailId = UINT32_MAX;
+    }
+    if (!NativeOpenTTDClient->HasOutstandingRequest())
+        bNativeTownDetailPending = NativeOpenTTDClient->RequestTownDetail(TownId);
+    return true;
+}
+
+bool ATtdGameWorldActor::RequestNativeIndustryDetail(uint32 IndustryId, bool bForceRefresh)
+{
+    if (!NativeOpenTTDClient || !NativeOpenTTDClient->IsConnected() || IndustryId > UINT16_MAX) return false;
+    if (!bForceRefresh && ((bNativeIndustryDetailPending && NativeIndustryDetailRequestedId == IndustryId) ||
+        (NativeIndustryDetailId == IndustryId && NativeIndustryDetail.valid != 0 && NativeIndustryDetailRequestedId == UINT32_MAX)))
+        return true;
+    NativeIndustryDetailRequestedId = IndustryId;
+    if (bForceRefresh && NativeIndustryDetailId != IndustryId)
+    {
+        NativeIndustryDetail = Ttd3dBridge::IndustryDetailRecord{};
+        NativeIndustryDetailId = UINT32_MAX;
+    }
+    if (!NativeOpenTTDClient->HasOutstandingRequest())
+        bNativeIndustryDetailPending = NativeOpenTTDClient->RequestIndustryDetail(IndustryId);
+    return true;
+}
+
+bool ATtdGameWorldActor::RequestNativeTownAction(uint32 TownId, uint8 Action, bool bQuoteOnly)
+{
+    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || TownId > UINT16_MAX || Action >= Ttd3dBridge::MAX_TOWN_ACTIONS) return false;
+    if (bQuoteOnly) bNativeTownActionQuoteValid = false;
+    return SubmitOrQueueNativeAction(
+        [this, TownId, Action, bQuoteOnly]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestDoTownAction(TownId, Action, bQuoteOnly); },
+        bQuoteOnly ? TEXT("Sent OpenTTD Local Authority cost quote.") : TEXT("Sent OpenTTD Local Authority action."),
+        TEXT("OpenTTD is busy or rejected the Local Authority request."));
+}
+
+const Ttd3dBridge::TownDetailRecord* ATtdGameWorldActor::GetNativeTownDetail(uint32 TownId) const
+{
+    return (NativeTownDetailId == TownId && NativeTownDetail.valid != 0) ? &NativeTownDetail : nullptr;
+}
+
+bool ATtdGameWorldActor::IsNativeTownDetailLoading(uint32 TownId) const
+{
+    return NativeTownDetailRequestedId == TownId || (bNativeTownDetailPending && NativeTownDetailId != TownId);
+}
+
+const Ttd3dBridge::IndustryDetailRecord* ATtdGameWorldActor::GetNativeIndustryDetail(uint32 IndustryId) const
+{
+    return (NativeIndustryDetailId == IndustryId && NativeIndustryDetail.valid != 0) ? &NativeIndustryDetail : nullptr;
+}
+
+bool ATtdGameWorldActor::IsNativeIndustryDetailLoading(uint32 IndustryId) const
+{
+    return NativeIndustryDetailRequestedId == IndustryId || (bNativeIndustryDetailPending && NativeIndustryDetailId != IndustryId);
+}
+
+bool ATtdGameWorldActor::HasNativeTownActionQuote(uint32 TownId, uint8 Action, int64& OutCost, bool& bOutAllowed, FString& OutError) const
+{
+    if (!bNativeTownActionQuoteValid || NativeTownActionQuoteTownId != TownId || NativeTownActionQuoteAction != Action) return false;
+    OutCost = NativeTownActionQuoteCost;
+    bOutAllowed = bNativeTownActionQuoteAllowed;
+    OutError = NativeTownActionQuoteError;
+    return true;
+}
+
+FString ATtdGameWorldActor::GetLastNativeTownActionFeedback(uint32 TownId) const
+{
+    return NativeTownActionFeedbackTownId == TownId ? NativeTownActionFeedback : FString();
 }
 
 bool ATtdGameWorldActor::RequestNativeSetVehicleGroupFlag(uint16 GroupId, uint8 Flag, bool bValue, bool bRecursive)

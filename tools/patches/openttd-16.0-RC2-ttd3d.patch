@@ -374,10 +374,10 @@ index f392064387..24b2816030 100644
  		_request_newgrf_scan = false;
 diff --git a/src/ttd3d_bridge.cpp b/src/ttd3d_bridge.cpp
 new file mode 100644
-index 0000000000..a04deb6aee
+index 0000000000..690e06b9d1
 --- /dev/null
 +++ b/src/ttd3d_bridge.cpp
-@@ -0,0 +1,5126 @@
+@@ -0,0 +1,5560 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -483,7 +483,10 @@ index 0000000000..a04deb6aee
 +#include "timer/timer_game_calendar.h"
 +#include "table/strings.h"
 +#include "table/control_codes.h"
++#include "core/backup_type.hpp"
++#include "core/math_func.hpp"
 +#include "core/utf8.hpp"
++#include "economy_func.h"
 +
 +#include <array>
 +#include <chrono>
@@ -1068,7 +1071,7 @@ index 0000000000..a04deb6aee
 +		uint32_t metric_a, uint32_t metric_b, uint8_t owner, std::string_view name,
 +		uint32_t metric_c = 0, uint32_t metric_d = 0,
 +		uint64_t cargo_acceptance_mask = 0, uint64_t cargo_rating_mask = 0,
-+		int32_t tile_x = -1, int32_t tile_y = -1) noexcept
++		int32_t tile_x = -1, int32_t tile_y = -1, uint16_t reserved = 0) noexcept
 +{
 +	for (uint32_t i = 0; i < shared_state->entity_count; ++i) {
 +		const auto &existing = shared_state->entities[i];
@@ -1085,6 +1088,7 @@ index 0000000000..a04deb6aee
 +	out.metric_d = metric_d;
 +	out.kind = static_cast<uint8_t>(kind);
 +	out.owner = owner;
++	out.reserved = reserved;
 +	out.cargo_acceptance_mask = cargo_acceptance_mask;
 +	out.cargo_rating_mask = cargo_rating_mask;
 +	out.tile_x = tile_x;
@@ -1094,6 +1098,87 @@ index 0000000000..a04deb6aee
 +		while (length > 0 && (static_cast<unsigned char>(name[length]) & 0xC0) == 0x80) --length;
 +	}
 +	std::memcpy(out.name, name.data(), length);
++}
++
++StringID GetTownRatingStringId(int rating) noexcept
++{
++	if (rating > RATING_EXCELLENT) return STR_CARGO_RATING_OUTSTANDING;
++	if (rating > RATING_VERYGOOD)  return STR_CARGO_RATING_EXCELLENT;
++	if (rating > RATING_GOOD)      return STR_CARGO_RATING_VERY_GOOD;
++	if (rating > RATING_MEDIOCRE)  return STR_CARGO_RATING_GOOD;
++	if (rating > RATING_POOR)      return STR_CARGO_RATING_MEDIOCRE;
++	if (rating > RATING_VERYPOOR)  return STR_CARGO_RATING_POOR;
++	if (rating > RATING_APPALLING) return STR_CARGO_RATING_VERY_POOR;
++	return STR_CARGO_RATING_APPALLING;
++}
++
++uint16_t ComputeTownEntityFlags(const Town *town) noexcept
++{
++	uint16_t flags = 0;
++	if (town->flags.Test(TownFlag::IsGrowing)) flags |= Ttd3dBridge::TOWN_ENTITY_FLAG_IS_GROWING;
++	if (town->larger_town) flags |= Ttd3dBridge::TOWN_ENTITY_FLAG_IS_CITY;
++	if (town->fund_buildings_months > 0) flags |= Ttd3dBridge::TOWN_ENTITY_FLAG_FUNDED_BUILDINGS;
++	if (town->road_build_months > 0) flags |= Ttd3dBridge::TOWN_ENTITY_FLAG_ROAD_REBUILD;
++	const bool has_local_company = Company::IsValidID(_local_company);
++	if (has_local_company) {
++		if (town->have_ratings.Test(_local_company)) flags |= Ttd3dBridge::TOWN_ENTITY_FLAG_HAS_LOCAL_RATING;
++		if (town->statues.Test(_local_company)) flags |= Ttd3dBridge::TOWN_ENTITY_FLAG_HAS_LOCAL_STATUE;
++		if (town->exclusivity == _local_company && town->exclusive_counter > 0) flags |= Ttd3dBridge::TOWN_ENTITY_FLAG_LOCAL_EXCLUSIVE;
++		if (town->unwanted[_local_company] > 0) flags |= Ttd3dBridge::TOWN_ENTITY_FLAG_LOCAL_UNWANTED;
++	}
++	if (town->exclusivity != CompanyID::Invalid() && town->exclusive_counter > 0 &&
++		(!has_local_company || town->exclusivity != _local_company)) {
++		flags |= Ttd3dBridge::TOWN_ENTITY_FLAG_OTHER_EXCLUSIVE;
++	}
++	return flags;
++}
++
++void FillTownEntityMetrics(const Town *town, uint32_t &metric_c, uint32_t &metric_d, uint16_t &flags) noexcept
++{
++	flags = ComputeTownEntityFlags(town);
++	metric_c = (static_cast<uint32_t>(town->grow_counter) << 16) | static_cast<uint32_t>(town->growth_rate);
++	const uint32_t growth_days = town->flags.Test(TownFlag::IsGrowing)
++		? static_cast<uint32_t>(std::clamp(RoundDivSU(static_cast<int>(town->growth_rate) + 1, Ticks::DAY_TICKS), 0, static_cast<int>(UINT16_MAX)))
++		: 0u;
++	const int16_t local_rating = (flags & Ttd3dBridge::TOWN_ENTITY_FLAG_HAS_LOCAL_RATING) != 0
++		? town->ratings[_local_company]
++		: int16_t{0};
++	metric_d = (growth_days << 16) | static_cast<uint16_t>(local_rating);
++}
++
++void FillIndustryEntityMetrics(const Industry *industry, uint32_t &rate, uint32_t &waiting,
++		uint32_t &metric_c, uint32_t &metric_d, uint16_t &flags,
++		uint64_t &accepted_mask, uint64_t &produced_mask) noexcept
++{
++	rate = 0;
++	waiting = 0;
++	accepted_mask = 0;
++	produced_mask = 0;
++	uint32_t produced_count = 0;
++	uint32_t accepted_count = 0;
++	for (const auto &cargo : industry->produced) {
++		if (!IsValidCargoType(cargo.cargo)) continue;
++		rate += cargo.rate;
++		waiting += cargo.waiting;
++		produced_mask |= uint64_t{1} << cargo.cargo;
++		++produced_count;
++	}
++	for (const auto &cargo : industry->accepted) {
++		if (!IsValidCargoType(cargo.cargo)) continue;
++		accepted_mask |= uint64_t{1} << cargo.cargo;
++		++accepted_count;
++	}
++	metric_c = static_cast<uint32_t>(industry->prod_level) |
++		(static_cast<uint32_t>(industry->ctlflags.base()) << 8) |
++		(std::min<uint32_t>(produced_count, 255u) << 16) |
++		(std::min<uint32_t>(accepted_count, 255u) << 24);
++	metric_d = industry->type;
++	flags = 0;
++	if (industry->prod_level == PRODLEVEL_CLOSURE) flags |= Ttd3dBridge::INDUSTRY_ENTITY_FLAG_CLOSING;
++	if (const IndustrySpec *spec = GetIndustrySpec(industry->type); spec != nullptr &&
++		spec->callback_mask.Any({IndustryCallbackMask::ProductionCargoArrival, IndustryCallbackMask::Production256Ticks})) {
++		flags |= Ttd3dBridge::INDUSTRY_ENTITY_FLAG_STOCKPILING;
++	}
 +}
 +
 +bool HasNativeEntity(Ttd3dBridge::EntityKind kind, uint32_t id) noexcept
@@ -2513,29 +2598,34 @@ index 0000000000..a04deb6aee
 +	uint32_t index = 0;
 +	auto append = [&](Ttd3dBridge::EntityKind kind, uint32_t id, uint32_t parent_id, uint32_t metric_a,
 +		uint32_t metric_b, uint32_t metric_c, uint32_t metric_d, uint8_t owner, std::string_view name,
-+		uint64_t accepted, uint64_t rated, int32_t tile_x, int32_t tile_y) {
++		uint64_t accepted, uint64_t rated, int32_t tile_x, int32_t tile_y, uint16_t reserved = 0) {
 +		if (index++ < offset || shared_state->entity_count >= limit) return;
 +		auto &record = shared_state->entities[shared_state->entity_count++];
 +		std::memset(&record, 0, sizeof(record));
 +		record.id = id; record.parent_id = parent_id; record.metric_a = metric_a; record.metric_b = metric_b;
 +		record.metric_c = metric_c; record.metric_d = metric_d; record.kind = static_cast<uint8_t>(kind);
-+		record.owner = owner; record.cargo_acceptance_mask = accepted; record.cargo_rating_mask = rated;
++		record.owner = owner; record.reserved = reserved; record.cargo_acceptance_mask = accepted; record.cargo_rating_mask = rated;
 +		record.tile_x = tile_x; record.tile_y = tile_y;
 +		const size_t length = std::min(name.size(), sizeof(record.name) - 1);
 +		std::memcpy(record.name, name.data(), length);
 +	};
 +	index = 0;
 +	for (const Town *town : Town::Iterate()) if (matches(Ttd3dBridge::EntityKind::Town)) {
++		uint32_t metric_c = 0, metric_d = 0;
++		uint16_t flags = 0;
++		FillTownEntityMetrics(town, metric_c, metric_d, flags);
 +		append(Ttd3dBridge::EntityKind::Town, town->index.base(), 0xFFFFFFFFu, town->cache.population,
-+			town->cache.num_houses, 0, 0, INVALID_OWNER.base(), town->GetCachedName(), 0, 0,
-+			TileX(town->xy), TileY(town->xy));
++			town->cache.num_houses, metric_c, metric_d, INVALID_OWNER.base(), town->GetCachedName(), 0, 0,
++			TileX(town->xy), TileY(town->xy), flags);
 +	}
 +	for (const Industry *industry : Industry::Iterate()) if (matches(Ttd3dBridge::EntityKind::Industry)) {
-+		uint32_t rate = 0, waiting = 0;
-+		for (const auto &cargo : industry->produced) { rate += cargo.rate; waiting += cargo.waiting; }
++		uint32_t rate = 0, waiting = 0, metric_c = 0, metric_d = 0;
++		uint16_t flags = 0;
++		uint64_t accepted_mask = 0, produced_mask = 0;
++		FillIndustryEntityMetrics(industry, rate, waiting, metric_c, metric_d, flags, accepted_mask, produced_mask);
 +		append(Ttd3dBridge::EntityKind::Industry, industry->index.base(), industry->town != nullptr ? industry->town->index.base() : 0xFFFFFFFFu,
-+			rate, waiting, 0, 0, industry->owner.base(), industry->GetCachedName(), 0, 0,
-+			TileX(industry->location.tile), TileY(industry->location.tile));
++			rate, waiting, metric_c, metric_d, industry->owner.base(), industry->GetCachedName(), accepted_mask, produced_mask,
++			TileX(industry->location.tile), TileY(industry->location.tile), flags);
 +	}
 +	for (const Station *station : Station::Iterate()) if (matches(Ttd3dBridge::EntityKind::Station)) {
 +		uint64_t accepted = 0, rated = 0, waiting = 0, ratings = 0;
@@ -2553,6 +2643,340 @@ index 0000000000..a04deb6aee
 +	}
 +	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::EntityDirectoryReady);
 +	PublishCommandResponse(sequence);
++}
++
++void ProcessQueryTownDetail(int32_t sequence) noexcept
++{
++	auto &out = shared_state->town_detail;
++	std::memset(&out, 0, sizeof(out));
++	out.exclusive_company = 0xFFu;
++	const int32_t town_value = shared_state->request_x;
++	const Town *town = (_game_mode == GameMode::Normal || _game_mode == GameMode::Editor) &&
++		town_value >= 0 && town_value <= UINT16_MAX
++		? Town::GetIfValid(TownID{static_cast<uint16_t>(town_value)})
++		: nullptr;
++	if (town == nullptr) {
++		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::TownDetailReady);
++		PublishCommandResponse(sequence);
++		return;
++	}
++
++	uint32_t metric_c = 0, metric_d = 0;
++	uint16_t flags = 0;
++	FillTownEntityMetrics(town, metric_c, metric_d, flags);
++	if (_settings_game.economy.station_noise_level) flags |= Ttd3dBridge::TOWN_DETAIL_FLAG_NOISE_ENABLED;
++	const bool wallclock = TimerGameEconomy::UsingWallclockUnits();
++	if (wallclock) flags |= Ttd3dBridge::TOWN_DETAIL_FLAG_WALLCLOCK_UNITS;
++	if (town->flags.Test(TownFlag::CustomGrowth)) flags |= Ttd3dBridge::TOWN_DETAIL_FLAG_CUSTOM_GROWTH;
++
++	out.valid = 1;
++	out.town_id = town->index.base();
++	out.tile_x = static_cast<int32_t>(TileX(town->xy));
++	out.tile_y = static_cast<int32_t>(TileY(town->xy));
++	out.population = town->cache.population;
++	out.num_houses = town->cache.num_houses;
++	out.growth_rate = town->growth_rate;
++	out.grow_counter = town->grow_counter;
++	out.growth_days = town->flags.Test(TownFlag::IsGrowing)
++		? static_cast<uint32_t>(std::max(0, RoundDivSU(static_cast<int>(town->growth_rate) + 1, Ticks::DAY_TICKS)))
++		: 0u;
++	out.flags = flags;
++	out.noise_reached = town->noise_reached;
++	out.max_noise = town->MaxTownNoise();
++	out.fund_buildings_months = town->fund_buildings_months;
++	out.road_build_months = town->road_build_months;
++	out.exclusive_company = town->exclusivity != CompanyID::Invalid() ? town->exclusivity.base() : 0xFFu;
++	out.exclusive_counter = town->exclusive_counter;
++	out.layout = to_underlying(town->layout);
++	CopyUtf8Text(out.name, town->GetCachedName());
++
++	const bool has_local_company = Company::IsValidID(_local_company);
++	if (has_local_company) {
++		out.local_unwanted_months = town->unwanted[_local_company];
++		if (town->have_ratings.Test(_local_company)) {
++			out.local_rating = town->ratings[_local_company];
++			try {
++				CopyUtf8Text(out.local_rating_label, StripOpenTTDControlCodes(GetString(GetTownRatingStringId(out.local_rating))));
++			} catch (...) {
++				CopyUtf8Text(out.local_rating_label, "Unknown");
++			}
++		} else {
++			CopyUtf8Text(out.local_rating_label, "None");
++		}
++	} else {
++		CopyUtf8Text(out.local_rating_label, "No active company");
++	}
++
++	/* Passengers & Mail supplied history, matching TownViewWindow::DrawWidget. */
++	for (auto tpe : {TownProductionEffect::Passengers, TownProductionEffect::Mail}) {
++		for (const CargoSpec *cs : CargoSpec::town_production_cargoes[tpe]) {
++			if (out.supplied_count >= Ttd3dBridge::MAX_TOWN_SUPPLIED_CARGOS) break;
++			const CargoType cargo_type = cs->Index();
++			auto &row = out.supplied[out.supplied_count++];
++			row.cargo_type = cargo_type;
++			auto it = town->GetCargoSupplied(cargo_type);
++			if (it != std::end(town->supplied)) {
++				row.production_last_month = it->history[LAST_MONTH].production;
++				row.transported_last_month = it->history[LAST_MONTH].transported;
++				row.pct_transported_last_month = static_cast<uint8_t>(ToPercent8(it->history[LAST_MONTH].PctTransported()));
++				row.production_this_month = it->history[THIS_MONTH].production;
++				row.transported_this_month = it->history[THIS_MONTH].transported;
++			}
++			try {
++				CopyUtf8Text(row.cargo_name, StripOpenTTDControlCodes(GetString(cs->name)));
++			} catch (...) {
++			}
++		}
++	}
++
++	/* Town growth cargo goals, matching TownViewWindow::DrawWidget. */
++	for (TownAcceptanceEffect effect : EnumRange(TownAcceptanceEffect::End)) {
++		if (out.goal_count >= Ttd3dBridge::MAX_TOWN_CARGO_GOALS) break;
++		if (town->goal[effect] == 0) continue;
++		if (town->goal[effect] == TOWN_GROWTH_WINTER && (TileHeight(town->xy) < LowestSnowLine() || town->cache.population <= 90)) continue;
++		if (town->goal[effect] == TOWN_GROWTH_DESERT && (GetTropicZone(town->xy) != TropicZone::Desert || town->cache.population <= 60)) continue;
++		const CargoSpec *cargo = FindFirstCargoWithTownAcceptanceEffect(effect);
++		if (cargo == nullptr) continue;
++		auto &row = out.goals[out.goal_count++];
++		row.effect = to_underlying(effect);
++		row.cargo_type = cargo->Index();
++		row.delivered_last_month = town->received[effect].old_act;
++		row.goal = town->goal[effect];
++		if (town->goal[effect] == TOWN_GROWTH_DESERT || town->goal[effect] == TOWN_GROWTH_WINTER) {
++			row.flags |= 0x01u;
++			if (town->received[effect].old_act > 0) row.flags |= 0x02u;
++			else if (town->goal[effect] == TOWN_GROWTH_WINTER && TileHeight(town->xy) < GetSnowLine()) row.flags |= 0x04u;
++		} else if (town->received[effect].old_act >= town->goal[effect]) {
++			row.flags |= 0x02u;
++		}
++		try {
++			CopyUtf8Text(row.cargo_name, StripOpenTTDControlCodes(GetString(cargo->name)));
++		} catch (...) {
++		}
++	}
++
++	/* Company ratings, matching TownAuthorityWindow::DrawRatings. */
++	for (const Company *c : Company::Iterate()) {
++		if (out.rating_count >= Ttd3dBridge::MAX_TOWN_COMPANY_RATINGS) break;
++		if (!town->have_ratings.Test(c->index) && town->exclusivity != c->index) continue;
++		auto &row = out.ratings[out.rating_count++];
++		row.company_id = c->index.base();
++		row.rating = town->ratings[c->index];
++		if (has_local_company && c->index == _local_company) row.flags |= 0x01u;
++		if (town->exclusivity == c->index && town->exclusive_counter > 0) row.flags |= 0x02u;
++		if (town->statues.Test(c->index)) row.flags |= 0x04u;
++		if (town->unwanted[c->index] > 0) row.flags |= 0x08u;
++		try {
++			CopyUtf8Text(row.company_name, StripOpenTTDControlCodes(GetString(STR_COMPANY_NAME, c->index)));
++			CopyUtf8Text(row.rating_label, StripOpenTTDControlCodes(GetString(GetTownRatingStringId(row.rating))));
++		} catch (...) {
++		}
++	}
++
++	/* Local Authority actions: enabled in settings, native GetMaskOfTownActions availability, and native cost. */
++	TownActions enabled_actions{};
++	enabled_actions.Set();
++	if (!_settings_game.economy.fund_roads) enabled_actions.Reset(TownAction::RoadRebuild);
++	if (!_settings_game.economy.fund_buildings) enabled_actions.Reset(TownAction::FundBuildings);
++	if (!_settings_game.economy.exclusive_rights) enabled_actions.Reset(TownAction::BuyRights);
++	if (!_settings_game.economy.bribe) enabled_actions.Reset(TownAction::Bribe);
++
++	TownActions available_actions{};
++	const bool can_query_company_actions = (_game_mode == GameMode::Normal) && has_local_company && !(_networking && _network_dedicated);
++	const Money available_money = can_query_company_actions ? GetAvailableMoney(_local_company) : Money{0};
++	if (can_query_company_actions) {
++		Backup<CompanyID> cur_company(_current_company, _local_company);
++		available_actions = GetMaskOfTownActions(_local_company, town);
++		cur_company.Restore();
++	}
++
++	const std::array<StringID, to_underlying(TownAction::End)> action_tooltips = {
++		STR_LOCAL_AUTHORITY_ACTION_TOOLTIP_SMALL_ADVERTISING,
++		STR_LOCAL_AUTHORITY_ACTION_TOOLTIP_MEDIUM_ADVERTISING,
++		STR_LOCAL_AUTHORITY_ACTION_TOOLTIP_LARGE_ADVERTISING,
++		wallclock ? STR_LOCAL_AUTHORITY_ACTION_TOOLTIP_ROAD_RECONSTRUCTION_MINUTES : STR_LOCAL_AUTHORITY_ACTION_TOOLTIP_ROAD_RECONSTRUCTION_MONTHS,
++		STR_LOCAL_AUTHORITY_ACTION_TOOLTIP_STATUE_OF_COMPANY,
++		STR_LOCAL_AUTHORITY_ACTION_TOOLTIP_NEW_BUILDINGS,
++		wallclock ? STR_LOCAL_AUTHORITY_ACTION_TOOLTIP_EXCLUSIVE_TRANSPORT_MINUTES : STR_LOCAL_AUTHORITY_ACTION_TOOLTIP_EXCLUSIVE_TRANSPORT_MONTHS,
++		STR_LOCAL_AUTHORITY_ACTION_TOOLTIP_BRIBE,
++	};
++
++	for (TownAction action : EnumRange(TownAction::End)) {
++		if (out.action_count >= Ttd3dBridge::MAX_TOWN_ACTIONS) break;
++		const uint8_t idx = to_underlying(action);
++		auto &row = out.actions[out.action_count++];
++		const Money action_cost = _price[Price::TownAction] * GetTownActionCost(action) >> 8;
++		row.action = idx;
++		row.cost = static_cast<int64_t>(action_cost);
++		if (enabled_actions.Test(action)) row.flags |= 0x01u;
++		if (available_actions.Test(action)) row.flags |= 0x02u;
++		/* Match TownAuthorityWindow::DrawWidget: the action must cost strictly less than available cash. */
++		if (can_query_company_actions && action_cost < available_money) row.flags |= 0x04u;
++		try {
++			CopyUtf8Text(row.name, StripOpenTTDControlCodes(GetString(STR_LOCAL_AUTHORITY_ACTION_SMALL_ADVERTISING_CAMPAIGN + idx)));
++			CopyUtf8Text(row.description, StripOpenTTDControlCodes(GetString(action_tooltips[idx], action_cost)));
++		} catch (...) {
++		}
++	}
++
++	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::TownDetailReady);
++	PublishCommandResponse(sequence);
++}
++
++void ProcessQueryIndustryDetail(int32_t sequence) noexcept
++{
++	auto &out = shared_state->industry_detail;
++	std::memset(&out, 0, sizeof(out));
++	out.town_id = 0xFFFFFFFFu;
++	out.owner = INVALID_OWNER.base();
++	out.founder = INVALID_OWNER.base();
++	out.exclusive_supplier = INVALID_OWNER.base();
++	out.exclusive_consumer = INVALID_OWNER.base();
++
++	const int32_t industry_value = shared_state->request_x;
++	const Industry *industry = (_game_mode == GameMode::Normal || _game_mode == GameMode::Editor) &&
++		industry_value >= 0 && industry_value <= UINT16_MAX
++		? Industry::GetIfValid(IndustryID{static_cast<uint16_t>(industry_value)})
++		: nullptr;
++	if (industry == nullptr) {
++		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::IndustryDetailReady);
++		PublishCommandResponse(sequence);
++		return;
++	}
++
++	const IndustrySpec *spec = GetIndustrySpec(industry->type);
++	const bool stockpiling = spec != nullptr &&
++		spec->callback_mask.Any({IndustryCallbackMask::ProductionCargoArrival, IndustryCallbackMask::Production256Ticks});
++
++	out.valid = 1;
++	out.industry_id = industry->index.base();
++	out.town_id = industry->town != nullptr ? industry->town->index.base() : 0xFFFFFFFFu;
++	out.tile_x = static_cast<int32_t>(TileX(industry->location.tile));
++	out.tile_y = static_cast<int32_t>(TileY(industry->location.tile));
++	const TileIndex centre = industry->location.GetCentreTile();
++	out.centre_tile_x = static_cast<int32_t>(TileX(centre));
++	out.centre_tile_y = static_cast<int32_t>(TileY(centre));
++	out.width = industry->location.w;
++	out.height = industry->location.h;
++	out.industry_type = industry->type;
++	out.prod_level = industry->prod_level;
++	out.prod_level_pct = static_cast<uint16_t>(std::clamp(
++		RoundDivSU(static_cast<int>(industry->prod_level) * 100, PRODLEVEL_DEFAULT), 0, static_cast<int>(UINT16_MAX)));
++	out.ctlflags = industry->ctlflags.base();
++	out.owner = industry->owner.base();
++	out.founder = industry->founder.base();
++	out.exclusive_supplier = industry->exclusive_supplier.base();
++	out.exclusive_consumer = industry->exclusive_consumer.base();
++	if (industry->prod_level == PRODLEVEL_CLOSURE) out.flags |= Ttd3dBridge::INDUSTRY_ENTITY_FLAG_CLOSING;
++	if (stockpiling) out.flags |= Ttd3dBridge::INDUSTRY_ENTITY_FLAG_STOCKPILING;
++	if (TimerGameEconomy::UsingWallclockUnits()) out.flags |= Ttd3dBridge::INDUSTRY_DETAIL_FLAG_WALLCLOCK_UNITS;
++
++	CopyUtf8Text(out.name, industry->GetCachedName());
++	if (spec != nullptr) {
++		try {
++			CopyUtf8Text(out.type_name, StripOpenTTDControlCodes(GetString(spec->name)));
++		} catch (...) {
++		}
++	}
++	if (industry->town != nullptr) {
++		CopyUtf8Text(out.town_name, industry->town->GetCachedName());
++	}
++
++	for (const auto &p : industry->produced) {
++		if (!IsValidCargoType(p.cargo)) continue;
++		if (out.produced_count >= Ttd3dBridge::MAX_INDUSTRY_PRODUCED_CARGOS) break;
++		auto &row = out.produced[out.produced_count++];
++		row.cargo_type = p.cargo;
++		row.rate = p.rate;
++		row.waiting = p.waiting;
++		row.production_last_month = p.history[LAST_MONTH].production;
++		row.transported_last_month = p.history[LAST_MONTH].transported;
++		row.pct_transported_last_month = static_cast<uint8_t>(ToPercent8(p.history[LAST_MONTH].PctTransported()));
++		row.production_this_month = p.history[THIS_MONTH].production;
++		row.transported_this_month = p.history[THIS_MONTH].transported;
++		if (const CargoSpec *cs = CargoSpec::Get(p.cargo); cs != nullptr) {
++			try {
++				CopyUtf8Text(row.cargo_name, StripOpenTTDControlCodes(GetString(cs->name)));
++			} catch (...) {
++			}
++		}
++	}
++
++	for (const auto &a : industry->accepted) {
++		if (!IsValidCargoType(a.cargo)) continue;
++		if (out.accepted_count >= Ttd3dBridge::MAX_INDUSTRY_ACCEPTED_CARGOS) break;
++		auto &row = out.accepted[out.accepted_count++];
++		row.cargo_type = a.cargo;
++		row.waiting = a.waiting;
++		if (stockpiling) row.flags |= 0x01u;
++		if (a.history != nullptr) {
++			row.flags |= 0x02u;
++			row.accepted_last_month = (*a.history)[LAST_MONTH].accepted;
++			row.accepted_this_month = (*a.history)[THIS_MONTH].accepted;
++		}
++		if (const CargoSpec *cs = CargoSpec::Get(a.cargo); cs != nullptr) {
++			try {
++				CopyUtf8Text(row.cargo_name, StripOpenTTDControlCodes(GetString(cs->name)));
++			} catch (...) {
++			}
++		}
++	}
++
++	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::IndustryDetailReady);
++	PublishCommandResponse(sequence);
++}
++
++void ProcessDoTownActionCommand(int32_t sequence) noexcept
++{
++	const int32_t town_value = shared_state->request_x;
++	const uint32_t arg = shared_state->request_argument;
++	const uint32_t action_value = arg & 0xFFFFu;
++	const bool quote_only = (arg & Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY) != 0;
++
++	shared_state->command_result = 0;
++	shared_state->command_cost = 0;
++	shared_state->command_error = INVALID_STRING_ID.base();
++	shared_state->command_extra_error = INVALID_STRING_ID.base();
++	std::memset(shared_state->command_error_text, 0, sizeof(shared_state->command_error_text));
++	std::memset(shared_state->command_extra_error_text, 0, sizeof(shared_state->command_extra_error_text));
++	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
++
++	if (_networking && _network_dedicated) {
++		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
++		PublishCommandResponse(sequence);
++		return;
++	}
++	if (_game_mode != GameMode::Normal || !Company::IsValidID(_local_company) || !Company::IsValidID(_current_company)) {
++		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
++		PublishCommandResponse(sequence);
++		return;
++	}
++	Town *town = (town_value >= 0 && town_value <= UINT16_MAX)
++		? Town::GetIfValid(TownID{static_cast<uint16_t>(town_value)})
++		: nullptr;
++	if (town == nullptr || action_value >= to_underlying(TownAction::End)) {
++		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
++		PublishCommandResponse(sequence);
++		return;
++	}
++
++	const TownAction action = static_cast<TownAction>(action_value);
++	const CommandCost estimate = Command<Commands::TownAction>::Do(DoCommandFlag::QueryCost, town->index, action);
++	if (quote_only) {
++		shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
++		shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
++		SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
++		if (estimate.Failed()) {
++			shared_state->command_error = estimate.GetErrorMessage().base();
++			shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
++		}
++		PublishCommandResponse(sequence);
++		return;
++	}
++
++	PostNativeCommand(sequence, estimate, [&](auto callback) {
++		return Command<Commands::TownAction>::Post(callback, town->xy, town->index, action);
++	});
 +}
 +
 +void ProcessListNewGRFs(int32_t sequence) noexcept
@@ -4090,13 +4514,14 @@ index 0000000000..a04deb6aee
 +				out.entity_id = GetIndustryIndex(tile).base();
 +				if (const Industry *industry = Industry::Get(GetIndustryIndex(tile)); industry != nullptr) {
 +					out.reserved = industry->type;
-+					uint32_t rate = 0;
-+					uint32_t waiting = 0;
-+					for (const auto &cargo : industry->produced) { rate += cargo.rate; waiting += cargo.waiting; }
++					uint32_t rate = 0, waiting = 0, metric_c = 0, metric_d = 0;
++					uint16_t ind_flags = 0;
++					uint64_t accepted_mask = 0, produced_mask = 0;
++					FillIndustryEntityMetrics(industry, rate, waiting, metric_c, metric_d, ind_flags, accepted_mask, produced_mask);
 +					AddNativeEntity(Ttd3dBridge::EntityKind::Industry, industry->index.base(),
 +						industry->town != nullptr ? industry->town->index.base() : 0xFFFFFFFFu,
-+						rate, waiting, industry->owner.base(), industry->GetCachedName(), 0, industry->type, 0, 0,
-+						TileX(industry->location.tile), TileY(industry->location.tile));
++						rate, waiting, industry->owner.base(), industry->GetCachedName(), metric_c, metric_d,
++						accepted_mask, produced_mask, TileX(industry->location.tile), TileY(industry->location.tile), ind_flags);
 +				}
 +			} else if (tile_type == TileType::House) {
 +				HouseID house_id = GetHouseType(tile);
@@ -4117,9 +4542,12 @@ index 0000000000..a04deb6aee
 +				const Town *town = Town::GetByTile(tile_index);
 +				if (town != nullptr) {
 +					out.parent_id = town->index.base();
++					uint32_t metric_c = 0, metric_d = 0;
++					uint16_t town_flags = 0;
++					FillTownEntityMetrics(town, metric_c, metric_d, town_flags);
 +					AddNativeEntity(Ttd3dBridge::EntityKind::Town, town->index.base(), 0xFFFFFFFFu,
-+						town->cache.population, town->cache.num_houses, INVALID_OWNER.base(), town->GetCachedName(), 0, 0, 0, 0,
-+						TileX(town->xy), TileY(town->xy));
++						town->cache.population, town->cache.num_houses, INVALID_OWNER.base(), town->GetCachedName(),
++						metric_c, metric_d, 0, 0, TileX(town->xy), TileY(town->xy), town_flags);
 +				}
 +			} else if (tile_type == TileType::Trees) {
 +				// Preserve the native tree identity and growth state for the 3D fallback renderer.
@@ -4833,6 +5261,12 @@ index 0000000000..a04deb6aee
 +		ProcessReplaceDepotVehiclesCommand(request_sequence);
 +	} else if (kind == Ttd3dBridge::RequestKind::ListEntities) {
 +		ProcessListEntities(request_sequence);
++	} else if (kind == Ttd3dBridge::RequestKind::QueryTownDetail) {
++		ProcessQueryTownDetail(request_sequence);
++	} else if (kind == Ttd3dBridge::RequestKind::QueryIndustryDetail) {
++		ProcessQueryIndustryDetail(request_sequence);
++	} else if (kind == Ttd3dBridge::RequestKind::DoTownAction) {
++		ProcessDoTownActionCommand(request_sequence);
 +	} else if (kind == Ttd3dBridge::RequestKind::ListObjectSpecs) {
 +		CopyNativeObjectSpecs(static_cast<uint32_t>(std::max(shared_state->request_x, 0)),
 +			std::clamp(shared_state->request_argument, 1u, Ttd3dBridge::MAX_OBJECT_SPECS));
@@ -5540,10 +5974,10 @@ index 0000000000..0d8bfd899d
 +#endif // TTD3D_BRIDGE_H
 diff --git a/src/ttd3d_bridge_protocol.h b/src/ttd3d_bridge_protocol.h
 new file mode 100644
-index 0000000000..16db66826e
+index 0000000000..fe0d04cce8
 --- /dev/null
 +++ b/src/ttd3d_bridge_protocol.h
-@@ -0,0 +1,827 @@
+@@ -0,0 +1,997 @@
 +/*
 + * TTD3D/OpenTTD local snapshot protocol.
 + * This header is included by both the OpenTTD process and the Unreal client.
@@ -5559,11 +5993,11 @@ index 0000000000..16db66826e
 +
 +namespace Ttd3dBridge {
 +
-+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v142";
-+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v142.RequestMutex";
-+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v142.ServerMutex";
++inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v143";
++inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v143.RequestMutex";
++inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v143.ServerMutex";
 +inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-+inline constexpr uint32_t VERSION = 142;
++inline constexpr uint32_t VERSION = 143;
 +/** request_argument bit used by native build requests that should only quote QueryCost. */
 +inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
 +inline constexpr uint32_t MAX_GROUPS = 1024;
@@ -5662,6 +6096,8 @@ index 0000000000..16db66826e
 +	NewGRFParametersReady = 15,
 +	NewGRFContentReady = 16,
 +	AutoReplaceCandidatesReady = 17,
++	TownDetailReady = 18,
++	IndustryDetailReady = 19,
 +};
 +
 +enum class RequestKind : uint32_t {
@@ -5779,6 +6215,9 @@ index 0000000000..16db66826e
 +	ReplaceDepotVehicles = 109,
 +	BuildSignalLine = 110,
 +	RemoveSignalLine = 111,
++	QueryTownDetail = 114,
++	QueryIndustryDetail = 115,
++	DoTownAction = 116,
 +};
 +
 +inline constexpr uint32_t NATIVE_NETWORKING_FLAG = 1u << 8;
@@ -5855,21 +6294,174 @@ index 0000000000..16db66826e
 +
 +enum class EntityKind : uint8_t { Station = 1, Industry = 2, Town = 3 };
 +
++/** Town entity flags published in NativeEntityRecord::reserved and TownDetailRecord::flags. */
++inline constexpr uint16_t TOWN_ENTITY_FLAG_IS_GROWING = 1u << 0;
++inline constexpr uint16_t TOWN_ENTITY_FLAG_IS_CITY = 1u << 1;
++inline constexpr uint16_t TOWN_ENTITY_FLAG_FUNDED_BUILDINGS = 1u << 2;
++inline constexpr uint16_t TOWN_ENTITY_FLAG_ROAD_REBUILD = 1u << 3;
++inline constexpr uint16_t TOWN_ENTITY_FLAG_HAS_LOCAL_RATING = 1u << 4;
++inline constexpr uint16_t TOWN_ENTITY_FLAG_HAS_LOCAL_STATUE = 1u << 5;
++inline constexpr uint16_t TOWN_ENTITY_FLAG_LOCAL_EXCLUSIVE = 1u << 6;
++inline constexpr uint16_t TOWN_ENTITY_FLAG_OTHER_EXCLUSIVE = 1u << 7;
++inline constexpr uint16_t TOWN_ENTITY_FLAG_LOCAL_UNWANTED = 1u << 8;
++inline constexpr uint16_t TOWN_DETAIL_FLAG_NOISE_ENABLED = 1u << 9;
++inline constexpr uint16_t TOWN_DETAIL_FLAG_WALLCLOCK_UNITS = 1u << 10;
++inline constexpr uint16_t TOWN_DETAIL_FLAG_CUSTOM_GROWTH = 1u << 11;
++
++/** Industry entity flags published in NativeEntityRecord::reserved and IndustryDetailRecord::flags. */
++inline constexpr uint16_t INDUSTRY_ENTITY_FLAG_CLOSING = 1u << 0;
++inline constexpr uint16_t INDUSTRY_ENTITY_FLAG_STOCKPILING = 1u << 1;
++inline constexpr uint16_t INDUSTRY_DETAIL_FLAG_WALLCLOCK_UNITS = 1u << 2;
++
++inline constexpr uint32_t MAX_TOWN_SUPPLIED_CARGOS = 16;
++inline constexpr uint32_t MAX_TOWN_CARGO_GOALS = 8;
++inline constexpr uint32_t MAX_TOWN_COMPANY_RATINGS = 16;
++inline constexpr uint32_t MAX_TOWN_ACTIONS = 8;
++inline constexpr uint32_t MAX_TOWN_ACTION_NAME_BYTES = 96;
++inline constexpr uint32_t MAX_TOWN_ACTION_DESC_BYTES = 256;
++inline constexpr uint32_t MAX_INDUSTRY_PRODUCED_CARGOS = 16;
++inline constexpr uint32_t MAX_INDUSTRY_ACCEPTED_CARGOS = 16;
++
 +struct NativeEntityRecord {
 +	uint32_t id;
 +	uint32_t parent_id;
-+	uint32_t metric_a;
-+	uint32_t metric_b;
-+	uint32_t metric_c;
-+	uint32_t metric_d; // Native industry type for Industry entities; otherwise reserved for future metrics.
++	uint32_t metric_a; // Station: facilities; Industry: summed produced rate; Town: population.
++	uint32_t metric_b; // Station: total waiting; Industry: summed produced waiting; Town: num_houses.
++	uint32_t metric_c; // Station: avg rating; Industry: prod_level[0:7] | ctlflags[8:15] | produced_cnt[16:23] | accepted_cnt[24:31]; Town: growth_rate[0:15] | grow_counter[16:31].
++	uint32_t metric_d; // Station: rated_count; Industry: native industry type; Town: local_rating(int16)[0:15] | growth_days[16:31].
 +	uint8_t kind;
 +	uint8_t owner;
-+	uint16_t reserved;
-+	uint64_t cargo_acceptance_mask;
-+	uint64_t cargo_rating_mask;
++	uint16_t reserved; // Town: TOWN_ENTITY_FLAG_*; Industry: INDUSTRY_ENTITY_FLAG_*.
++	uint64_t cargo_acceptance_mask; // Station/Industry: accepted cargo bitmask.
++	uint64_t cargo_rating_mask; // Station: rated cargo bitmask; Industry: produced cargo bitmask.
 +	char name[MAX_ENTITY_NAME_BYTES];
 +	int32_t tile_x;
 +	int32_t tile_y;
++};
++
++struct TownSuppliedCargoRecord {
++	uint8_t cargo_type;
++	uint8_t pct_transported_last_month; // OpenTTD ToPercent8(history[LAST_MONTH].PctTransported()), 0..100.
++	uint16_t reserved;
++	uint32_t production_last_month;
++	uint32_t transported_last_month;
++	uint32_t production_this_month;
++	uint32_t transported_this_month;
++	char cargo_name[64];
++};
++
++struct TownCargoGoalRecord {
++	uint8_t effect; // Native TownAcceptanceEffect.
++	uint8_t cargo_type;
++	uint8_t flags; // bit 0: general (winter/desert); bit 1: met; bit 2: winter_only.
++	uint8_t reserved;
++	uint32_t delivered_last_month;
++	uint32_t goal;
++	char cargo_name[64];
++};
++
++struct TownCompanyRatingRecord {
++	uint8_t company_id;
++	uint8_t flags; // bit 0: local company; bit 1: exclusive rights; bit 2: statue; bit 3: unwanted.
++	int16_t rating; // OpenTTD raw rating (-1000..1000).
++	char company_name[64];
++	char rating_label[64];
++};
++
++struct TownActionRecord {
++	uint8_t action; // Native TownAction (0..7).
++	uint8_t flags; // bit 0: enabled in settings; bit 1: available via GetMaskOfTownActions; bit 2: affordable.
++	uint16_t reserved;
++	uint32_t reserved2;
++	int64_t cost; // Native OpenTTD cost (_price[Price::TownAction] * GetTownActionCost(action) >> 8).
++	char name[MAX_TOWN_ACTION_NAME_BYTES];
++	char description[MAX_TOWN_ACTION_DESC_BYTES];
++};
++
++struct TownDetailRecord {
++	uint32_t valid;
++	uint32_t town_id;
++	int32_t tile_x;
++	int32_t tile_y;
++	uint32_t population;
++	uint32_t num_houses;
++	uint16_t growth_rate; // Native Town::growth_rate (ticks; 0xFFFF = none).
++	uint16_t grow_counter; // Native Town::grow_counter (ticks remaining).
++	uint32_t growth_days; // RoundDivSU(growth_rate + 1, Ticks::DAY_TICKS) when growing, else 0.
++	uint16_t flags; // TOWN_ENTITY_FLAG_* and TOWN_DETAIL_FLAG_*.
++	uint16_t noise_reached;
++	uint16_t max_noise;
++	uint8_t fund_buildings_months;
++	uint8_t road_build_months;
++	uint8_t exclusive_company; // 0xFF when none.
++	uint8_t exclusive_counter;
++	uint8_t local_unwanted_months;
++	uint8_t layout; // Native TownLayout.
++	int16_t local_rating; // Raw rating when local company has a rating, else 0.
++	uint16_t reserved;
++	char name[MAX_ENTITY_NAME_BYTES];
++	char local_rating_label[64];
++	uint32_t supplied_count;
++	TownSuppliedCargoRecord supplied[MAX_TOWN_SUPPLIED_CARGOS];
++	uint32_t goal_count;
++	TownCargoGoalRecord goals[MAX_TOWN_CARGO_GOALS];
++	uint32_t rating_count;
++	TownCompanyRatingRecord ratings[MAX_TOWN_COMPANY_RATINGS];
++	uint32_t action_count;
++	TownActionRecord actions[MAX_TOWN_ACTIONS];
++};
++
++struct IndustryProducedCargoRecord {
++	uint8_t cargo_type;
++	uint8_t rate; // Native ProducedCargo::rate (0..255).
++	uint8_t pct_transported_last_month; // OpenTTD ToPercent8(history[LAST_MONTH].PctTransported()), 0..100.
++	uint8_t reserved;
++	uint16_t waiting;
++	uint16_t production_last_month;
++	uint16_t transported_last_month;
++	uint16_t production_this_month;
++	uint16_t transported_this_month;
++	uint16_t reserved2;
++	char cargo_name[64];
++};
++
++struct IndustryAcceptedCargoRecord {
++	uint8_t cargo_type;
++	uint8_t flags; // bit 0: stockpiling; bit 1: has_history.
++	uint16_t waiting;
++	uint16_t accepted_last_month;
++	uint16_t accepted_this_month;
++	char cargo_name[64];
++};
++
++struct IndustryDetailRecord {
++	uint32_t valid;
++	uint32_t industry_id;
++	uint32_t town_id; // 0xFFFFFFFF when none.
++	int32_t tile_x;
++	int32_t tile_y;
++	int32_t centre_tile_x;
++	int32_t centre_tile_y;
++	uint16_t width;
++	uint16_t height;
++	uint8_t industry_type;
++	uint8_t prod_level; // Native Industry::prod_level (0=closure, 16=default, 128=max).
++	uint8_t ctlflags;
++	uint8_t owner;
++	uint8_t founder;
++	uint8_t exclusive_supplier;
++	uint8_t exclusive_consumer;
++	uint8_t reserved_byte;
++	uint16_t flags; // INDUSTRY_ENTITY_FLAG_* and INDUSTRY_DETAIL_FLAG_*.
++	uint16_t prod_level_pct; // RoundDivSU(prod_level * 100, PRODLEVEL_DEFAULT).
++	char name[MAX_ENTITY_NAME_BYTES];
++	char type_name[MAX_INDUSTRY_TYPE_NAME_BYTES];
++	char town_name[MAX_ENTITY_NAME_BYTES];
++	uint32_t produced_count;
++	IndustryProducedCargoRecord produced[MAX_INDUSTRY_PRODUCED_CARGOS];
++	uint32_t accepted_count;
++	IndustryAcceptedCargoRecord accepted[MAX_INDUSTRY_ACCEPTED_CARGOS];
++	uint32_t reserved_tail;
 +};
 +
 +struct StationCargoRecord {
@@ -6327,6 +6919,8 @@ index 0000000000..16db66826e
 +	SubsidyRecord subsidies[MAX_SUBSIDIES];
 +	char native_company_name[MAX_COMPANY_NAME_BYTES];
 +	char native_president_name[MAX_PRESIDENT_NAME_BYTES];
++	TownDetailRecord town_detail;
++	IndustryDetailRecord industry_detail;
 +};
 +
 +static_assert(sizeof(TileRecord) == 48);
@@ -6356,8 +6950,18 @@ index 0000000000..16db66826e
 +static_assert(sizeof(NewGRFParameterRecord) == 408);
 +static_assert(sizeof(NewGRFContentRecord) == 740);
 +static_assert(sizeof(SharedState::GameOptionRecord) == 5756);
++static_assert(sizeof(TownSuppliedCargoRecord) == 84);
++static_assert(sizeof(TownCargoGoalRecord) == 76);
++static_assert(sizeof(TownCompanyRatingRecord) == 132);
++static_assert(sizeof(TownActionRecord) == 368);
++static_assert(sizeof(TownDetailRecord) == 7232);
++static_assert(sizeof(IndustryProducedCargoRecord) == 80);
++static_assert(sizeof(IndustryAcceptedCargoRecord) == 72);
++static_assert(sizeof(IndustryDetailRecord) == 2808);
 +static_assert(std::is_standard_layout_v<TileRecord>);
 +static_assert(std::is_standard_layout_v<VehicleRecord>);
++static_assert(std::is_standard_layout_v<TownDetailRecord>);
++static_assert(std::is_standard_layout_v<IndustryDetailRecord>);
 +static_assert(std::is_standard_layout_v<SharedState>);
 +static_assert(offsetof(SharedState, request_kind) % alignof(uint32_t) == 0);
 +static_assert(std::atomic_ref<int32_t>::is_always_lock_free);
@@ -6366,7 +6970,7 @@ index 0000000000..16db66826e
 +static_assert(offsetof(SharedState, vehicle_details) == 3051160);
 +static_assert(offsetof(SharedState, groups) == 12881568);
 +static_assert(offsetof(SharedState, engine_count) == 18296496);
-+static_assert(sizeof(SharedState) == 28882480);
++static_assert(sizeof(SharedState) == 28892520);
 +
 +} // namespace Ttd3dBridge
 +
