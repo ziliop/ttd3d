@@ -6119,12 +6119,12 @@ bool ATtdGameWorldActor::SetNativeGameOption(const FString& Name, int32 Value)
         FString::Printf(TEXT("OpenTTD rejected %s = %d."), *Name, Value));
 }
 
-bool ATtdGameWorldActor::StartNativeScenarioEditor()
+bool ATtdGameWorldActor::StartNativeScenarioEditor(const FTtdOpenTTDScenarioEditorOptions& Options)
 {
     if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient) return false;
-    return SubmitOrQueueNativeAction([this]()
+    return SubmitOrQueueNativeAction([this, Options]()
         {
-            return NativeOpenTTDClient && NativeOpenTTDClient->RequestStartScenarioEditor();
+            return NativeOpenTTDClient && NativeOpenTTDClient->RequestStartScenarioEditor(Options);
         },
         TEXT("Entering the OpenTTD Scenario Editor; the current world will be replaced."),
         TEXT("OpenTTD is busy; try opening Scenario Editor again."));

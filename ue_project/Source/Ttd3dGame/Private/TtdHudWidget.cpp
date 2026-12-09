@@ -496,6 +496,45 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeScenarioPreviewPanel()
         });
 }
 
+TSharedRef<SWidget> STtdHudWidget::BuildNativeScenarioSetupWidget()
+{
+    return SNew(SVerticalBox)
++ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+                        [
+                            SNew(SHorizontalBox).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->IsNativeOpenTTDViewportMode() ? EVisibility::Visible : EVisibility::Collapsed; })
+                            + SHorizontalBox::Slot().FillWidth(1.0f).Padding(1.0f)
+                            [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { InitializeNativeNewGameWorldOptions(); NativeNewGameMapX = NativeNewGameMapX >= 12 ? 6 : NativeNewGameMapX + 1; return FReply::Handled(); })
+                                [ SNew(STextBlock).Justification(ETextJustify::Center).Text_Lambda([this]() { InitializeNativeNewGameWorldOptions(); return FText::FromString(FString::Printf(TEXT("Map X: %u"), 1u << NativeNewGameMapX)); }) ] ]
+                            + SHorizontalBox::Slot().FillWidth(1.0f).Padding(1.0f)
+                            [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { InitializeNativeNewGameWorldOptions(); NativeNewGameMapY = NativeNewGameMapY >= 12 ? 6 : NativeNewGameMapY + 1; return FReply::Handled(); })
+                                [ SNew(STextBlock).Justification(ETextJustify::Center).Text_Lambda([this]() { InitializeNativeNewGameWorldOptions(); return FText::FromString(FString::Printf(TEXT("Map Y: %u"), 1u << NativeNewGameMapY)); }) ] ]
+                            + SHorizontalBox::Slot().FillWidth(1.15f).Padding(1.0f)
+                            [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { InitializeNativeNewGameWorldOptions(); NativeNewGameLandscape = (NativeNewGameLandscape + 1) % 4; return FReply::Handled(); })
+                                [ SNew(STextBlock).Justification(ETextJustify::Center).Text_Lambda([this]() { InitializeNativeNewGameWorldOptions(); static const TCHAR* Names[] = { TEXT("Temperate"), TEXT("Arctic"), TEXT("Tropic"), TEXT("Toyland") }; return FText::FromString(FString::Printf(TEXT("Climate: %s"), Names[NativeNewGameLandscape])); }) ] ]
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 1.0f)
+                        [ SNew(SHorizontalBox).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->IsNativeOpenTTDViewportMode() ? EVisibility::Visible : EVisibility::Collapsed; })
+                            + SHorizontalBox::Slot().FillWidth(1.0f).Padding(1.0f)
+                            [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { bNativeScenarioRandomTerrain = !bNativeScenarioRandomTerrain; return FReply::Handled(); })
+                                [ SNew(STextBlock).Justification(ETextJustify::Center).Text_Lambda([this]() { return FText::FromString(bNativeScenarioRandomTerrain ? TEXT("Terrain: Random") : TEXT("Terrain: Flat")); }) ] ]
+                            + SHorizontalBox::Slot().FillWidth(0.8f).Padding(1.0f)
+                            [ SNew(SEditableTextBox).IsEnabled_Lambda([this]() { return !bNativeScenarioRandomTerrain; }).MinDesiredWidth(70.0f)
+                                .Text_Lambda([this]() { return FText::AsNumber(NativeScenarioFlatHeight); }).HintText(FText::FromString(TEXT("Flat height")))
+                                .OnTextCommitted_Lambda([this](const FText& Text, ETextCommit::Type) { const FString Value = Text.ToString(); if (Value.IsNumeric()) NativeScenarioFlatHeight = static_cast<uint8>(FMath::Clamp(FCString::Atoi(*Value), 0, 255)); }) ]
+                            + SHorizontalBox::Slot().FillWidth(0.8f).Padding(1.0f)
+                            [ SNew(SEditableTextBox).MinDesiredWidth(70.0f)
+                                .Text_Lambda([this]() { InitializeNativeNewGameWorldOptions(); return FText::AsNumber(NativeNewGameStartingYear); }).HintText(FText::FromString(TEXT("Starting year")))
+                                .OnTextCommitted_Lambda([this](const FText& Text, ETextCommit::Type) { const FString Value = Text.ToString(); if (Value.IsNumeric()) NativeNewGameStartingYear = FMath::Clamp(FCString::Atoi(*Value), 0, 5000000); }) ]
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+                        [ SNew(SButton).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->IsNativeOpenTTDViewportMode() ? EVisibility::Visible : EVisibility::Collapsed; })
+                            .ButtonColorAndOpacity(FLinearColor(0.18f, 0.22f, 0.26f, 1.0f)).HAlign(HAlign_Center)
+                            .ToolTipText(FText::FromString(TEXT("Create a native OpenTTD scenario with the selected map size, climate, date and terrain.")))
+                            .OnClicked_Lambda([this]() -> FReply { if (ATtdPlayerController* PC = OwnerController.Get()) { InitializeNativeNewGameWorldOptions(); FTtdOpenTTDScenarioEditorOptions Options; Options.MapX = NativeNewGameMapX; Options.MapY = NativeNewGameMapY; Options.Landscape = NativeNewGameLandscape; Options.StartingYear = NativeNewGameStartingYear; Options.FlatHeight = NativeScenarioFlatHeight; Options.bRandomTerrain = bNativeScenarioRandomTerrain; if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA && WA->StartNativeScenarioEditor(Options)) PC->bShowGameMenu = false; } return FReply::Handled(); })
+                            [ SNew(STextBlock).Justification(ETextJustify::Center).Text(FText::FromString(TEXT("Create Scenario World"))) ] ]
+                        ;
+}
+
 TSharedRef<SWidget> STtdHudWidget::BuildNativeScenarioHeightmapButtons()
 {
     return SNew(SHorizontalBox)
@@ -3251,7 +3290,7 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
                         SNew(SVerticalBox)
                         + SVerticalBox::Slot().AutoHeight()
                         [
-                            SNew(SHorizontalBox)
+                            SNew(SHorizontalBox).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->IsNativeOpenTTDViewportMode() ? EVisibility::Visible : EVisibility::Collapsed; })
                             + SHorizontalBox::Slot().FillWidth(1.0f) [ SNew(STextBlock).Text(FText::FromString(TEXT("=== Company Finances ==="))) ]
                             + SHorizontalBox::Slot().AutoWidth()
                             [
@@ -4417,27 +4456,7 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
                         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
                         [ BuildNativeScenarioHeightmapButtons() ]
                         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
-                        [
-                            SNew(SButton)
-                            .Visibility_Lambda([this]()
-                            {
-                                const auto* PC = OwnerController.Get();
-                                return PC && PC->IsNativeOpenTTDViewportMode() ? EVisibility::Visible : EVisibility::Collapsed;
-                            })
-                            .ButtonColorAndOpacity(FLinearColor(0.18f, 0.22f, 0.26f, 1.0f))
-                            .HAlign(HAlign_Center)
-                            .ToolTipText(FText::FromString(TEXT("Replace the current map with an OpenTTD Scenario Editor world.")))
-                            .OnClicked_Lambda([this]() -> FReply
-                            {
-                                if (ATtdPlayerController* PC = OwnerController.Get())
-                                {
-                                    if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA && WA->StartNativeScenarioEditor())
-                                        PC->bShowGameMenu = false;
-                                }
-                                return FReply::Handled();
-                            })
-                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Open Scenario Editor (new world)"))) ]
-                        ]
+                        [ BuildNativeScenarioSetupWidget() ]
                         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
                         [
                             SNew(SButton)

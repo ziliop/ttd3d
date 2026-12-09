@@ -34,6 +34,16 @@ struct FTtdOpenTTDNewGameOptions
 	uint8 FreeformEdges = 1;
 };
 
+struct FTtdOpenTTDScenarioEditorOptions
+{
+	uint8 MapX = 8;
+	uint8 MapY = 8;
+	uint8 Landscape = 0;
+	int32 StartingYear = 1950;
+	uint8 FlatHeight = 1;
+	bool bRandomTerrain = false;
+};
+
 struct FTtdOpenTTDRegionSnapshot
 {
 	Ttd3dBridge::Status Status = Ttd3dBridge::Status::Unavailable;
@@ -243,7 +253,7 @@ public:
 	bool RequestStartHostedNewGame(const FTtdOpenTTDNewGameOptions& Options,
 		const Ttd3dBridge::MultiplayerHostConfigRecord& HostConfig, const FString& Password);
 	bool RequestStopHostedGame();
-	bool RequestStartScenarioEditor();
+	bool RequestStartScenarioEditor(const FTtdOpenTTDScenarioEditorOptions& Options);
 	bool RequestReturnToMenu();
 	bool RequestConnectMultiplayer(const FString& Address, const FString& ClientName, const FString& Password = FString(), bool bJoinAsSpectator = false);
 	bool RequestMultiplayerPassword(const FString& Password);

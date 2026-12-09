@@ -902,6 +902,13 @@ static void MakeNewEditorWorldDone()
 	SetLocalCompany(OWNER_NONE);
 }
 
+static bool _ttd3d_scenario_editor_random_land = false;
+
+void TTD3DSetScenarioEditorRandomLand(bool random_land)
+{
+	_ttd3d_scenario_editor_random_land = random_land;
+}
+
 static void MakeNewEditorWorld()
 {
 	_game_mode = GameMode::Editor;
@@ -911,7 +918,10 @@ static void MakeNewEditorWorld()
 	ResetGRFConfig(true);
 
 	GenerateWorldSetCallback(&MakeNewEditorWorldDone);
-	GenerateWorld(GWM_EMPTY, 1 << _settings_game.game_creation.map_x, 1 << _settings_game.game_creation.map_y);
+	const bool random_land = _ttd3d_scenario_editor_random_land;
+	_ttd3d_scenario_editor_random_land = false;
+	GenerateWorld(random_land ? GWM_RANDOM : GWM_EMPTY,
+		1 << _settings_game.game_creation.map_x, 1 << _settings_game.game_creation.map_y);
 }
 
 /**

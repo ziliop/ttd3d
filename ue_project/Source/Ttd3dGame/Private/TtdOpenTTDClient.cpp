@@ -258,9 +258,31 @@ bool FTtdOpenTTDClient::RequestQuickLoad()
     return RequestSimpleCommand(Ttd3dBridge::RequestKind::QuickLoad);
 }
 
-bool FTtdOpenTTDClient::RequestStartScenarioEditor()
+bool FTtdOpenTTDClient::RequestStartScenarioEditor(const FTtdOpenTTDScenarioEditorOptions& Options)
 {
-	return RequestSimpleCommand(Ttd3dBridge::RequestKind::StartScenarioEditor);
+	if (Options.MapX < 6 || Options.MapX > 12 || Options.MapY < 6 || Options.MapY > 12 ||
+		Options.Landscape > 3 || Options.StartingYear < 0 || Options.StartingYear > 5000000) return false;
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || !AcquireRequestMutex()) return false;
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = Options.MapX;
+	SharedState->request_y = Options.MapY;
+	SharedState->request_width = Options.FlatHeight;
+	SharedState->request_height = 0;
+	SharedState->request_argument = Options.bRandomTerrain ? 1u : 0u;
+	SharedState->new_game_settings = {};
+	SharedState->new_game_settings.landscape = Options.Landscape;
+	SharedState->new_game_settings.starting_year = Options.StartingYear;
+	FMemory::Memzero(SharedState->request_filename, sizeof(SharedState->request_filename));
+	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::StartScenarioEditor);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Ttd3dBridge::RequestKind::StartScenarioEditor;
+	return true;
+#endif
 }
 
 bool FTtdOpenTTDClient::RequestReturnToMenu()
