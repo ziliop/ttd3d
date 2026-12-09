@@ -451,6 +451,8 @@ public:
     bool RequestNativeTownDetail(uint32 TownId, bool bForceRefresh = false);
     bool RequestNativeIndustryDetail(uint32 IndustryId, bool bForceRefresh = false);
     bool RequestNativeTownAction(uint32 TownId, uint8 Action, bool bQuoteOnly = false);
+    void SetNativeTownAuthorityZone(uint32 TownId, bool bVisible);
+    bool IsNativeTownAuthorityZoneVisible(uint32 TownId) const { return NativeTownAuthorityZoneTownId == TownId; }
     const Ttd3dBridge::TownDetailRecord* GetNativeTownDetail(uint32 TownId) const;
     bool IsNativeTownDetailLoading(uint32 TownId) const;
     const Ttd3dBridge::IndustryDetailRecord* GetNativeIndustryDetail(uint32 IndustryId) const;
@@ -567,8 +569,16 @@ private:
     bool bNativeEntityDirectoryRequestPending = false;
     float NativeEntityDirectoryPendingSeconds = 0.0f;
     bool bNativeEntityDirectoryLoaded = false;
+    bool bNativeAuthorityOverviewRefreshPending = false;
+    bool bNativeMapOverviewRequestTracked = false;
     uint32 NativeEntityDirectoryRevision = 0;
     Ttd3dBridge::TownDetailRecord NativeTownDetail{};
+    uint32 NativeTownAuthorityZoneTownId = UINT32_MAX;
+    uint32 NativeMapOverviewAuthorityTownId = UINT32_MAX;
+    uint32 NativeMapOverviewRequestedTownId = UINT32_MAX;
+    uint32 NativeMapOverviewRequestedGeneration = 0;
+    uint32 NativeMapOverviewRequestedWidth = 0;
+    uint32 NativeMapOverviewRequestedHeight = 0;
     uint32 NativeTownDetailId = UINT32_MAX;
     uint32 NativeTownDetailRequestedId = UINT32_MAX;
     bool bNativeTownDetailPending = false;

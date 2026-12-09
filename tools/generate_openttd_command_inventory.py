@@ -10,7 +10,6 @@ from __future__ import annotations
 import argparse
 import csv
 import re
-import subprocess
 import sys
 from pathlib import Path
 
@@ -21,6 +20,7 @@ SRC = OPENTTD / "src"
 COMMAND_TYPES = SRC / "command_type.h"
 PROTOCOL = SRC / "ttd3d_bridge_protocol.h"
 BRIDGE = SRC / "ttd3d_bridge.cpp"
+BASE_REVISION = OPENTTD / "TTD3D_BASE_REVISION"
 DEFAULT_OUTPUT = ROOT / "Docs" / "OPENTTD_COMMAND_INVENTORY.csv"
 
 FIELDS = [
@@ -147,13 +147,11 @@ def read_commands() -> tuple[list[dict[str, str | int]], int]:
         raise ValueError("RequestKind enum changed unexpectedly; inventory needs review")
 
     try:
-        commit = subprocess.check_output(
-            ["git", "-C", str(OPENTTD), "rev-parse", "HEAD"],
-            text=True,
-            stderr=subprocess.DEVNULL,
-        ).strip()
-    except (OSError, subprocess.CalledProcessError) as error:
-        raise ValueError("Cannot determine the pinned OpenTTD source commit") from error
+        commit = BASE_REVISION.read_text(encoding="ascii").strip()
+    except OSError as error:
+        raise ValueError("Cannot read the vendored OpenTTD base revision") from error
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise ValueError(f"Invalid vendored OpenTTD base revision: {commit!r}")
 
     rows: list[dict[str, str | int]] = []
     for name, command in commands.items():
