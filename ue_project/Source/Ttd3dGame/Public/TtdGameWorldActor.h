@@ -5,6 +5,7 @@
 #include "HAL/PlatformProcess.h"
 
 #include "presentation_3d/PresentationTypes.hpp"
+#include "presentation_3d/ProceduralModels.hpp"
 #include "presentation_3d/StationPropRenderer.hpp"
 #include "presentation_3d/TerrainMeshBuilder.hpp"
 #include "presentation_3d/TrackMeshBuilder.hpp"
@@ -251,6 +252,9 @@ public:
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
     TObjectPtr<UInstancedStaticMeshComponent> CactusInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TArray<TObjectPtr<UInstancedStaticMeshComponent>> NativeTreeVariantInstances;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TTD3D|Simulation")
     int64 WorldSeed = 1337;
@@ -512,6 +516,11 @@ public:
     UStaticMesh* GetPreviewMeshForTool(uint8 ToolModeIndex) const;
 
     static UStaticMesh* BuildProceduralMeshForTest(UObject* Outer, const ttd3d::presentation::MeshData& Data);
+    UInstancedStaticMeshComponent* GetNativeTreeInstances(
+        ttd3d::presentation::NativeTreeFamily Family,
+        uint32_t Variant) const;
+    int32 GetNativeTreeVariantSlotCount() const { return NativeTreeVariantInstances.Num(); }
+    void SetupProceduralVisualsForTest() { SetupProceduralVisuals(); }
 
 protected:
     void EnsureEnvironmentLighting();

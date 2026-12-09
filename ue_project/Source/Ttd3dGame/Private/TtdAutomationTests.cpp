@@ -106,9 +106,54 @@ bool FTtd3dPlayableSmokeTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Depot mesh valid"), ProceduralModels::BuildDepotMesh().IsValid());
     TestTrue(TEXT("Station mesh valid"), ProceduralModels::BuildStationMesh().IsValid());
     TestTrue(TEXT("Waypoint marker mesh valid"), ProceduralModels::BuildWaypointMarkerMesh().IsValid());
-    TestTrue(TEXT("Tree mesh valid"), ProceduralModels::BuildTreeMesh().IsValid());
-    TestTrue(TEXT("Dying tree mesh valid"), ProceduralModels::BuildDyingTreeMesh().IsValid());
-    TestTrue(TEXT("Dead tree mesh valid"), ProceduralModels::BuildDeadTreeMesh().IsValid());
+    for (uint32 FamilyIdx = 0u; FamilyIdx < ProceduralModels::kNativeTreeFamilyCount; ++FamilyIdx)
+    {
+        const auto Family = static_cast<NativeTreeFamily>(FamilyIdx);
+        for (uint32 Variant = 0u; Variant < ProceduralModels::kTreeVariantCount; ++Variant)
+        {
+            const MeshData TreeData = ProceduralModels::BuildNativeTreeMesh(Family, Variant);
+            TestTrue(FString::Printf(TEXT("Native tree family %u variant %u valid"), FamilyIdx, Variant),
+                TreeData.IsValid() && !TreeData.positions.empty());
+            UStaticMesh* TreeSM = ATtdGameWorldActor::BuildProceduralMeshForTest(GetTransientPackage(), TreeData);
+            TestNotNull(FString::Printf(TEXT("Native tree family %u variant %u UStaticMesh built"), FamilyIdx, Variant),
+                TreeSM);
+        }
+    }
+
+    const ATtdGameWorldActor* WorldActorCDO = GetDefault<ATtdGameWorldActor>();
+    TestNotNull(TEXT("WorldActor CDO available"), WorldActorCDO);
+    if (WorldActorCDO)
+    {
+        const int32 ExpectedSlots = static_cast<int32>(
+            ProceduralModels::kNativeTreeFamilyCount * ProceduralModels::kTreeVariantCount);
+        TestEqual(TEXT("WorldActor registers all 21 native tree family+variant ISMC slots"),
+            WorldActorCDO->GetNativeTreeVariantSlotCount(), ExpectedSlots);
+        TSet<UInstancedStaticMeshComponent*> UniqueTreeComponents;
+        for (uint32 FamilyIdx = 0u; FamilyIdx < ProceduralModels::kNativeTreeFamilyCount; ++FamilyIdx)
+        {
+            const auto Family = static_cast<NativeTreeFamily>(FamilyIdx);
+            for (uint32 Variant = 0u; Variant < ProceduralModels::kTreeVariantCount; ++Variant)
+            {
+                UInstancedStaticMeshComponent* Comp = WorldActorCDO->GetNativeTreeInstances(Family, Variant);
+                TestNotNull(FString::Printf(TEXT("Tree ISMC family %u variant %u registered"), FamilyIdx, Variant), Comp);
+                if (Comp)
+                {
+                    UniqueTreeComponents.Add(Comp);
+                }
+            }
+        }
+        TestEqual(TEXT("All 21 native tree family+variant ISMCs are distinct components"),
+            UniqueTreeComponents.Num(), ExpectedSlots);
+        TestEqual(TEXT("Variant 0 aliases TreeInstances"),
+            WorldActorCDO->GetNativeTreeInstances(NativeTreeFamily::TemperateDeciduous, 0u),
+            WorldActorCDO->TreeInstances.Get());
+        TestEqual(TEXT("Variant 0 aliases ConiferTreeInstances"),
+            WorldActorCDO->GetNativeTreeInstances(NativeTreeFamily::Conifer, 0u),
+            WorldActorCDO->ConiferTreeInstances.Get());
+        TestEqual(TEXT("Variant 0 aliases CactusInstances"),
+            WorldActorCDO->GetNativeTreeInstances(NativeTreeFamily::Cactus, 0u),
+            WorldActorCDO->CactusInstances.Get());
+    }
 
     MeshData RoadMesh;
     TrackBuilder.BuildRoadMesh(Snap.roads, Engine.Map(), RoadMesh);
