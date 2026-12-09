@@ -1767,6 +1767,33 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                 return FText::GetEmpty();
             }) ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(SButton)
+            .Visibility_Lambda([GetSelectedServer, IsNativeClientDisconnected]()
+            {
+                return IsNativeClientDisconnected() == EVisibility::Visible && GetSelectedServer()
+                    ? EVisibility::Visible : EVisibility::Collapsed;
+            })
+            .IsEnabled_Lambda([GetSelectedServer]()
+            {
+                const auto* Server = GetSelectedServer();
+                return Server && (Server->flags & Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_REFRESHING) == 0;
+            })
+            .OnClicked_Lambda([this, GetSelectedServer]()
+            {
+                const auto* Server = GetSelectedServer();
+                if (!Server) return FReply::Handled();
+                const FString Address = NativeMultiplayerRecordString(Server->address, sizeof(Server->address));
+                if (ATtdPlayerController* PC = OwnerController.Get())
+                    if (ATtdGameWorldActor* WA = PC->GetWorldActor()) WA->RequestNativeMultiplayerServerRefresh(Address);
+                return FReply::Handled();
+            })
+            [ SNew(STextBlock).Text_Lambda([GetSelectedServer]()
+                {
+                    const auto* Server = GetSelectedServer();
+                    return FText::FromString(Server && (Server->flags & Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_REFRESHING) != 0
+                        ? TEXT("Checking server…") : TEXT("Refresh Server Details"));
+                }) ] ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
         [ SNew(SHorizontalBox)
             .Visibility_Lambda(IsNativeClientDisconnected)
             + SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 4.0f, 0.0f)

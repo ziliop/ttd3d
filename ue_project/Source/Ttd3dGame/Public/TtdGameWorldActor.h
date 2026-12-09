@@ -289,6 +289,7 @@ public:
     bool RequestSendNativeMultiplayerChat(uint32 DestinationType, uint32 DestinationId, const FString& Message);
     bool RequestNativeMultiplayerServerSearch(bool bInternet);
     bool RequestNativeMultiplayerServerPage(uint32 Offset);
+    bool RequestNativeMultiplayerServerRefresh(const FString& Address);
     bool IsNativeMainMenu() const { return NativeOpenTTDSnapshot.NativeGameMode == 0; }
     bool RequestNativeSavegameList();
     bool RequestNativeNewGRFCatalog(uint8 Kind);

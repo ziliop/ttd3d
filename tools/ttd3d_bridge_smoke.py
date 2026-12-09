@@ -722,12 +722,12 @@ def validate_multiplayer_lobby_snapshot(state: SharedState) -> None:
         previous_sequence = row.sequence
 
 
-MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v149"
-REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v149.RequestMutex"
-SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v149.ServerMutex"
+MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v150"
+REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v150.RequestMutex"
+SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v150.ServerMutex"
 FILE_MAP_ALL_ACCESS = 0xF001F
 EXPECTED_MAGIC = 0x33445454
-EXPECTED_VERSION = 149
+EXPECTED_VERSION = 150
 SURFACE_SNOW = 0x20
 SURFACE_DESERT = 0x40
 SURFACE_RAINFOREST = 0x80
@@ -1031,7 +1031,7 @@ def main() -> int:
                         time.sleep(0.02)
                     if state.response_sequence != sequence:
                         raise TimeoutError(f"OpenTTD did not complete intro request kind {kind}; response={state.response_sequence}, status={state.status}, command_result={state.command_result}, error={state.command_error:#x}, mode={state.native_game_mode}, paused={state.native_paused}, game_speed={state.native_game_speed}, company_valid={state.company_valid}")
-                    if kind in (56, 61, 63, 105, 117, 118, 119, 120, 121, 122, 123, 124):
+                    if kind in (56, 61, 63, 105, 117, 118, 119, 120, 121, 122, 123, 124, 125):
                         if expect_failure:
                             if state.status != 4 or state.command_result != 0 or state.command_error != INVALID_REQUEST:
                                 raise RuntimeError(
@@ -1459,8 +1459,10 @@ def main() -> int:
                         multiplayer_server_stdout = (temp_path / "multiplayer-server.stdout.log").open("wb")
                         multiplayer_server_stderr = (temp_path / "multiplayer-server.stderr.log").open("wb")
                         server_config = temp_path / "multiplayer-server.cfg"
+                        server_config_settings = ['server_name = "TTD3D TCP metadata fixture"']
                         if args.multiplayer_password_fixture:
-                            server_config.write_text('[network]\nserver_password = "TTD3D-local-fixture-secret"\n', encoding="utf-8")
+                            server_config_settings.append('server_password = "TTD3D-local-fixture-secret"')
+                        server_config.write_text("[network]\n" + "\n".join(server_config_settings) + "\n", encoding="utf-8")
                         server_command = [str(exe), "-D", args.multiplayer_join, "-c", str(server_config), "-G", str(0x5A17)]
                         multiplayer_server_process = subprocess.Popen(
                             server_command, cwd=runtime, stdout=multiplayer_server_stdout,
@@ -1479,6 +1481,62 @@ def main() -> int:
                         else:
                             raise TimeoutError(f"Temporary OpenTTD server did not listen on {args.multiplayer_join}")
                     intro_request(64)
+                    intro_request(125, request_width=64, expect_failure=True)
+                    intro_request(125, x=0, request_width=64, filename=args.multiplayer_join)
+
+                    def read_server_page() -> list[MultiplayerServerRecord]:
+                        intro_request(119, x=0, request_width=64)
+                        return [MultiplayerServerRecord.from_buffer_copy(state.multiplayer_servers[index])
+                                for index in range(state.multiplayer_server_count)]
+
+                    metadata_deadline = time.monotonic() + 20
+                    metadata_row = None
+                    expected_server_name = "TTD3D TCP metadata fixture"
+                    while time.monotonic() < metadata_deadline:
+                        rows = read_server_page()
+                        metadata_row = next((row for row in rows if row.address.decode("utf-8", errors="replace") == args.multiplayer_join), None)
+                        if metadata_row is not None and not metadata_row.flags & 1:
+                            break
+                        time.sleep(0.1)
+                    if metadata_row is None or metadata_row.flags & 1:
+                        raise TimeoutError(f"OpenTTD TCP metadata refresh did not settle for {args.multiplayer_join}")
+                    if metadata_row.status != 1:
+                        raise RuntimeError(f"OpenTTD TCP metadata refresh returned status={metadata_row.status} for live server")
+                    if metadata_row.server_name.decode("utf-8", errors="replace") != expected_server_name:
+                        raise RuntimeError(f"OpenTTD TCP metadata refresh returned server name {metadata_row.server_name!r}, expected {expected_server_name!r}")
+                    if not metadata_row.revision.startswith(b"16.0") or not (0 < metadata_row.map_width <= 2048 and 0 < metadata_row.map_height <= 2048):
+                        raise RuntimeError(
+                            f"OpenTTD TCP metadata refresh returned invalid revision/map metadata: "
+                            f"revision={metadata_row.revision!r}, map={metadata_row.map_width}x{metadata_row.map_height}")
+                    if (metadata_row.calendar_date <= 0 or metadata_row.clients_max < 2 or
+                            metadata_row.companies_max < 1 or metadata_row.clients_on > metadata_row.clients_max or
+                            metadata_row.companies_on > metadata_row.companies_max or
+                            metadata_row.spectators_on > metadata_row.clients_on):
+                        raise RuntimeError(
+                            f"OpenTTD TCP metadata refresh returned invalid calendar/client/company fields: "
+                            f"date={metadata_row.calendar_date}, clients={metadata_row.clients_on}/{metadata_row.clients_max}, "
+                            f"companies={metadata_row.companies_on}/{metadata_row.companies_max}, "
+                            f"spectators={metadata_row.spectators_on}")
+
+                    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as offline_probe:
+                        offline_probe.bind(("127.0.0.1", 0))
+                        offline_port = offline_probe.getsockname()[1]
+                    offline_address = f"127.0.0.1:{offline_port}"
+                    intro_request(125, x=0, request_width=64, filename=offline_address)
+                    offline_deadline = time.monotonic() + 20
+                    offline_row = None
+                    while time.monotonic() < offline_deadline:
+                        rows = read_server_page()
+                        offline_row = next((row for row in rows if row.address.decode("utf-8", errors="replace") == offline_address), None)
+                        if offline_row is not None and offline_row.status == 0 and not offline_row.flags & 1:
+                            break
+                        time.sleep(0.1)
+                    if offline_row is None or offline_row.status != 0 or offline_row.flags & 1:
+                        raise RuntimeError(f"OpenTTD TCP metadata refresh did not mark the closed server {offline_address} Offline")
+                    print(
+                        f"PASS: native TCP server metadata refresh returned {metadata_row.server_name.decode('utf-8')!r}, "
+                        f"revision={metadata_row.revision.decode('utf-8')}, map={metadata_row.map_width}x{metadata_row.map_height}; "
+                        f"closed address transitioned to Offline")
                     previous_attempt_id = state.multiplayer.attempt_id
                     expected_attempt_id = (previous_attempt_id + 1) & 0xFFFFFFFF
                     if expected_attempt_id == 0:

@@ -5311,6 +5311,28 @@ void ProcessRequest() noexcept
 			shared_state->command_error = INVALID_STRING_ID.base();
 		}
 		PublishCommandResponse(request_sequence);
+	} else if (kind == Ttd3dBridge::RequestKind::RefreshMultiplayerServer) {
+		const int32_t requested_offset = shared_state->request_x;
+		const uint32_t requested_limit = shared_state->request_width;
+		const char *address_end = std::find(shared_state->request_filename,
+			shared_state->request_filename + sizeof(shared_state->request_filename), '\0');
+		const size_t address_length = static_cast<size_t>(address_end - shared_state->request_filename);
+		shared_state->command_result = 0;
+		shared_state->command_cost = 0;
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		shared_state->command_extra_error = INVALID_STRING_ID.base();
+		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+		if (!_networking && !_network_dedicated && _network_available && requested_offset >= 0 &&
+			static_cast<uint64_t>(requested_offset) <= _network_game_list.size() && requested_limit > 0 &&
+			requested_limit <= Ttd3dBridge::MAX_MULTIPLAYER_SERVER_RECORDS && address_length > 0 &&
+			address_length < Ttd3dBridge::MAX_MULTIPLAYER_SERVER_QUERY_ADDRESS_BYTES) {
+			NetworkQueryServer(std::string_view(shared_state->request_filename, address_length));
+			/* Publish refreshing=true immediately; the normal OpenTTD query callback will update it on completion. */
+			CopyMultiplayerServerPage(static_cast<uint32_t>(requested_offset), requested_limit);
+			shared_state->command_result = 1;
+			shared_state->command_error = INVALID_STRING_ID.base();
+		}
+		PublishCommandResponse(request_sequence);
 	} else if (kind == Ttd3dBridge::RequestKind::ConnectMultiplayer) {
 		ClearMultiplayerChatHistory();
 		if (++multiplayer_attempt_id == 0) ++multiplayer_attempt_id;

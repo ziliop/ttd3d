@@ -2145,8 +2145,15 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         }
     }
 
+    bool bVisibleServerPageRefreshing = false;
+    for (const auto& Server : NativeOpenTTDSnapshot.MultiplayerServers)
+        if ((Server.flags & Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_REFRESHING) != 0)
+        {
+            bVisibleServerPageRefreshing = true;
+            break;
+        }
     if (NativeOpenTTDSnapshot.MultiplayerServerSearchState ==
-        static_cast<uint32>(Ttd3dBridge::MultiplayerServerSearchState::Searching))
+        static_cast<uint32>(Ttd3dBridge::MultiplayerServerSearchState::Searching) || bVisibleServerPageRefreshing)
     {
         if (NativeMultiplayerServerPollSeconds < 0.0f) NativeMultiplayerServerPollSeconds = 0.5f;
         NativeMultiplayerServerPollSeconds -= DeltaTime;
@@ -6168,6 +6175,13 @@ bool ATtdGameWorldActor::RequestNativeMultiplayerServerPage(uint32 Offset)
     if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || NativeOpenTTDClient->HasOutstandingRequest() ||
         !PendingNativeActions.IsEmpty()) return false;
     return NativeOpenTTDClient->RequestQueryMultiplayerServers(Offset, Ttd3dBridge::MAX_MULTIPLAYER_SERVER_RECORDS);
+}
+
+bool ATtdGameWorldActor::RequestNativeMultiplayerServerRefresh(const FString& Address)
+{
+    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || NativeOpenTTDClient->HasOutstandingRequest() ||
+        !PendingNativeActions.IsEmpty() || Address.IsEmpty()) return false;
+    return NativeOpenTTDClient->RequestRefreshMultiplayerServer(Address, NativeOpenTTDSnapshot.MultiplayerServerOffset);
 }
 
 bool ATtdGameWorldActor::SubmitNativeMultiplayerPassword(const FString& Password)

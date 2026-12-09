@@ -963,6 +963,38 @@ bool FTtdOpenTTDClient::RequestQueryMultiplayerServers(uint32 Offset, uint32 Lim
 #endif
 }
 
+bool FTtdOpenTTDClient::RequestRefreshMultiplayerServer(const FString& Address, uint32 PageOffset)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || Address.IsEmpty() ||
+		PageOffset > INT32_MAX || !AcquireRequestMutex()) return false;
+	FTCHARToUTF8 AddressUtf8(*Address);
+	const int32 AddressBytes = AddressUtf8.Length();
+	if (AddressBytes <= 0 || AddressBytes >= static_cast<int32>(Ttd3dBridge::MAX_MULTIPLAYER_SERVER_QUERY_ADDRESS_BYTES) ||
+		std::memchr(AddressUtf8.Get(), '\0', AddressBytes) != nullptr)
+	{
+		ReleaseRequestMutex();
+		return false;
+	}
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = static_cast<int32>(PageOffset);
+	SharedState->request_y = 0;
+	SharedState->request_width = Ttd3dBridge::MAX_MULTIPLAYER_SERVER_RECORDS;
+	SharedState->request_height = 0;
+	SharedState->request_argument = 0;
+	FMemory::Memzero(SharedState->request_filename, sizeof(SharedState->request_filename));
+	FMemory::Memcpy(SharedState->request_filename, AddressUtf8.Get(), AddressBytes);
+	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::RefreshMultiplayerServer);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Ttd3dBridge::RequestKind::RefreshMultiplayerServer;
+	return true;
+#endif
+}
+
 bool FTtdOpenTTDClient::RequestSelectNewGRFContent(uint32 ContentId, bool bSelected)
 {
 #if !PLATFORM_WINDOWS
@@ -2580,7 +2612,8 @@ bool FTtdOpenTTDClient::TryConsumeMultiplayerServers(uint32& OutSearchState, uin
 #else
 	if (SharedState == nullptr || OutstandingSequence == 0 ||
 		(OutstandingKind != Ttd3dBridge::RequestKind::SearchMultiplayerServers &&
-			OutstandingKind != Ttd3dBridge::RequestKind::QueryMultiplayerServers)) return false;
+			OutstandingKind != Ttd3dBridge::RequestKind::QueryMultiplayerServers &&
+			OutstandingKind != Ttd3dBridge::RequestKind::RefreshMultiplayerServer)) return false;
 	if (!IsConnected()) { Disconnect(); return false; }
 	const int32 ResponseSequence = std::atomic_ref<int32>(SharedState->response_sequence).load(std::memory_order_acquire);
 	if (ResponseSequence != OutstandingSequence) {
@@ -2599,6 +2632,8 @@ bool FTtdOpenTTDClient::TryConsumeMultiplayerServers(uint32& OutSearchState, uin
 		OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None;
 		OutstandingSinceSeconds = 0.0; ReleaseRequestMutex(); return false;
 	}
+	const bool bCommandSucceeded = SharedState->command_result != 0;
+	const bool bRefreshRejected = OutstandingKind == Ttd3dBridge::RequestKind::RefreshMultiplayerServer && !bCommandSucceeded;
 	OutSearchState = SharedState->multiplayer_server_state;
 	OutSource = SharedState->multiplayer_server_source;
 	OutTotalCount = SharedState->multiplayer_server_total_count;
@@ -2608,6 +2643,8 @@ bool FTtdOpenTTDClient::TryConsumeMultiplayerServers(uint32& OutSearchState, uin
 	if (SharedState->multiplayer_server_count > 0)
 		FMemory::Memcpy(OutRecords.GetData(), SharedState->multiplayer_servers,
 			SharedState->multiplayer_server_count * sizeof(Ttd3dBridge::MultiplayerServerRecord));
+	if (bRefreshRejected)
+		OutSearchState = static_cast<uint32>(Ttd3dBridge::MultiplayerServerSearchState::Failed);
 	OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None;
 	OutstandingSinceSeconds = 0.0; ReleaseRequestMutex();
 	return true;

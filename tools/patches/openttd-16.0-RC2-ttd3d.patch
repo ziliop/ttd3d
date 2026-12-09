@@ -1,19 +1,19 @@
 diff --git a/.ottdrev b/.ottdrev
 new file mode 100644
-index 0000000..affae86
+index 0000000000000000000000000000000000000000..affae86eee33a484dfe9d4606a4ba415b7e6e2f6
 --- /dev/null
 +++ b/.ottdrev
 @@ -0,0 +1 @@
 +16.0-RC2	20261130	0	f6c54ba09e4c1d17eaad5fbbc0242beb0773915e	1	0
 diff --git a/TTD3D_BASE_REVISION b/TTD3D_BASE_REVISION
 new file mode 100644
-index 0000000..70a5a5c
+index 0000000000000000000000000000000000000000..70a5a5ce628d0d5d2ffab8b249479c11ed259b80
 --- /dev/null
 +++ b/TTD3D_BASE_REVISION
 @@ -0,0 +1 @@
 +f6c54ba09e4c1d17eaad5fbbc0242beb0773915e
 diff --git a/cmake/scripts/Regression.cmake b/cmake/scripts/Regression.cmake
-index ce31781..cf45761 100644
+index ce31781304100f0179cbe7eaac332316fcf8ba7f..cf45761ad502679238c6969560980b15de77548c 100644
 --- a/cmake/scripts/Regression.cmake
 +++ b/cmake/scripts/Regression.cmake
 @@ -22,10 +22,11 @@ endif()
@@ -49,7 +49,7 @@ index ce31781..cf45761 100644
  file(GLOB CRASH_FILES "regression/crash*.log")
  if (CRASH_FILES)
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
-index 6005a8c..f03bb1a 100644
+index 6005a8ce41d7dc254f6138c9e6c3283974c32852..f03bb1a3e8a850f3e26b7d67f30c9d32be447dee 100644
 --- a/src/CMakeLists.txt
 +++ b/src/CMakeLists.txt
 @@ -508,6 +508,9 @@ add_files(
@@ -63,7 +63,7 @@ index 6005a8c..f03bb1a 100644
      textbuf_gui.h
      textbuf_type.h
 diff --git a/src/autoreplace_cmd.h b/src/autoreplace_cmd.h
-index f0b5a78..1de213b 100644
+index f0b5a7886855a4a136a119459b8dc789008848a8..1de213b2d811099fcde7a06d29aaa9ca4609242a 100644
 --- a/src/autoreplace_cmd.h
 +++ b/src/autoreplace_cmd.h
 @@ -17,6 +17,7 @@
@@ -75,7 +75,7 @@ index f0b5a78..1de213b 100644
  DEF_CMD_TRAIT(Commands::AutoreplaceVehicle, CmdAutoreplaceVehicle, {}, CommandType::VehicleManagement)
  DEF_CMD_TRAIT(Commands::SetAutoreplace, CmdSetAutoReplace, {}, CommandType::VehicleManagement)
 diff --git a/src/command_func.h b/src/command_func.h
-index 11c88aa..efb2b1b 100644
+index 11c88aa6c2d1f35dc38bc07d81f7f6d132a18b54..efb2b1b8486b7da81c83bfd6c17a9363f16ccbdc 100644
 --- a/src/command_func.h
 +++ b/src/command_func.h
 @@ -29,6 +29,10 @@ static const CommandCost CMD_ERROR = CommandCost(INVALID_STRING_ID);
@@ -99,7 +99,7 @@ index 11c88aa..efb2b1b 100644
  		return ExtractCommandCost(res).Succeeded();
  	}
 diff --git a/src/map.cpp b/src/map.cpp
-index 0220bb3..8c8c09a 100644
+index 0220bb30c2502a1ef19f229b56e3109635cd2c85..8c8c09acc4bd02f31d02bbdb47358bdc087d69dd 100644
 --- a/src/map.cpp
 +++ b/src/map.cpp
 @@ -12,6 +12,7 @@
@@ -119,7 +119,7 @@ index 0220bb3..8c8c09a 100644
  	Map::log_x = FindFirstBit(size_x);
  	Map::log_y = FindFirstBit(size_y);
 diff --git a/src/network/core/http_winhttp.cpp b/src/network/core/http_winhttp.cpp
-index 8331b30..57da092 100644
+index 8331b3006ef1e6715ea9f1cc154f927141701ac1..57da092a3e3a0e10ddd2a7767583ca5f4b960e81 100644
 --- a/src/network/core/http_winhttp.cpp
 +++ b/src/network/core/http_winhttp.cpp
 @@ -32,6 +32,9 @@ private:
@@ -199,7 +199,7 @@ index 8331b30..57da092 100644
  
  			break;
 diff --git a/src/network/network.cpp b/src/network/network.cpp
-index 3c7fa3d..4b32944 100644
+index 3c7fa3d30e8a24208a3f7ff9b04113048b673c35..4b329445e9b70693223c4b84ae56a01c5f944175 100644
 --- a/src/network/network.cpp
 +++ b/src/network/network.cpp
 @@ -10,6 +10,8 @@
@@ -228,7 +228,7 @@ index 3c7fa3d..4b32944 100644
  		for (NetworkClientSocket *cs : NetworkClientSocket::Iterate()) {
  			cs->SendShutdown();
 diff --git a/src/network/network_chat_gui.cpp b/src/network/network_chat_gui.cpp
-index e500fff..1ee3ad5 100644
+index e500fff73bf94295baaa8b72bc471181357f0c4e..1ee3ad5764342b82bf5554d638132835b21743b3 100644
 --- a/src/network/network_chat_gui.cpp
 +++ b/src/network/network_chat_gui.cpp
 @@ -24,6 +24,7 @@
@@ -250,7 +250,7 @@ index e500fff..1ee3ad5 100644
  		_chatmsg_list.pop_back();
  	}
 diff --git a/src/network/network_client.cpp b/src/network/network_client.cpp
-index 0c45b97..35b7308 100644
+index 0c45b97cb6bf16d2939c5b9e82d3efcc2a2bc525..35b7308a48277f1d088107656df4d68ffd64b913 100644
 --- a/src/network/network_client.cpp
 +++ b/src/network/network_client.cpp
 @@ -10,6 +10,8 @@
@@ -332,7 +332,7 @@ index 0c45b97..35b7308 100644
  {
  	if (this->status != ServerStatus::Join && this->status != ServerStatus::AuthGame) return NetworkRecvStatus::MalformedPacket;
 diff --git a/src/network/network_command.cpp b/src/network/network_command.cpp
-index f018861..1021a6e 100644
+index f018861e9cd41dd0b203ec399a3b105f06170f13..1021a6eb139a075ba884f14a5243da2a322c096c 100644
 --- a/src/network/network_command.cpp
 +++ b/src/network/network_command.cpp
 @@ -38,6 +38,7 @@
@@ -355,7 +355,7 @@ index f018861..1021a6e 100644
  
  #ifdef SILENCE_GCC_FUNCTION_POINTER_CAST
 diff --git a/src/network/network_content.cpp b/src/network/network_content.cpp
-index aa84ce1..273110c 100644
+index aa84ce1e36c0bbb9f3775d877a9edcccfb21f103..273110c2bdf884248a66191ef93c8b99f60ef9ad 100644
 --- a/src/network/network_content.cpp
 +++ b/src/network/network_content.cpp
 @@ -26,7 +26,6 @@
@@ -434,7 +434,7 @@ index aa84ce1..273110c 100644
  
  		/* Nothing more to do now. */
 diff --git a/src/network/network_content.h b/src/network/network_content.h
-index 3978a3b..97dcf26 100644
+index 3978a3b6d4a58b600bdc59447be1a914ab31a524..97dcf26d38395902ee9adea2d20089b0bd0b5348 100644
 --- a/src/network/network_content.h
 +++ b/src/network/network_content.h
 @@ -75,6 +75,8 @@ protected:
@@ -447,7 +447,7 @@ index 3978a3b..97dcf26 100644
  	bool is_cancelled = false; ///< Whether the download has been cancelled
  	std::chrono::steady_clock::time_point last_activity = std::chrono::steady_clock::now(); ///< The last time there was network activity
 diff --git a/src/network/network_coordinator.cpp b/src/network/network_coordinator.cpp
-index fc4787e..b26520d 100644
+index fc4787e21e8770c9b90125f6300dac078bb5fb88..b26520d42af26e77f3cee1ecc54200d172f2a450 100644
 --- a/src/network/network_coordinator.cpp
 +++ b/src/network/network_coordinator.cpp
 @@ -23,6 +23,7 @@
@@ -504,7 +504,7 @@ index fc4787e..b26520d 100644
  	}
  
 diff --git a/src/network/network_udp.cpp b/src/network/network_udp.cpp
-index ef8a94f..e18f457 100644
+index ef8a94f65bdf0d281298cb637dd919b449e99f2b..e18f457fb01647ec927de9b572287eed83e8ccd4 100644
 --- a/src/network/network_udp.cpp
 +++ b/src/network/network_udp.cpp
 @@ -16,6 +16,7 @@
@@ -526,7 +526,7 @@ index ef8a94f..e18f457 100644
  	}
  }
 diff --git a/src/openttd.cpp b/src/openttd.cpp
-index f392064..f991134 100644
+index f39206438713f951385f3bd820576eb085f6f3c5..f991134b80f1939597810df5940375f126ada004 100644
 --- a/src/openttd.cpp
 +++ b/src/openttd.cpp
 @@ -53,6 +53,7 @@
@@ -608,10 +608,10 @@ index f392064..f991134 100644
  		_request_newgrf_scan = false;
 diff --git a/src/ttd3d_bridge.cpp b/src/ttd3d_bridge.cpp
 new file mode 100644
-index 0000000..4906000
+index 0000000000000000000000000000000000000000..cc4978902c7ace0f2f2db969381103f3c4175148
 --- /dev/null
 +++ b/src/ttd3d_bridge.cpp
-@@ -0,0 +1,6144 @@
+@@ -0,0 +1,6166 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -5925,6 +5925,28 @@ index 0000000..4906000
 +			shared_state->command_error = INVALID_STRING_ID.base();
 +		}
 +		PublishCommandResponse(request_sequence);
++	} else if (kind == Ttd3dBridge::RequestKind::RefreshMultiplayerServer) {
++		const int32_t requested_offset = shared_state->request_x;
++		const uint32_t requested_limit = shared_state->request_width;
++		const char *address_end = std::find(shared_state->request_filename,
++			shared_state->request_filename + sizeof(shared_state->request_filename), '\0');
++		const size_t address_length = static_cast<size_t>(address_end - shared_state->request_filename);
++		shared_state->command_result = 0;
++		shared_state->command_cost = 0;
++		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
++		shared_state->command_extra_error = INVALID_STRING_ID.base();
++		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
++		if (!_networking && !_network_dedicated && _network_available && requested_offset >= 0 &&
++			static_cast<uint64_t>(requested_offset) <= _network_game_list.size() && requested_limit > 0 &&
++			requested_limit <= Ttd3dBridge::MAX_MULTIPLAYER_SERVER_RECORDS && address_length > 0 &&
++			address_length < Ttd3dBridge::MAX_MULTIPLAYER_SERVER_QUERY_ADDRESS_BYTES) {
++			NetworkQueryServer(std::string_view(shared_state->request_filename, address_length));
++			/* Publish refreshing=true immediately; the normal OpenTTD query callback will update it on completion. */
++			CopyMultiplayerServerPage(static_cast<uint32_t>(requested_offset), requested_limit);
++			shared_state->command_result = 1;
++			shared_state->command_error = INVALID_STRING_ID.base();
++		}
++		PublishCommandResponse(request_sequence);
 +	} else if (kind == Ttd3dBridge::RequestKind::ConnectMultiplayer) {
 +		ClearMultiplayerChatHistory();
 +		if (++multiplayer_attempt_id == 0) ++multiplayer_attempt_id;
@@ -6758,7 +6780,7 @@ index 0000000..4906000
 +#endif
 diff --git a/src/ttd3d_bridge.h b/src/ttd3d_bridge.h
 new file mode 100644
-index 0000000..9e71e84
+index 0000000000000000000000000000000000000000..9e71e84a862e56da6fc3e6b87c35e1aa01834e30
 --- /dev/null
 +++ b/src/ttd3d_bridge.h
 @@ -0,0 +1,54 @@
@@ -6818,10 +6840,10 @@ index 0000000..9e71e84
 +#endif // TTD3D_BRIDGE_H
 diff --git a/src/ttd3d_bridge_protocol.h b/src/ttd3d_bridge_protocol.h
 new file mode 100644
-index 0000000..d910529
+index 0000000000000000000000000000000000000000..0607615c967c59ca6338260b59c3e980b640a8cd
 --- /dev/null
 +++ b/src/ttd3d_bridge_protocol.h
-@@ -0,0 +1,1217 @@
+@@ -0,0 +1,1219 @@
 +/*
 + * TTD3D/OpenTTD local snapshot protocol.
 + * This header is included by both the OpenTTD process and the Unreal client.
@@ -6837,11 +6859,11 @@ index 0000000..d910529
 +
 +namespace Ttd3dBridge {
 +
-+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v149";
-+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v149.RequestMutex";
-+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v149.ServerMutex";
++inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v150";
++inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v150.RequestMutex";
++inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v150.ServerMutex";
 +inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-+inline constexpr uint32_t VERSION = 149;
++inline constexpr uint32_t VERSION = 150;
 +/** request_argument bit used by native build requests that should only quote QueryCost. */
 +inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
 +inline constexpr uint32_t REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1u << 31;
@@ -6870,6 +6892,7 @@ index 0000000..d910529
 +inline constexpr uint32_t MAX_MULTIPLAYER_HOST_NAME_BYTES = 80;
 +inline constexpr uint32_t MAX_MULTIPLAYER_HOST_PASSWORD_BYTES = 33;
 +inline constexpr uint32_t MAX_MULTIPLAYER_SERVER_ADDRESS_BYTES = 128;
++inline constexpr uint32_t MAX_MULTIPLAYER_SERVER_QUERY_ADDRESS_BYTES = 86; // OpenTTD NETWORK_HOSTNAME_PORT_LENGTH, including NUL.
 +inline constexpr uint32_t MAX_MULTIPLAYER_SERVER_NAME_BYTES = 128;
 +inline constexpr uint32_t MAX_MULTIPLAYER_SERVER_REVISION_BYTES = 48;
 +inline constexpr uint32_t MAX_GAME_OPTION_TITLE_BYTES = 512;
@@ -7087,6 +7110,7 @@ index 0000000..d910529
 +	SendMultiplayerChat = 122,
 +	StartHostedNewGame = 123,
 +	StopHostedGame = 124,
++	RefreshMultiplayerServer = 125,
 +};
 +
 +inline constexpr uint32_t MULTIPLAYER_COMPANY_FLAG_AI = 1u << 0;

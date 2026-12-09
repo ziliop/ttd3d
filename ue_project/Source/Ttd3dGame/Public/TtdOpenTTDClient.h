@@ -302,6 +302,7 @@ public:
 	bool RequestCancelNewGRFContentDownload();
 	bool RequestSearchMultiplayerServers(bool bInternet);
 	bool RequestQueryMultiplayerServers(uint32 Offset, uint32 Limit = Ttd3dBridge::MAX_MULTIPLAYER_SERVER_RECORDS);
+	bool RequestRefreshMultiplayerServer(const FString& Address, uint32 PageOffset);
 	bool RequestModifyNewGRFs(uint8 Operation, int32 Index = 0);
 	bool RequestSetNewGRFParameter(uint32 ActiveGRFIndex, uint32 ParameterIndex, uint32 Value);
 	bool RequestInsertStationOrder(uint32 VehicleId, uint32 StationId, uint8 OrderIndex = 0);
