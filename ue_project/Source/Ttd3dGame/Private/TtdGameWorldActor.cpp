@@ -30,6 +30,7 @@
 #include "UObject/ConstructorHelpers.h"
 #include "presentation_3d/ProceduralModels.hpp"
 #include "presentation_3d/NativeTerrainAppearance.hpp"
+#include "presentation_3d/NativeVehiclePresentation.hpp"
 #include "presentation_3d/TownBuildingModels.hpp"
 
 #if PLATFORM_WINDOWS
@@ -40,16 +41,6 @@
 
 namespace
 {
-constexpr uint8 NativeDirectionToUnrealYawStep(uint8 Direction)
-{
-    return static_cast<uint8>((Direction + 6u) % 8u);
-}
-
-static_assert(NativeDirectionToUnrealYawStep(0) == 6); // N faces -Y.
-static_assert(NativeDirectionToUnrealYawStep(2) == 0); // E faces +X.
-static_assert(NativeDirectionToUnrealYawStep(4) == 2); // S faces +Y.
-static_assert(NativeDirectionToUnrealYawStep(6) == 4); // W faces -X.
-
 bool HasExpectedOpenTTDBridgeMarker(const FString& Executable)
 {
     TArray<uint8> Image;
@@ -5109,7 +5100,9 @@ void ATtdGameWorldActor::SyncNativeOpenTTDVehicles()
     TMap<uint32, FNativeVehiclePresentation> NextPresentations;
     NextPresentations.Reserve(NativeOpenTTDSnapshot.Vehicles.Num());
     const float TileSize = TrainController.Config().tile_size_cm;
-    const float ZPerNativePixel = TrainController.Config().height_step_cm / 8.0f;
+    const float HeightStep = TrainController.Config().height_step_cm;
+    constexpr float VehicleInstanceScale = ttd3d::presentation::kNativeVehicleInstanceScale;
+    const FVector VehicleScale(VehicleInstanceScale);
     for (const Ttd3dBridge::VehicleRecord& Vehicle : NativeOpenTTDSnapshot.Vehicles)
     {
         UInstancedStaticMeshComponent* Component = nullptr;
@@ -5156,14 +5149,15 @@ void ATtdGameWorldActor::SyncNativeOpenTTDVehicles()
         }
         if (!Component) continue;
 
-        // OpenTTD's Direction enum starts at north and advances clockwise
-        // (N=0, NE=1, E=2, ...). TTD3D's meshes face +X/east at zero yaw,
-        // with map +Y pointing south, so rotate the native index by -2.
-        const float Yaw = static_cast<float>(NativeDirectionToUnrealYawStep(Vehicle.direction)) * 45.0f;
+        // Align Build*Mesh() local +X with OpenTTD's GetNewVehiclePos delta under
+        // direct native (x, y) -> Unreal (X, Y) mapping, and seat ships at their
+        // scaled midship waterline on the authoritative Vehicle.z water surface.
+        const float Yaw = ttd3d::presentation::NativeDirectionToUnrealYawDegrees(Vehicle.direction);
         const FVector Position(
             static_cast<float>(Vehicle.x) * (TileSize / 16.0f),
             static_cast<float>(Vehicle.y) * (TileSize / 16.0f),
-            static_cast<float>(Vehicle.z) * ZPerNativePixel + 45.0f);
+            ttd3d::presentation::NativeVehicleWorldZCm(
+                Vehicle.vehicle_type, Vehicle.z, HeightStep, VehicleInstanceScale));
         const FQuat TargetRotation = FRotator(0.0f, Yaw, 0.0f).Quaternion();
         FVector StartLocation = Position;
         FQuat StartRotation = TargetRotation;
@@ -5172,7 +5166,7 @@ void ATtdGameWorldActor::SyncNativeOpenTTDVehicles()
             StartLocation = FMath::Lerp(Previous->StartLocation, Previous->TargetLocation, PreviousAlpha);
             StartRotation = FQuat::Slerp(Previous->StartRotation, Previous->TargetRotation, PreviousAlpha).GetNormalized();
         }
-        const int32 InstanceIndex = Component->AddInstance(FTransform(StartRotation, StartLocation, FVector(0.95f)), false);
+        const int32 InstanceIndex = Component->AddInstance(FTransform(StartRotation, StartLocation, VehicleScale), false);
         FNativeVehiclePresentation& Presentation = NextPresentations.Add(Vehicle.id);
         Presentation.Component = Component;
         Presentation.InstanceIndex = InstanceIndex;
@@ -5204,7 +5198,7 @@ void ATtdGameWorldActor::UpdateNativeVehiclePresentation(float DeltaTime)
         const FVector Location = FMath::Lerp(Presentation.StartLocation, Presentation.TargetLocation, Alpha);
         const FQuat Rotation = FQuat::Slerp(Presentation.StartRotation, Presentation.TargetRotation, Alpha).GetNormalized();
         Presentation.Component->UpdateInstanceTransform(Presentation.InstanceIndex,
-            FTransform(Rotation, Location, FVector(0.95f)), false, false, true);
+            FTransform(Rotation, Location, FVector(ttd3d::presentation::kNativeVehicleInstanceScale)), false, false, true);
         DirtyComponents.Add(Presentation.Component);
     }
     for (UInstancedStaticMeshComponent* Component : DirtyComponents)
