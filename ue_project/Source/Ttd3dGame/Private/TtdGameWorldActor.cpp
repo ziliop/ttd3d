@@ -4808,6 +4808,12 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
                     case ttd3d::presentation::NativeTownVisualKind::Park:
                         House = TownParkInstances.Get();
                         break;
+                    case ttd3d::presentation::NativeTownVisualKind::OfficeTower:
+                        House = OfficeTowerInstances.Get();
+                        break;
+                    case ttd3d::presentation::NativeTownVisualKind::TallFlats:
+                        House = TallFlatsInstances.Get();
+                        break;
                     case ttd3d::presentation::NativeTownVisualKind::Building:
                     default:
                     {

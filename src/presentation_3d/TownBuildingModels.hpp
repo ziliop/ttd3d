@@ -35,6 +35,8 @@ enum class NativeTownVisualKind : uint8_t {
     Statue = 3,
     Fountain = 4,
     Park = 5,
+    OfficeTower = 6,
+    TallFlats = 7,
 };
 
 struct TownBuildingBounds {
@@ -59,7 +61,8 @@ public:
 
     /// Classifies an authoritative OpenTTD native house tile into its top-level
     /// 3D visual dispatch category (stadium, church, town statue, town fountain,
-    /// town park, or general building archetype).
+    /// town park, tall office tower, tall residential flats, or general building
+    /// archetype).
     [[nodiscard]] static NativeTownVisualKind SelectNativeTownVisualKind(
         uint32_t native_house_id,
         bool is_stadium,
