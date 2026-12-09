@@ -40,7 +40,7 @@ jobs:
               '@Build Please implement this feature as the Grok Build cloud agent.',
               '',
               'Read the complete issue and repository guidance. Work from the latest `main` in a feature branch named `feature/issue-' + issue_number + '-<short-description>`. Implement the stated acceptance criteria, keep changes within the issue scope, and do not include NewGRF replacement assets. Run the relevant focused tests and `git diff --check`, then open a pull request targeting `main` with `Closes #' + issue_number + '`. Leave the PR open for Codex review; do not merge it. In the PR, summarize files changed, test results, and limitations.',
-            ].join('\\n');
+            ].join('\n');
 
             await github.rest.issues.createComment({ owner, repo, issue_number, body });
             core.info(`Dispatched issue #${issue_number} to Grok Build.`);
