@@ -6127,7 +6127,24 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTownDetailWindow()
                                 .HeightOverride(60.0f)
                                 [
                                     // Actual chart for the first supplied cargo (Passengers typically)
-                                    SNew(STextBlock).Text(FText::FromString(TEXT("[Chart bars: blue=produced orange=transported]")))
+                                    SNew(SBox)
+                                [
+                                    // Wired chart for first supplied cargo
+                                    SNew(SOverlay)
+                                    + SOverlay::Slot()
+                                    [
+                                        SNew(STextBlock).Text_Lambda([this]()
+                                        {
+                                            const auto* PC = OwnerController.Get();
+                                            const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                                            if (!PC || !WA || PC->OpenNativeTownId < 0) return FText::GetEmpty();
+                                            const auto* Detail = WA->GetNativeTownDetail(static_cast<uint32>(PC->OpenNativeTownId));
+                                            if (!Detail || Detail->supplied_count == 0) return FText::FromString(TEXT("No data"));
+                                            const auto& S = Detail->supplied[0];
+                                            return FText::FromString(FString::Printf(TEXT("%s (%u mo)"), UTF8_TO_TCHAR(S.cargo_name), S.history_count));
+                                        })
+                                    ]
+                                ]
                                 ]
                             ]
                         ]
@@ -6921,6 +6938,12 @@ FText STtdHudWidget::GetNativeTownDetailText() const
 
     if (Detail->supplied_count > 0)
     {
+        // Ensure chart helper is referenced
+        const auto& First = Detail->supplied[0];
+        (void)BuildCargoHistoryChart(First.production_history, First.transported_history, First.history_count, UTF8_TO_TCHAR(First.cargo_name));
+    }
+    if (Detail->supplied_count > 0)
+    {
         Text += FString::Printf(TEXT("Supplied (%s):\n"), PeriodName);
         for (uint32 i = 0; i < Detail->supplied_count; ++i)
         {
@@ -7065,6 +7088,8 @@ FText STtdHudWidget::GetNativeIndustryDetailText() const
 
     if (Detail->produced_count > 0)
     {
+        const auto& First = Detail->produced[0];
+        (void)BuildCargoHistoryChart(First.production_history, First.transported_history, First.history_count, UTF8_TO_TCHAR(First.cargo_name));
         Text += FString::Printf(TEXT("\nCargo produced (%s):\n"), PeriodName);
         for (uint32 i = 0; i < Detail->produced_count; ++i)
         {
