@@ -13,11 +13,11 @@
 
 namespace Ttd3dBridge {
 
-inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v152";
-inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v152.RequestMutex";
-inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v152.ServerMutex";
+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v153";
+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v153.RequestMutex";
+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v153.ServerMutex";
 inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-inline constexpr uint32_t VERSION = 152;
+inline constexpr uint32_t VERSION = 153;
 /** request_argument bit used by native build requests that should only quote QueryCost. */
 inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
 inline constexpr uint32_t REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1u << 31;
@@ -137,6 +137,8 @@ enum class Status : uint32_t {
 	TownDetailReady = 18,
 	IndustryDetailReady = 19,
 	FileLoadCheckReady = 20,
+	ScriptCatalogReady = 21,
+	ScriptSettingsReady = 22,
 };
 
 enum class RequestKind : uint32_t {
@@ -267,6 +269,38 @@ enum class RequestKind : uint32_t {
 	StopHostedGame = 124,
 	RefreshMultiplayerServer = 125,
 	CheckNamedLoad = 126,
+	ListScriptCatalog = 127,
+	SelectScript = 128,
+	ListScriptSettings = 129,
+	SetScriptSetting = 130,
+};
+
+inline constexpr uint32_t MAX_SCRIPT_RECORDS = 64;
+inline constexpr uint32_t MAX_SCRIPT_SETTINGS = 64;
+inline constexpr uint32_t MAX_SCRIPT_NAME_BYTES = 128;
+inline constexpr uint32_t MAX_SCRIPT_DESCRIPTION_BYTES = 256;
+inline constexpr uint32_t MAX_SCRIPT_SETTING_NAME_BYTES = 128;
+inline constexpr uint32_t MAX_SCRIPT_SETTING_DESCRIPTION_BYTES = 256;
+
+struct ScriptRecord {
+	int32_t version;
+	uint8_t selected;
+	uint8_t reserved[3];
+	char name[MAX_SCRIPT_NAME_BYTES];
+	char author[MAX_SCRIPT_NAME_BYTES];
+	char description[MAX_SCRIPT_DESCRIPTION_BYTES];
+};
+
+struct ScriptSettingRecord {
+	int32_t value;
+	int32_t default_value;
+	int32_t minimum;
+	int32_t maximum;
+	int32_t step;
+	uint8_t flags; // bit 0 boolean, bit 1 in-game editable, bit 2 developer-only.
+	uint8_t reserved[3];
+	char name[MAX_SCRIPT_SETTING_NAME_BYTES];
+	char description[MAX_SCRIPT_SETTING_DESCRIPTION_BYTES];
 };
 
 inline constexpr uint32_t MULTIPLAYER_COMPANY_FLAG_AI = 1u << 0;
@@ -953,6 +987,18 @@ struct SharedState {
 	int32_t response_sequence;
 	uint32_t status;
 	uint32_t request_kind;
+	uint32_t script_count;
+	uint32_t script_offset;
+	uint32_t script_total_count;
+	uint32_t script_settings_count;
+	uint32_t script_settings_offset;
+	uint32_t script_settings_total_count;
+	uint32_t script_selected_version;
+	uint8_t script_kind; // 0 AI, 1 GameScript.
+	uint8_t script_slot; // AI company slot; ignored for GameScript.
+	uint16_t script_reserved;
+	ScriptRecord scripts[MAX_SCRIPT_RECORDS];
+	ScriptSettingRecord script_settings[MAX_SCRIPT_SETTINGS];
 	uint32_t command_result;
 	int64_t command_cost;
 	uint32_t command_error;
@@ -1221,6 +1267,8 @@ static_assert(sizeof(IndustryAcceptedCargoRecord) == 72);
 static_assert(sizeof(IndustryDetailRecord) == 12600);
 static_assert(sizeof(MultiplayerStatusRecord) == 24);
 static_assert(sizeof(MultiplayerServerRecord) == 336);
+static_assert(sizeof(ScriptRecord) == 520);
+static_assert(sizeof(ScriptSettingRecord) == 408);
 static_assert(std::is_standard_layout_v<TileRecord>);
 static_assert(std::is_standard_layout_v<VehicleRecord>);
 static_assert(std::is_standard_layout_v<TownDetailRecord>);
@@ -1230,10 +1278,10 @@ static_assert(offsetof(SharedState, request_kind) % alignof(uint32_t) == 0);
 static_assert(std::atomic_ref<int32_t>::is_always_lock_free);
 static_assert(offsetof(SharedState, tiles) % alignof(TileRecord) == 0);
 static_assert(offsetof(SharedState, vehicles) % alignof(VehicleRecord) == 0);
-static_assert(offsetof(SharedState, vehicle_details) == 3059896);
-static_assert(offsetof(SharedState, groups) == 12890304);
-static_assert(offsetof(SharedState, engine_count) == 18305232);
-static_assert(sizeof(SharedState) == 29015728);
+static_assert(offsetof(SharedState, vehicle_details) == 3119320);
+static_assert(offsetof(SharedState, groups) == 12949728);
+static_assert(offsetof(SharedState, engine_count) == 18364656);
+static_assert(sizeof(SharedState) == 29075152);
 
 } // namespace Ttd3dBridge
 

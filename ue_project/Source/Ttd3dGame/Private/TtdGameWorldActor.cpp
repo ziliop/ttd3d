@@ -1328,6 +1328,17 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             static_cast<uint32>(Ttd3dBridge::MultiplayerServerSearchState::Searching) ? 1.0f : -1.0f;
     }
 
+    FTtdOpenTTDScriptCatalog ScriptCatalog;
+    if (NativeOpenTTDClient->TryConsumeScriptCatalog(ScriptCatalog))
+    {
+        const bool bGameScript = ScriptCatalog.Kind == 1;
+        const uint8 CompanySlot = ScriptCatalog.CompanySlot == 0 ? 1 : ScriptCatalog.CompanySlot;
+        NativeScriptCatalogs[ScriptCatalog.Kind] = MoveTemp(ScriptCatalog);
+        RequestNativeScriptSettings(bGameScript, CompanySlot);
+    }
+    FTtdOpenTTDScriptSettings ScriptSettings;
+    if (NativeOpenTTDClient->TryConsumeScriptSettings(ScriptSettings)) NativeScriptSettings[ScriptSettings.Kind] = MoveTemp(ScriptSettings);
+
     FTtdOpenTTDCommandResult CommandResult;
     if (NativeOpenTTDClient->TryConsumeCommand(CommandResult))
     {
@@ -1449,6 +1460,16 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 NativeNewGRFOnlineContentState = Ttd3dBridge::NewGRFContentReadyState;
                 NativeNewGRFContentPollSeconds = 0.0f;
                 SetToast(TEXT("OpenTTD cancelled the NewGRF content download."));
+            }
+            else if (CommandResult.Kind == Ttd3dBridge::RequestKind::SelectScript)
+            {
+                SetToast(TEXT("OpenTTD saved the selected AI or GameScript for the next new game."));
+                RequestNativeScriptCatalog(CommandResult.ScriptKind == 1, CommandResult.ScriptSlot == 0 ? 1 : CommandResult.ScriptSlot);
+            }
+            else if (CommandResult.Kind == Ttd3dBridge::RequestKind::SetScriptSetting)
+            {
+                SetToast(TEXT("OpenTTD saved the script setting for the next new game."));
+                RequestNativeScriptSettings(CommandResult.ScriptKind == 1, CommandResult.ScriptSlot == 0 ? 1 : CommandResult.ScriptSlot);
             }
             else if (CommandResult.Kind == Ttd3dBridge::RequestKind::QuickSave)
             {
@@ -6057,6 +6078,30 @@ bool ATtdGameWorldActor::StartNativeNewGame(const FTtdOpenTTDNewGameOptions& Opt
         PendingNewGameLandscape = Options.Landscape;
     }
     return bRequested;
+}
+
+bool ATtdGameWorldActor::RequestNativeScriptCatalog(bool bGameScript, uint8 CompanySlot)
+{
+    return NativeOpenTTDClient && PendingNativeActions.IsEmpty() &&
+        NativeOpenTTDClient->RequestScriptCatalog(bGameScript, CompanySlot, 0);
+}
+
+bool ATtdGameWorldActor::RequestNativeScriptSettings(bool bGameScript, uint8 CompanySlot)
+{
+    return NativeOpenTTDClient && PendingNativeActions.IsEmpty() &&
+        NativeOpenTTDClient->RequestScriptSettings(bGameScript, CompanySlot, 0);
+}
+
+bool ATtdGameWorldActor::SelectNativeScript(bool bGameScript, uint8 CompanySlot, const FString& Name, int32 Version)
+{
+    return NativeOpenTTDClient && PendingNativeActions.IsEmpty() &&
+        NativeOpenTTDClient->RequestSelectScript(bGameScript, CompanySlot, Name, Version);
+}
+
+bool ATtdGameWorldActor::SetNativeScriptSetting(bool bGameScript, uint8 CompanySlot, const FString& Name, int32 Value)
+{
+    return NativeOpenTTDClient && PendingNativeActions.IsEmpty() &&
+        NativeOpenTTDClient->RequestSetScriptSetting(bGameScript, CompanySlot, Name, Value);
 }
 
 bool ATtdGameWorldActor::StartNativeMultiplayerHost(const FTtdOpenTTDNewGameOptions& Options,

@@ -5271,6 +5271,95 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeNewGameSettingsWidget()
                 const FString Value = Text.ToString().TrimStartAndEnd();
                 if (Value.IsNumeric()) NativeNewGameStartingYear = FMath::Clamp(FCString::Atoi(*Value), 0, 5000000);
             }) ];
+
+    auto GetScriptTitle = [this](bool bGameScript) -> FText
+    {
+        const auto* PC = OwnerController.Get();
+        const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+        if (!WA) return FText::FromString(TEXT("OpenTTD unavailable"));
+        const FTtdOpenTTDScriptCatalog& Catalog = WA->GetNativeScriptCatalog(bGameScript);
+        for (const auto& Record : Catalog.Records)
+        {
+            if (!Record.selected) continue;
+            const int32 NameLength = static_cast<int32>(std::strlen(Record.name));
+            FUTF8ToTCHAR Name(Record.name, NameLength);
+            return FText::FromString(FString::Printf(TEXT("%s v%d"), *FString(Name.Length(), Name.Get()), Record.version));
+        }
+        return FText::FromString(bGameScript ? TEXT("No GameScript") : TEXT("Random AI (OpenTTD default)"));
+    };
+    auto BuildScriptRow = [this, GetScriptTitle](bool bGameScript) -> TSharedRef<SWidget>
+    {
+        const uint8 Slot = 1; // The first competitor slot; the human occupies slot zero in OpenTTD's new-game setup.
+        return SNew(SVerticalBox)
+            + SVerticalBox::Slot().AutoHeight().Padding(1.0f)
+            [ SNew(SHorizontalBox)
+                + SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center).Padding(2.0f)
+                [ SNew(STextBlock).Text_Lambda([GetScriptTitle, bGameScript]() { return FText::FromString(FString::Printf(
+                    TEXT("%s: %s"), bGameScript ? TEXT("GameScript") : TEXT("First AI competitor"), *GetScriptTitle(bGameScript).ToString())); }) ]
+                + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
+                [ SNew(SButton).OnClicked_Lambda([this, bGameScript, Slot]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor()) WA->RequestNativeScriptCatalog(bGameScript, Slot); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Refresh"))) ] ]
+                + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
+                [ SNew(SButton).OnClicked_Lambda([this, bGameScript, Slot]() -> FReply
+                    {
+                        auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                        if (!WA) return FReply::Handled();
+                        const auto& Rows = WA->GetNativeScriptCatalog(bGameScript).Records;
+                        if (Rows.IsEmpty()) { WA->RequestNativeScriptCatalog(bGameScript, Slot); return FReply::Handled(); }
+                        int32 Selected = INDEX_NONE;
+                        for (int32 I = 0; I < Rows.Num(); ++I) if (Rows[I].selected) { Selected = I; break; }
+                        const auto& Next = Rows[(Selected + 1) % Rows.Num()];
+                        const int32 NameLength = static_cast<int32>(std::strlen(Next.name));
+                        FUTF8ToTCHAR Name(Next.name, NameLength);
+                        WA->SelectNativeScript(bGameScript, Slot, FString(Name.Length(), Name.Get()), Next.version);
+                        return FReply::Handled();
+                    }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Next installed"))) ] ]
+                + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
+                [ SNew(SButton).OnClicked_Lambda([this, bGameScript, Slot]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor()) WA->SelectNativeScript(bGameScript, Slot, FString(), -1); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(bGameScript ? TEXT("Disable") : TEXT("Random AI"))) ] ]
+            ]
+            + SVerticalBox::Slot().AutoHeight().Padding(1.0f)
+            [ SNew(SButton).OnClicked_Lambda([this, bGameScript, Slot]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor()) WA->RequestNativeScriptSettings(bGameScript, Slot); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Load script settings"))) ] ];
+    };
+    TSharedRef<SVerticalBox> ScriptOptions = SNew(SVerticalBox)
+        + SVerticalBox::Slot().AutoHeight()[ BuildScriptRow(false) ]
+        + SVerticalBox::Slot().AutoHeight()[ BuildScriptRow(true) ];
+    TSharedRef<SVerticalBox> ScriptSettingRows = SNew(SVerticalBox);
+    for (int32 RowIndex = 0; RowIndex < 16; ++RowIndex)
+    {
+        for (int32 Kind = 0; Kind < 2; ++Kind)
+        {
+            const bool bGameScript = Kind == 1;
+            ScriptSettingRows->AddSlot().AutoHeight().Padding(1.0f)
+            [ SNew(SHorizontalBox)
+                .Visibility_Lambda([this, bGameScript, RowIndex]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->GetNativeScriptSettings(bGameScript).Records.IsValidIndex(RowIndex) ? EVisibility::Visible : EVisibility::Collapsed; })
+                + SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center).Padding(2.0f)
+                [ SNew(STextBlock).Text_Lambda([this, bGameScript, RowIndex]() {
+                    const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                    if (!WA || !WA->GetNativeScriptSettings(bGameScript).Records.IsValidIndex(RowIndex)) return FText::GetEmpty();
+                    const auto& Setting = WA->GetNativeScriptSettings(bGameScript).Records[RowIndex];
+                    const int32 Length = static_cast<int32>(std::strlen(Setting.name)); FUTF8ToTCHAR Name(Setting.name, Length);
+                    return FText::FromString(FString::Printf(TEXT("%s: %d"), *FString(Name.Length(), Name.Get()), Setting.value));
+                }) ]
+                + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
+                [ SNew(SButton).OnClicked_Lambda([this, bGameScript, RowIndex]() -> FReply {
+                    auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                    if (!WA || !WA->GetNativeScriptSettings(bGameScript).Records.IsValidIndex(RowIndex)) return FReply::Handled();
+                    const auto& Setting = WA->GetNativeScriptSettings(bGameScript).Records[RowIndex];
+                    const int32 NameLength = static_cast<int32>(std::strlen(Setting.name)); FUTF8ToTCHAR Name(Setting.name, NameLength);
+                    WA->SetNativeScriptSetting(bGameScript, bGameScript ? 1 : WA->GetNativeScriptSettings(bGameScript).CompanySlot, FString(Name.Length(), Name.Get()), FMath::Max(Setting.minimum, Setting.value - FMath::Max(1, Setting.step)));
+                    return FReply::Handled();
+                }) [ SNew(STextBlock).Text(FText::FromString(TEXT("−"))) ] ]
+                + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
+                [ SNew(SButton).OnClicked_Lambda([this, bGameScript, RowIndex]() -> FReply {
+                    auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                    if (!WA || !WA->GetNativeScriptSettings(bGameScript).Records.IsValidIndex(RowIndex)) return FReply::Handled();
+                    const auto& Setting = WA->GetNativeScriptSettings(bGameScript).Records[RowIndex];
+                    const int32 NameLength = static_cast<int32>(std::strlen(Setting.name)); FUTF8ToTCHAR Name(Setting.name, NameLength);
+                    WA->SetNativeScriptSetting(bGameScript, bGameScript ? 1 : WA->GetNativeScriptSettings(bGameScript).CompanySlot, FString(Name.Length(), Name.Get()), FMath::Min(Setting.maximum, Setting.value + FMath::Max(1, Setting.step)));
+                    return FReply::Handled();
+                }) [ SNew(STextBlock).Text(FText::FromString(TEXT("+"))) ] ]
+            ];
+        }
+    }
     return SNew(SVerticalBox)
         .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->IsNativeOpenTTDViewportMode() ? EVisibility::Visible : EVisibility::Collapsed; })
         + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
@@ -5295,6 +5384,12 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeNewGameSettingsWidget()
         [ SeedOptions ]
         + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 2.0f)
         [ StartingYearOptions ]
+        + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Fill).Padding(0.0f, 4.0f)
+        [ SNew(SBorder).Padding(4.0f)[ SNew(SVerticalBox)
+            + SVerticalBox::Slot().AutoHeight()[ SNew(STextBlock).Text(FText::FromString(TEXT("AI and GameScript (OpenTTD installed content)"))) ]
+            + SVerticalBox::Slot().AutoHeight()[ ScriptOptions ]
+            + SVerticalBox::Slot().AutoHeight()[ ScriptSettingRows ]
+        ] ]
         + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 2.0f)
         [ CustomCountOptions ]
         + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)

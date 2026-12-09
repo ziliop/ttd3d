@@ -549,6 +549,21 @@ class MultiplayerHostConfigRecord(ctypes.Structure):
                 ("max_companies", ctypes.c_uint32), ("server_name", ctypes.c_char * 80)]
 
 
+class ScriptRecord(ctypes.Structure):
+    _fields_ = [
+        ("version", ctypes.c_int32), ("selected", ctypes.c_uint8), ("reserved", ctypes.c_uint8 * 3),
+        ("name", ctypes.c_char * 128), ("author", ctypes.c_char * 128), ("description", ctypes.c_char * 256),
+    ]
+
+
+class ScriptSettingRecord(ctypes.Structure):
+    _fields_ = [
+        ("value", ctypes.c_int32), ("default_value", ctypes.c_int32), ("minimum", ctypes.c_int32),
+        ("maximum", ctypes.c_int32), ("step", ctypes.c_int32), ("flags", ctypes.c_uint8),
+        ("reserved", ctypes.c_uint8 * 3), ("name", ctypes.c_char * 128), ("description", ctypes.c_char * 256),
+    ]
+
+
 assert ctypes.sizeof(MultiplayerCompanyRecord) == 232
 assert ctypes.sizeof(MultiplayerClientRecord) == 40
 assert ctypes.sizeof(MultiplayerChatRecord) == 912
@@ -612,6 +627,12 @@ class SharedState(ctypes.Structure):
         ("magic", ctypes.c_uint32), ("version", ctypes.c_uint32),
         ("request_sequence", ctypes.c_int32), ("response_sequence", ctypes.c_int32),
         ("status", ctypes.c_uint32), ("request_kind", ctypes.c_uint32),
+        ("script_count", ctypes.c_uint32), ("script_offset", ctypes.c_uint32),
+        ("script_total_count", ctypes.c_uint32), ("script_settings_count", ctypes.c_uint32),
+        ("script_settings_offset", ctypes.c_uint32), ("script_settings_total_count", ctypes.c_uint32),
+        ("script_selected_version", ctypes.c_uint32), ("script_kind", ctypes.c_uint8),
+        ("script_slot", ctypes.c_uint8), ("script_reserved", ctypes.c_uint16),
+        ("scripts", ScriptRecord * 64), ("script_settings", ScriptSettingRecord * 64),
         ("command_result", ctypes.c_uint32), ("command_cost", ctypes.c_int64),
         ("command_error", ctypes.c_uint32), ("command_extra_error", ctypes.c_uint32),
         ("map_width", ctypes.c_uint32), ("map_height", ctypes.c_uint32),
@@ -758,8 +779,8 @@ class SharedState(ctypes.Structure):
     ]
 
 
-if ctypes.sizeof(SharedState) != 29015728:
-    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != {29015728}")
+if ctypes.sizeof(SharedState) != 29075152:
+    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != {29075152}")
 
 
 def validate_multiplayer_lobby_snapshot(state: SharedState) -> None:
@@ -802,12 +823,12 @@ def validate_multiplayer_lobby_snapshot(state: SharedState) -> None:
         previous_sequence = row.sequence
 
 
-MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v152"
-REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v152.RequestMutex"
-SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v152.ServerMutex"
+MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v153"
+REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v153.RequestMutex"
+SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v153.ServerMutex"
 FILE_MAP_ALL_ACCESS = 0xF001F
 EXPECTED_MAGIC = 0x33445454
-EXPECTED_VERSION = 152
+EXPECTED_VERSION = 153
 SURFACE_SNOW = 0x20
 SURFACE_DESERT = 0x40
 SURFACE_RAINFOREST = 0x80
