@@ -10,6 +10,8 @@
 #include "../stdafx.h"
 #include "network_gui.h"
 #include "../saveload/saveload_func.h"
+#include "../ttd3d_bridge.h"
+#include "../ttd3d_bridge_protocol.h"
 #include "../saveload/saveload_filter.h"
 #include "../command_func.h"
 #include "../console_func.h"
@@ -38,6 +40,8 @@
 #include "../safeguards.h"
 
 /* This file handles all the client-commands */
+
+static std::shared_ptr<NetworkAuthenticationPasswordRequest> ttd3d_pending_multiplayer_password_request;
 
 /** Read some packets, and when do use that data as initial load filter. */
 struct PacketReader : LoadFilter {
@@ -146,6 +150,25 @@ NetworkRecvStatus ClientNetworkGameSocketHandler::CloseConnection(NetworkRecvSta
 void ClientNetworkGameSocketHandler::ClientError(NetworkRecvStatus res)
 {
 	if (this->IsPendingDeletion()) return;
+	ttd3d_pending_multiplayer_password_request.reset();
+	if (res != NetworkRecvStatus::CloseQuery) {
+		using Ttd3dBridge::MultiplayerError;
+		MultiplayerError bridge_error = MultiplayerError::ServerRejected;
+		switch (res) {
+			case NetworkRecvStatus::Desync: bridge_error = MultiplayerError::Desync; break;
+			case NetworkRecvStatus::Savegame: bridge_error = MultiplayerError::Savegame; break;
+			case NetworkRecvStatus::NewGRFMismatch: bridge_error = MultiplayerError::NewGRFMismatch; break;
+			case NetworkRecvStatus::MalformedPacket: bridge_error = MultiplayerError::MalformedPacket; break;
+			case NetworkRecvStatus::ServerFull: bridge_error = MultiplayerError::ServerFull; break;
+			case NetworkRecvStatus::ServerBanned: bridge_error = MultiplayerError::ServerBanned; break;
+			case NetworkRecvStatus::ConnectionLost:
+			case NetworkRecvStatus::ClientQuit: bridge_error = MultiplayerError::ConnectionLost; break;
+			case NetworkRecvStatus::ServerError: bridge_error = MultiplayerError::ServerRejected; break;
+			case NetworkRecvStatus::Okay:
+			case NetworkRecvStatus::CloseQuery: return;
+		}
+		TTD3DBridge::NotifyMultiplayerFailure(static_cast<uint32_t>(bridge_error));
+	}
 
 	/* We just want to close the connection.. */
 	if (res == NetworkRecvStatus::CloseQuery) {
@@ -715,10 +738,31 @@ class ClientGamePasswordRequestHandler : public NetworkAuthenticationPasswordReq
 		if (!_network_join.server_password.empty()) {
 			request->Reply(_network_join.server_password);
 		} else {
-			ShowNetworkNeedPassword(std::move(request));
+			/* The bridge client has no OpenTTD GUI in which to answer this challenge.
+			 * Retain the native authentication callback until Unreal submits a password. */
+			ttd3d_pending_multiplayer_password_request = std::move(request);
+			TTD3DBridge::NotifyMultiplayerPasswordRequired();
 		}
 	}
 };
+
+namespace TTD3DBridge {
+
+bool SubmitMultiplayerPassword(std::string_view password)
+{
+	if (password.empty() || ttd3d_pending_multiplayer_password_request == nullptr) return false;
+	auto request = std::move(ttd3d_pending_multiplayer_password_request);
+	request->Reply(std::string(password));
+	NotifyMultiplayerPasswordSubmitted();
+	return true;
+}
+
+void CancelMultiplayerPasswordRequest() noexcept
+{
+	ttd3d_pending_multiplayer_password_request.reset();
+}
+
+} // namespace TTD3DBridge
 
 NetworkRecvStatus ClientNetworkGameSocketHandler::ReceiveServerAuthenticationRequest(Packet &p)
 {

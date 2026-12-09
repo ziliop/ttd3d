@@ -208,7 +208,11 @@ private:
     TSharedPtr<class SEditableTextBox> NativeMultiplayerAddressBox;
     TSharedPtr<class SEditableTextBox> NativeMultiplayerClientNameBox;
     TSharedPtr<class SEditableTextBox> NativeMultiplayerPasswordBox;
+    TSharedPtr<class SEditableTextBox> NativeMultiplayerChallengePasswordBox;
     bool bNativeJoinAsSpectator = false;
+    bool bNativeMultiplayerJoinQueued = false;
+    bool bNativeMultiplayerPasswordSubmitQueued = false;
+    uint32 NativeMultiplayerPendingAttemptId = 0;
     TSharedPtr<class SEditableTextBox> NativeEntityDirectorySearchBox;
     mutable TArray<Ttd3dBridge::NativeEntityRecord> NativeEntityDirectoryCache;
     mutable FString NativeEntityDirectoryCacheSearch;

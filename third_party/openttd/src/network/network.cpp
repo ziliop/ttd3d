@@ -10,6 +10,8 @@
 #include "../stdafx.h"
 
 #include "../command_func.h"
+#include "../ttd3d_bridge.h"
+#include "../ttd3d_bridge_protocol.h"
 #include "../string_func.h"
 #include "../strings_func.h"
 #include "../timer/timer_game_tick.h"
@@ -770,6 +772,7 @@ public:
 	void OnFailure() override
 	{
 		Debug(Facility::Net, Severity::Trace3, "Client::OnFailure(): connection_string={}", this->connection_string);
+		TTD3DBridge::NotifyMultiplayerFailure(static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ConnectionFailed));
 
 		ShowNetworkError(STR_NETWORK_ERROR_NOCONNECTION);
 	}
@@ -1030,6 +1033,7 @@ void NetworkReboot()
  */
 void NetworkDisconnect(bool close_admins)
 {
+	TTD3DBridge::CancelMultiplayerPasswordRequest();
 	if (_network_server) {
 		for (NetworkClientSocket *cs : NetworkClientSocket::Iterate()) {
 			cs->SendShutdown();

@@ -299,6 +299,37 @@ bool FTtdOpenTTDClient::RequestDisconnectMultiplayer()
 	return RequestSimpleCommand(Ttd3dBridge::RequestKind::DisconnectMultiplayer);
 }
 
+bool FTtdOpenTTDClient::RequestMultiplayerPassword(const FString& Password)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || Password.IsEmpty() || !AcquireRequestMutex()) return false;
+	FTCHARToUTF8 PasswordUtf8(*Password);
+	const int32 PasswordBytes = PasswordUtf8.Length();
+	if (PasswordBytes <= 0 || PasswordBytes >= static_cast<int32>(sizeof(SharedState->request_game_option_name)))
+	{
+		ReleaseRequestMutex();
+		return false;
+	}
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = 0;
+	SharedState->request_y = 0;
+	SharedState->request_width = 0;
+	SharedState->request_height = 0;
+	SharedState->request_argument = 0;
+	FMemory::Memzero(SharedState->request_game_option_name, sizeof(SharedState->request_game_option_name));
+	FMemory::Memcpy(SharedState->request_game_option_name, PasswordUtf8.Get(), PasswordBytes);
+	FMemory::Memzero(SharedState->request_filename, sizeof(SharedState->request_filename));
+	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::SubmitMultiplayerPassword);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Ttd3dBridge::RequestKind::SubmitMultiplayerPassword;
+	return true;
+#endif
+}
+
 bool FTtdOpenTTDClient::RequestSetVehicleBreakdowns(uint8 Value)
 {
 	if (Value > 2) return false;
@@ -1717,6 +1748,17 @@ bool FTtdOpenTTDClient::TryConsume(FTtdOpenTTDRegionSnapshot& OutSnapshot)
 	Snapshot.NewGameMapY = SharedState->native_newgame_map_y;
 	Snapshot.NativeGameMode = static_cast<uint8>(SharedState->native_game_mode & 0xFFu);
 	Snapshot.bNativeNetworking = (SharedState->native_game_mode & Ttd3dBridge::NATIVE_NETWORKING_FLAG) != 0;
+	Snapshot.Multiplayer = SharedState->multiplayer;
+	if (Snapshot.Multiplayer.state > static_cast<uint32>(Ttd3dBridge::MultiplayerJoinState::PasswordRequired) ||
+		Snapshot.Multiplayer.error > static_cast<uint32>(Ttd3dBridge::MultiplayerError::MalformedPacket) ||
+		(Snapshot.Multiplayer.bytes_total != 0 && Snapshot.Multiplayer.bytes_received > Snapshot.Multiplayer.bytes_total))
+	{
+		OutstandingSequence = 0;
+		OutstandingKind = Ttd3dBridge::RequestKind::None;
+		OutstandingSinceSeconds = 0.0;
+		ReleaseRequestMutex();
+		return false;
+	}
 	Snapshot.VehicleBreakdowns = SharedState->native_vehicle_breakdowns;
 	Snapshot.bEconomyInflation = SharedState->native_economy_inflation != 0;
 	Snapshot.bDisastersEnabled = SharedState->native_difficulty_disasters != 0;

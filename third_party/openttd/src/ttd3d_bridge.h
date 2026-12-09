@@ -7,6 +7,8 @@
 #ifndef TTD3D_BRIDGE_H
 #define TTD3D_BRIDGE_H
 
+#include <cstdint>
+#include <string_view>
 #include "command_type.h"
 
 namespace TTD3DBridge {
@@ -19,6 +21,21 @@ void OnCommandComplete(Commands cmd, const CommandCost &result, TileIndex tile);
 
 /** Complete a named load after OpenTTD has finished its native mode transition. */
 void OnLoadComplete(bool loaded, std::string_view error, std::string_view extra);
+
+/** Record a native OpenTTD multiplayer connection failure for the bridge UI. */
+void NotifyMultiplayerFailure(uint32_t error) noexcept;
+
+/** Report a native server password challenge without opening OpenTTD's hidden GUI. */
+void NotifyMultiplayerPasswordRequired() noexcept;
+
+/** Clear a password challenge after the client submitted a response. */
+void NotifyMultiplayerPasswordSubmitted() noexcept;
+
+/** Release any password challenge request held by the network client. */
+void CancelMultiplayerPasswordRequest() noexcept;
+
+/** Reply to the current native authentication password challenge. */
+bool SubmitMultiplayerPassword(std::string_view password);
 
 /** Mark the authoritative map allocation boundary for renderer cache invalidation. */
 void NotifyMapReplaced() noexcept;

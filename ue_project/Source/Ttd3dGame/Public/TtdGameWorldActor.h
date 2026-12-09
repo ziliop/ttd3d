@@ -279,6 +279,7 @@ public:
     bool StartNativeScenarioEditor();
     bool ReturnNativeToMainMenu();
     bool ConnectNativeMultiplayer(const FString& Address, const FString& ClientName, const FString& Password = FString(), bool bJoinAsSpectator = false);
+    bool SubmitNativeMultiplayerPassword(const FString& Password);
     bool DisconnectNativeMultiplayer();
     bool IsNativeMainMenu() const { return NativeOpenTTDSnapshot.NativeGameMode == 0; }
     bool RequestNativeSavegameList();

@@ -13,11 +13,11 @@
 
 namespace Ttd3dBridge {
 
-inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v145";
-inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v145.RequestMutex";
-inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v145.ServerMutex";
+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v146";
+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v146.RequestMutex";
+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v146.ServerMutex";
 inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-inline constexpr uint32_t VERSION = 145;
+inline constexpr uint32_t VERSION = 146;
 /** request_argument bit used by native build requests that should only quote QueryCost. */
 inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
 inline constexpr uint32_t REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1u << 31;
@@ -243,6 +243,7 @@ enum class RequestKind : uint32_t {
 	QueryTownDetail = 114,
 	QueryIndustryDetail = 115,
 	DoTownAction = 116,
+	SubmitMultiplayerPassword = 117,
 };
 
 inline constexpr uint32_t NATIVE_NETWORKING_FLAG = 1u << 8;
@@ -785,6 +786,43 @@ struct NewGRFContentRecord {
 	char url[MAX_NEWGRF_CONTENT_URL_BYTES];
 };
 
+/** Native OpenTTD client connection state for the Unreal multiplayer panel. */
+enum class MultiplayerJoinState : uint32_t {
+	Disconnected = 0,
+	Connecting = 1,
+	Authorizing = 2,
+	WaitingForClients = 3,
+	DownloadingMap = 4,
+	ProcessingMap = 5,
+	RegisteringCompany = 6,
+	Connected = 7,
+	Failed = 8,
+	PasswordRequired = 9,
+};
+
+/** Stable bridge-level reasons; native localized dialogs remain OpenTTD-owned. */
+enum class MultiplayerError : uint32_t {
+	None = 0,
+	ConnectionFailed = 1,
+	ServerFull = 2,
+	ServerBanned = 3,
+	ServerRejected = 4,
+	ConnectionLost = 5,
+	Desync = 6,
+	Savegame = 7,
+	NewGRFMismatch = 8,
+	MalformedPacket = 9,
+};
+
+struct MultiplayerStatusRecord {
+	uint32_t state;
+	uint32_t error;
+	uint32_t waiting_clients;
+	uint32_t bytes_received;
+	uint32_t bytes_total;
+	uint32_t attempt_id; // Incremented whenever a bridge connect command is processed; zero means none yet.
+};
+
 enum NewGRFContentCatalogState : uint32_t {
 	NewGRFContentIdle = 0,
 	NewGRFContentLoading = 1,
@@ -989,6 +1027,7 @@ struct SharedState {
 	char native_president_name[MAX_PRESIDENT_NAME_BYTES];
 	TownDetailRecord town_detail;
 	IndustryDetailRecord industry_detail;
+	MultiplayerStatusRecord multiplayer;
 };
 
 static_assert(sizeof(TileRecord) == 48);
@@ -1026,6 +1065,7 @@ static_assert(sizeof(TownDetailRecord) == 17024);
 static_assert(sizeof(IndustryProducedCargoRecord) == 692);
 static_assert(sizeof(IndustryAcceptedCargoRecord) == 72);
 static_assert(sizeof(IndustryDetailRecord) == 12600);
+static_assert(sizeof(MultiplayerStatusRecord) == 24);
 static_assert(std::is_standard_layout_v<TileRecord>);
 static_assert(std::is_standard_layout_v<VehicleRecord>);
 static_assert(std::is_standard_layout_v<TownDetailRecord>);
@@ -1038,7 +1078,7 @@ static_assert(offsetof(SharedState, vehicles) % alignof(VehicleRecord) == 0);
 static_assert(offsetof(SharedState, vehicle_details) == 3051160);
 static_assert(offsetof(SharedState, groups) == 12881568);
 static_assert(offsetof(SharedState, engine_count) == 18296496);
-static_assert(sizeof(SharedState) == 28912104);
+static_assert(sizeof(SharedState) == 28912128);
 
 } // namespace Ttd3dBridge
 

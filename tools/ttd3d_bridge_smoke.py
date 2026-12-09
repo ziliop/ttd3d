@@ -425,6 +425,22 @@ class IndustryDetailRecord(ctypes.Structure):
     ]
 
 
+class MultiplayerStatusRecord(ctypes.Structure):
+    _fields_ = [
+        ("state", ctypes.c_uint32), ("error", ctypes.c_uint32),
+        ("waiting_clients", ctypes.c_uint32), ("bytes_received", ctypes.c_uint32),
+        ("bytes_total", ctypes.c_uint32), ("attempt_id", ctypes.c_uint32),
+    ]
+
+
+MULTIPLAYER_DISCONNECTED = 0
+MULTIPLAYER_CONNECTING = 1
+MULTIPLAYER_CONNECTED = 7
+MULTIPLAYER_FAILED = 8
+MULTIPLAYER_PASSWORD_REQUIRED = 9
+MULTIPLAYER_ERROR_NONE = 0
+
+
 for _cls, _expected in (
     (TownSuppliedCargoRecord, 696),
     (TownCargoGoalRecord, 76),
@@ -583,19 +599,20 @@ class SharedState(ctypes.Structure):
         ("native_president_name", ctypes.c_char * 128),
         ("town_detail", TownDetailRecord),
         ("industry_detail", IndustryDetailRecord),
+        ("multiplayer", MultiplayerStatusRecord),
     ]
 
 
-if ctypes.sizeof(SharedState) != 28912104:
-    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != 28912104")
+if ctypes.sizeof(SharedState) != 28912128:
+    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != 28912128")
 
 
-MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v145"
-REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v145.RequestMutex"
-SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v145.ServerMutex"
+MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v146"
+REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v146.RequestMutex"
+SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v146.ServerMutex"
 FILE_MAP_ALL_ACCESS = 0xF001F
 EXPECTED_MAGIC = 0x33445454
-EXPECTED_VERSION = 145
+EXPECTED_VERSION = 146
 SURFACE_SNOW = 0x20
 SURFACE_DESERT = 0x40
 SURFACE_RAINFOREST = 0x80
@@ -1173,16 +1190,36 @@ def main() -> int:
                     online_content_completed = True
                     return 0
                 if args.multiplayer_join:
+                    intro_request(64)
+                    previous_attempt_id = state.multiplayer.attempt_id
+                    expected_attempt_id = (previous_attempt_id + 1) & 0xFFFFFFFF
+                    if expected_attempt_id == 0:
+                        expected_attempt_id = 1
                     intro_request(105, argument=1 if args.multiplayer_spectator else 0,
                                   filename=args.multiplayer_join, setting_name=args.multiplayer_password,
                                   client_name=args.multiplayer_client_name)
+                    if state.multiplayer.attempt_id != expected_attempt_id:
+                        raise RuntimeError(
+                            f"Multiplayer connect did not increment attempt_id: {previous_attempt_id} -> "
+                            f"{state.multiplayer.attempt_id}, expected {expected_attempt_id}")
                     join_deadline = time.monotonic() + (20 if args.multiplayer_expect_failure else 60)
                     while time.monotonic() < join_deadline:
                         intro_request(64)
                         networked = bool(state.native_game_mode & 0x100)
                         synchronized = state.map_width >= 16 and state.map_height >= 16 and (
                             args.multiplayer_spectator or state.company_valid != 0)
-                        if networked and synchronized:
+                        if state.multiplayer.attempt_id != expected_attempt_id:
+                            raise RuntimeError(f"OpenTTD multiplayer status lost attempt_id {expected_attempt_id}; got {state.multiplayer.attempt_id}")
+                        if state.multiplayer.state == MULTIPLAYER_FAILED:
+                            if state.multiplayer.error == MULTIPLAYER_ERROR_NONE:
+                                raise RuntimeError("OpenTTD reported a failed multiplayer join without an error code")
+                            if not args.multiplayer_expect_failure:
+                                raise RuntimeError(f"OpenTTD rejected the multiplayer join: bridge error={state.multiplayer.error}")
+                            if networked:
+                                raise RuntimeError(f"Failed multiplayer join left OpenTTD in network state: mode={state.native_game_mode}, map={state.map_width}x{state.map_height}")
+                            print(f"PASS: OpenTTD rejected multiplayer join with native bridge error {state.multiplayer.error} and stayed disconnected from {args.multiplayer_join!r}")
+                            return 0
+                        if (state.multiplayer.state == MULTIPLAYER_CONNECTED and networked and synchronized):
                             if args.multiplayer_expect_failure:
                                 raise RuntimeError("OpenTTD joined a server although the smoke expected join rejection")
                             if args.multiplayer_spectator:
@@ -1239,11 +1276,11 @@ def main() -> int:
                             print(f"PASS: native multiplayer company joined mode={state.native_game_mode & 0xFF}, map={state.map_width}x{state.map_height}; network rail build/remove converged at {build_tile}, cash {initial_money}->{built_money}")
                             return 0
                         time.sleep(0.25)
+                    if args.multiplayer_expect_failure and state.multiplayer.state == MULTIPLAYER_PASSWORD_REQUIRED:
+                        raise TimeoutError("OpenTTD is waiting for a server password; supply --multiplayer-password to test rejection")
                     if args.multiplayer_expect_failure:
                         if state.native_game_mode & 0x100:
                             raise TimeoutError(f"Failed multiplayer join left OpenTTD in network state: mode={state.native_game_mode}, map={state.map_width}x{state.map_height}")
-                        print(f"PASS: OpenTTD rejected the multiplayer join and remained disconnected from {args.multiplayer_join!r}")
-                        return 0
                     raise TimeoutError(f"OpenTTD did not join and synchronize with {args.multiplayer_join!r}: mode={state.native_game_mode}, map={state.map_width}x{state.map_height}, company_valid={state.company_valid}")
 
                 options = {"custom_town_number": 15, "custom_industry_number": 25, "land_generator": 1,

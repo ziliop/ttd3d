@@ -66,6 +66,7 @@ struct FTtdOpenTTDRegionSnapshot
 	uint32 GenerationSeed = 0;
 	uint8 NativeGameMode = 0; // OpenTTD GameMode: Menu, Normal, Editor, Bootstrap.
 	bool bNativeNetworking = false;
+	Ttd3dBridge::MultiplayerStatusRecord Multiplayer{};
 	uint8 NativeTreeTypeBase = 0;
 	uint8 NativeTreeTypeCount = 0;
 	uint8 VehicleBreakdowns = 1; // OpenTTD difficulty.vehicle_breakdowns: None, Reduced, Normal.
@@ -203,6 +204,7 @@ public:
 	bool RequestStartScenarioEditor();
 	bool RequestReturnToMenu();
 	bool RequestConnectMultiplayer(const FString& Address, const FString& ClientName, const FString& Password = FString(), bool bJoinAsSpectator = false);
+	bool RequestMultiplayerPassword(const FString& Password);
 	bool RequestDisconnectMultiplayer();
 	bool RequestSetVehicleBreakdowns(uint8 Value);
 	bool RequestSetEconomyInflation(bool bEnabled);

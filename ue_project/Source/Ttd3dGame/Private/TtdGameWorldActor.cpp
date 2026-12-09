@@ -1912,6 +1912,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                     NativeOpenTTDSnapshot.CalendarMonth = Latest->CalendarMonth;
                     NativeOpenTTDSnapshot.CalendarDay = Latest->CalendarDay;
                     NativeOpenTTDSnapshot.bNativeNetworking = Latest->bNativeNetworking;
+                    NativeOpenTTDSnapshot.Multiplayer = Latest->Multiplayer;
                     NativeOpenTTDSnapshot.TimetableMode = Latest->TimetableMode;
                     NativeOpenTTDSnapshot.LocalCompany = Latest->LocalCompany;
                     NativeOpenTTDSnapshot.bCompanyValid = Latest->bCompanyValid;
@@ -6019,13 +6020,31 @@ bool ATtdGameWorldActor::ConnectNativeMultiplayer(const FString& Address, const 
 
 bool ATtdGameWorldActor::DisconnectNativeMultiplayer()
 {
-    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || !NativeOpenTTDSnapshot.bNativeNetworking) return false;
+    const auto MultiplayerState = static_cast<Ttd3dBridge::MultiplayerJoinState>(NativeOpenTTDSnapshot.Multiplayer.state);
+    const bool bJoinCanBeCancelled =
+        (MultiplayerState >= Ttd3dBridge::MultiplayerJoinState::Connecting &&
+            MultiplayerState <= Ttd3dBridge::MultiplayerJoinState::RegisteringCompany) ||
+        MultiplayerState == Ttd3dBridge::MultiplayerJoinState::PasswordRequired;
+    const bool bConnected = MultiplayerState == Ttd3dBridge::MultiplayerJoinState::Connected;
+    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || (!bConnected && !bJoinCanBeCancelled)) return false;
     return SubmitOrQueueNativeAction([this]()
         {
             return NativeOpenTTDClient && NativeOpenTTDClient->RequestDisconnectMultiplayer();
         },
         TEXT("Disconnecting from the OpenTTD multiplayer server."),
         TEXT("OpenTTD is busy; try disconnecting again."));
+}
+
+bool ATtdGameWorldActor::SubmitNativeMultiplayerPassword(const FString& Password)
+{
+    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || Password.IsEmpty() ||
+        NativeOpenTTDSnapshot.Multiplayer.state != static_cast<uint32>(Ttd3dBridge::MultiplayerJoinState::PasswordRequired)) return false;
+    return SubmitOrQueueNativeAction([this, Password]()
+        {
+            return NativeOpenTTDClient && NativeOpenTTDClient->RequestMultiplayerPassword(Password);
+        },
+        TEXT("Submitting the OpenTTD multiplayer password."),
+        TEXT("OpenTTD is busy; try submitting the password again."));
 }
 
 bool ATtdGameWorldActor::RequestNativeSavegameList()

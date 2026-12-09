@@ -19,6 +19,7 @@
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScrollBox.h"
+#include "Widgets/Notifications/SProgressBar.h"
 #include "Widgets/Layout/SSpacer.h"
 #include "Widgets/Layout/SWidgetSwitcher.h"
 #include "Widgets/SLeafWidget.h"
@@ -1001,12 +1002,92 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeNewsPanel()
 
 TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
 {
-    const auto IsNativeClientDisconnected = [this]()
+    const auto GetSnapshot = [this]() -> const FTtdOpenTTDRegionSnapshot*
     {
         const auto* PC = OwnerController.Get();
         const auto* WA = PC ? PC->GetWorldActor() : nullptr;
-        return WA && PC->IsNativeOpenTTDViewportMode() && !WA->GetNativeOpenTTDSnapshot().bNativeNetworking
+        return WA && PC->IsNativeOpenTTDViewportMode() ? &WA->GetNativeOpenTTDSnapshot() : nullptr;
+    };
+    const auto IsJoinInProgress = [](Ttd3dBridge::MultiplayerJoinState State)
+    {
+        return State >= Ttd3dBridge::MultiplayerJoinState::Connecting &&
+            State <= Ttd3dBridge::MultiplayerJoinState::RegisteringCompany;
+    };
+    const auto IsNativeClientDisconnected = [this, GetSnapshot, IsJoinInProgress]()
+    {
+        const auto* Snapshot = GetSnapshot();
+        if (!Snapshot) return EVisibility::Collapsed;
+        const auto State = static_cast<Ttd3dBridge::MultiplayerJoinState>(Snapshot->Multiplayer.state);
+        const bool bCanRetry = State == Ttd3dBridge::MultiplayerJoinState::Disconnected ||
+            State == Ttd3dBridge::MultiplayerJoinState::Failed;
+        return !Snapshot->bNativeNetworking && bCanRetry && !IsJoinInProgress(State)
             ? EVisibility::Visible : EVisibility::Collapsed;
+    };
+    const auto GetStatusText = [this, GetSnapshot]() -> FText
+    {
+        const auto* Snapshot = GetSnapshot();
+        if (!Snapshot) return FText::GetEmpty();
+        const auto& M = Snapshot->Multiplayer;
+        const auto State = static_cast<Ttd3dBridge::MultiplayerJoinState>(M.state);
+        if (bNativeMultiplayerJoinQueued && M.attempt_id != NativeMultiplayerPendingAttemptId)
+            bNativeMultiplayerJoinQueued = false;
+        if (State != Ttd3dBridge::MultiplayerJoinState::PasswordRequired)
+            bNativeMultiplayerPasswordSubmitQueued = false;
+        if (bNativeMultiplayerJoinQueued)
+            return FText::FromString(TEXT("Submitting multiplayer connection request…"));
+        if (State == Ttd3dBridge::MultiplayerJoinState::PasswordRequired && bNativeMultiplayerPasswordSubmitQueued)
+            return FText::FromString(TEXT("Submitting server password…"));
+        switch (State)
+        {
+        case Ttd3dBridge::MultiplayerJoinState::Connecting:
+            return FText::FromString(TEXT("Resolving address and connecting to server…"));
+        case Ttd3dBridge::MultiplayerJoinState::Authorizing:
+            return FText::FromString(TEXT("Authenticating with the server…"));
+        case Ttd3dBridge::MultiplayerJoinState::WaitingForClients:
+            return FText::Format(FText::FromString(TEXT("Waiting for {0} client(s) to finish downloading the map…")),
+                FText::AsNumber(M.waiting_clients));
+        case Ttd3dBridge::MultiplayerJoinState::DownloadingMap:
+            if (M.bytes_total == 0) return FText::FromString(TEXT("Downloading map…"));
+            return FText::Format(FText::FromString(TEXT("Downloading map: {0} / {1} bytes")),
+                FText::AsNumber(M.bytes_received), FText::AsNumber(M.bytes_total));
+        case Ttd3dBridge::MultiplayerJoinState::ProcessingMap:
+            return FText::FromString(TEXT("Loading the server map…"));
+        case Ttd3dBridge::MultiplayerJoinState::RegisteringCompany:
+            return FText::FromString(TEXT("Registering your company…"));
+        case Ttd3dBridge::MultiplayerJoinState::PasswordRequired:
+            return FText::FromString(TEXT("This server requires a password. Enter it below and submit to continue."));
+        case Ttd3dBridge::MultiplayerJoinState::Connected:
+            return FText::FromString(TEXT("Connected to the OpenTTD multiplayer game."));
+        case Ttd3dBridge::MultiplayerJoinState::Failed:
+            switch (static_cast<Ttd3dBridge::MultiplayerError>(M.error))
+            {
+            case Ttd3dBridge::MultiplayerError::ConnectionFailed:
+                return FText::FromString(TEXT("Could not connect to that server. Check the address and try again."));
+            case Ttd3dBridge::MultiplayerError::ServerFull:
+                return FText::FromString(TEXT("The server is full."));
+            case Ttd3dBridge::MultiplayerError::ServerBanned:
+                return FText::FromString(TEXT("You are banned from this server."));
+            case Ttd3dBridge::MultiplayerError::ServerRejected:
+                return FText::FromString(TEXT("The server rejected the connection. Check its password and requirements."));
+            case Ttd3dBridge::MultiplayerError::ConnectionLost:
+                return FText::FromString(TEXT("The connection to the server was lost."));
+            case Ttd3dBridge::MultiplayerError::Desync:
+                return FText::FromString(TEXT("The connection ended because the game desynchronized."));
+            case Ttd3dBridge::MultiplayerError::Savegame:
+                return FText::FromString(TEXT("The server map could not be loaded."));
+            case Ttd3dBridge::MultiplayerError::NewGRFMismatch:
+                return FText::FromString(TEXT("The server's content does not match this client."));
+            case Ttd3dBridge::MultiplayerError::MalformedPacket:
+                return FText::FromString(TEXT("The server sent invalid data."));
+            default:
+                return FText::FromString(TEXT("Could not join the server. Try again."));
+            }
+        case Ttd3dBridge::MultiplayerJoinState::Disconnected:
+        default:
+            return bNativeMultiplayerJoinQueued
+                ? FText::FromString(TEXT("Submitting the join request…"))
+                : FText::GetEmpty();
+        }
     };
     return SNew(SVerticalBox)
         + SVerticalBox::Slot().AutoHeight()
@@ -1020,16 +1101,26 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
             + SHorizontalBox::Slot().AutoWidth()
             [ SNew(SButton)
                 .ButtonColorAndOpacity(FLinearColor(0.15f, 0.38f, 0.52f, 1.0f))
-                .OnClicked_Lambda([this]() -> FReply
+                .IsEnabled_Lambda([this, GetSnapshot, IsJoinInProgress]()
+                {
+                    const auto* Snapshot = GetSnapshot();
+                    if (!Snapshot || Snapshot->bNativeNetworking || bNativeMultiplayerJoinQueued) return false;
+                    return !IsJoinInProgress(static_cast<Ttd3dBridge::MultiplayerJoinState>(Snapshot->Multiplayer.state));
+                })
+                .OnClicked_Lambda([this, GetSnapshot]() -> FReply
                 {
                     if (ATtdPlayerController* PC = OwnerController.Get())
                     {
                         if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA && NativeMultiplayerAddressBox.IsValid())
-                            WA->ConnectNativeMultiplayer(
+                        {
+                            const auto* Snapshot = GetSnapshot();
+                            NativeMultiplayerPendingAttemptId = Snapshot ? Snapshot->Multiplayer.attempt_id : 0;
+                            bNativeMultiplayerJoinQueued = WA->ConnectNativeMultiplayer(
                                 NativeMultiplayerAddressBox->GetText().ToString(),
                                 NativeMultiplayerClientNameBox.IsValid() ? NativeMultiplayerClientNameBox->GetText().ToString() : FString(),
                                 NativeMultiplayerPasswordBox.IsValid() ? NativeMultiplayerPasswordBox->GetText().ToString() : FString(),
                                 bNativeJoinAsSpectator);
+                        }
                     }
                     return FReply::Handled();
                 })
@@ -1055,12 +1146,81 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                 [ SNew(STextBlock).Text(FText::FromString(TEXT("Join as spectator"))) ] ]
         ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
-        [ SNew(SButton)
-            .Visibility_Lambda([this]()
+        [ SAssignNew(NativeMultiplayerChallengePasswordBox, SEditableTextBox)
+            .IsPassword(true)
+            .Visibility_Lambda([GetSnapshot]()
             {
-                const auto* PC = OwnerController.Get();
-                const auto* WA = PC ? PC->GetWorldActor() : nullptr;
-                return WA && PC->IsNativeOpenTTDViewportMode() && WA->GetNativeOpenTTDSnapshot().bNativeNetworking
+                const auto* Snapshot = GetSnapshot();
+                return Snapshot && Snapshot->Multiplayer.state == static_cast<uint32>(Ttd3dBridge::MultiplayerJoinState::PasswordRequired)
+                    ? EVisibility::Visible : EVisibility::Collapsed;
+            })
+            .HintText(FText::FromString(TEXT("Server password"))) ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(SButton)
+            .Visibility_Lambda([GetSnapshot]()
+            {
+                const auto* Snapshot = GetSnapshot();
+                return Snapshot && Snapshot->Multiplayer.state == static_cast<uint32>(Ttd3dBridge::MultiplayerJoinState::PasswordRequired)
+                    ? EVisibility::Visible : EVisibility::Collapsed;
+            })
+            .IsEnabled_Lambda([this, GetSnapshot]()
+            {
+                const auto* Snapshot = GetSnapshot();
+                return Snapshot && Snapshot->Multiplayer.state == static_cast<uint32>(Ttd3dBridge::MultiplayerJoinState::PasswordRequired) &&
+                    !bNativeMultiplayerPasswordSubmitQueued && NativeMultiplayerChallengePasswordBox.IsValid() &&
+                    !NativeMultiplayerChallengePasswordBox->GetText().IsEmpty();
+            })
+            .OnClicked_Lambda([this]() -> FReply
+            {
+                if (ATtdPlayerController* PC = OwnerController.Get())
+                {
+                    if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA && NativeMultiplayerChallengePasswordBox.IsValid())
+                    {
+                        const FString Password = NativeMultiplayerChallengePasswordBox->GetText().ToString();
+                        bNativeMultiplayerPasswordSubmitQueued = WA->SubmitNativeMultiplayerPassword(Password);
+                        if (bNativeMultiplayerPasswordSubmitQueued) NativeMultiplayerChallengePasswordBox->SetText(FText::GetEmpty());
+                    }
+                }
+                return FReply::Handled();
+            })
+            [ SNew(STextBlock).Text(FText::FromString(TEXT("Submit Password"))) ] ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
+        [ SNew(STextBlock)
+            .AutoWrapText(true)
+            .Visibility_Lambda([this, GetSnapshot]()
+            {
+                const auto* Snapshot = GetSnapshot();
+                if (!Snapshot) return EVisibility::Collapsed;
+                const auto State = static_cast<Ttd3dBridge::MultiplayerJoinState>(Snapshot->Multiplayer.state);
+                return State == Ttd3dBridge::MultiplayerJoinState::Disconnected && !bNativeMultiplayerJoinQueued
+                    ? EVisibility::Collapsed : EVisibility::Visible;
+            })
+            .Text_Lambda(GetStatusText) ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(SProgressBar)
+            .Visibility_Lambda([GetSnapshot]()
+            {
+                const auto* Snapshot = GetSnapshot();
+                return Snapshot && Snapshot->Multiplayer.state == static_cast<uint32>(Ttd3dBridge::MultiplayerJoinState::DownloadingMap)
+                    ? EVisibility::Visible : EVisibility::Collapsed;
+            })
+            .Percent_Lambda([GetSnapshot]()
+            {
+                const auto* Snapshot = GetSnapshot();
+                if (!Snapshot || Snapshot->Multiplayer.bytes_total == 0) return 0.0f;
+                return FMath::Clamp(static_cast<float>(Snapshot->Multiplayer.bytes_received) /
+                    static_cast<float>(Snapshot->Multiplayer.bytes_total), 0.0f, 1.0f);
+            }) ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+        [ SNew(SButton)
+            .Visibility_Lambda([this, GetSnapshot, IsJoinInProgress]()
+            {
+                const auto* Snapshot = GetSnapshot();
+                if (!Snapshot) return EVisibility::Collapsed;
+                const auto State = static_cast<Ttd3dBridge::MultiplayerJoinState>(Snapshot->Multiplayer.state);
+                const bool bJoinCanBeCancelled = IsJoinInProgress(State) ||
+                    State == Ttd3dBridge::MultiplayerJoinState::PasswordRequired;
+                return bJoinCanBeCancelled || State == Ttd3dBridge::MultiplayerJoinState::Connected
                     ? EVisibility::Visible : EVisibility::Collapsed;
             })
             .OnClicked_Lambda([this]() -> FReply
@@ -1069,7 +1229,15 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                     if (ATtdGameWorldActor* WA = PC->GetWorldActor()) WA->DisconnectNativeMultiplayer();
                 return FReply::Handled();
             })
-            [ SNew(STextBlock).Text(FText::FromString(TEXT("Disconnect Multiplayer"))) ] ];
+            [ SNew(STextBlock).Text_Lambda([this, GetSnapshot, IsJoinInProgress]()
+            {
+                const auto* Snapshot = GetSnapshot();
+                if (!Snapshot) return FText::FromString(TEXT("Disconnect Multiplayer"));
+                const auto State = static_cast<Ttd3dBridge::MultiplayerJoinState>(Snapshot->Multiplayer.state);
+                return IsJoinInProgress(State) || State == Ttd3dBridge::MultiplayerJoinState::PasswordRequired
+                    ? FText::FromString(TEXT("Cancel Connection"))
+                    : FText::FromString(TEXT("Disconnect Multiplayer"));
+            }) ] ];
 }
 
 TSharedRef<SWidget> STtdHudWidget::BuildNativeSubsidyWindow()
