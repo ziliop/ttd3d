@@ -1725,7 +1725,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                 if (SearchState == Ttd3dBridge::MultiplayerServerSearchState::Searching)
                     return FText::FromString(FString::Printf(TEXT("Searching %s servers..."), Source));
                 if (SearchState == Ttd3dBridge::MultiplayerServerSearchState::Failed)
-                    return FText::FromString(FString::Printf(TEXT("The %s server search failed."), Source));
+                    return FText::FromString(TEXT("The server search or metadata refresh failed. Check the connection and try again."));
                 if (SearchState == Ttd3dBridge::MultiplayerServerSearchState::Idle)
                     return FText::FromString(TEXT("Choose Internet or LAN to find multiplayer games."));
                 const uint32 First = Snapshot->MultiplayerServerTotalCount == 0 ? 0 : Snapshot->MultiplayerServerOffset + 1;
