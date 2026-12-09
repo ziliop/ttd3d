@@ -1932,6 +1932,12 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                     NativeOpenTTDSnapshot.CalendarDay = Latest->CalendarDay;
                     NativeOpenTTDSnapshot.bNativeNetworking = Latest->bNativeNetworking;
                     NativeOpenTTDSnapshot.Multiplayer = Latest->Multiplayer;
+                    NativeOpenTTDSnapshot.MultiplayerLocalClientId = Latest->MultiplayerLocalClientId;
+                    NativeOpenTTDSnapshot.bMultiplayerCanCreateCompany = Latest->bMultiplayerCanCreateCompany;
+                    NativeOpenTTDSnapshot.MultiplayerCompanies = Latest->MultiplayerCompanies;
+                    NativeOpenTTDSnapshot.MultiplayerClients = Latest->MultiplayerClients;
+                    NativeOpenTTDSnapshot.MultiplayerChat = Latest->MultiplayerChat;
+                    NativeOpenTTDSnapshot.MultiplayerChatNextSequence = Latest->MultiplayerChatNextSequence;
                     NativeOpenTTDSnapshot.MultiplayerServerSearchState = Latest->MultiplayerServerSearchState;
                     NativeOpenTTDSnapshot.MultiplayerServerSource = Latest->MultiplayerServerSource;
                     NativeOpenTTDSnapshot.MultiplayerServerTotalCount = Latest->MultiplayerServerTotalCount;
@@ -6075,6 +6081,38 @@ bool ATtdGameWorldActor::DisconnectNativeMultiplayer()
         },
         TEXT("Disconnecting from the OpenTTD multiplayer server."),
         TEXT("OpenTTD is busy; try disconnecting again."));
+}
+
+bool ATtdGameWorldActor::RequestMoveNativeMultiplayerCompany(uint8 CompanyId)
+{
+    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient ||
+        NativeOpenTTDSnapshot.Multiplayer.state != static_cast<uint32>(Ttd3dBridge::MultiplayerJoinState::Connected)) return false;
+    bool bAllowed = CompanyId == 0xFF;
+    for (const auto& Company : NativeOpenTTDSnapshot.MultiplayerCompanies)
+        if (Company.company_id == CompanyId && (Company.flags & (1u << 1)) != 0) { bAllowed = true; break; }
+    if (!bAllowed) return false;
+    return SubmitOrQueueNativeAction([this, CompanyId]()
+        { return NativeOpenTTDClient && NativeOpenTTDClient->RequestMoveMultiplayerCompany(CompanyId); },
+        TEXT("Changing multiplayer company."), TEXT("OpenTTD is busy; try changing company again."));
+}
+
+bool ATtdGameWorldActor::RequestCreateNativeMultiplayerCompany()
+{
+    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient ||
+        NativeOpenTTDSnapshot.Multiplayer.state != static_cast<uint32>(Ttd3dBridge::MultiplayerJoinState::Connected) ||
+        !NativeOpenTTDSnapshot.bMultiplayerCanCreateCompany) return false;
+    return SubmitOrQueueNativeAction([this]()
+        { return NativeOpenTTDClient && NativeOpenTTDClient->RequestCreateMultiplayerCompany(); },
+        TEXT("Creating a multiplayer company."), TEXT("OpenTTD is busy; try creating a company again."));
+}
+
+bool ATtdGameWorldActor::RequestSendNativeMultiplayerChat(uint32 DestinationType, uint32 DestinationId, const FString& Message)
+{
+    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || Message.IsEmpty() || DestinationType > 2 ||
+        NativeOpenTTDSnapshot.Multiplayer.state != static_cast<uint32>(Ttd3dBridge::MultiplayerJoinState::Connected)) return false;
+    return SubmitOrQueueNativeAction([this, DestinationType, DestinationId, Message]()
+        { return NativeOpenTTDClient && NativeOpenTTDClient->RequestSendMultiplayerChat(DestinationType, DestinationId, Message); },
+        TEXT("Sending multiplayer chat."), TEXT("OpenTTD is busy; try sending the message again."));
 }
 
 bool ATtdGameWorldActor::RequestNativeMultiplayerServerSearch(bool bInternet)

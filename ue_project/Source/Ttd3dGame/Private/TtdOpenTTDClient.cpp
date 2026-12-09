@@ -299,6 +299,62 @@ bool FTtdOpenTTDClient::RequestDisconnectMultiplayer()
 	return RequestSimpleCommand(Ttd3dBridge::RequestKind::DisconnectMultiplayer);
 }
 
+bool FTtdOpenTTDClient::RequestMoveMultiplayerCompany(uint8 CompanyId)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || !AcquireRequestMutex()) return false;
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = 0;
+	SharedState->request_y = 0;
+	SharedState->request_width = 0;
+	SharedState->request_height = 0;
+	SharedState->request_argument = CompanyId;
+	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::MoveMultiplayerCompany);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Ttd3dBridge::RequestKind::MoveMultiplayerCompany;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::RequestCreateMultiplayerCompany()
+{
+	return RequestSimpleCommand(Ttd3dBridge::RequestKind::CreateMultiplayerCompany);
+}
+
+bool FTtdOpenTTDClient::RequestSendMultiplayerChat(uint32 DestinationType, uint32 DestinationId, const FString& Message)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || Message.IsEmpty() || DestinationType > 2 || !AcquireRequestMutex()) return false;
+	FTCHARToUTF8 MessageUtf8(*Message);
+	const int32 MessageBytes = MessageUtf8.Length();
+	if (MessageBytes <= 0 || MessageBytes >= static_cast<int32>(sizeof(SharedState->request_multiplayer_chat)))
+	{
+		ReleaseRequestMutex();
+		return false;
+	}
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = 0;
+	SharedState->request_y = 0;
+	SharedState->request_width = DestinationId;
+	SharedState->request_height = 0;
+	SharedState->request_argument = DestinationType;
+	FMemory::Memzero(SharedState->request_multiplayer_chat, sizeof(SharedState->request_multiplayer_chat));
+	FMemory::Memcpy(SharedState->request_multiplayer_chat, MessageUtf8.Get(), MessageBytes);
+	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::SendMultiplayerChat);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Ttd3dBridge::RequestKind::SendMultiplayerChat;
+	return true;
+#endif
+}
+
 bool FTtdOpenTTDClient::RequestMultiplayerPassword(const FString& Password)
 {
 #if !PLATFORM_WINDOWS
@@ -1726,6 +1782,9 @@ bool FTtdOpenTTDClient::TryConsume(FTtdOpenTTDRegionSnapshot& OutSnapshot)
 		SharedState->multiplayer_server_state > static_cast<uint32>(Ttd3dBridge::MultiplayerServerSearchState::Failed) ||
 		SharedState->multiplayer_server_source > static_cast<uint32>(Ttd3dBridge::MultiplayerServerSource::LAN) ||
 		SharedState->multiplayer_server_count > Ttd3dBridge::MAX_MULTIPLAYER_SERVER_RECORDS ||
+		SharedState->multiplayer_company_count > Ttd3dBridge::MAX_MULTIPLAYER_COMPANIES ||
+		SharedState->multiplayer_client_count > Ttd3dBridge::MAX_MULTIPLAYER_CLIENTS ||
+		SharedState->multiplayer_chat_count > Ttd3dBridge::MAX_MULTIPLAYER_CHAT_MESSAGES ||
 		SharedState->multiplayer_server_offset > SharedState->multiplayer_server_total_count ||
 		SharedState->multiplayer_server_count > SharedState->multiplayer_server_total_count - SharedState->multiplayer_server_offset)
 	{
@@ -1782,6 +1841,21 @@ bool FTtdOpenTTDClient::TryConsume(FTtdOpenTTDRegionSnapshot& OutSnapshot)
 	Snapshot.NativeGameMode = static_cast<uint8>(SharedState->native_game_mode & 0xFFu);
 	Snapshot.bNativeNetworking = (SharedState->native_game_mode & Ttd3dBridge::NATIVE_NETWORKING_FLAG) != 0;
 	Snapshot.Multiplayer = SharedState->multiplayer;
+	Snapshot.MultiplayerLocalClientId = SharedState->multiplayer_local_client_id;
+	Snapshot.bMultiplayerCanCreateCompany = SharedState->multiplayer_can_create_company != 0;
+	Snapshot.MultiplayerCompanies.SetNumUninitialized(SharedState->multiplayer_company_count);
+	if (SharedState->multiplayer_company_count > 0)
+		FMemory::Memcpy(Snapshot.MultiplayerCompanies.GetData(), SharedState->multiplayer_companies,
+			SharedState->multiplayer_company_count * sizeof(Ttd3dBridge::MultiplayerCompanyRecord));
+	Snapshot.MultiplayerClients.SetNumUninitialized(SharedState->multiplayer_client_count);
+	if (SharedState->multiplayer_client_count > 0)
+		FMemory::Memcpy(Snapshot.MultiplayerClients.GetData(), SharedState->multiplayer_clients,
+			SharedState->multiplayer_client_count * sizeof(Ttd3dBridge::MultiplayerClientRecord));
+	Snapshot.MultiplayerChat.SetNumUninitialized(SharedState->multiplayer_chat_count);
+	if (SharedState->multiplayer_chat_count > 0)
+		FMemory::Memcpy(Snapshot.MultiplayerChat.GetData(), SharedState->multiplayer_chat,
+			SharedState->multiplayer_chat_count * sizeof(Ttd3dBridge::MultiplayerChatRecord));
+	Snapshot.MultiplayerChatNextSequence = SharedState->multiplayer_chat_next_sequence;
 	Snapshot.MultiplayerServerSearchState = SharedState->multiplayer_server_state;
 	Snapshot.MultiplayerServerSource = SharedState->multiplayer_server_source;
 	Snapshot.MultiplayerServerTotalCount = SharedState->multiplayer_server_total_count;

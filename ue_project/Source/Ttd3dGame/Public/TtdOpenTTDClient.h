@@ -67,6 +67,12 @@ struct FTtdOpenTTDRegionSnapshot
 	uint8 NativeGameMode = 0; // OpenTTD GameMode: Menu, Normal, Editor, Bootstrap.
 	bool bNativeNetworking = false;
 	Ttd3dBridge::MultiplayerStatusRecord Multiplayer{};
+	uint32 MultiplayerLocalClientId = UINT32_MAX;
+	bool bMultiplayerCanCreateCompany = false;
+	TArray<Ttd3dBridge::MultiplayerCompanyRecord> MultiplayerCompanies;
+	TArray<Ttd3dBridge::MultiplayerClientRecord> MultiplayerClients;
+	TArray<Ttd3dBridge::MultiplayerChatRecord> MultiplayerChat;
+	uint32 MultiplayerChatNextSequence = 0;
 	uint32 MultiplayerServerSearchState = 0;
 	uint32 MultiplayerServerSource = 0;
 	uint32 MultiplayerServerTotalCount = 0;
@@ -212,6 +218,9 @@ public:
 	bool RequestConnectMultiplayer(const FString& Address, const FString& ClientName, const FString& Password = FString(), bool bJoinAsSpectator = false);
 	bool RequestMultiplayerPassword(const FString& Password);
 	bool RequestDisconnectMultiplayer();
+	bool RequestMoveMultiplayerCompany(uint8 CompanyId);
+	bool RequestCreateMultiplayerCompany();
+	bool RequestSendMultiplayerChat(uint32 DestinationType, uint32 DestinationId, const FString& Message);
 	bool RequestSetVehicleBreakdowns(uint8 Value);
 	bool RequestSetEconomyInflation(bool bEnabled);
 	bool RequestSetDisastersEnabled(bool bEnabled);

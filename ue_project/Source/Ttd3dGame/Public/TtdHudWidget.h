@@ -214,6 +214,8 @@ private:
     TSharedPtr<class SEditableTextBox> NativeMultiplayerPasswordBox;
     TSharedPtr<class SEditableTextBox> NativeMultiplayerChallengePasswordBox;
     TSharedPtr<class SEditableTextBox> NativeMultiplayerFilterBox;
+    TSharedPtr<class SEditableTextBox> NativeMultiplayerChatBox;
+    TSharedPtr<class SEditableTextBox> NativeMultiplayerChatRecipientBox;
     FString NativeMultiplayerSelectedServerAddress;
     int32 NativeMultiplayerServerSortMode = 5;
     mutable uint32 NativeMultiplayerServerRowsCrc = UINT32_MAX;
@@ -221,9 +223,10 @@ private:
     mutable int32 NativeMultiplayerServerRowsSortMode = INDEX_NONE;
     mutable FString NativeMultiplayerServerRowsFilter;
     mutable TArray<int32> NativeMultiplayerServerRowIndices;
-    bool bNativeJoinAsSpectator = false;
+    bool bNativeJoinAsSpectator = true;
     bool bNativeMultiplayerJoinQueued = false;
     bool bNativeMultiplayerPasswordSubmitQueued = false;
+    uint8 NativeMultiplayerChatDestination = 0; // 0 All, 1 Team, 2 Direct.
     uint32 NativeMultiplayerPendingAttemptId = 0;
     TSharedPtr<class SEditableTextBox> NativeEntityDirectorySearchBox;
     mutable TArray<Ttd3dBridge::NativeEntityRecord> NativeEntityDirectoryCache;

@@ -1362,11 +1362,105 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                 }) ]
         ];
     }
+    const auto IsNativeLobbyConnected = [GetSnapshot]()
+    {
+        const auto* Snapshot = GetSnapshot();
+        return Snapshot && Snapshot->Multiplayer.state == static_cast<uint32>(Ttd3dBridge::MultiplayerJoinState::Connected)
+            ? EVisibility::Visible : EVisibility::Collapsed;
+    };
+    TSharedRef<SVerticalBox> LobbyCompanyRows = SNew(SVerticalBox);
+    for (int32 Row = 0; Row < static_cast<int32>(Ttd3dBridge::MAX_MULTIPLAYER_COMPANIES); ++Row)
+    {
+        LobbyCompanyRows->AddSlot().AutoHeight().Padding(0.0f, 1.0f)
+        [ SNew(SHorizontalBox)
+            + SHorizontalBox::Slot().FillWidth(1.0f)
+            [ SNew(STextBlock).Text_Lambda([GetSnapshot, Row]()
+                {
+                    const auto* S = GetSnapshot();
+                    if (!S || !S->MultiplayerCompanies.IsValidIndex(Row)) return FText::GetEmpty();
+                    const auto& C = S->MultiplayerCompanies[Row];
+                    return FText::FromString(FString::Printf(TEXT("Company %u: %s%s | %u clients%s"), C.company_id,
+                        *NativeMultiplayerRecordString(C.name, sizeof(C.name)), (C.flags & Ttd3dBridge::MULTIPLAYER_COMPANY_FLAG_AI) ? TEXT(" (AI)") : TEXT(""), C.client_count,
+                        (C.flags & Ttd3dBridge::MULTIPLAYER_COMPANY_FLAG_CAN_JOIN) ? TEXT("") : TEXT(" | unavailable")));
+                }) ]
+            + SHorizontalBox::Slot().AutoWidth()
+            [ SNew(SButton)
+                .Visibility_Lambda([GetSnapshot, Row, IsNativeLobbyConnected]()
+                {
+                    const auto* S = GetSnapshot();
+                    return IsNativeLobbyConnected() == EVisibility::Visible && S && S->MultiplayerCompanies.IsValidIndex(Row)
+                        ? EVisibility::Visible : EVisibility::Collapsed;
+                })
+                .IsEnabled_Lambda([GetSnapshot, Row]()
+                {
+                    const auto* S = GetSnapshot();
+                    return S && S->MultiplayerCompanies.IsValidIndex(Row) && (S->MultiplayerCompanies[Row].flags & Ttd3dBridge::MULTIPLAYER_COMPANY_FLAG_CAN_JOIN) != 0;
+                })
+                .OnClicked_Lambda([this, GetSnapshot, Row]()
+                {
+                    const auto* S = GetSnapshot();
+                    if (S && S->MultiplayerCompanies.IsValidIndex(Row))
+                        if (ATtdPlayerController* PC = OwnerController.Get())
+                            if (ATtdGameWorldActor* WA = PC->GetWorldActor()) WA->RequestMoveNativeMultiplayerCompany(S->MultiplayerCompanies[Row].company_id);
+                    return FReply::Handled();
+                })[ SNew(STextBlock).Text(FText::FromString(TEXT("Join"))) ] ] ];
+    }
+    TSharedRef<SVerticalBox> LobbyClientRows = SNew(SVerticalBox);
+    for (int32 Row = 0; Row < static_cast<int32>(Ttd3dBridge::MAX_MULTIPLAYER_CLIENTS); ++Row)
+    {
+        LobbyClientRows->AddSlot().AutoHeight().Padding(0.0f, 1.0f)
+        [ SNew(STextBlock).Visibility_Lambda([GetSnapshot, Row, IsNativeLobbyConnected]()
+            {
+                const auto* S = GetSnapshot();
+                return IsNativeLobbyConnected() == EVisibility::Visible && S && S->MultiplayerClients.IsValidIndex(Row)
+                    ? EVisibility::Visible : EVisibility::Collapsed;
+            })
+            .Text_Lambda([GetSnapshot, Row]()
+            {
+                const auto* S = GetSnapshot();
+                if (!S || !S->MultiplayerClients.IsValidIndex(Row)) return FText::GetEmpty();
+                const auto& C = S->MultiplayerClients[Row];
+                const FString Name = NativeMultiplayerRecordString(C.client_name, sizeof(C.client_name));
+                const FString Place = (C.flags & Ttd3dBridge::MULTIPLAYER_CLIENT_FLAG_SPECTATOR) ? TEXT("Spectating") : FString::Printf(TEXT("Company %u"), C.company_id);
+                return FText::FromString(FString::Printf(TEXT("#%u  %s%s — %s"), C.client_id, *Name,
+                    (C.flags & Ttd3dBridge::MULTIPLAYER_CLIENT_FLAG_LOCAL) ? TEXT(" (you)") : TEXT(""), *Place));
+            }) ];
+    }
+    TSharedRef<SVerticalBox> LobbyChatRows = SNew(SVerticalBox);
+    for (int32 Row = 0; Row < static_cast<int32>(Ttd3dBridge::MAX_MULTIPLAYER_CHAT_MESSAGES); ++Row)
+    {
+        LobbyChatRows->AddSlot().AutoHeight().Padding(0.0f, 1.0f)
+        [ SNew(STextBlock).AutoWrapText(true).Visibility_Lambda([GetSnapshot, Row, IsNativeLobbyConnected]()
+            {
+                const auto* S = GetSnapshot();
+                return IsNativeLobbyConnected() == EVisibility::Visible && S && S->MultiplayerChat.IsValidIndex(Row)
+                    ? EVisibility::Visible : EVisibility::Collapsed;
+            })
+            .ColorAndOpacity_Lambda([GetSnapshot, Row]()
+            {
+                const auto* S = GetSnapshot();
+                if (!S || !S->MultiplayerChat.IsValidIndex(Row)) return FLinearColor::White;
+                static const FLinearColor Colors[] = {
+                    FLinearColor(0.35f,0.58f,1.0f), FLinearColor(0.76f,0.79f,0.82f), FLinearColor(1.0f,0.78f,0.2f),
+                    FLinearColor(1.0f,0.22f,0.18f), FLinearColor(0.76f,0.42f,0.92f), FLinearColor(0.64f,0.43f,0.25f),
+                    FLinearColor(1.0f,0.48f,0.08f), FLinearColor(0.25f,0.75f,0.32f), FLinearColor(1.0f,0.9f,0.22f),
+                    FLinearColor(0.08f,0.48f,0.18f), FLinearColor(1.0f,0.9f,0.72f), FLinearColor(0.5f,0.3f,0.15f),
+                    FLinearColor(1.0f,1.0f,1.0f), FLinearColor(0.35f,0.78f,1.0f), FLinearColor(0.52f,0.55f,0.6f),
+                    FLinearColor(0.12f,0.25f,0.65f), FLinearColor(0.05f,0.05f,0.05f)
+                };
+                const uint32 NativeColour = S->MultiplayerChat[Row].colour & 0xFFu;
+                return NativeColour < UE_ARRAY_COUNT(Colors) ? Colors[NativeColour] : FLinearColor::White;
+            })
+            .Text_Lambda([GetSnapshot, Row]()
+            {
+                const auto* S = GetSnapshot();
+                return S && S->MultiplayerChat.IsValidIndex(Row)
+                    ? FText::FromString(NativeMultiplayerRecordString(S->MultiplayerChat[Row].message, sizeof(S->MultiplayerChat[Row].message))) : FText::GetEmpty();
+            }) ];
+    }
     return SNew(SVerticalBox)
         + SVerticalBox::Slot().AutoHeight()
-        [
-            SNew(SHorizontalBox)
-            .Visibility_Lambda(IsNativeClientDisconnected)
+        [ SNew(SHorizontalBox).Visibility_Lambda(IsNativeClientDisconnected)
             + SHorizontalBox::Slot().FillWidth(1.0f).Padding(0.0f, 0.0f, 6.0f, 0.0f)
             [ SAssignNew(NativeMultiplayerAddressBox, SEditableTextBox)
                 .Text(FText::FromString(TEXT("localhost:3979")))
@@ -1541,6 +1635,91 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                 .OnCheckStateChanged_Lambda([this](ECheckBoxState State) { bNativeJoinAsSpectator = State == ECheckBoxState::Checked; })
                 [ SNew(STextBlock).Text(FText::FromString(TEXT("Join as spectator"))) ] ]
         ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
+        [ SNew(STextBlock).Text(FText::FromString(TEXT("Connected lobby"))).Font(FCoreStyle::GetDefaultFontStyle("Bold", 10))
+            .Visibility_Lambda(IsNativeLobbyConnected) ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(SHorizontalBox).Visibility_Lambda(IsNativeLobbyConnected)
+            + SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 6.0f, 0.0f)
+            [ SNew(SButton).Visibility_Lambda(IsNativeLobbyConnected)
+                .IsEnabled_Lambda([GetSnapshot]() { const auto* S = GetSnapshot(); return S && S->bMultiplayerCanCreateCompany; })
+                .OnClicked_Lambda([this]()
+                {
+                    if (ATtdPlayerController* PC = OwnerController.Get())
+                        if (ATtdGameWorldActor* WA = PC->GetWorldActor()) WA->RequestCreateNativeMultiplayerCompany();
+                    return FReply::Handled();
+                })[ SNew(STextBlock).Text(FText::FromString(TEXT("New Company"))) ] ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(5.0f, 0.0f)
+            [ SNew(SButton).OnClicked_Lambda([this]()
+                {
+                    if (ATtdPlayerController* PC = OwnerController.Get())
+                        if (ATtdGameWorldActor* WA = PC->GetWorldActor()) WA->RequestMoveNativeMultiplayerCompany(0xFF);
+                    return FReply::Handled();
+                })[ SNew(STextBlock).Text(FText::FromString(TEXT("Spectate"))) ] ]
+            + SHorizontalBox::Slot().AutoWidth()
+            [ SNew(SButton).OnClicked_Lambda([this]() { NativeMultiplayerChatDestination = (NativeMultiplayerChatDestination + 1) % 3; return FReply::Handled(); })
+                [ SNew(STextBlock).Text_Lambda([this]()
+                    {
+                        const TCHAR* Labels[] = { TEXT("All"), TEXT("Team"), TEXT("Direct") };
+                return FText::FromString(FString::Printf(TEXT("Chat: %s"), Labels[FMath::Min<uint8>(NativeMultiplayerChatDestination, 2)]));
+                    }) ] ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(6.0f, 0.0f)
+            [ SAssignNew(NativeMultiplayerChatRecipientBox, SEditableTextBox)
+                .Visibility_Lambda([this, IsNativeLobbyConnected]() { return IsNativeLobbyConnected() == EVisibility::Visible && NativeMultiplayerChatDestination == 2 ? EVisibility::Visible : EVisibility::Collapsed; })
+                .HintText(FText::FromString(TEXT("Client ID"))) ] ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(SHorizontalBox).Visibility_Lambda(IsNativeLobbyConnected)
+            + SHorizontalBox::Slot().FillWidth(1.0f).Padding(0.0f, 0.0f, 5.0f, 0.0f)
+            [ SAssignNew(NativeMultiplayerChatBox, SEditableTextBox).HintText(FText::FromString(TEXT("Type a message"))) ]
+            + SHorizontalBox::Slot().AutoWidth()
+            [ SNew(SButton).IsEnabled_Lambda([this]() { return NativeMultiplayerChatBox.IsValid() && !NativeMultiplayerChatBox->GetText().IsEmpty(); })
+                .OnClicked_Lambda([this, GetSnapshot]()
+                {
+                    uint32 Recipient = 0;
+                    if (NativeMultiplayerChatDestination == Ttd3dBridge::MULTIPLAYER_CHAT_DESTINATION_TEAM)
+                    {
+                        const auto* S = GetSnapshot();
+                        const Ttd3dBridge::MultiplayerClientRecord* Local = nullptr;
+                        if (S) for (const auto& Client : S->MultiplayerClients)
+                            if ((Client.flags & Ttd3dBridge::MULTIPLAYER_CLIENT_FLAG_LOCAL) != 0) { Local = &Client; break; }
+                        if (!Local || Local->company_id == 0xFF ||
+                            (Local->flags & Ttd3dBridge::MULTIPLAYER_CLIENT_FLAG_SPECTATOR) != 0) return FReply::Handled();
+                        Recipient = Local->company_id;
+                    }
+                    else if (NativeMultiplayerChatDestination == Ttd3dBridge::MULTIPLAYER_CHAT_DESTINATION_CLIENT)
+                    {
+                        if (!NativeMultiplayerChatRecipientBox.IsValid()) return FReply::Handled();
+                        const FString RecipientText = NativeMultiplayerChatRecipientBox->GetText().ToString();
+                        if (!RecipientText.IsNumeric()) return FReply::Handled();
+                        const uint64 ParsedRecipient = FCString::Strtoui64(*RecipientText, nullptr, 10);
+                        if (ParsedRecipient > MAX_uint32) return FReply::Handled();
+                        Recipient = static_cast<uint32>(ParsedRecipient);
+                        const auto* S = GetSnapshot();
+                        bool bKnownClient = false;
+                        if (S) for (const auto& Client : S->MultiplayerClients) if (Client.client_id == Recipient) { bKnownClient = true; break; }
+                        if (!bKnownClient) return FReply::Handled();
+                    }
+                    if (ATtdPlayerController* PC = OwnerController.Get())
+                        if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA && NativeMultiplayerChatBox.IsValid())
+                        {
+                            const bool bAccepted = WA->RequestSendNativeMultiplayerChat(NativeMultiplayerChatDestination, Recipient, NativeMultiplayerChatBox->GetText().ToString());
+                            if (bAccepted && NativeMultiplayerChatBox.IsValid()) NativeMultiplayerChatBox->SetText(FText::GetEmpty());
+                        }
+                    return FReply::Handled();
+                })[ SNew(STextBlock).Text(FText::FromString(TEXT("Send"))) ] ] ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(SBox).HeightOverride(120.0f).Visibility_Lambda(IsNativeLobbyConnected)
+            [ SNew(SScrollBox) + SScrollBox::Slot()[ LobbyChatRows ] ] ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(STextBlock).Text(FText::FromString(TEXT("Companies"))).Visibility_Lambda(IsNativeLobbyConnected) ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(SBox).HeightOverride(100.0f).Visibility_Lambda(IsNativeLobbyConnected)
+            [ SNew(SScrollBox) + SScrollBox::Slot()[ LobbyCompanyRows ] ] ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(STextBlock).Text(FText::FromString(TEXT("Players"))).Visibility_Lambda(IsNativeLobbyConnected) ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(SBox).HeightOverride(100.0f).Visibility_Lambda(IsNativeLobbyConnected)
+            [ SNew(SScrollBox) + SScrollBox::Slot()[ LobbyClientRows ] ] ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
         [ SAssignNew(NativeMultiplayerChallengePasswordBox, SEditableTextBox)
             .IsPassword(true)

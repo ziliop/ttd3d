@@ -43,6 +43,9 @@ bool SubmitMultiplayerPassword(std::string_view password);
 /** Mark the authoritative map allocation boundary for renderer cache invalidation. */
 void NotifyMapReplaced() noexcept;
 
+/** Capture a formatted native chat line for the fixed-size bridge snapshot. */
+void CaptureMultiplayerChat(uint32_t packed_colour, uint32_t duration, std::string_view message) noexcept;
+
 } // namespace TTD3DBridge
 
 #endif // TTD3D_BRIDGE_H

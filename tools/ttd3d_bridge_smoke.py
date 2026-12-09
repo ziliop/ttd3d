@@ -6,6 +6,7 @@ import argparse
 import ctypes
 import hashlib
 import os
+import socket
 import struct
 import subprocess
 import sys
@@ -451,6 +452,34 @@ if ctypes.sizeof(MultiplayerServerRecord) != 336:
     raise RuntimeError(f"Python MultiplayerServerRecord ABI mismatch: {ctypes.sizeof(MultiplayerServerRecord)} != 336")
 
 
+class MultiplayerCompanyRecord(ctypes.Structure):
+    _fields_ = [
+        ("flags", ctypes.c_uint32), ("client_count", ctypes.c_uint16),
+        ("company_id", ctypes.c_uint8), ("reserved", ctypes.c_uint8),
+        ("name", ctypes.c_char * 128), ("president_name", ctypes.c_char * 96),
+    ]
+
+
+class MultiplayerClientRecord(ctypes.Structure):
+    _fields_ = [
+        ("client_id", ctypes.c_uint32), ("flags", ctypes.c_uint32),
+        ("company_id", ctypes.c_uint8), ("reserved", ctypes.c_uint8 * 3),
+        ("client_name", ctypes.c_char * 25),
+    ]
+
+
+class MultiplayerChatRecord(ctypes.Structure):
+    _fields_ = [
+        ("sequence", ctypes.c_uint32), ("colour", ctypes.c_uint32),
+        ("duration_seconds", ctypes.c_uint32), ("message", ctypes.c_char * 900),
+    ]
+
+
+assert ctypes.sizeof(MultiplayerCompanyRecord) == 232
+assert ctypes.sizeof(MultiplayerClientRecord) == 40
+assert ctypes.sizeof(MultiplayerChatRecord) == 912
+
+
 MULTIPLAYER_DISCONNECTED = 0
 MULTIPLAYER_CONNECTING = 1
 MULTIPLAYER_CONNECTED = 7
@@ -628,19 +657,68 @@ class SharedState(ctypes.Structure):
         ("multiplayer_server_offset", ctypes.c_uint32),
         ("multiplayer_servers_truncated", ctypes.c_uint32),
         ("multiplayer_servers", MultiplayerServerRecord * 64),
+        ("multiplayer_local_client_id", ctypes.c_uint32),
+        ("multiplayer_company_count", ctypes.c_uint32),
+        ("multiplayer_client_count", ctypes.c_uint32),
+        ("multiplayer_chat_count", ctypes.c_uint32),
+        ("multiplayer_chat_next_sequence", ctypes.c_uint32),
+        ("multiplayer_can_create_company", ctypes.c_uint8),
+        ("multiplayer_reserved", ctypes.c_uint8 * 3),
+        ("multiplayer_companies", MultiplayerCompanyRecord * 15),
+        ("multiplayer_clients", MultiplayerClientRecord * 256),
+        ("multiplayer_chat", MultiplayerChatRecord * 64),
+        ("request_multiplayer_chat", ctypes.c_char * 900),
     ]
 
 
-if ctypes.sizeof(SharedState) != 28933656:
-    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != 28933656")
+if ctypes.sizeof(SharedState) != 29006672:
+    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != 29006672")
 
 
-MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v147"
-REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v147.RequestMutex"
-SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v147.ServerMutex"
+def validate_multiplayer_lobby_snapshot(state: SharedState) -> None:
+    if (state.multiplayer_company_count > 15 or state.multiplayer_client_count > 256 or
+            state.multiplayer_chat_count > 64 or state.multiplayer_can_create_company not in (0, 1)):
+        raise RuntimeError(
+            "OpenTTD published invalid multiplayer roster bounds: "
+            f"companies={state.multiplayer_company_count}, clients={state.multiplayer_client_count}, "
+            f"chat={state.multiplayer_chat_count}, can_create={state.multiplayer_can_create_company}"
+        )
+    seen_client_ids: set[int] = set()
+    for index in range(state.multiplayer_company_count):
+        row = state.multiplayer_companies[index]
+        if row.company_id >= 15 or row.flags & ~0x3:
+            raise RuntimeError(f"OpenTTD published invalid multiplayer company row {index}")
+        for field_name, width in (("name", 128), ("president_name", 96)):
+            offset = getattr(MultiplayerCompanyRecord, field_name).offset
+            if b"\0" not in ctypes.string_at(ctypes.addressof(row) + offset, width):
+                raise RuntimeError(f"Multiplayer company row {index} {field_name} is not terminated")
+    for index in range(state.multiplayer_client_count):
+        row = state.multiplayer_clients[index]
+        if row.client_id == 0 or row.client_id in seen_client_ids or row.flags & ~0xF:
+            raise RuntimeError(f"OpenTTD published invalid multiplayer client row {index}")
+        if row.company_id != 0xFF and row.company_id >= 15:
+            raise RuntimeError(f"Multiplayer client row {index} has invalid company id {row.company_id}")
+        seen_client_ids.add(row.client_id)
+        offset = MultiplayerClientRecord.client_name.offset
+        if b"\0" not in ctypes.string_at(ctypes.addressof(row) + offset, 25):
+            raise RuntimeError(f"Multiplayer client row {index} name is not terminated")
+    previous_sequence = 0
+    for index in range(state.multiplayer_chat_count):
+        row = state.multiplayer_chat[index]
+        if row.sequence == 0 or (previous_sequence and row.sequence != previous_sequence + 1):
+            raise RuntimeError(f"OpenTTD published invalid multiplayer chat sequence at row {index}")
+        offset = MultiplayerChatRecord.message.offset
+        if b"\0" not in ctypes.string_at(ctypes.addressof(row) + offset, 900):
+            raise RuntimeError(f"Multiplayer chat row {index} message is not terminated")
+        previous_sequence = row.sequence
+
+
+MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v148"
+REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v148.RequestMutex"
+SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v148.ServerMutex"
 FILE_MAP_ALL_ACCESS = 0xF001F
 EXPECTED_MAGIC = 0x33445454
-EXPECTED_VERSION = 147
+EXPECTED_VERSION = 148
 SURFACE_SNOW = 0x20
 SURFACE_DESERT = 0x40
 SURFACE_RAINFOREST = 0x80
@@ -677,6 +755,8 @@ def main() -> int:
     parser.add_argument("--multiplayer-client-name", default="TTD3D conformance", help="Native client name for --multiplayer-join.")
     parser.add_argument("--multiplayer-spectator", action="store_true", help="Join the --multiplayer-join server as a spectator.")
     parser.add_argument("--multiplayer-expect-failure", action="store_true", help="Verify an unsuccessful password/server join never reaches networked map state.")
+    parser.add_argument("--multiplayer-lobby-actions", action="store_true", help="On a disposable server, test roster publication, native company creation/spectating, and broadcast chat after joining as spectator.")
+    parser.add_argument("--multiplayer-lobby-fixture", action="store_true", help="Start a temporary local dedicated OpenTTD server after the bridge-owning client starts, then exercise lobby actions. Requires --new-game-only and --intro-startup.")
     parser.add_argument("--multiplayer-discovery-only", action="store_true", help="Exercise native LAN server discovery and bounded server-list paging; requires --intro-startup.")
     parser.add_argument("--online-content-only", action="store_true", help="Exercise native BaNaNaS NewGRF listing, selection, and temporary download; requires --intro-startup.")
     parser.add_argument("--online-catalog-only", action="store_true", help="Exercise native BaNaNaS listing and selection without downloading; requires --intro-startup.")
@@ -688,12 +768,19 @@ def main() -> int:
         help="Choose which native scenario transition order the fixture smoke exercises.",
     )
     args = parser.parse_args()
+    if args.multiplayer_lobby_fixture:
+        if not args.new_game_only or not args.intro_startup or args.mode != "singleplayer" or args.multiplayer_join:
+            parser.error("--multiplayer-lobby-fixture requires --new-game-only --intro-startup, singleplayer mode, and no --multiplayer-join")
+        args.multiplayer_lobby_actions = True
+        args.multiplayer_spectator = True
     if args.intro_startup and (not args.new_game_only or args.mode != "singleplayer"):
         parser.error("--intro-startup requires --new-game-only and --mode singleplayer")
     if args.multiplayer_join and not args.intro_startup:
         parser.error("--multiplayer-join requires --intro-startup")
     if args.multiplayer_expect_failure and not args.multiplayer_join:
         parser.error("--multiplayer-expect-failure requires --multiplayer-join")
+    if args.multiplayer_lobby_actions and not args.multiplayer_lobby_fixture and (not args.multiplayer_join or not args.multiplayer_spectator):
+        parser.error("--multiplayer-lobby-actions requires --multiplayer-join and --multiplayer-spectator")
     if args.multiplayer_discovery_only and not args.intro_startup:
         parser.error("--multiplayer-discovery-only requires --intro-startup")
     if (args.online_content_only or args.online_catalog_only) and not args.intro_startup:
@@ -824,6 +911,9 @@ def main() -> int:
             stderr=stderr,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
+        multiplayer_server_process = None
+        multiplayer_server_stdout = None
+        multiplayer_server_stderr = None
         mapping = None
         view = None
         request_mutex = None
@@ -871,7 +961,8 @@ def main() -> int:
                                   options: dict[str, int] | None = None, argument: int = 0,
                                   request_width: int = 0, request_height: int = 0,
                                   filename: str | None = None, setting_name: str | None = None,
-                                  client_name: str | None = None, timeout_seconds: float = 5.0,
+                                  client_name: str | None = None, chat_message: str | None = None,
+                                  timeout_seconds: float = 5.0,
                                   expect_failure: bool = False) -> None:
                     nonlocal sequence
                     lock_result = kernel32.WaitForSingleObject(request_mutex, 0)
@@ -887,6 +978,10 @@ def main() -> int:
                     state.request_filename = filename.encode("utf-8") if filename else b""
                     state.request_game_option_name = setting_name.encode("utf-8") if setting_name else b""
                     state.request_network_client_name = client_name.encode("utf-8") if client_name else b""
+                    encoded_chat = chat_message.encode("utf-8") if chat_message else b""
+                    if len(encoded_chat) >= 900:
+                        raise ValueError("Multiplayer test chat message exceeds the native bridge limit")
+                    state.request_multiplayer_chat = encoded_chat
                     for name, value in (options or {}).items():
                         setattr(state.new_game_settings, name, value)
                     state.request_kind = kind
@@ -897,7 +992,7 @@ def main() -> int:
                         time.sleep(0.02)
                     if state.response_sequence != sequence:
                         raise TimeoutError(f"OpenTTD did not complete intro request kind {kind}; response={state.response_sequence}, status={state.status}, command_result={state.command_result}, error={state.command_error:#x}, mode={state.native_game_mode}, paused={state.native_paused}, game_speed={state.native_game_speed}, company_valid={state.company_valid}")
-                    if kind in (56, 61, 63, 105, 118, 119):
+                    if kind in (56, 61, 63, 105, 118, 119, 120, 121, 122):
                         if expect_failure:
                             if state.status != 4 or state.command_result != 0 or state.command_error != INVALID_REQUEST:
                                 raise RuntimeError(
@@ -919,6 +1014,8 @@ def main() -> int:
                         raise RuntimeError(f"OpenTTD returned invalid multiplayer gameplay-command status {state.status}")
                     if kind == 64 and state.status != 10:
                         raise RuntimeError(f"OpenTTD returned invalid runtime-state status {state.status}")
+                    if kind == 64:
+                        validate_multiplayer_lobby_snapshot(state)
                     if kind == 97 and state.status != 14:
                         raise RuntimeError(f"OpenTTD returned invalid NewGRF catalog status {state.status}")
                     if kind == 99 and state.status != 15:
@@ -1274,7 +1371,32 @@ def main() -> int:
                     print(f"PASS: BaNaNaS listed {content_total} NewGRFs, selected {selected_record.grfid:08X}, and downloaded {completed_download_files} valid NewGRF archive(s); post-refresh state is already installed")
                     online_content_completed = True
                     return 0
-                if args.multiplayer_join:
+                if args.multiplayer_join or args.multiplayer_lobby_fixture:
+                    if args.multiplayer_lobby_fixture:
+                        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+                            probe.bind(("127.0.0.1", 0))
+                            server_port = probe.getsockname()[1]
+                        args.multiplayer_join = f"127.0.0.1:{server_port}"
+                        multiplayer_server_stdout = (temp_path / "multiplayer-server.stdout.log").open("wb")
+                        multiplayer_server_stderr = (temp_path / "multiplayer-server.stderr.log").open("wb")
+                        server_config = temp_path / "multiplayer-server.cfg"
+                        server_command = [str(exe), "-D", args.multiplayer_join, "-c", str(server_config), "-G", str(0x5A17)]
+                        multiplayer_server_process = subprocess.Popen(
+                            server_command, cwd=runtime, stdout=multiplayer_server_stdout,
+                            stderr=multiplayer_server_stderr,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                        )
+                        server_ready_deadline = time.monotonic() + 30
+                        while time.monotonic() < server_ready_deadline:
+                            if multiplayer_server_process.poll() is not None:
+                                raise RuntimeError(f"Temporary OpenTTD server exited early with code {multiplayer_server_process.returncode}")
+                            try:
+                                with socket.create_connection(("127.0.0.1", server_port), timeout=0.25):
+                                    break
+                            except OSError:
+                                time.sleep(0.1)
+                        else:
+                            raise TimeoutError(f"Temporary OpenTTD server did not listen on {args.multiplayer_join}")
                     intro_request(64)
                     previous_attempt_id = state.multiplayer.attempt_id
                     expected_attempt_id = (previous_attempt_id + 1) & 0xFFFFFFFF
@@ -1307,6 +1429,92 @@ def main() -> int:
                         if (state.multiplayer.state == MULTIPLAYER_CONNECTED and networked and synchronized):
                             if args.multiplayer_expect_failure:
                                 raise RuntimeError("OpenTTD joined a server although the smoke expected join rejection")
+                            intro_request(120, argument=0xFFFFFFFF, expect_failure=True)
+                            intro_request(122, argument=3, expect_failure=True)
+                            intro_request(64)
+                            local_rows = [row for row in state.multiplayer_clients[:state.multiplayer_client_count]
+                                          if row.client_id == state.multiplayer_local_client_id and row.flags & 1]
+                            if state.multiplayer_local_client_id == 0 or len(local_rows) != 1:
+                                raise RuntimeError("Connected multiplayer snapshot did not publish exactly one local client row")
+                            local_row = local_rows[0]
+                            if args.multiplayer_spectator and (local_row.company_id != 0xFF or not (local_row.flags & 2)):
+                                raise RuntimeError("Spectator join did not publish the local client as spectating")
+                            if args.multiplayer_lobby_actions:
+                                if not state.multiplayer_can_create_company:
+                                    raise RuntimeError("Disposable lobby fixture did not allow spectator company creation")
+                                intro_request(121)
+                                company_deadline = time.monotonic() + 15
+                                created_company_id = None
+                                while time.monotonic() < company_deadline:
+                                    intro_request(64)
+                                    local_rows = [row for row in state.multiplayer_clients[:state.multiplayer_client_count]
+                                                  if row.client_id == state.multiplayer_local_client_id and row.flags & 1]
+                                    if len(local_rows) == 1 and local_rows[0].company_id != 0xFF:
+                                        created_company_id = local_rows[0].company_id
+                                        break
+                                    time.sleep(0.1)
+                                if created_company_id is None or not any(
+                                        company.company_id == created_company_id
+                                        for company in state.multiplayer_companies[:state.multiplayer_company_count]):
+                                    raise TimeoutError("OpenTTD did not authoritatively add the spectator to its newly created company")
+
+                                def check_chat_destination(destination_type: int, destination_id: int, marker: str) -> None:
+                                    intro_request(122, argument=destination_type, request_width=destination_id,
+                                                  chat_message=marker)
+                                    chat_deadline = time.monotonic() + 10
+                                    while time.monotonic() < chat_deadline:
+                                        intro_request(64)
+                                        if any(marker in bytes(row.message).decode("utf-8", errors="replace")
+                                               for row in state.multiplayer_chat[:state.multiplayer_chat_count]):
+                                            return
+                                        time.sleep(0.1)
+                                    raise TimeoutError(
+                                        f"Native chat destination {destination_type} did not return through OpenTTD's formatted feed"
+                                    )
+
+                                check_chat_destination(0, 0, f"TTD3D lobby broadcast {expected_attempt_id}")
+                                check_chat_destination(1, created_company_id, f"TTD3D lobby team {expected_attempt_id}")
+                                check_chat_destination(2, state.multiplayer_local_client_id,
+                                                       f"TTD3D lobby direct {expected_attempt_id}")
+                                intro_request(120, argument=0xFF)
+                                spectator_deadline = time.monotonic() + 10
+                                while time.monotonic() < spectator_deadline:
+                                    intro_request(64)
+                                    local_rows = [row for row in state.multiplayer_clients[:state.multiplayer_client_count]
+                                                  if row.client_id == state.multiplayer_local_client_id and row.flags & 1]
+                                    if len(local_rows) == 1 and local_rows[0].company_id == 0xFF and local_rows[0].flags & 2:
+                                        break
+                                    time.sleep(0.1)
+                                else:
+                                    raise TimeoutError("OpenTTD did not move the client back to spectator state")
+                                company_rows = [company for company in state.multiplayer_companies[:state.multiplayer_company_count]
+                                                if company.company_id == created_company_id]
+                                if len(company_rows) != 1 or not (company_rows[0].flags & 2):
+                                    raise RuntimeError("OpenTTD did not mark the newly created non-AI company joinable to its spectator")
+                                intro_request(120, argument=created_company_id)
+                                company_deadline = time.monotonic() + 10
+                                while time.monotonic() < company_deadline:
+                                    intro_request(64)
+                                    local_rows = [row for row in state.multiplayer_clients[:state.multiplayer_client_count]
+                                                  if row.client_id == state.multiplayer_local_client_id and row.flags & 1]
+                                    if len(local_rows) == 1 and local_rows[0].company_id == created_company_id:
+                                        break
+                                    time.sleep(0.1)
+                                else:
+                                    raise TimeoutError("OpenTTD did not move the spectator back into the joinable company")
+                                intro_request(120, argument=0xFF)
+                                spectator_deadline = time.monotonic() + 10
+                                while time.monotonic() < spectator_deadline:
+                                    intro_request(64)
+                                    local_rows = [row for row in state.multiplayer_clients[:state.multiplayer_client_count]
+                                                  if row.client_id == state.multiplayer_local_client_id and row.flags & 1]
+                                    if len(local_rows) == 1 and local_rows[0].company_id == 0xFF:
+                                        break
+                                    time.sleep(0.1)
+                                else:
+                                    raise TimeoutError("OpenTTD did not return the joined client to spectator state")
+                                print(f"PASS: native lobby roster, create/join/spectate for company {created_company_id}, and broadcast/team/direct chat round trips")
+                                return 0
                             if args.multiplayer_spectator:
                                 print(f"PASS: native multiplayer spectator join reached mode={state.native_game_mode & 0xFF}, map={state.map_width}x{state.map_height}, company_valid={bool(state.company_valid)}")
                                 return 0
@@ -7013,6 +7221,17 @@ def main() -> int:
                 print(f"PASS: native airport built at {airport_site}; aircraft engine={aircraft_engine.id} purchase={buy_aircraft_result}, start/stop={aircraft_start_result}/{aircraft_stop_result}, rename/reset={aircraft_rename_result}/{aircraft_reset_name_result}, refit cargo={aircraft_refit_verified}, order refit cargo/auto/clear={aircraft_order_refit_commands}, load/unload={aircraft_load_result}/{aircraft_unload_result}, timetable wait/travel={aircraft_wait_result}/{aircraft_travel_result} verified_mode={timetable_mode_used}, bulk/autofill start/stop={bulk_wait_result}/{bulk_travel_result}/{aircraft_autofill_results}, orders add/move/delete/clear={aircraft_order_result}/{aircraft_move_result}/{aircraft_delete_result}/{aircraft_clear_result}, hangar sale={sell_aircraft_result}, fleet removal verified.")
                 print(f"PASS: native refit outcomes train_consist={train_refit_verified}, road_vehicle={road_refit_verified}; masks and cargo choices are OpenTTD-derived.")
         finally:
+            if multiplayer_server_process is not None and multiplayer_server_process.poll() is None:
+                multiplayer_server_process.terminate()
+                try:
+                    multiplayer_server_process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    multiplayer_server_process.kill()
+                    multiplayer_server_process.wait()
+            if multiplayer_server_stdout is not None:
+                multiplayer_server_stdout.close()
+            if multiplayer_server_stderr is not None:
+                multiplayer_server_stderr.close()
             if owns_request_mutex and request_mutex:
                 kernel32.ReleaseMutex(request_mutex)
             if view:

@@ -281,6 +281,9 @@ public:
     bool ConnectNativeMultiplayer(const FString& Address, const FString& ClientName, const FString& Password = FString(), bool bJoinAsSpectator = false);
     bool SubmitNativeMultiplayerPassword(const FString& Password);
     bool DisconnectNativeMultiplayer();
+    bool RequestMoveNativeMultiplayerCompany(uint8 CompanyId);
+    bool RequestCreateNativeMultiplayerCompany();
+    bool RequestSendNativeMultiplayerChat(uint32 DestinationType, uint32 DestinationId, const FString& Message);
     bool RequestNativeMultiplayerServerSearch(bool bInternet);
     bool RequestNativeMultiplayerServerPage(uint32 Offset);
     bool IsNativeMainMenu() const { return NativeOpenTTDSnapshot.NativeGameMode == 0; }

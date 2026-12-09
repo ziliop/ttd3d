@@ -25,6 +25,7 @@
 #include "network/network_internal.h"
 #include "network/network_udp.h"
 #include "network/network_func.h"
+#include "network/network_base.h"
 #include "network/core/config.h"
 #include "command_func.h"
 #include "gfx_func.h"
@@ -154,6 +155,31 @@ bool multiplayer_connect_pending = false;
 uint32_t multiplayer_server_search_state = static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSearchState::Idle);
 uint32_t multiplayer_server_source = static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSource::Internet);
 std::chrono::steady_clock::time_point multiplayer_server_next_refresh{};
+std::array<Ttd3dBridge::MultiplayerChatRecord, Ttd3dBridge::MAX_MULTIPLAYER_CHAT_MESSAGES> multiplayer_chat_history{};
+uint32_t multiplayer_chat_count = 0;
+uint32_t multiplayer_chat_next_sequence = 1;
+
+template <size_t N>
+void CopyUtf8Text(char (&destination)[N], std::string_view source) noexcept;
+
+void ClearMultiplayerChatHistory() noexcept
+{
+	multiplayer_chat_history = {};
+	multiplayer_chat_count = 0;
+	multiplayer_chat_next_sequence = 1;
+}
+
+void PushMultiplayerChatRecord(uint32_t packed_colour, uint32_t duration, std::string_view message) noexcept
+{
+	if (shared_state == nullptr) return;
+	auto &record = multiplayer_chat_history[(multiplayer_chat_next_sequence - 1) % Ttd3dBridge::MAX_MULTIPLAYER_CHAT_MESSAGES];
+	record = {};
+	record.sequence = multiplayer_chat_next_sequence++;
+	record.colour = packed_colour;
+	record.duration_seconds = duration;
+	CopyUtf8Text(record.message, message);
+	multiplayer_chat_count = std::min(multiplayer_chat_count + 1, Ttd3dBridge::MAX_MULTIPLAYER_CHAT_MESSAGES);
+}
 
 template <typename T, typename TOutput>
 void CopyCargoHistoryRange(
@@ -4011,6 +4037,68 @@ void PopulateMultiplayerStatus() noexcept
 	}
 }
 
+void PopulateMultiplayerLobbySnapshot() noexcept
+{
+	if (shared_state == nullptr) return;
+	shared_state->multiplayer_local_client_id = 0;
+	shared_state->multiplayer_company_count = 0;
+	shared_state->multiplayer_client_count = 0;
+	shared_state->multiplayer_can_create_company = 0;
+	std::memset(shared_state->multiplayer_companies, 0, sizeof(shared_state->multiplayer_companies));
+	std::memset(shared_state->multiplayer_clients, 0, sizeof(shared_state->multiplayer_clients));
+	if (_networking) {
+		const NetworkClientInfo *own_client = _network_server
+			? NetworkClientInfo::GetByClientID(_network_own_client_id)
+			: (ClientNetworkGameSocketHandler::IsConnected() ? NetworkClientInfo::GetByClientID(_network_own_client_id) : nullptr);
+		if (own_client != nullptr) shared_state->multiplayer_local_client_id = to_underlying(own_client->client_id);
+		for (const Company *company : Company::Iterate()) {
+			if (shared_state->multiplayer_company_count >= Ttd3dBridge::MAX_MULTIPLAYER_COMPANIES) break;
+			auto &record = shared_state->multiplayer_companies[shared_state->multiplayer_company_count++];
+			record.company_id = company->index.base();
+			if (company->is_ai) record.flags |= Ttd3dBridge::MULTIPLAYER_COMPANY_FLAG_AI;
+			if (own_client != nullptr && company->index != own_client->client_playas && !company->is_ai &&
+				own_client->CanJoinCompany(company->index)) {
+				record.flags |= Ttd3dBridge::MULTIPLAYER_COMPANY_FLAG_CAN_JOIN;
+			}
+			for (const NetworkClientInfo *client : NetworkClientInfo::Iterate()) {
+				if (client->client_playas == company->index && record.client_count < UINT16_MAX) ++record.client_count;
+			}
+			CopyUtf8Text(record.name, StripOpenTTDControlCodes(GetString(STR_COMPANY_NAME, company->index)));
+			CopyUtf8Text(record.president_name, StripOpenTTDControlCodes(GetString(STR_PRESIDENT_NAME, company->index)));
+		}
+		for (const NetworkClientInfo *client : NetworkClientInfo::Iterate()) {
+			if (shared_state->multiplayer_client_count >= Ttd3dBridge::MAX_MULTIPLAYER_CLIENTS) break;
+			auto &record = shared_state->multiplayer_clients[shared_state->multiplayer_client_count++];
+			record.client_id = to_underlying(client->client_id);
+			record.company_id = client->client_playas.base();
+			if (client->client_id == _network_own_client_id) record.flags |= Ttd3dBridge::MULTIPLAYER_CLIENT_FLAG_LOCAL;
+			if (client->client_playas == COMPANY_SPECTATOR) record.flags |= Ttd3dBridge::MULTIPLAYER_CLIENT_FLAG_SPECTATOR;
+			const Company *client_company = Company::GetIfValid(client->client_playas);
+			if (client_company != nullptr && client_company->is_ai) record.flags |= Ttd3dBridge::MULTIPLAYER_CLIENT_FLAG_AI;
+			if (own_client != nullptr && client_company != nullptr && client_company->index != own_client->client_playas &&
+				!client_company->is_ai && own_client->CanJoinCompany(client->client_playas)) {
+				record.flags |= Ttd3dBridge::MULTIPLAYER_CLIENT_FLAG_CAN_JOIN;
+			}
+			CopyUtf8Text(record.client_name, client->client_name);
+		}
+		if (own_client != nullptr && own_client->client_playas == COMPANY_SPECTATOR && !NetworkMaxCompaniesReached()) {
+			shared_state->multiplayer_can_create_company = 1;
+		}
+	}
+	shared_state->multiplayer_chat_count = multiplayer_chat_count;
+	if (!_networking) {
+		ClearMultiplayerChatHistory();
+		shared_state->multiplayer_chat_count = 0;
+	}
+	shared_state->multiplayer_chat_next_sequence = multiplayer_chat_next_sequence;
+	std::memset(shared_state->multiplayer_chat, 0, sizeof(shared_state->multiplayer_chat));
+	const uint32_t first_sequence = multiplayer_chat_next_sequence - multiplayer_chat_count;
+	for (uint32_t i = 0; i < multiplayer_chat_count; ++i) {
+		const uint32_t sequence = first_sequence + i;
+		shared_state->multiplayer_chat[i] = multiplayer_chat_history[(sequence - 1) % Ttd3dBridge::MAX_MULTIPLAYER_CHAT_MESSAGES];
+	}
+}
+
 void CopyMultiplayerServerPage(uint32_t offset, uint32_t limit) noexcept
 {
 	if (shared_state == nullptr) return;
@@ -4725,6 +4813,11 @@ void OnCommandComplete(Commands, const CommandCost &result, TileIndex)
 	PublishCommandResponse(sequence);
 }
 
+void CaptureMultiplayerChat(uint32_t packed_colour, uint32_t duration, std::string_view message) noexcept
+{
+	PushMultiplayerChatRecord(packed_colour, duration, message);
+}
+
 void NotifyMultiplayerFailure(uint32_t error) noexcept
 {
 	if (!multiplayer_connect_pending && !_networking) return;
@@ -4904,6 +4997,7 @@ void ProcessRequest() noexcept
 		}
 		shared_state->native_game_mode = static_cast<uint32_t>(_game_mode) | (_networking ? Ttd3dBridge::NATIVE_NETWORKING_FLAG : 0u);
 		PopulateMultiplayerStatus();
+		PopulateMultiplayerLobbySnapshot();
 		shared_state->native_vehicle_breakdowns = to_underlying(_settings_game.difficulty.vehicle_breakdowns);
 		shared_state->native_economy_inflation = _settings_game.economy.inflation ? 1 : 0;
 		shared_state->native_difficulty_disasters = _settings_game.difficulty.disasters ? 1 : 0;
@@ -5216,6 +5310,7 @@ void ProcessRequest() noexcept
 		}
 		PublishCommandResponse(request_sequence);
 	} else if (kind == Ttd3dBridge::RequestKind::ConnectMultiplayer) {
+		ClearMultiplayerChatHistory();
 		if (++multiplayer_attempt_id == 0) ++multiplayer_attempt_id;
 		TTD3DBridge::CancelMultiplayerPasswordRequest();
 		ClearMultiplayerFailure();
@@ -5288,8 +5383,73 @@ void ProcessRequest() noexcept
 			std::memset(shared_state->request_game_option_name, 0, sizeof(shared_state->request_game_option_name));
 		}
 		PublishCommandResponse(request_sequence);
+	} else if (kind == Ttd3dBridge::RequestKind::MoveMultiplayerCompany ||
+		kind == Ttd3dBridge::RequestKind::CreateMultiplayerCompany ||
+		kind == Ttd3dBridge::RequestKind::SendMultiplayerChat) {
+		shared_state->command_result = 0;
+		shared_state->command_cost = 0;
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		shared_state->command_extra_error = INVALID_STRING_ID.base();
+		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+		const NetworkClientInfo *own_client = _networking ? NetworkClientInfo::GetByClientID(_network_own_client_id) : nullptr;
+		if (!_networking) {
+			shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+		} else if (own_client == nullptr || (!_network_server && !ClientNetworkGameSocketHandler::IsConnected())) {
+			shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+		} else if (kind == Ttd3dBridge::RequestKind::MoveMultiplayerCompany) {
+			const uint32_t requested_company = shared_state->request_argument;
+			if (requested_company == 0xFFu) {
+				NetworkClientRequestMove(COMPANY_SPECTATOR);
+				shared_state->command_result = 1;
+				shared_state->command_error = INVALID_STRING_ID.base();
+			} else if (requested_company < MAX_COMPANIES) {
+				const CompanyID company_id = static_cast<CompanyID>(requested_company);
+				const Company *company = Company::GetIfValid(company_id);
+				if (company != nullptr && company_id != own_client->client_playas && !company->is_ai &&
+					own_client->CanJoinCompany(company_id)) {
+					NetworkClientRequestMove(company_id);
+					shared_state->command_result = 1;
+					shared_state->command_error = INVALID_STRING_ID.base();
+				}
+			}
+		} else if (kind == Ttd3dBridge::RequestKind::CreateMultiplayerCompany) {
+			if (own_client->client_playas == COMPANY_SPECTATOR && !NetworkMaxCompaniesReached()) {
+				Command<Commands::CompanyControl>::Post(CompanyCtrlAction::New, CompanyID::Invalid(), CompanyRemoveReason::None, _network_own_client_id);
+				shared_state->command_result = 1;
+				shared_state->command_error = INVALID_STRING_ID.base();
+			}
+		} else {
+			const uint32_t destination_type = shared_state->request_argument;
+			const uint32_t destination = shared_state->request_width;
+			const char *message_end = std::find(shared_state->request_multiplayer_chat,
+				shared_state->request_multiplayer_chat + sizeof(shared_state->request_multiplayer_chat), '\0');
+			const size_t message_length = static_cast<size_t>(message_end - shared_state->request_multiplayer_chat);
+			const bool type_valid = destination_type <= Ttd3dBridge::MULTIPLAYER_CHAT_DESTINATION_CLIENT;
+			const bool destination_valid = destination_type == Ttd3dBridge::MULTIPLAYER_CHAT_DESTINATION_BROADCAST
+				? destination == 0
+				: destination_type == Ttd3dBridge::MULTIPLAYER_CHAT_DESTINATION_TEAM
+					? destination < MAX_COMPANIES && Company::IsValidID(static_cast<CompanyID>(destination))
+				: destination <= static_cast<uint32_t>(std::numeric_limits<int>::max()) &&
+					NetworkClientInfo::GetByClientID(static_cast<ClientID>(destination)) != nullptr;
+			if (message_length > 0 && message_length < sizeof(shared_state->request_multiplayer_chat) && type_valid && destination_valid) {
+				const auto type = static_cast<NetworkChatDestinationType>(destination_type);
+				const NetworkAction action = type == NetworkChatDestinationType::Broadcast ? NetworkAction::ChatBroadcast
+					: type == NetworkChatDestinationType::Team ? NetworkAction::ChatTeam : NetworkAction::ChatClient;
+				const std::string_view message(shared_state->request_multiplayer_chat, message_length);
+				if (_network_server) {
+					NetworkServerSendChat(action, type, static_cast<int>(destination), message, _network_own_client_id);
+				} else {
+					NetworkClientSendChat(action, type, static_cast<int>(destination), message);
+				}
+				shared_state->command_result = 1;
+				shared_state->command_error = INVALID_STRING_ID.base();
+			}
+			std::memset(shared_state->request_multiplayer_chat, 0, sizeof(shared_state->request_multiplayer_chat));
+		}
+		PublishCommandResponse(request_sequence);
 	} else if (kind == Ttd3dBridge::RequestKind::DisconnectMultiplayer) {
 		const bool was_connected_or_pending = _networking || multiplayer_connect_pending;
+		ClearMultiplayerChatHistory();
 		TTD3DBridge::CancelMultiplayerPasswordRequest();
 		ClearMultiplayerFailure();
 		shared_state->command_cost = 0;
@@ -5902,6 +6062,7 @@ void NotifyMapReplaced() noexcept
 namespace TTD3DBridge {
 void ProcessRequest() noexcept {}
 void NotifyMapReplaced() noexcept {}
+void CaptureMultiplayerChat(uint32_t, uint32_t, std::string_view) noexcept {}
 void NotifyMultiplayerFailure(uint32_t) noexcept {}
 void NotifyMultiplayerPasswordRequired() noexcept {}
 void NotifyMultiplayerPasswordSubmitted() noexcept {}
