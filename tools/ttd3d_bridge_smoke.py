@@ -750,18 +750,21 @@ class SharedState(ctypes.Structure):
         ("multiplayer_clients", MultiplayerClientRecord * 256),
         ("multiplayer_chat", MultiplayerChatRecord * 64),
         ("request_multiplayer_chat", ctypes.c_char * 900),
-        ("multiplayer_is_server", ctypes.c_uint8), ("multiplayer_host_reserved", ctypes.c_uint8 * 3),
+        ("multiplayer_is_server", ctypes.c_uint8), ("multiplayer_host_state", ctypes.c_uint8),
+        ("multiplayer_host_code_state", ctypes.c_uint8), ("multiplayer_host_visibility", ctypes.c_uint8),
+        ("multiplayer_host_invite_code", ctypes.c_char * 64), ("multiplayer_host_error", ctypes.c_char * 128),
         ("request_host_config", MultiplayerHostConfigRecord),
         ("request_host_password", ctypes.c_char * 33),
     ]
 
 
-if ctypes.sizeof(SharedState) != 29015536:
-    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != {29015536}")
+if ctypes.sizeof(SharedState) != 29015728:
+    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != {29015728}")
 
 
 def validate_multiplayer_lobby_snapshot(state: SharedState) -> None:
-    if (state.multiplayer_company_count > 15 or state.multiplayer_client_count > 256 or
+    if (state.multiplayer_host_state > 3 or state.multiplayer_host_code_state > 3 or
+            state.multiplayer_host_visibility > 2 or state.multiplayer_company_count > 15 or state.multiplayer_client_count > 256 or
             state.multiplayer_chat_count > 64 or state.multiplayer_can_create_company not in (0, 1) or
             state.multiplayer_is_server not in (0, 1)):
         raise RuntimeError(
@@ -799,12 +802,12 @@ def validate_multiplayer_lobby_snapshot(state: SharedState) -> None:
         previous_sequence = row.sequence
 
 
-MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v151"
-REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v151.RequestMutex"
-SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v151.ServerMutex"
+MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v152"
+REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v152.RequestMutex"
+SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v152.ServerMutex"
 FILE_MAP_ALL_ACCESS = 0xF001F
 EXPECTED_MAGIC = 0x33445454
-EXPECTED_VERSION = 151
+EXPECTED_VERSION = 152
 SURFACE_SNOW = 0x20
 SURFACE_DESERT = 0x40
 SURFACE_RAINFOREST = 0x80
@@ -843,6 +846,7 @@ def main() -> int:
     parser.add_argument("--multiplayer-expect-failure", action="store_true", help="Verify an unsuccessful password/server join never reaches networked map state.")
     parser.add_argument("--multiplayer-lobby-actions", action="store_true", help="On a disposable server, test roster publication, native company creation/spectating, and broadcast chat after joining as spectator.")
     parser.add_argument("--multiplayer-host-fixture", action="store_true", help="Start and stop a generated-world native host through the bridge, verifying server state and listener release.")
+    parser.add_argument("--multiplayer-dedicated-host-check", action="store_true", help="Verify dedicated OpenTTD authority rejects a local host request without advertising a hosted client server.")
     parser.add_argument("--multiplayer-lobby-fixture", action="store_true", help="Start a temporary local dedicated OpenTTD server after the bridge-owning client starts, then exercise lobby actions. Requires --new-game-only and --intro-startup.")
     parser.add_argument("--multiplayer-reconnect-fixture", action="store_true", help="Restart a temporary local dedicated server and verify native automatic reconnect preserves one attempt, then verify server shutdown stays Failed.")
     parser.add_argument("--multiplayer-reconnect-cancel-fixture", action="store_true", help="Cancel a scheduled server-reboot reconnect while the bridge reports Connecting; verify it stays Disconnected.")
@@ -860,6 +864,8 @@ def main() -> int:
     args = parser.parse_args()
     if args.multiplayer_host_fixture and (not args.new_game_only or not args.intro_startup or args.mode != "singleplayer" or args.multiplayer_join):
         parser.error("--multiplayer-host-fixture requires --new-game-only --intro-startup, singleplayer mode, and no --multiplayer-join")
+    if args.multiplayer_dedicated_host_check and (args.mode != "dedicated" or args.intro_startup or args.multiplayer_join):
+        parser.error("--multiplayer-dedicated-host-check requires dedicated mode without intro startup or multiplayer join")
     if args.multiplayer_password_fixture:
         if args.multiplayer_password:
             parser.error("--multiplayer-password-fixture must start with an empty client password to exercise the challenge")
@@ -963,10 +969,17 @@ def main() -> int:
         if mode_index is not None:
             config_text += f"\n[gui]\ntimetable_mode = {mode_index}\n"
         host_fixture_port = None
+        host_fixture_occupier = None
+        host_fixture_occupier_v6 = None
         if args.multiplayer_host_fixture:
-            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as port_probe:
-                port_probe.bind(("127.0.0.1", 0))
-                host_fixture_port = port_probe.getsockname()[1]
+            host_fixture_occupier = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            host_fixture_occupier.bind(("0.0.0.0", 0))
+            host_fixture_occupier.listen(8)
+            host_fixture_port = host_fixture_occupier.getsockname()[1]
+            host_fixture_occupier_v6 = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+            host_fixture_occupier_v6.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+            host_fixture_occupier_v6.bind(("::", host_fixture_port))
+            host_fixture_occupier_v6.listen(8)
             config_text += f"\n[network]\nserver_port = {host_fixture_port}\n"
         config.write_text(config_text, encoding="ascii")
         fixture_name = f"ttd3d_bridge_{temp_path.name[-10:]}.bmp"
@@ -1242,6 +1255,29 @@ def main() -> int:
                     host_options = {"custom_town_number": 15, "custom_industry_number": 25,
                                     "custom_terrain_type": 30, "custom_sea_level": 1,
                                     "water_border_preset": 1, "water_borders": 5, "freeform_edges": 1}
+                    for native_visibility in (0, 1, 2):
+                        intro_request(123, x=8, y=8, options=host_options,
+                                      host_config=(native_visibility, 8, 4, "TTD3D occupied-port fixture"),
+                                      host_password="TTD3Dfixture123")
+                        wait_for_mode(1, timeout=120)
+                        failed_deadline = time.monotonic() + 30
+                        while time.monotonic() < failed_deadline:
+                            intro_request(64)
+                            if state.multiplayer_host_state == 3:
+                                break
+                            time.sleep(0.2)
+                        if state.multiplayer_host_state != 3 or state.multiplayer_is_server or state.native_game_mode & 0x100:
+                            raise RuntimeError(f"OpenTTD reported a false hosted state for occupied port, visibility={native_visibility}")
+                        if state.multiplayer_host_visibility != native_visibility:
+                            raise RuntimeError(f"OpenTTD visibility enum did not round-trip {native_visibility}")
+                        if not bytes(state.multiplayer_host_error).split(b"\0", 1)[0]:
+                            raise RuntimeError("OpenTTD failed to publish an occupied-port diagnostic")
+                        intro_request(63)
+                        wait_for_mode(0, timeout=30)
+                    host_fixture_occupier.close()
+                    host_fixture_occupier = None
+                    host_fixture_occupier_v6.close()
+                    host_fixture_occupier_v6 = None
                     intro_request(123, x=8, y=8, options=host_options,
                                   host_config=(0, 8, 4, "TTD3D host lifecycle fixture"),
                                   host_password="TTD3Dfixture123")
@@ -1252,7 +1288,7 @@ def main() -> int:
                         if state.multiplayer_is_server and state.native_game_mode & 0x100:
                             break
                         time.sleep(0.2)
-                    if not state.multiplayer_is_server or not (state.native_game_mode & 0x100):
+                    if not state.multiplayer_is_server or not (state.native_game_mode & 0x100) or state.multiplayer_host_state != 2:
                         raise RuntimeError("Generated-world host did not publish native server state")
                     if bytes(state.request_host_password).split(b"\0", 1)[0]:
                         raise RuntimeError("OpenTTD did not clear the shared host password after accepting it")
@@ -1274,7 +1310,7 @@ def main() -> int:
                             raise RuntimeError("Hosted server listener remained open after returning to menu")
                     except OSError:
                         pass
-                    print("PASS: generated-world local host started and Stop Host returned to menu with listener released")
+                    print("PASS: all native visibility enum values round-tripped; occupied-port failures surfaced without false hosting; local host start/stop released listener")
                     return 0
                 if args.multiplayer_discovery_only:
                     intro_request(118, argument=1)
@@ -2436,6 +2472,24 @@ def main() -> int:
                         f"kind={state.request_kind}, process_exit={process.poll()})"
                     )
                 return state.command_result, state.command_error, state.command_cost, state.command_extra_error
+
+            if args.multiplayer_dedicated_host_check:
+                state.request_host_config.visibility = 2
+                state.request_host_config.max_clients = 8
+                state.request_host_config.max_companies = 4
+                state.request_host_config.server_name = b"TTD3D dedicated rejection fixture"
+                state.request_host_password = b"TTD3Dfixture123"
+                result, error, _, _ = request_command(123, 0, 8, 8)
+                if result != 0 or error != 0xFFFFFFFE or state.multiplayer_is_server or state.multiplayer_host_state == 2:
+                    raise RuntimeError(
+                        f"Dedicated authority accepted a local host request or reported hosting: "
+                        f"result={result}, error=0x{error:08X}, server={state.multiplayer_is_server}, "
+                        f"host_state={state.multiplayer_host_state}"
+                    )
+                if bytes(state.request_host_password).split(b"\0", 1)[0]:
+                    raise RuntimeError("OpenTTD did not clear the rejected dedicated host password")
+                print("PASS: dedicated OpenTTD authority rejected bridge-host request without exposing a hosted client server")
+                return 0
 
             def request_refit_options(vehicle_id: int) -> list[RefitOptionRecord]:
                 nonlocal sequence, owns_request_mutex

@@ -1026,7 +1026,10 @@ void SwitchToMode(SwitchMode new_mode)
 					MakeNewgameSettingsLive();
 					ResetGRFConfig(false);
 				}
-				NetworkServerStart();
+				if (!NetworkServerStart()) {
+					_is_network_server = false;
+					TTD3DBridge::NotifyHostedServerStartFailed();
+				}
 			} else {
 				/* This client no longer wants to be a network-server */
 				_is_network_server = false;

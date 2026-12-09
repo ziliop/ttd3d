@@ -4,6 +4,9 @@
 
 #include "ttd3d_bridge_protocol.h"
 
+/** Format OpenTTD's host invite-code lifecycle for the multiplayer HUD. */
+FText Ttd3dNativeHostInviteCodeStatusText(uint8 CodeState, const FString& InviteCode);
+
 struct FTtdOpenTTDNewGameOptions
 {
 	uint8 MapX = 8;
@@ -67,6 +70,11 @@ struct FTtdOpenTTDRegionSnapshot
 	uint8 NativeGameMode = 0; // OpenTTD GameMode: Menu, Normal, Editor, Bootstrap.
 	bool bNativeNetworking = false;
 	bool bNativeNetworkServer = false;
+	uint8 NativeHostState = 0;
+	uint8 NativeHostInviteCodeState = 0;
+	uint8 NativeHostVisibility = 0;
+	FString NativeHostInviteCode;
+	FString NativeHostError;
 	Ttd3dBridge::MultiplayerStatusRecord Multiplayer{};
 	uint32 MultiplayerLocalClientId = UINT32_MAX;
 	bool bMultiplayerCanCreateCompany = false;

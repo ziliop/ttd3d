@@ -922,6 +922,11 @@ static void CheckClientAndServerName()
 bool NetworkServerStart()
 {
 	if (!_network_available) return false;
+	auto abort_listeners = [] {
+		ServerNetworkGameSocketHandler::CloseListeners();
+		ServerNetworkAdminSocketHandler::CloseListeners();
+		NetworkUDPInitialize();
+	};
 
 	/* Call the pre-scripts */
 	IConsoleCmdExec("exec scripts/pre_server.scr 0");
@@ -934,12 +939,18 @@ bool NetworkServerStart()
 	NetworkInitialize(false);
 	NetworkUDPInitialize();
 	Debug(Facility::Net, Severity::Debug1, "Starting listeners for clients");
-	if (!ServerNetworkGameSocketHandler::Listen(_settings_client.network.server_port)) return false;
+	if (!ServerNetworkGameSocketHandler::Listen(_settings_client.network.server_port)) {
+		abort_listeners();
+		return false;
+	}
 
 	/* Only listen for admins when the authentication is configured. */
 	if (_settings_client.network.AdminAuthenticationConfigured()) {
 		Debug(Facility::Net, Severity::Debug1, "Starting listeners for admins");
-		if (!ServerNetworkAdminSocketHandler::Listen(_settings_client.network.server_admin_port)) return false;
+		if (!ServerNetworkAdminSocketHandler::Listen(_settings_client.network.server_admin_port)) {
+			abort_listeners();
+			return false;
+		}
 	}
 
 	/* Try to start UDP-server */

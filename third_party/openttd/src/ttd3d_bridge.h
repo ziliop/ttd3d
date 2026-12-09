@@ -55,6 +55,12 @@ void NotifyMapReplaced() noexcept;
 /** Clear credentials after OpenTTD has closed a hosted server's network listeners. */
 void NotifyHostedServerStopped() noexcept;
 
+/** Publish a native host listener startup failure to the bridge and HUD. */
+void NotifyHostedServerStartFailed() noexcept;
+
+/** Mark an invite-only server's coordinator code as unavailable after coordinator failure. */
+void NotifyHostedInviteCodeUnavailable() noexcept;
+
 /** Capture a formatted native chat line for the fixed-size bridge snapshot. */
 void CaptureMultiplayerChat(uint32_t packed_colour, uint32_t duration, std::string_view message) noexcept;
 

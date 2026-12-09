@@ -13,11 +13,11 @@
 
 namespace Ttd3dBridge {
 
-inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v151";
-inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v151.RequestMutex";
-inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v151.ServerMutex";
+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v152";
+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v152.RequestMutex";
+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v152.ServerMutex";
 inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-inline constexpr uint32_t VERSION = 151;
+inline constexpr uint32_t VERSION = 152;
 /** request_argument bit used by native build requests that should only quote QueryCost. */
 inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
 inline constexpr uint32_t REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1u << 31;
@@ -1171,7 +1171,11 @@ struct SharedState {
 	MultiplayerChatRecord multiplayer_chat[MAX_MULTIPLAYER_CHAT_MESSAGES];
 	char request_multiplayer_chat[MAX_MULTIPLAYER_CHAT_BYTES]; // UTF-8, null-terminated.
 	uint8_t multiplayer_is_server; // 1 only for an active non-dedicated network server.
-	uint8_t multiplayer_host_reserved[3];
+	uint8_t multiplayer_host_state; // 0 idle, 1 starting, 2 active, 3 failed.
+	uint8_t multiplayer_host_code_state; // 0 unavailable/not applicable, 1 pending, 2 available.
+	uint8_t multiplayer_host_visibility; // ServerGameType: Local=0, Public=1, InviteOnly=2.
+	char multiplayer_host_invite_code[64]; // Bounded UTF-8 invite code published by OpenTTD.
+	char multiplayer_host_error[128]; // UTF-8 host-start diagnostic.
 	MultiplayerHostConfigRecord request_host_config;
 	char request_host_password[MAX_MULTIPLAYER_HOST_PASSWORD_BYTES]; // UTF-8, cleared by OpenTTD after submission.
 };
@@ -1229,7 +1233,7 @@ static_assert(offsetof(SharedState, vehicles) % alignof(VehicleRecord) == 0);
 static_assert(offsetof(SharedState, vehicle_details) == 3059896);
 static_assert(offsetof(SharedState, groups) == 12890304);
 static_assert(offsetof(SharedState, engine_count) == 18305232);
-static_assert(sizeof(SharedState) == 29015536);
+static_assert(sizeof(SharedState) == 29015728);
 
 } // namespace Ttd3dBridge
 

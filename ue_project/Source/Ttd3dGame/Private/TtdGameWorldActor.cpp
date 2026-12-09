@@ -2018,6 +2018,11 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                     NativeOpenTTDSnapshot.CalendarDay = Latest->CalendarDay;
                     NativeOpenTTDSnapshot.bNativeNetworking = Latest->bNativeNetworking;
                     NativeOpenTTDSnapshot.bNativeNetworkServer = Latest->bNativeNetworkServer;
+                    NativeOpenTTDSnapshot.NativeHostState = Latest->NativeHostState;
+                    NativeOpenTTDSnapshot.NativeHostInviteCodeState = Latest->NativeHostInviteCodeState;
+                    NativeOpenTTDSnapshot.NativeHostVisibility = Latest->NativeHostVisibility;
+                    NativeOpenTTDSnapshot.NativeHostInviteCode = Latest->NativeHostInviteCode;
+                    NativeOpenTTDSnapshot.NativeHostError = Latest->NativeHostError;
                     NativeOpenTTDSnapshot.Multiplayer = Latest->Multiplayer;
                     NativeOpenTTDSnapshot.MultiplayerLocalClientId = Latest->MultiplayerLocalClientId;
                     NativeOpenTTDSnapshot.bMultiplayerCanCreateCompany = Latest->bMultiplayerCanCreateCompany;
