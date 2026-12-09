@@ -702,10 +702,10 @@ index f392064..75ec439 100644
  }
 diff --git a/src/ttd3d_bridge.cpp b/src/ttd3d_bridge.cpp
 new file mode 100644
-index 0000000..ca26c40
+index 0000000..30f31b8
 --- /dev/null
 +++ b/src/ttd3d_bridge.cpp
-@@ -0,0 +1,6579 @@
+@@ -0,0 +1,6580 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -5973,7 +5973,8 @@ index 0000000..ca26c40
 +			const auto item = std::find_if(items->begin(), items->end(), [&](const ScriptConfigItem &candidate) { return candidate.name == setting_name; });
 +			const int32_t value = shared_state->request_y;
 +			if (config->HasScript() && item != items->end() && !item->flags.Test(ScriptConfigFlag::Developer) &&
-+				value >= item->min_value && value <= item->max_value && (value - item->min_value) % std::max(1, item->step_size) == 0) {
++				value >= item->min_value && value <= item->max_value &&
++				(static_cast<int64_t>(value) - static_cast<int64_t>(item->min_value)) % std::max(1, item->step_size) == 0) {
 +				config->SetSetting(setting_name, value);
 +				shared_state->command_result = 1;
 +			}

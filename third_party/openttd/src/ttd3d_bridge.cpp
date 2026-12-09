@@ -5265,7 +5265,8 @@ void ProcessRequest() noexcept
 			const auto item = std::find_if(items->begin(), items->end(), [&](const ScriptConfigItem &candidate) { return candidate.name == setting_name; });
 			const int32_t value = shared_state->request_y;
 			if (config->HasScript() && item != items->end() && !item->flags.Test(ScriptConfigFlag::Developer) &&
-				value >= item->min_value && value <= item->max_value && (value - item->min_value) % std::max(1, item->step_size) == 0) {
+				value >= item->min_value && value <= item->max_value &&
+				(static_cast<int64_t>(value) - static_cast<int64_t>(item->min_value)) % std::max(1, item->step_size) == 0) {
 				config->SetSetting(setting_name, value);
 				shared_state->command_result = 1;
 			}
