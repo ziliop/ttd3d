@@ -616,7 +616,7 @@ new file mode 100644
 index 0000000..597ffb7
 --- /dev/null
 +++ b/src/ttd3d_bridge.cpp
-@@ -0,0 +1,6359 @@
+@@ -0,0 +1,6382 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -629,6 +629,8 @@ index 0000000..597ffb7
 +#include "ttd3d_bridge_protocol.h"
 +#include "pbs.h"
 +#include "misc/history_func.hpp"
++
++extern void MakeNewgameSettingsLive();
 +
 +#if defined(_WIN32)
 +
@@ -705,6 +707,7 @@ index 0000000..597ffb7
 +#include "window_func.h"
 +#include "openttd.h"
 +#include "genworld.h"
++#include "heightmap.h"
 +#include "saveload/saveload_func.h"
 +#include "tile_map.h"
 +#include "town.h"
@@ -6616,9 +6619,8 @@ index 0000000..597ffb7
 +			const char *directory_end = std::find(shared_state->request_file_directory,
 +				shared_state->request_file_directory + sizeof(shared_state->request_file_directory), '\0');
 +			const size_t directory_length = static_cast<size_t>(directory_end - shared_state->request_file_directory);
-+			const bool directory_matches = file_type_argument == 2 ||
-+				(directory_length > 0 && directory_length < sizeof(shared_state->request_file_directory) &&
-+					FiosGetCurrentPath() == std::string_view(shared_state->request_file_directory, directory_length));
++			const bool directory_matches = directory_length > 0 && directory_length < sizeof(shared_state->request_file_directory) &&
++				FiosGetCurrentPath() == std::string_view(shared_state->request_file_directory, directory_length);
 +			const FiosItem *found = nullptr;
 +			if (directory_matches) {
 +				for (const FiosItem &item : files) {
@@ -6650,6 +6652,27 @@ index 0000000..597ffb7
 +				found = nullptr;
 +			}
 +			if (const FiosItem *item = found; item != nullptr && item->type.abstract == requested_type) {
++				if (requested_type == AbstractFileType::Heightmap) {
++					const uint peak_limit = _settings_newgame.construction.map_height_limit == 0 ? MAX_MAP_HEIGHT_LIMIT : _settings_newgame.construction.map_height_limit;
++					if (shared_state->request_x < MIN_MAP_SIZE_BITS || shared_state->request_x > MAX_MAP_SIZE_BITS ||
++						shared_state->request_y < MIN_MAP_SIZE_BITS || shared_state->request_y > MAX_MAP_SIZE_BITS ||
++						shared_state->request_width < MIN_HEIGHTMAP_HEIGHT || shared_state->request_width > static_cast<int32_t>(peak_limit) ||
++						shared_state->request_height < HM_COUNTER_CLOCKWISE || shared_state->request_height > HM_CLOCKWISE) {
++						PublishCommandResponse(request_sequence);
++						return;
++					}
++					_settings_newgame.game_creation.map_x = shared_state->request_x;
++					_settings_newgame.game_creation.map_y = shared_state->request_y;
++					_settings_newgame.game_creation.heightmap_height = shared_state->request_width;
++					_settings_newgame.game_creation.heightmap_rotation = shared_state->request_height;
++					/* Match GenerateLandscapeWindow: make selected setup values live before StartHeightmap. */
++					MakeNewgameSettingsLive();
++					/* Match StartNewGame's pre-allocation map-size handoff in SwitchToMode. */
++					_settings_game.game_creation.map_x = _settings_newgame.game_creation.map_x;
++					_settings_game.game_creation.map_y = _settings_newgame.game_creation.map_y;
++					_settings_game.game_creation.heightmap_height = _settings_newgame.game_creation.heightmap_height;
++					_settings_game.game_creation.heightmap_rotation = _settings_newgame.game_creation.heightmap_rotation;
++				}
 +				_file_to_saveload.Set(*item);
 +				_switch_mode = requested_type == AbstractFileType::Heightmap ? SwitchMode::StartHeightmap
 +					: (edit_scenario ? SwitchMode::LoadScenario : SwitchMode::LoadGame);

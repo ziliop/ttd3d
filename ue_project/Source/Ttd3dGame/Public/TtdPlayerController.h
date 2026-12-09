@@ -121,6 +121,10 @@ public:
     uint8 NativeFileDialogKind = 0;
     int32 NativeSelectedSavegameIndex = INDEX_NONE;
     int32 NativeSelectedScenarioIndex = INDEX_NONE;
+    int32 NativeHeightmapSizeXBits = 8;
+    int32 NativeHeightmapSizeYBits = 8;
+    int32 NativeHeightmapPeak = 30;
+    int32 NativeHeightmapRotation = 0;
     bool bNativeScenarioEditDialog = false;
     bool bShowOptionsWindow = false;
     bool bShowTownListWindow = false;
