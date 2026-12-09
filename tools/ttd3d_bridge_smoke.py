@@ -3464,13 +3464,19 @@ def main() -> int:
                 if editor_result != 1 or editor_error not in (0, 0xFFFF):
                     raise RuntimeError(f"Native Scenario Editor transition failed: {editor_result}/{editor_error:#x}")
                 editor_deadline = time.monotonic() + 60
-                while state.map_generation == previous_editor_generation and time.monotonic() < editor_deadline:
+                expected_editor_dimensions = (128, 64)
+                while (state.map_generation == previous_editor_generation or state.tile_count == 0 or
+                       (state.map_width, state.map_height) != expected_editor_dimensions) and time.monotonic() < editor_deadline:
                     time.sleep(0.2)
                     try:
                         request_snapshot(0, 0, max_region_side=64)
                     except TimeoutError:
+                        # Map-generation requests can temporarily be unavailable
+                        # while OpenTTD replaces the old world and publishes the
+                        # new map dimensions/tiles.
                         continue
-                if state.map_generation == previous_editor_generation or state.tile_count == 0 or state.company_valid:
+                if (state.map_generation == previous_editor_generation or state.tile_count == 0 or
+                        (state.map_width, state.map_height) != expected_editor_dimensions or state.company_valid):
                     raise TimeoutError(
                         "OpenTTD did not enter a native editor world after StartScenarioEditor: "
                         f"generation={previous_editor_generation}->{state.map_generation}, tiles={state.tile_count}, "
@@ -3495,13 +3501,18 @@ def main() -> int:
                 if random_result != 1 or random_error not in (0, 0xFFFF):
                     raise RuntimeError(f"Configured random Scenario Editor generation was rejected: {random_result}/{random_error:#x}")
                 random_deadline = time.monotonic() + 60
-                while state.map_generation == random_generation and time.monotonic() < random_deadline:
+                expected_random_dimensions = (64, 128)
+                while (state.map_generation == random_generation or state.tile_count == 0 or
+                       (state.map_width, state.map_height) != expected_random_dimensions) and time.monotonic() < random_deadline:
                     time.sleep(0.2)
                     try:
                         request_snapshot(0, 0, max_region_side=64)
                     except TimeoutError:
+                        # Retry transient invalid/map-unavailable responses until
+                        # the new world's authoritative snapshot is published.
                         continue
-                if state.map_generation == random_generation or (state.map_width, state.map_height, state.native_landscape, state.calendar_year) != (64, 128, 2, 1972):
+                if (state.map_generation == random_generation or state.tile_count == 0 or
+                        (state.map_width, state.map_height, state.native_landscape, state.calendar_year) != (64, 128, 2, 1972)):
                     raise TimeoutError(
                         "Configured random Scenario Editor world did not preserve its options: "
                         f"generation={random_generation}->{state.map_generation}, map={state.map_width}x{state.map_height}, "
