@@ -1,0 +1,7 @@
+grf {
+	grfid: "3DPL";
+	name: string(STR_LEGACY_NAME);
+	desc: string(STR_LEGACY_DESC);
+	version: 1;
+	min_compatible_version: 0;
+}

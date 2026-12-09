@@ -29,6 +29,7 @@ public:
     [[nodiscard]] static MeshData BuildAircraftMesh();
     [[nodiscard]] static MeshData BuildRoadDepotMesh();
     [[nodiscard]] static MeshData BuildHQMesh();
+    [[nodiscard]] static MeshData BuildMapObjectMesh(uint16_t native_type);
     [[nodiscard]] static MeshData BuildStadiumMesh();
     [[nodiscard]] static MeshData BuildOfficeTowerMesh();
     [[nodiscard]] static MeshData BuildChurchMesh();
@@ -36,6 +37,8 @@ public:
     [[nodiscard]] static MeshData BuildTownParkMesh();
     [[nodiscard]] static MeshData BuildTallFlatsMesh();
     [[nodiscard]] static MeshData BuildBroadleafTreeMesh();
+    [[nodiscard]] static MeshData BuildDyingTreeMesh();
+    [[nodiscard]] static MeshData BuildDeadTreeMesh();
     [[nodiscard]] static MeshData BuildBusStopMesh();
     [[nodiscard]] static MeshData BuildTruckStopMesh();
 };

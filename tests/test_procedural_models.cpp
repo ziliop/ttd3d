@@ -187,9 +187,23 @@ TEST_CASE("ProceduralModels generators produce valid unit-normal vertex-colored 
         }
     };
 
-    for (uint8_t id = 0; id < 5; ++id) {
+    for (uint8_t id = 0; id < 4; ++id) {
         verify_mesh(ProceduralModels::BuildLocomotiveMesh(id));
     }
+    const MeshData steam_locomotive = ProceduralModels::BuildLocomotiveMesh(0);
+    const auto has_steam_rod_vertex = [&steam_locomotive](float y) {
+        return std::any_of(steam_locomotive.positions.begin(), steam_locomotive.positions.end(),
+            [y](const Vec3f& p) {
+                return p.x > -135.1f && p.x < 185.1f && std::abs(std::abs(p.y) - y) < 0.01f &&
+                    (std::abs(p.z - 76.0f) < 0.01f || std::abs(p.z - 88.0f) < 0.01f);
+            });
+    };
+    CHECK(has_steam_rod_vertex(99.0f));
+    CHECK(std::any_of(steam_locomotive.positions.begin(), steam_locomotive.positions.end(),
+        [](const Vec3f& p) {
+            return std::abs(p.x + 292.5f) < 0.01f && std::abs(p.y) < 0.01f &&
+                std::abs(p.z - 296.0f) < 0.01f;
+        }));
     for (uint8_t cargo : {uint8_t{0}, uint8_t{1}, uint8_t{3}, uint8_t{5}, uint8_t{7}}) {
         verify_mesh(ProceduralModels::BuildWagonMesh(cargo));
         verify_mesh(ProceduralModels::BuildIndustryMesh(cargo));
@@ -219,20 +233,40 @@ TEST_CASE("ProceduralModels generators produce valid unit-normal vertex-colored 
     CHECK(max_z(ProceduralModels::BuildTownHouseMesh(5)) > max_z(ProceduralModels::BuildTownHouseMesh(0)));
     const MeshData evergreen = ProceduralModels::BuildTreeMesh();
     verify_mesh(evergreen);
+    float evergreenGreenMin = 1.0f;
+    float evergreenGreenMax = 0.0f;
+    for (size_t vertex = 0; vertex < evergreen.positions.size(); ++vertex) {
+        if (evergreen.positions[vertex].z < 185.0f) continue;
+        evergreenGreenMin = std::min(evergreenGreenMin, evergreen.colors[vertex].y);
+        evergreenGreenMax = std::max(evergreenGreenMax, evergreen.colors[vertex].y);
+    }
+    CHECK(evergreenGreenMax - evergreenGreenMin > 0.025f);
     bool foundSmoothCanopyPole = false;
     for (size_t vertex = 0; vertex < evergreen.positions.size(); ++vertex) {
         const Vec3f& p = evergreen.positions[vertex];
-        if (std::abs(p.x) < 0.001f && std::abs(p.y) < 0.001f && std::abs(p.z - 49.0f) < 0.001f) {
+        if (std::abs(p.x) < 0.001f && std::abs(p.y) < 0.001f && std::abs(p.z - 60.0f) < 0.001f) {
             foundSmoothCanopyPole = true;
             CHECK(evergreen.normals[vertex].z < -0.999f);
         }
     }
     CHECK(foundSmoothCanopyPole);
     verify_mesh(ProceduralModels::BuildConiferTreeMesh());
+    const MeshData broadleaf = ProceduralModels::BuildBroadleafTreeMesh();
+    verify_mesh(broadleaf);
+    float broadleafGreenMin = 1.0f;
+    float broadleafGreenMax = 0.0f;
+    for (size_t vertex = 0; vertex < broadleaf.positions.size(); ++vertex) {
+        if (broadleaf.positions[vertex].z < 195.0f) continue;
+        broadleafGreenMin = std::min(broadleafGreenMin, broadleaf.colors[vertex].y);
+        broadleafGreenMax = std::max(broadleafGreenMax, broadleaf.colors[vertex].y);
+    }
+    CHECK(broadleafGreenMax - broadleafGreenMin > 0.025f);
     verify_mesh(ProceduralModels::BuildPalmTreeMesh());
     verify_mesh(ProceduralModels::BuildCactusTreeMesh());
     verify_mesh(ProceduralModels::BuildBusMesh());
     verify_mesh(ProceduralModels::BuildTruckMesh(1));
+    verify_mesh(ProceduralModels::BuildShipMesh());
+    verify_mesh(ProceduralModels::BuildAircraftMesh());
     verify_mesh(ProceduralModels::BuildRoadDepotMesh());
     verify_mesh(ProceduralModels::BuildHQMesh());
 
@@ -241,6 +275,253 @@ TEST_CASE("ProceduralModels generators produce valid unit-normal vertex-colored 
     tmb.BuildRoadMesh({RoadRenderInfo{{2, 2, 1}}, RoadRenderInfo{{3, 2, 1}}}, WorldMap{}, road_mesh);
     REQUIRE(road_mesh.IsValid());
     REQUIRE_FALSE(road_mesh.positions.empty());
+}
+
+TEST_CASE("ProceduralModels ship and aircraft meshes have realistic tapered silhouettes and detail", "[presentation_3d][models]") {
+    auto verify_detailed_mesh = [](const MeshData& m) {
+        REQUIRE(m.IsValid());
+        REQUIRE_FALSE(m.positions.empty());
+        REQUIRE_FALSE(m.indices.empty());
+        REQUIRE((m.indices.size() % 3u) == 0u);
+        REQUIRE(m.colors.size() == m.positions.size());
+        REQUIRE(m.uvs.size() == m.positions.size());
+
+        for (size_t i = 0; i < m.positions.size(); ++i) {
+            const Vec3f& p = m.positions[i];
+            const Vec3f& n = m.normals[i];
+            const Vec2f& uv = m.uvs[i];
+            const Vec3f& c = m.colors[i];
+            REQUIRE(std::isfinite(p.x));
+            REQUIRE(std::isfinite(p.y));
+            REQUIRE(std::isfinite(p.z));
+            REQUIRE(std::isfinite(n.x));
+            REQUIRE(std::isfinite(n.y));
+            REQUIRE(std::isfinite(n.z));
+            REQUIRE(std::isfinite(uv.x));
+            REQUIRE(std::isfinite(uv.y));
+            REQUIRE(std::isfinite(c.x));
+            REQUIRE(std::isfinite(c.y));
+            REQUIRE(std::isfinite(c.z));
+            CHECK(n.Length() == Approx(1.0f).margin(1e-3f));
+            CHECK(c.x >= 0.0f);
+            CHECK(c.x <= 1.0f);
+            CHECK(c.y >= 0.0f);
+            CHECK(c.y <= 1.0f);
+            CHECK(c.z >= 0.0f);
+            CHECK(c.z <= 1.0f);
+        }
+
+        for (size_t t = 0; t + 2u < m.indices.size(); t += 3u) {
+            const uint32_t i0 = m.indices[t + 0u];
+            const uint32_t i1 = m.indices[t + 1u];
+            const uint32_t i2 = m.indices[t + 2u];
+            const Vec3f& p0 = m.positions[i0];
+            const Vec3f& p1 = m.positions[i1];
+            const Vec3f& p2 = m.positions[i2];
+            const Vec3f face_cross = Vec3f::Cross(p2 - p0, p1 - p0);
+            CHECK(face_cross.LengthSquared() > 1e-6f);
+            const Vec3f avg_n = m.normals[i0] + m.normals[i1] + m.normals[i2];
+            const float winding_dot = face_cross.x * avg_n.x + face_cross.y * avg_n.y + face_cross.z * avg_n.z;
+            CHECK(winding_dot > 0.0f);
+        }
+    };
+
+    struct Bounds {
+        float min_x = 1e9f, max_x = -1e9f;
+        float min_y = 1e9f, max_y = -1e9f;
+        float min_z = 1e9f, max_z = -1e9f;
+    };
+    auto compute_bounds = [](const MeshData& m) {
+        Bounds b;
+        for (const Vec3f& p : m.positions) {
+            b.min_x = std::min(b.min_x, p.x);
+            b.max_x = std::max(b.max_x, p.x);
+            b.min_y = std::min(b.min_y, p.y);
+            b.max_y = std::max(b.max_y, p.y);
+            b.min_z = std::min(b.min_z, p.z);
+            b.max_z = std::max(b.max_z, p.z);
+        }
+        return b;
+    };
+
+    SECTION("Ship mesh has tapered flared hull, bridge superstructure, and deck equipment") {
+        const MeshData ship = ProceduralModels::BuildShipMesh();
+        const MeshData ship_repeat = ProceduralModels::BuildShipMesh();
+        verify_detailed_mesh(ship);
+        REQUIRE(ship.positions.size() == ship_repeat.positions.size());
+        REQUIRE(ship.indices.size() == ship_repeat.indices.size());
+        CHECK(ship.positions.size() > 600u);
+
+        const Bounds b = compute_bounds(ship);
+        CHECK((b.max_x - b.min_x) > 580.0f);
+        CHECK((b.max_x - b.min_x) < 740.0f);
+        CHECK((b.max_y - b.min_y) > 150.0f);
+        CHECK((b.max_y - b.min_y) < 210.0f);
+        CHECK(std::abs(b.min_y + b.max_y) < 1.0f);
+        CHECK(b.min_z >= 20.0f);
+        CHECK(b.min_z <= 35.0f);
+        CHECK(b.max_z >= 245.0f);
+        CHECK(b.max_z <= 300.0f);
+
+        // Hull tapers cleanly at bow (+X) and stern (-X), with bow flare and raked stem.
+        float midship_half_beam = 0.0f;
+        float bow_entry_half_beam = 0.0f;
+        float stern_half_beam = 0.0f;
+        float bow_waterline_half_beam = 0.0f;
+        float bow_deck_half_beam = 0.0f;
+        float bow_tip_z = 0.0f;
+        bool has_bridge_glazing = false;
+        bool has_midship_crane_jib = false;
+        bool has_lifeboat_accent = false;
+
+        for (size_t i = 0; i < ship.positions.size(); ++i) {
+            const Vec3f& p = ship.positions[i];
+            const Vec3f& c = ship.colors[i];
+            const float ay = std::abs(p.y);
+
+            if (p.x >= -85.0f && p.x <= 75.0f && p.z <= 96.0f) {
+                midship_half_beam = std::max(midship_half_beam, ay);
+            }
+            if (p.x >= 300.0f) {
+                bow_entry_half_beam = std::max(bow_entry_half_beam, ay);
+            }
+            if (p.x <= -285.0f && p.z <= 102.0f) {
+                stern_half_beam = std::max(stern_half_beam, ay);
+            }
+            if (p.x >= 265.0f && p.x <= 285.0f) {
+                if (p.z <= 60.0f) {
+                    bow_waterline_half_beam = std::max(bow_waterline_half_beam, ay);
+                }
+                if (p.z >= 96.0f) {
+                    bow_deck_half_beam = std::max(bow_deck_half_beam, ay);
+                }
+            }
+            if (p.x >= b.max_x - 1.0f) {
+                bow_tip_z = std::max(bow_tip_z, p.z);
+            }
+            if (p.x < -90.0f && p.x > -170.0f && p.z >= 182.0f && p.z <= 206.0f &&
+                c.z > c.x + 0.20f) {
+                has_bridge_glazing = true;
+            }
+            if (p.x >= 70.0f && p.x <= 165.0f && p.z >= 200.0f) {
+                has_midship_crane_jib = true;
+            }
+            if (p.x < -140.0f && p.x > -205.0f && ay >= 55.0f &&
+                c.x > 0.85f && c.y > 0.25f && c.z < 0.15f) {
+                has_lifeboat_accent = true;
+            }
+        }
+
+        CHECK(midship_half_beam > 80.0f);
+        CHECK(bow_entry_half_beam > 10.0f);
+        CHECK(bow_entry_half_beam < midship_half_beam * 0.45f);
+        CHECK(stern_half_beam < midship_half_beam * 0.80f);
+        CHECK(bow_deck_half_beam > bow_waterline_half_beam + 10.0f);
+        CHECK(bow_tip_z > 95.0f);
+        CHECK(has_bridge_glazing);
+        CHECK(has_midship_crane_jib);
+        CHECK(has_lifeboat_accent);
+    }
+
+    SECTION("Aircraft mesh has tapered fuselage, swept wings, empennage, cockpit, and twin nacelles") {
+        const MeshData aircraft = ProceduralModels::BuildAircraftMesh();
+        const MeshData aircraft_repeat = ProceduralModels::BuildAircraftMesh();
+        verify_detailed_mesh(aircraft);
+        REQUIRE(aircraft.positions.size() == aircraft_repeat.positions.size());
+        REQUIRE(aircraft.indices.size() == aircraft_repeat.indices.size());
+        CHECK(aircraft.positions.size() > 1000u);
+
+        const Bounds b = compute_bounds(aircraft);
+        CHECK((b.max_x - b.min_x) > 620.0f);
+        CHECK((b.max_x - b.min_x) < 760.0f);
+        CHECK((b.max_y - b.min_y) > 940.0f);
+        CHECK((b.max_y - b.min_y) < 1080.0f);
+        CHECK(std::abs(b.min_y + b.max_y) < 1.0f);
+        CHECK(b.min_z >= 45.0f);
+        CHECK(b.min_z <= 62.0f);
+        CHECK(b.max_z >= 250.0f);
+        CHECK(b.max_z <= 285.0f);
+
+        float cabin_half_y = 0.0f;
+        float nose_half_y = 0.0f;
+        float tail_cone_half_y = 0.0f;
+        float root_wing_min_x = 1e9f, root_wing_max_x = -1e9f, root_wing_max_z = -1e9f;
+        float tip_wing_min_x = 1e9f, tip_wing_max_x = -1e9f, tip_wing_max_z = -1e9f;
+        float vfin_root_max_x = -1e9f, vfin_top_max_x = -1e9f;
+        bool has_port_nacelle = false;
+        bool has_starboard_nacelle = false;
+        bool has_cockpit_glass = false;
+        bool has_curved_fuselage_normals = false;
+        bool has_hstab = false;
+
+        for (size_t i = 0; i < aircraft.positions.size(); ++i) {
+            const Vec3f& p = aircraft.positions[i];
+            const Vec3f& n = aircraft.normals[i];
+            const Vec3f& c = aircraft.colors[i];
+            const float ay = std::abs(p.y);
+
+            if (p.x >= -100.0f && p.x <= 150.0f && p.z >= 135.0f && p.z <= 170.0f) {
+                cabin_half_y = std::max(cabin_half_y, ay);
+            }
+            if (p.x >= 318.0f) {
+                nose_half_y = std::max(nose_half_y, ay);
+            }
+            if (p.x <= -310.0f && ay < 30.0f && p.z < 165.0f) {
+                tail_cone_half_y = std::max(tail_cone_half_y, ay);
+            }
+            if (ay >= 28.0f && ay <= 36.0f && p.z >= 90.0f && p.z <= 125.0f) {
+                root_wing_min_x = std::min(root_wing_min_x, p.x);
+                root_wing_max_x = std::max(root_wing_max_x, p.x);
+                root_wing_max_z = std::max(root_wing_max_z, p.z);
+            }
+            if (ay >= 465.0f) {
+                tip_wing_min_x = std::min(tip_wing_min_x, p.x);
+                tip_wing_max_x = std::max(tip_wing_max_x, p.x);
+                tip_wing_max_z = std::max(tip_wing_max_z, p.z);
+            }
+            if (ay <= 15.0f && p.x <= -150.0f) {
+                if (p.z >= 149.0f && p.z <= 156.0f) {
+                    vfin_root_max_x = std::max(vfin_root_max_x, p.x);
+                }
+                if (p.z >= 255.0f) {
+                    vfin_top_max_x = std::max(vfin_top_max_x, p.x);
+                }
+            }
+            if (p.x <= -215.0f && ay >= 165.0f) {
+                has_hstab = true;
+            }
+            if (p.z <= 75.0f && p.x >= 0.0f && p.x <= 130.0f) {
+                if (p.y <= -160.0f) has_port_nacelle = true;
+                if (p.y >= 160.0f) has_starboard_nacelle = true;
+            }
+            if (p.x >= 230.0f && p.x <= 275.0f && p.z >= 135.0f && c.z > c.x + 0.15f) {
+                has_cockpit_glass = true;
+            }
+            if (p.x >= 240.0f && std::abs(n.x) > 0.15f && std::abs(n.y) > 0.15f) {
+                has_curved_fuselage_normals = true;
+            }
+        }
+
+        // Tapered nose and tail cones
+        CHECK(cabin_half_y >= 35.0f);
+        CHECK(nose_half_y > 0.0f);
+        CHECK(nose_half_y < cabin_half_y * 0.50f);
+        CHECK(tail_cone_half_y > 0.0f);
+        CHECK(tail_cone_half_y < cabin_half_y * 0.50f);
+        CHECK(has_curved_fuselage_normals);
+
+        // Swept, tapered main wing with dihedral + upturned winglets
+        CHECK(tip_wing_max_x < root_wing_max_x - 150.0f);
+        CHECK((tip_wing_max_x - tip_wing_min_x) < (root_wing_max_x - root_wing_min_x) * 0.55f);
+        CHECK(tip_wing_max_z > root_wing_max_z + 45.0f);
+
+        // Swept tail fin, horizontal tailplane, cockpit glazing, and twin underwing nacelles
+        CHECK(vfin_top_max_x < vfin_root_max_x - 60.0f);
+        CHECK(has_hstab);
+        CHECK(has_cockpit_glass);
+        CHECK(has_port_nacelle);
+        CHECK(has_starboard_nacelle);
+    }
 }
 
 TEST_CASE("SimulationEngine handles BuildHQ, BuildRoad, BuildRoadDepot, and BuyRoadVehicle", "[sim_core][roads][hq]") {
@@ -277,4 +558,37 @@ TEST_CASE("SimulationEngine handles BuildHQ, BuildRoad, BuildRoadDepot, and BuyR
     engine.StepTick();
     CHECK(engine.Companies()[0].has_hq);
     CHECK(engine.RoadVehicles().size() == 3);
+}
+
+TEST_CASE("Vanilla industry fallbacks include distinct landmark construction details", "[presentation_3d][models][industry]") {
+    const auto has_vertex = [](const MeshData& mesh, float x, float y, float z) {
+        return std::any_of(mesh.positions.begin(), mesh.positions.end(), [x, y, z](const Vec3f& p) {
+            return std::abs(p.x - x) < 0.01f && std::abs(p.y - y) < 0.01f && std::abs(p.z - z) < 0.01f;
+        });
+    };
+
+    const MeshData coal_mine = ProceduralModels::BuildIndustryMesh(1);
+    CHECK(has_vertex(coal_mine, 108.0f, -222.0f, 305.0f)); // Mine headframe leg.
+    CHECK(has_vertex(coal_mine, 90.0f, -150.0f, 690.0f)); // Winding-wheel axle.
+    CHECK(coal_mine.positions.size() > 1300);
+
+    const MeshData sawmill = ProceduralModels::BuildIndustryMesh(7);
+    CHECK(has_vertex(sawmill, 175.0f, -206.0f, 26.0f)); // First stacked timber log end.
+    CHECK(sawmill.positions.size() > 1200);
+
+    const MeshData farm = ProceduralModels::BuildIndustryMesh(6);
+    CHECK(has_vertex(farm, 250.0f, 120.0f, 120.0f)); // Silo band cap center.
+    CHECK(farm.positions.size() > 650);
+
+    const MeshData steel_mill = ProceduralModels::BuildIndustryMesh(9);
+    CHECK(has_vertex(steel_mill, -220.0f, -176.0f, 365.0f)); // Hot-stove drum cap.
+    CHECK(steel_mill.positions.size() > 950);
+
+    const MeshData power_station = ProceduralModels::BuildIndustryMesh(2);
+    CHECK(has_vertex(power_station, -290.0f, 190.0f, 208.0f)); // Substation insulator top.
+    CHECK(power_station.positions.size() > 1000);
+
+    const MeshData factory = ProceduralModels::BuildIndustryMesh(5);
+    CHECK(has_vertex(factory, -278.0f, -151.0f, 557.0f)); // Roof light panel corner.
+    CHECK(factory.positions.size() > 450);
 }

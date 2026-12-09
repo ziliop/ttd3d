@@ -65,6 +65,7 @@ struct FTtdOpenTTDRegionSnapshot
 	uint16 CustomIndustryNumber = 25;
 	uint32 GenerationSeed = 0;
 	uint8 NativeGameMode = 0; // OpenTTD GameMode: Menu, Normal, Editor, Bootstrap.
+	bool bNativeNetworking = false;
 	uint8 NativeTreeTypeBase = 0;
 	uint8 NativeTreeTypeCount = 0;
 	uint8 VehicleBreakdowns = 1; // OpenTTD difficulty.vehicle_breakdowns: None, Reduced, Normal.
@@ -79,6 +80,8 @@ struct FTtdOpenTTDRegionSnapshot
 	bool bFastForward = false;
 	int64 CompanyMoney = 0;
 	int64 CompanyLoan = 0;
+	FString NativeCompanyName;
+	FString NativePresidentName;
 	TArray<Ttd3dBridge::TileRecord> Tiles;
 	TArray<Ttd3dBridge::VehicleRecord> Vehicles;
 	TArray<Ttd3dBridge::VehicleRecord> TrainFleetVehicles;
@@ -91,6 +94,9 @@ struct FTtdOpenTTDRegionSnapshot
 	TArray<Ttd3dBridge::GroupRecord> Groups;
 	TArray<Ttd3dBridge::AutoReplaceRuleRecord> AutoReplaceRules;
 	TArray<Ttd3dBridge::CompanyFinanceYearRecord> FinanceYears;
+	TArray<Ttd3dBridge::SubsidyRecord> Subsidies;
+	uint32 SubsidiesTotalCount = 0;
+	bool bSubsidiesTruncated = false;
 	TArray<Ttd3dBridge::MapOverviewRecord> MapOverview;
 	TArray<Ttd3dBridge::VehicleOrderRecord> VehicleOrders;
 	TArray<Ttd3dBridge::EngineRecord> Engines;
@@ -103,6 +109,11 @@ struct FTtdOpenTTDRegionSnapshot
 	TArray<Ttd3dBridge::RailTypeRecord> RailTypes;
 	TArray<Ttd3dBridge::RoadTypeRecord> RoadTypes;
 	TArray<Ttd3dBridge::IndustryTypeRecord> IndustryTypes;
+	TArray<Ttd3dBridge::ObjectSpecRecord> ObjectSpecs;
+	uint32 ObjectSpecsTotalCount = 0;
+	uint32 ObjectSpecsAvailableCount = 0;
+	uint32 ObjectSpecsOffset = 0;
+	bool bObjectSpecsTruncated = false;
 	TArray<Ttd3dBridge::HighScoreRecord> HighScores;
 	TArray<Ttd3dBridge::NewsRecord> News;
 	bool bVehiclesTruncated = false;
@@ -133,6 +144,9 @@ struct FTtdOpenTTDCommandResult
 	bool bSucceeded = false;
 	bool bQuoteOnly = false;
 	uint8 NativeWaterClass = 1; // WaterClass: Sea=0, Canal=1, River=2.
+	uint32 VehicleId = UINT32_MAX;
+	uint32 TargetEntityId = UINT32_MAX;
+	uint8 ActionIndex = UINT8_MAX;
 	int64 Cost = 0;
 	uint32 ErrorStringId = 0xFFFFFFFFu;
 	uint32 ExtraErrorStringId = 0xFFFFFFFFu;
@@ -145,6 +159,19 @@ struct FTtdOpenTTDSavegame
 {
 	FString Name;
 	int64 ModifiedTime = 0;
+};
+
+struct FTtdOpenTTDScenarioPreview
+{
+	bool bValid = false;
+	bool bCheckable = false;
+	uint32 MapWidth = 0;
+	uint32 MapHeight = 0;
+	int32 StartingYear = 0;
+	uint8 Landscape = 0;
+	uint8 GrfCompatibility = 0;
+	uint16 GrfCount = 0;
+	FString Error;
 };
 
 /** Local read/request client for the OpenTTD game-thread snapshot bridge. */
@@ -175,28 +202,34 @@ public:
 	bool RequestStartNewGame(const FTtdOpenTTDNewGameOptions& Options);
 	bool RequestStartScenarioEditor();
 	bool RequestReturnToMenu();
+	bool RequestConnectMultiplayer(const FString& Address, const FString& ClientName, const FString& Password = FString(), bool bJoinAsSpectator = false);
+	bool RequestDisconnectMultiplayer();
 	bool RequestSetVehicleBreakdowns(uint8 Value);
 	bool RequestSetEconomyInflation(bool bEnabled);
 	bool RequestSetDisastersEnabled(bool bEnabled);
 	bool RequestSetNativeGameOption(const FString& Name, int32 Value);
 	bool RequestFoundTown(int32 X, int32 Y);
 	bool RequestBuildEditorIndustry(int32 X, int32 Y, uint8 IndustryType, uint8 Layout = 0);
+	bool RequestBuildEditorObject(int32 X, int32 Y, uint16 ObjectType, uint8 View = 0);
 	bool RequestSavegameList(uint8 FileType = 0, uint32 Offset = 0);
+	bool RequestScenarioPreview(const FString& FilePath);
 	bool RequestBrowseFileDirectory(uint8 FileType, const FString& DirectoryEntryName);
 	bool RequestNamedSavegame(const FString& Name, bool bLoad, bool bConfirmOverwrite = false, uint8 FileType = 0, bool bEditScenario = false);
 
 	/** Ask the authoritative OpenTTD process to build one rail track through its native command system. */
-	bool RequestBuildSingleRail(int32 X, int32 Y, uint8 Track, uint8 RailType = 0);
+	bool RequestBuildSingleRail(int32 X, int32 Y, uint8 Track, uint8 RailType = 0, bool bQuoteOnly = false);
 	bool RequestRemoveSingleRail(int32 X, int32 Y, uint8 Track);
 	bool RequestRailLine(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 Track, bool bRemove, uint8 RailType = 0);
-	bool RequestSignal(int32 X, int32 Y, uint8 Track, uint8 SignalType, uint8 SignalVariant, bool bRemove);
-	bool RequestRailStation(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 Axis, uint8 TrackCount, bool bRemove, uint8 RailType = 0);
+	bool RequestSignal(int32 X, int32 Y, uint8 Track, uint8 SignalType, uint8 SignalVariant, bool bRemove, bool bQuoteOnly = false);
+	bool RequestSignalLine(int32 StartX, int32 StartY, int32 EndX, int32 EndY,
+		uint8 Track, uint8 SignalType, uint8 SignalVariant, bool bAutofill, bool bRemove, bool bQuoteOnly = false);
+	bool RequestRailStation(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 Axis, uint8 TrackCount, bool bRemove, uint8 RailType = 0, bool bQuoteOnly = false);
 	bool RequestBuildRailWaypoint(int32 X, int32 Y, uint8 Axis, uint8 TrackCount = 1, bool bQuoteOnly = false);
 	bool RequestQueryRailWaypointCost(int32 X, int32 Y, uint8 Axis, uint8 TrackCount = 1);
 	bool RequestRemoveRailWaypoint(int32 X, int32 Y, uint8 Axis = 0, uint8 TrackCount = 1);
 	bool RequestBuildSingleRoad(int32 X, int32 Y, uint8 Axis, uint8 RoadType = 0);
 	bool RequestRemoveSingleRoad(int32 X, int32 Y, uint8 Axis);
-	bool RequestRoadLine(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 Axis, bool bRemove, uint8 RoadType = 0);
+	bool RequestRoadLine(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 Axis, bool bRemove, uint8 RoadType = 0, bool bQuoteOnly = false);
 	bool RequestConvertRailArea(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 RailType, bool bDiagonal);
 	bool RequestConvertRoadArea(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 RoadType, bool bDiagonal);
 	bool RequestQueryRailConversionCost(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 RailType, bool bDiagonal);
@@ -210,28 +243,44 @@ public:
 	bool RequestBuildCompanyHQ(int32 X, int32 Y);
 	bool RequestClearArea(int32 StartX, int32 StartY, int32 EndX, int32 EndY, bool bDiagonal);
 	bool RequestLoan(bool bBorrow, bool bMaximum);
-	bool RequestBuildRailDepot(int32 X, int32 Y, uint8 Direction, uint8 RailType = 0);
-	bool RequestBuildTunnel(int32 X, int32 Y, bool bRoad, uint8 TransportTypeId = 0);
-	bool RequestBuildBridge(int32 StartX, int32 StartY, int32 EndX, int32 EndY, bool bRoad, uint8 BridgeType = 0, uint8 TransportTypeId = 0);
+	bool RequestBuildRailDepot(int32 X, int32 Y, uint8 Direction, uint8 RailType = 0, bool bQuoteOnly = false);
+	bool RequestBuildTunnel(int32 X, int32 Y, bool bRoad, uint8 TransportTypeId = 0, bool bQuoteOnly = false);
+	bool RequestBuildBridge(int32 StartX, int32 StartY, int32 EndX, int32 EndY, bool bRoad, uint8 BridgeType = 0, uint8 TransportTypeId = 0, bool bQuoteOnly = false);
 	bool RequestBridgeSpec(uint8 BridgeType, bool bRoad);
 	bool RequestBuyTrain(int32 DepotX, int32 DepotY, uint32 EngineId = UINT32_MAX);
 	bool RequestMoveRailVehicle(uint32 SourceId, uint32 DestinationId, bool bMoveChain = false, bool bDetach = false);
 	bool RequestSellTrainVehicle(uint32 VehicleId);
 	bool RequestCloneVehicle(uint32 VehicleId, bool bShareOrders);
-	bool RequestBuildRoadDepot(int32 X, int32 Y, uint8 Direction, uint8 RoadType = 0);
+	bool RequestBuildRoadDepot(int32 X, int32 Y, uint8 Direction, uint8 RoadType = 0, bool bQuoteOnly = false);
 	bool RequestBuyRoadVehicle(int32 DepotX, int32 DepotY, uint32 EngineId = UINT32_MAX);
-	bool RequestBuildRoadStop(int32 X, int32 Y, bool bTruckStop, uint8 Direction, uint8 RoadType = 0);
-	bool RequestBuildDock(int32 X, int32 Y);
-	bool RequestBuildShipDepot(int32 X, int32 Y, uint8 Axis);
+	bool RequestBuildRoadStop(int32 X, int32 Y, bool bTruckStop, uint8 Direction, uint8 RoadType = 0, bool bQuoteOnly = false);
+	bool RequestBuildDock(int32 X, int32 Y, bool bQuoteOnly = false);
+	bool RequestBuildShipDepot(int32 X, int32 Y, uint8 Axis, bool bQuoteOnly = false);
 	bool RequestBuyShip(int32 DepotX, int32 DepotY, uint32 EngineId = UINT32_MAX);
-	bool RequestBuildAirport(int32 X, int32 Y, uint8 AirportType = 0, uint8 Layout = 0);
+	bool RequestBuildAirport(int32 X, int32 Y, uint8 AirportType = 0, uint8 Layout = 0, bool bQuoteOnly = false);
 	bool RequestBuyAircraft(int32 AirportX, int32 AirportY, uint32 EngineId = UINT32_MAX);
 	bool RequestSellAircraft(uint32 VehicleId);
 	bool RequestSellRoadVehicle(uint32 VehicleId);
 	bool RequestSellShip(uint32 VehicleId);
 	bool RequestRefitVehicle(uint32 VehicleId, uint8 CargoType, uint8 Subtype = 0);
 	bool RequestRefitOptions(uint32 VehicleId);
+	bool RequestAutoReplaceCandidates(uint16 FromEngineId);
+	bool RequestReplaceVehicle(uint32 VehicleId, bool bQuoteOnly);
+	bool RequestReplaceDepotVehicles(uint32 VehicleId, bool bQuoteOnly);
 	bool RequestEntityDirectory(uint8 Kind, uint32 Offset = 0, uint32 Limit = Ttd3dBridge::MAX_REGION_ENTITIES);
+	bool RequestTownDetail(uint32 TownId);
+	bool RequestIndustryDetail(uint32 IndustryId);
+	bool RequestDoTownAction(uint32 TownId, uint8 Action, bool bQuoteOnly = false);
+	bool RequestObjectSpecs(uint32 Offset = 0, uint32 Limit = Ttd3dBridge::MAX_OBJECT_SPECS);
+	bool RequestNewGRFCatalog(uint8 Kind, uint32 Offset = 0, uint32 Limit = Ttd3dBridge::MAX_NEWGRF_RECORDS);
+	bool RequestNewGRFParameters(uint32 ActiveGRFIndex, uint32 Offset = 0, uint32 Limit = Ttd3dBridge::MAX_NEWGRF_PARAMETERS);
+	bool RequestRefreshNewGRFContent();
+	bool RequestNewGRFContentCatalog(uint32 Offset = 0, uint32 Limit = Ttd3dBridge::MAX_NEWGRF_CONTENT_RECORDS);
+	bool RequestSelectNewGRFContent(uint32 ContentId, bool bSelected);
+	bool RequestDownloadNewGRFContent();
+	bool RequestCancelNewGRFContentDownload();
+	bool RequestModifyNewGRFs(uint8 Operation, int32 Index = 0);
+	bool RequestSetNewGRFParameter(uint32 ActiveGRFIndex, uint32 ParameterIndex, uint32 Value);
 	bool RequestInsertStationOrder(uint32 VehicleId, uint32 StationId, uint8 OrderIndex = 0);
 	bool RequestInsertConditionalOrder(uint32 VehicleId, uint8 OrderIndex = 0);
 	bool RequestInsertNearestDepotOrder(uint32 VehicleId, uint8 OrderIndex = 0);
@@ -252,6 +301,8 @@ public:
 	bool RequestSetVehicleOrderRefit(uint32 VehicleId, uint16 OrderIndex, uint8 CargoType);
 	bool RequestCreateVehicleGroup(uint8 VehicleType, uint16 ParentGroup = UINT16_MAX);
 	bool RequestRenameVehicleGroup(uint16 GroupId, const FString& Name);
+	bool RequestRenameCompany(const FString& Name);
+	bool RequestRenamePresident(const FString& Name);
 	bool RequestDeleteVehicleGroup(uint16 GroupId);
 	bool RequestAssignVehicleGroup(uint32 VehicleId, uint16 GroupId, bool bAddSharedVehicles = false);
 	bool RequestSetAutoReplace(uint16 GroupId, uint16 FromEngine, uint16 ToEngine, bool bWhenOld);
@@ -262,8 +313,22 @@ public:
 	bool TryConsume(FTtdOpenTTDRegionSnapshot& OutSnapshot);
 	bool TryConsumeSavegames(TArray<FTtdOpenTTDSavegame>& OutSavegames, uint8& OutFileType,
 		uint32& OutOffset, uint32& OutTotalCount);
+	bool TryConsumeScenarioPreview(FTtdOpenTTDScenarioPreview& OutPreview);
 	bool TryConsumeRefitOptions(uint32& OutVehicleId, TArray<Ttd3dBridge::RefitOptionRecord>& OutOptions);
+	bool TryConsumeAutoReplaceCandidates(uint32& OutFromEngineId, FString& OutFromEngineName,
+		TArray<uint16>& OutCandidates, bool& bOutTruncated);
 	bool TryConsumeEntityDirectory(uint32& OutTotalCount, uint32& OutOffset, TArray<Ttd3dBridge::NativeEntityRecord>& OutEntities);
+	bool TryConsumeTownDetail(Ttd3dBridge::TownDetailRecord& OutDetail);
+	bool TryConsumeIndustryDetail(Ttd3dBridge::IndustryDetailRecord& OutDetail);
+	bool TryConsumeObjectSpecs(uint32& OutRegisteredCount, uint32& OutAvailableCount, uint32& OutOffset,
+		bool& bOutTruncated, TArray<Ttd3dBridge::ObjectSpecRecord>& OutSpecs);
+	bool TryConsumeNewGRFCatalog(uint8& OutKind, uint32& OutTotalCount, uint32& OutOffset,
+		bool& bOutTruncated, TArray<Ttd3dBridge::NewGRFRecord>& OutRecords);
+	bool TryConsumeNewGRFParameters(uint32& OutGRFIndex, uint32& OutTotalCount, uint32& OutOffset,
+		uint32& OutFlags, bool& bOutTruncated, TArray<Ttd3dBridge::NewGRFParameterRecord>& OutRecords);
+	bool TryConsumeNewGRFContent(uint32& OutState, uint32& OutTotalCount, uint32& OutOffset,
+		uint32& OutDownloadTotalFiles, uint32& OutDownloadCompletedFiles, uint64& OutDownloadTotalBytes,
+		uint64& OutDownloadedBytes, bool& bOutTruncated, TArray<Ttd3dBridge::NewGRFContentRecord>& OutRecords);
 
 	/** Consume the result of a completed native command. */
 	bool TryConsumeCommand(FTtdOpenTTDCommandResult& OutResult);
@@ -272,9 +337,9 @@ private:
 	bool AcquireRequestMutex();
 	void ReleaseRequestMutex();
 	int32 AllocateSequence();
-	bool RequestRailTrack(int32 X, int32 Y, uint8 Track, Ttd3dBridge::RequestKind Kind, uint8 RailType = 0);
+	bool RequestRailTrack(int32 X, int32 Y, uint8 Track, Ttd3dBridge::RequestKind Kind, uint8 RailType = 0, bool bQuoteOnly = false);
 	bool RequestRail(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 Track, bool bRemove, uint8 RailType = 0);
-	bool RequestRoad(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 Axis, bool bRemove, uint8 RoadType = 0);
+	bool RequestRoad(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 Axis, bool bRemove, uint8 RoadType = 0, bool bQuoteOnly = false);
 	bool RequestTransportConversion(Ttd3dBridge::RequestKind Kind, int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 Type, bool bDiagonal);
 	bool RequestSimpleCommand(Ttd3dBridge::RequestKind Kind, uint32 Argument = 0);
 	bool RequestCoordinateCommand(Ttd3dBridge::RequestKind Kind, int32 X, int32 Y, uint32 Argument);

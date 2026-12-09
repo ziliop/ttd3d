@@ -95,10 +95,16 @@ bool FTtd3dPlayableSmokeTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Ship mesh valid"), ProceduralModels::BuildShipMesh().IsValid());
     TestTrue(TEXT("Aircraft mesh valid"), ProceduralModels::BuildAircraftMesh().IsValid());
     TestTrue(TEXT("HQ mesh valid"), ProceduralModels::BuildHQMesh().IsValid());
+    TestTrue(TEXT("Transmitter object mesh valid"), ProceduralModels::BuildMapObjectMesh(0).IsValid());
+    TestTrue(TEXT("Lighthouse object mesh valid"), ProceduralModels::BuildMapObjectMesh(1).IsValid());
+    TestTrue(TEXT("Statue object mesh valid"), ProceduralModels::BuildMapObjectMesh(2).IsValid());
+    TestTrue(TEXT("NewGRF object fallback mesh valid"), ProceduralModels::BuildMapObjectMesh(UINT16_MAX).IsValid());
     TestTrue(TEXT("Depot mesh valid"), ProceduralModels::BuildDepotMesh().IsValid());
     TestTrue(TEXT("Station mesh valid"), ProceduralModels::BuildStationMesh().IsValid());
     TestTrue(TEXT("Waypoint marker mesh valid"), ProceduralModels::BuildWaypointMarkerMesh().IsValid());
     TestTrue(TEXT("Tree mesh valid"), ProceduralModels::BuildTreeMesh().IsValid());
+    TestTrue(TEXT("Dying tree mesh valid"), ProceduralModels::BuildDyingTreeMesh().IsValid());
+    TestTrue(TEXT("Dead tree mesh valid"), ProceduralModels::BuildDeadTreeMesh().IsValid());
 
     MeshData RoadMesh;
     TrackBuilder.BuildRoadMesh(Snap.roads, Engine.Map(), RoadMesh);

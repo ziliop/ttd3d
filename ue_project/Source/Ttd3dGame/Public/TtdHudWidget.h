@@ -18,10 +18,21 @@ public:
 
 private:
     TSharedRef<SWidget> BuildNativeGroupWindow();
+    TSharedRef<SWidget> BuildNativeAutoReplaceControls();
+    TSharedRef<SWidget> BuildNativeMultiplayerWidget();
+    TSharedRef<SWidget> BuildNativeMapOverviewPanel();
+    TSharedRef<SWidget> BuildNativeCompanyIdentityEditor();
+    TSharedRef<SWidget> BuildNativeMapLegend();
+    TSharedRef<SWidget> BuildStationWindow(bool bNative);
+    TSharedRef<SWidget> BuildNativeTownDetailWindow();
+    TSharedRef<SWidget> BuildNativeIndustryDetailWindow();
     uint16 GetNativeAutoReplaceGroupId() const;
     uint8 GetNativeAutoReplaceVehicleType() const;
     void RefreshNativeFleetFilterCache() const;
     const TArray<Ttd3dBridge::VehicleRecord>& GetNativeFleetFilteredRows(uint8 VehicleType) const;
+    TSharedRef<SWidget> BuildNativeFleetSortControl(uint8 VehicleType);
+    void CycleNativeFleetSort(uint8 VehicleType);
+    FText GetNativeFleetSortLabel(uint8 VehicleType) const;
     EVisibility GetClassicHudVisibility() const;
     EVisibility GetNativeHudVisibility() const;
     EVisibility GetNativeCompanyHudVisibility() const;
@@ -35,6 +46,7 @@ private:
     int32 RoadFleetPage = 0;
     int32 ShipFleetPage = 0;
     int32 AircraftFleetPage = 0;
+    int32 NativeFleetSortModes[4] = {0, 0, 0, 0};
     int32 NativeAircraftOrderPage = 0;
     int32 NativeConstructionCategory = 0;
     int32 NativeTrainEnginePage = 0;
@@ -43,6 +55,9 @@ private:
     int32 NativeAircraftEnginePage = 0;
     int32 NativeRefitCargoOption = 0;
     int32 NativeGameOptionsPage = 0;
+    uint8 NativeGameOptionsCategoryFilter = 4; // 1 Basic, 2 Advanced, 4 All, 8 changed vs default, 16 changed vs new game.
+    uint8 NativeGameOptionsScopeFilter = 0; // 0 all, 1 game, 2 company, 3 client.
+    FString NativeGameOptionsSearch;
     mutable uint8 NativeNewGameMapX = 8;
     mutable uint8 NativeNewGameMapY = 8;
     mutable uint8 NativeNewGameLandscape = 0;
@@ -86,6 +101,13 @@ private:
     EVisibility GetDepotWindowVisibility() const;
     EVisibility GetTrainWindowVisibility() const;
     EVisibility GetStationWindowVisibility() const;
+    EVisibility GetNativeStationWindowVisibility() const;
+    EVisibility GetNativeTownDetailVisibility() const;
+    EVisibility GetNativeIndustryDetailVisibility() const;
+    FText GetNativeTownDetailText() const;
+    FText GetNativeTownAuthorityRatingsText() const;
+    FText GetNativeTownAuthorityActionInfoText() const;
+    FText GetNativeIndustryDetailText() const;
 
     FText GetStatusBarText() const;
     FText GetBottomDateText() const;
@@ -106,6 +128,7 @@ private:
     FReply NavigateNativeEntityDirectoryRow(int32 RowIndex);
     TSharedRef<SWidget> BuildNativeEntityDirectoryWidget();
     TSharedRef<SWidget> BuildNativeNewsPanel();
+    TSharedRef<SWidget> BuildNativeSubsidyWindow();
     TSharedRef<SWidget> BuildNativeNewsAlert();
     void InitializeNativeNewGameWorldOptions();
     TSharedRef<SWidget> BuildNativeAircraftOverlay();
@@ -115,12 +138,15 @@ private:
     TSharedRef<SWidget> BuildNativeAircraftOrdersWidget();
     TSharedRef<SWidget> BuildNativeBulkTimetableControls(uint8 VehicleType);
     TSharedRef<SWidget> BuildNativeCloneControls(TFunction<int32()> SelectedVehicleId);
+    TSharedRef<SWidget> BuildNativeReplaceControls(TFunction<int32()> SelectedVehicleId);
     TSharedRef<SWidget> BuildNativeNewGameSettingsWidget();
+    TSharedRef<SWidget> BuildNativeNewGRFManagerPanel();
     TSharedRef<SWidget> BuildNativeGameMenuButton();
     TSharedRef<SWidget> BuildHighScoreButton();
     TSharedRef<SWidget> BuildNativeConstructionPalette();
     TSharedRef<SVerticalBox> BuildNativeFileRows();
     TSharedRef<SWidget> BuildNativeFileDialog();
+    TSharedRef<SWidget> BuildNativeScenarioPreviewPanel();
     TSharedRef<SWidget> BuildNativeScenarioHeightmapButtons();
     TSharedRef<SWidget> BuildNativeVehicleBreakdownsOption();
     TSharedRef<SWidget> BuildNativeEconomyInflationOption();
@@ -151,6 +177,10 @@ private:
 
     TWeakObjectPtr<ATtdPlayerController> OwnerController;
     TSharedPtr<class SEditableTextBox> NativeSaveNameBox;
+    TSharedPtr<class SEditableTextBox> NativeMultiplayerAddressBox;
+    TSharedPtr<class SEditableTextBox> NativeMultiplayerClientNameBox;
+    TSharedPtr<class SEditableTextBox> NativeMultiplayerPasswordBox;
+    bool bNativeJoinAsSpectator = false;
     TSharedPtr<class SEditableTextBox> NativeEntityDirectorySearchBox;
     mutable TArray<Ttd3dBridge::NativeEntityRecord> NativeEntityDirectoryCache;
     mutable FString NativeEntityDirectoryCacheSearch;
@@ -161,12 +191,15 @@ private:
     mutable uint16 NativeFleetFilterCacheGroupId = UINT16_MAX;
     mutable bool bNativeFleetFilterCacheActive = false;
     mutable bool bNativeFleetFilterCacheIncludeSubgroups = false;
+    mutable int32 NativeFleetFilterCacheSortModes[4] = {MAX_int32, MAX_int32, MAX_int32, MAX_int32};
     mutable TArray<Ttd3dBridge::VehicleRecord> NativeFilteredTrainRows;
     mutable TArray<Ttd3dBridge::VehicleRecord> NativeFilteredRoadRows;
     mutable TArray<Ttd3dBridge::VehicleRecord> NativeFilteredShipRows;
     mutable TArray<Ttd3dBridge::VehicleRecord> NativeFilteredAircraftRows;
     TSharedPtr<class SEditableTextBox> NativeTrainNameBox;
     TSharedPtr<class SEditableTextBox> NativeGroupNameBox;
+    TSharedPtr<class SEditableTextBox> NativeCompanyNameBox;
+    TSharedPtr<class SEditableTextBox> NativePresidentNameBox;
     TSharedPtr<class SEditableTextBox> NativeRoadVehicleNameBox;
     TSharedPtr<class SEditableTextBox> NativeAircraftNameBox;
     TSharedPtr<class SEditableTextBox> NativeAircraftTimetableBox;
