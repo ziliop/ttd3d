@@ -180,9 +180,14 @@ void ATtdCameraPawn::FrameNativeWorldBounds(const FVector& MinBounds, const FVec
     const ttd3d::presentation::WorldBounds3d Bounds{
         MinBounds.X, MinBounds.Y, MinBounds.Z,
         MaxBounds.X, MaxBounds.Y, MaxBounds.Z};
+    const double BoundsDiagonal = FVector::Distance(MinBounds, MaxBounds);
+    // Preserve the ordinary zoom limit for normal scenes, but allow startup
+    // framing to zoom out far enough for a genuinely large settlement/map.
+    const double MaxFrameArm = FMath::Max(static_cast<double>(MaxZoom), BoundsDiagonal * 128.0 + 1000.0);
     const double ArmLength = ttd3d::presentation::ComputeStartupArmLength(
         Bounds, ArmRotation.Yaw, ArmRotation.Pitch, FitHorizontalFov, AspectRatio,
-        MinZoom, MaxZoom, 0.82);
+        MinZoom, MaxFrameArm, 0.82);
+    MaxZoom = FMath::Max(MaxZoom, static_cast<float>(ArmLength * 1.1));
     SetNativeViewTarget(Center, static_cast<float>(ArmLength));
 }
 

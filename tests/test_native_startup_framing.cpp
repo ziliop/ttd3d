@@ -133,5 +133,6 @@ TEST_CASE("startup camera arm fits bounds and responds to viewport shape", "[pre
 	CHECK(large_arm > small_arm);
 	CHECK(tall_wide_arm > tall_portrait_arm);
 	CHECK(ComputeStartupArmLength({0, 0, 0, 100000, 100000, 100000}, -45, -38, 90, 1.7, 1500, 26000) == 26000);
+	CHECK(ComputeStartupArmLength({0, 0, 0, 100000, 100000, 100000}, -45, -38, 90, 1.7, 1500, 20000000) < 20000000);
 	CHECK(ComputeStartupArmLength({0, 0, 0, -1, -1, -1}, -45, -38, 90, 1.7, 1500, 26000) == 1500);
 }
