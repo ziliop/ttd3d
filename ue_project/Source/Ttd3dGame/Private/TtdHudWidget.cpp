@@ -32,6 +32,55 @@
 
 namespace
 {
+    FString NativeMultiplayerRecordString(const char* Value, int32 Capacity)
+    {
+        if (Value == nullptr || Capacity <= 0) return FString();
+        int32 Length = 0;
+        while (Length < Capacity && Value[Length] != '\0') ++Length;
+        const FUTF8ToTCHAR Converted(Value, Length);
+        return FString(Converted.Length(), Converted.Get());
+    }
+
+    FString NativeMultiplayerStatusLabel(uint32 Status)
+    {
+        switch (static_cast<Ttd3dBridge::MultiplayerServerStatus>(Status))
+        {
+        case Ttd3dBridge::MultiplayerServerStatus::Online: return TEXT("Online");
+        case Ttd3dBridge::MultiplayerServerStatus::Full: return TEXT("Full");
+        case Ttd3dBridge::MultiplayerServerStatus::Banned: return TEXT("Banned");
+        case Ttd3dBridge::MultiplayerServerStatus::TooOld: return TEXT("Incompatible version");
+        case Ttd3dBridge::MultiplayerServerStatus::Offline: return TEXT("Offline");
+        default: return TEXT("Unknown");
+        }
+    }
+
+    FString NativeMultiplayerCalendarDate(int32 CalendarDate)
+    {
+        uint64 RemainingDays = static_cast<uint64>(FMath::Max(0, CalendarDate));
+        uint64 Year = 400 * (RemainingDays / 146097);
+        RemainingDays %= 146097;
+        auto IsLeapYear = [](uint64 CandidateYear)
+        {
+            return CandidateYear % 4 == 0 && (CandidateYear % 100 != 0 || CandidateYear % 400 == 0);
+        };
+        while (RemainingDays >= (IsLeapYear(Year) ? 366u : 365u))
+        {
+            RemainingDays -= IsLeapYear(Year) ? 366u : 365u;
+            ++Year;
+        }
+        static constexpr uint8 MonthDays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+        uint32 Month = 0;
+        for (; Month < UE_ARRAY_COUNT(MonthDays); ++Month)
+        {
+            uint32 DaysInMonth = MonthDays[Month];
+            if (Month == 1 && IsLeapYear(Year)) ++DaysInMonth;
+            if (RemainingDays < DaysInMonth) break;
+            RemainingDays -= DaysInMonth;
+        }
+        return FString::Printf(TEXT("%04llu-%02u-%02u"), static_cast<unsigned long long>(Year),
+            Month + 1, static_cast<uint32>(RemainingDays) + 1);
+    }
+
     bool ParseTimetableDate(const FString& Text, int32& OutYear, uint8& OutMonth, uint8& OutDay)
     {
         TArray<FString> Parts;
@@ -1000,6 +1049,108 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeNewsPanel()
         ];
 }
 
+const TArray<int32>& STtdHudWidget::GetNativeMultiplayerServerRows(const FTtdOpenTTDRegionSnapshot& Snapshot) const
+{
+    const FString Filter = NativeMultiplayerFilterBox.IsValid()
+        ? NativeMultiplayerFilterBox->GetText().ToString().TrimStartAndEnd() : FString();
+    const uint32 Crc = Snapshot.MultiplayerServers.IsEmpty() ? 0 : FCrc::MemCrc32(
+        Snapshot.MultiplayerServers.GetData(), Snapshot.MultiplayerServers.Num() * sizeof(Ttd3dBridge::MultiplayerServerRecord));
+    if (Crc == NativeMultiplayerServerRowsCrc && Snapshot.MultiplayerServerOffset == NativeMultiplayerServerRowsOffset &&
+        NativeMultiplayerServerSortMode == NativeMultiplayerServerRowsSortMode && Filter == NativeMultiplayerServerRowsFilter)
+        return NativeMultiplayerServerRowIndices;
+
+    NativeMultiplayerServerRowsCrc = Crc;
+    NativeMultiplayerServerRowsOffset = Snapshot.MultiplayerServerOffset;
+    NativeMultiplayerServerRowsSortMode = NativeMultiplayerServerSortMode;
+    NativeMultiplayerServerRowsFilter = Filter;
+    NativeMultiplayerServerRowIndices.Reset();
+    for (int32 Index = 0; Index < Snapshot.MultiplayerServers.Num(); ++Index)
+    {
+        const auto& Server = Snapshot.MultiplayerServers[Index];
+        const FString Searchable = FString::Printf(TEXT("%s %s %s"),
+            *NativeMultiplayerRecordString(Server.server_name, sizeof(Server.server_name)),
+            *NativeMultiplayerRecordString(Server.address, sizeof(Server.address)),
+            *NativeMultiplayerRecordString(Server.revision, sizeof(Server.revision)));
+        if (Filter.IsEmpty() || Searchable.Contains(Filter, ESearchCase::IgnoreCase))
+            NativeMultiplayerServerRowIndices.Add(Index);
+    }
+
+    const int32 SortField = NativeMultiplayerServerSortMode % 6;
+    const bool bDescending = NativeMultiplayerServerSortMode >= 6;
+    NativeMultiplayerServerRowIndices.Sort([&Snapshot, SortField, bDescending](int32 LeftIndex, int32 RightIndex)
+    {
+        const auto& A = Snapshot.MultiplayerServers[LeftIndex];
+        const auto& B = Snapshot.MultiplayerServers[RightIndex];
+        int32 Order = 0;
+        switch (SortField)
+        {
+        case 0:
+            Order = NativeMultiplayerRecordString(A.server_name, sizeof(A.server_name)).Compare(
+                NativeMultiplayerRecordString(B.server_name, sizeof(B.server_name)), ESearchCase::IgnoreCase);
+            break;
+        case 1: Order = A.clients_on == B.clients_on ? 0 : (A.clients_on < B.clients_on ? -1 : 1); break;
+        case 2:
+        {
+            const uint32 AreaA = static_cast<uint32>(A.map_width) * A.map_height;
+            const uint32 AreaB = static_cast<uint32>(B.map_width) * B.map_height;
+            Order = AreaA == AreaB ? 0 : (AreaA < AreaB ? -1 : 1);
+            break;
+        }
+        case 3: Order = A.calendar_date == B.calendar_date ? 0 : (A.calendar_date < B.calendar_date ? -1 : 1); break;
+        case 4: Order = A.ticks_playing == B.ticks_playing ? 0 : (A.ticks_playing < B.ticks_playing ? -1 : 1); break;
+        case 5:
+        {
+            const bool bUnknownA = NativeMultiplayerRecordString(A.revision, sizeof(A.revision)).IsEmpty();
+            const bool bUnknownB = NativeMultiplayerRecordString(B.revision, sizeof(B.revision)).IsEmpty();
+            Order = static_cast<int32>(bUnknownA) - static_cast<int32>(bUnknownB);
+            if (Order == 0)
+            {
+                const bool bVersionCompatibleA = (A.flags & Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_VERSION_COMPATIBLE) != 0;
+                const bool bVersionCompatibleB = (B.flags & Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_VERSION_COMPATIBLE) != 0;
+                Order = static_cast<int32>(bVersionCompatibleB) - static_cast<int32>(bVersionCompatibleA);
+            }
+            if (Order == 0)
+            {
+                const bool bContentCompatibleA = (A.flags & Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_CONTENT_COMPATIBLE) != 0;
+                const bool bContentCompatibleB = (B.flags & Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_CONTENT_COMPATIBLE) != 0;
+                Order = static_cast<int32>(bContentCompatibleB) - static_cast<int32>(bContentCompatibleA);
+            }
+            if (Order == 0)
+            {
+                const bool bPasswordA = (A.flags & Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_PASSWORD) != 0;
+                const bool bPasswordB = (B.flags & Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_PASSWORD) != 0;
+                Order = static_cast<int32>(bPasswordA) - static_cast<int32>(bPasswordB);
+            }
+            if (Order == 0) Order = static_cast<int32>(B.clients_on) - static_cast<int32>(A.clients_on);
+            if (Order == 0) Order = static_cast<int32>(B.clients_max) - static_cast<int32>(A.clients_max);
+            if (Order == 0)
+                Order = NativeMultiplayerRecordString(B.server_name, sizeof(B.server_name)).Compare(
+                    NativeMultiplayerRecordString(A.server_name, sizeof(A.server_name)), ESearchCase::IgnoreCase);
+            break;
+        }
+        }
+        if (Order == 0)
+            Order = NativeMultiplayerRecordString(A.address, sizeof(A.address)).Compare(
+                NativeMultiplayerRecordString(B.address, sizeof(B.address)), ESearchCase::IgnoreCase);
+        return bDescending ? Order > 0 : Order < 0;
+    });
+    return NativeMultiplayerServerRowIndices;
+}
+
+void STtdHudWidget::CycleNativeMultiplayerServerSort()
+{
+    NativeMultiplayerServerSortMode = (NativeMultiplayerServerSortMode + 1) % 12;
+    NativeMultiplayerServerRowsSortMode = INDEX_NONE;
+}
+
+FText STtdHudWidget::GetNativeMultiplayerServerSortLabel() const
+{
+    static const TCHAR* Names[] = { TEXT("Name"), TEXT("Players"), TEXT("Map size"), TEXT("Date"), TEXT("Play time"), TEXT("Joinability") };
+    const int32 Field = NativeMultiplayerServerSortMode % UE_ARRAY_COUNT(Names);
+    return FText::FromString(FString::Printf(TEXT("Sort: %s (%s)"), Names[Field],
+        NativeMultiplayerServerSortMode >= UE_ARRAY_COUNT(Names) ? TEXT("descending") : TEXT("ascending")));
+}
+
 TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
 {
     const auto GetSnapshot = [this]() -> const FTtdOpenTTDRegionSnapshot*
@@ -1089,6 +1240,128 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                 : FText::GetEmpty();
         }
     };
+    const auto GetSelectedServer = [this, GetSnapshot]() -> const Ttd3dBridge::MultiplayerServerRecord*
+    {
+        const auto* Snapshot = GetSnapshot();
+        if (!Snapshot || NativeMultiplayerSelectedServerAddress.IsEmpty()) return nullptr;
+        for (const auto& Server : Snapshot->MultiplayerServers)
+        {
+            if (NativeMultiplayerRecordString(Server.address, sizeof(Server.address)) == NativeMultiplayerSelectedServerAddress)
+                return &Server;
+        }
+        return nullptr;
+    };
+    const auto GetVisibleServerRows = [this, GetSnapshot]() -> const TArray<int32>*
+    {
+        const auto* Snapshot = GetSnapshot();
+        return Snapshot ? &GetNativeMultiplayerServerRows(*Snapshot) : nullptr;
+    };
+    const auto GetJoinEnabled = [this, GetSnapshot, GetSelectedServer]()
+    {
+        const auto* Snapshot = GetSnapshot();
+        if (!Snapshot || Snapshot->bNativeNetworking || bNativeMultiplayerJoinQueued) return false;
+        const auto State = static_cast<Ttd3dBridge::MultiplayerJoinState>(Snapshot->Multiplayer.state);
+        if (State >= Ttd3dBridge::MultiplayerJoinState::Connecting &&
+            State <= Ttd3dBridge::MultiplayerJoinState::RegisteringCompany) return false;
+        if (!NativeMultiplayerSelectedServerAddress.IsEmpty())
+        {
+            const auto* Server = GetSelectedServer();
+            if (!Server || Server->status != static_cast<uint32>(Ttd3dBridge::MultiplayerServerStatus::Online) ||
+                (Server->flags & Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_VERSION_COMPATIBLE) == 0 ||
+                (Server->flags & Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_CONTENT_COMPATIBLE) == 0 ||
+                (Server->clients_max != 0 && Server->clients_on >= Server->clients_max)) return false;
+        }
+        return NativeMultiplayerAddressBox.IsValid() && !NativeMultiplayerAddressBox->GetText().IsEmpty() &&
+            NativeMultiplayerClientNameBox.IsValid() && !NativeMultiplayerClientNameBox->GetText().IsEmpty();
+    };
+    const auto GetFilteredServerCount = [GetVisibleServerRows]()
+    {
+        const auto* Rows = GetVisibleServerRows();
+        return Rows ? Rows->Num() : 0;
+    };
+    const auto ClearServerSelection = [this]()
+    {
+        if (NativeMultiplayerAddressBox.IsValid() &&
+            NativeMultiplayerAddressBox->GetText().ToString() == NativeMultiplayerSelectedServerAddress)
+            NativeMultiplayerAddressBox->SetText(FText::GetEmpty());
+        NativeMultiplayerSelectedServerAddress.Reset();
+    };
+    const auto GetServerRowText = [this, GetSnapshot](int32 Index, bool bDetails)
+    {
+        const auto* Snapshot = GetSnapshot();
+        if (!Snapshot || !Snapshot->MultiplayerServers.IsValidIndex(Index)) return FText::GetEmpty();
+        const auto& Server = Snapshot->MultiplayerServers[Index];
+        const FString Name = NativeMultiplayerRecordString(Server.server_name, sizeof(Server.server_name));
+        const FString Address = NativeMultiplayerRecordString(Server.address, sizeof(Server.address));
+        const FString Revision = NativeMultiplayerRecordString(Server.revision, sizeof(Server.revision));
+        const FString Status = NativeMultiplayerStatusLabel(Server.status);
+        FString Compatibility;
+        if ((Server.flags & Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_VERSION_COMPATIBLE) == 0)
+            Compatibility += TEXT("version mismatch");
+        if ((Server.flags & Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_CONTENT_COMPATIBLE) == 0)
+        {
+            if (!Compatibility.IsEmpty()) Compatibility += TEXT(", ");
+            Compatibility += TEXT("content mismatch");
+        }
+        if (Compatibility.IsEmpty()) Compatibility = TEXT("compatible");
+        const TCHAR* Landscape = Server.landscape == 0 ? TEXT("Temperate") :
+            Server.landscape == 1 ? TEXT("Arctic") : Server.landscape == 2 ? TEXT("Tropical") :
+            Server.landscape == 3 ? TEXT("Toyland") : TEXT("Unknown landscape");
+        if (bDetails)
+        {
+            const uint64 PlaytimeSeconds = Server.ticks_playing / 37u; // OpenTTD uses 37 simulation ticks per second.
+            const FString TickText = FString::Printf(TEXT("%llu:%02llu"),
+                static_cast<unsigned long long>(PlaytimeSeconds / 3600u),
+                static_cast<unsigned long long>((PlaytimeSeconds / 60u) % 60u));
+            const FString DateText = NativeMultiplayerCalendarDate(Server.calendar_date);
+            return FText::FromString(FString::Printf(TEXT("%s\n%s\n%s | %s\n%ux%u map, %s\n%u/%u clients, %u/%u companies, %u spectators%s\nDate %s | Play time %s | %s"),
+                *Name, *Address, *Revision, *Status, Server.map_width, Server.map_height, Landscape,
+                Server.clients_on, Server.clients_max, Server.companies_on, Server.companies_max, Server.spectators_on,
+                (Server.flags & Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_PASSWORD) != 0 ? TEXT(" | password required") : TEXT(""),
+                *DateText, *TickText, *Compatibility));
+        }
+        const FString SelectedPrefix = Address == NativeMultiplayerSelectedServerAddress ? TEXT("Selected  ") : TEXT("");
+        const FString Password = (Server.flags & Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_PASSWORD) != 0 ? TEXT(" | password") : TEXT("");
+        const FString Dedicated = (Server.flags & Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_DEDICATED) != 0 ? TEXT(" | dedicated") : TEXT("");
+        const FString Refreshing = (Server.flags & Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_REFRESHING) != 0 ? TEXT(" | checking") : TEXT("");
+        return FText::FromString(FString::Printf(TEXT("%s%s\n%s | %s | %s | %ux%u | %u/%u players | %s%s%s%s"),
+            *SelectedPrefix, *Name, *Address, *Status, *Revision, Server.map_width, Server.map_height,
+            Server.clients_on, Server.clients_max, *Compatibility, *Password, *Dedicated, *Refreshing));
+    };
+    TSharedRef<SVerticalBox> ServerRows = SNew(SVerticalBox);
+    for (int32 RowIndex = 0; RowIndex < static_cast<int32>(Ttd3dBridge::MAX_MULTIPLAYER_SERVER_RECORDS); ++RowIndex)
+    {
+        ServerRows->AddSlot().AutoHeight().Padding(0.0f, 1.0f)
+        [
+            SNew(SButton)
+            .Visibility_Lambda([GetVisibleServerRows, RowIndex]()
+            {
+                const auto* Rows = GetVisibleServerRows();
+                return Rows && Rows->IsValidIndex(RowIndex)
+                    ? EVisibility::Visible : EVisibility::Collapsed;
+            })
+            .OnClicked_Lambda([this, GetSnapshot, GetVisibleServerRows, RowIndex]()
+            {
+                const auto* Snapshot = GetSnapshot();
+                const auto* Rows = GetVisibleServerRows();
+                if (Snapshot && Rows && Rows->IsValidIndex(RowIndex) &&
+                    Snapshot->MultiplayerServers.IsValidIndex((*Rows)[RowIndex]) && NativeMultiplayerAddressBox.IsValid())
+                {
+                    const FString Address = NativeMultiplayerRecordString(
+                        Snapshot->MultiplayerServers[(*Rows)[RowIndex]].address,
+                        sizeof(Snapshot->MultiplayerServers[(*Rows)[RowIndex]].address));
+                    NativeMultiplayerAddressBox->SetText(FText::FromString(Address));
+                    NativeMultiplayerSelectedServerAddress = Address;
+                }
+                return FReply::Handled();
+            })
+            [ SNew(STextBlock).AutoWrapText(true).Text_Lambda([GetServerRowText, GetVisibleServerRows, RowIndex]()
+                {
+                    const auto* Rows = GetVisibleServerRows();
+                    return Rows && Rows->IsValidIndex(RowIndex) ? GetServerRowText((*Rows)[RowIndex], false) : FText::GetEmpty();
+                }) ]
+        ];
+    }
     return SNew(SVerticalBox)
         + SVerticalBox::Slot().AutoHeight()
         [
@@ -1097,16 +1370,12 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
             + SHorizontalBox::Slot().FillWidth(1.0f).Padding(0.0f, 0.0f, 6.0f, 0.0f)
             [ SAssignNew(NativeMultiplayerAddressBox, SEditableTextBox)
                 .Text(FText::FromString(TEXT("localhost:3979")))
+                .OnTextChanged_Lambda([this](const FText&) { NativeMultiplayerSelectedServerAddress.Reset(); })
                 .HintText(FText::FromString(TEXT("Server address or host:port"))) ]
             + SHorizontalBox::Slot().AutoWidth()
             [ SNew(SButton)
                 .ButtonColorAndOpacity(FLinearColor(0.15f, 0.38f, 0.52f, 1.0f))
-                .IsEnabled_Lambda([this, GetSnapshot, IsJoinInProgress]()
-                {
-                    const auto* Snapshot = GetSnapshot();
-                    if (!Snapshot || Snapshot->bNativeNetworking || bNativeMultiplayerJoinQueued) return false;
-                    return !IsJoinInProgress(static_cast<Ttd3dBridge::MultiplayerJoinState>(Snapshot->Multiplayer.state));
-                })
+                .IsEnabled_Lambda(GetJoinEnabled)
                 .OnClicked_Lambda([this, GetSnapshot]() -> FReply
                 {
                     if (ATtdPlayerController* PC = OwnerController.Get())
@@ -1126,6 +1395,133 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                 })
                 [ SNew(STextBlock).Text(FText::FromString(TEXT("Join Multiplayer"))) ] ]
         ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+        [ SNew(STextBlock).Text(FText::FromString(TEXT("Server Browser"))).Font(FCoreStyle::GetDefaultFontStyle("Bold", 10))
+            .Visibility_Lambda(IsNativeClientDisconnected) ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(SHorizontalBox)
+            .Visibility_Lambda(IsNativeClientDisconnected)
+            + SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 4.0f, 0.0f)
+            [ SNew(SButton).IsEnabled_Lambda([GetSnapshot]()
+                {
+                    const auto* S = GetSnapshot();
+                    return S && S->MultiplayerServerSearchState != static_cast<uint32>(Ttd3dBridge::MultiplayerServerSearchState::Searching);
+                }).OnClicked_Lambda([this, ClearServerSelection]()
+                {
+                    ClearServerSelection();
+                    if (ATtdPlayerController* PC = OwnerController.Get())
+                        if (ATtdGameWorldActor* WA = PC->GetWorldActor()) WA->RequestNativeMultiplayerServerSearch(true);
+                    return FReply::Handled();
+                })[ SNew(STextBlock).Text(FText::FromString(TEXT("Refresh Internet"))) ] ]
+            + SHorizontalBox::Slot().AutoWidth()
+            [ SNew(SButton).IsEnabled_Lambda([GetSnapshot]()
+                {
+                    const auto* S = GetSnapshot();
+                    return S && S->MultiplayerServerSearchState != static_cast<uint32>(Ttd3dBridge::MultiplayerServerSearchState::Searching);
+                }).OnClicked_Lambda([this, ClearServerSelection]()
+                {
+                    ClearServerSelection();
+                    if (ATtdPlayerController* PC = OwnerController.Get())
+                        if (ATtdGameWorldActor* WA = PC->GetWorldActor()) WA->RequestNativeMultiplayerServerSearch(false);
+                    return FReply::Handled();
+                })[ SNew(STextBlock).Text(FText::FromString(TEXT("Search LAN"))) ] ] ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(STextBlock)
+            .Visibility_Lambda(IsNativeClientDisconnected)
+            .Text_Lambda([GetSnapshot, GetFilteredServerCount]()
+            {
+                const auto* Snapshot = GetSnapshot();
+                if (!Snapshot) return FText::GetEmpty();
+                const auto SearchState = static_cast<Ttd3dBridge::MultiplayerServerSearchState>(Snapshot->MultiplayerServerSearchState);
+                const TCHAR* Source = Snapshot->MultiplayerServerSource == static_cast<uint32>(Ttd3dBridge::MultiplayerServerSource::LAN)
+                    ? TEXT("LAN") : TEXT("Internet");
+                if (SearchState == Ttd3dBridge::MultiplayerServerSearchState::Searching)
+                    return FText::FromString(FString::Printf(TEXT("Searching %s servers..."), Source));
+                if (SearchState == Ttd3dBridge::MultiplayerServerSearchState::Failed)
+                    return FText::FromString(FString::Printf(TEXT("The %s server search failed."), Source));
+                if (SearchState == Ttd3dBridge::MultiplayerServerSearchState::Idle)
+                    return FText::FromString(TEXT("Choose Internet or LAN to find multiplayer games."));
+                const uint32 First = Snapshot->MultiplayerServerTotalCount == 0 ? 0 : Snapshot->MultiplayerServerOffset + 1;
+                const uint32 Last = Snapshot->MultiplayerServerOffset + Snapshot->MultiplayerServers.Num();
+                return FText::FromString(FString::Printf(TEXT("%u servers | page %u-%u | %d matches on this page%s"),
+                    Snapshot->MultiplayerServerTotalCount, First, Last, GetFilteredServerCount(),
+                    Snapshot->bMultiplayerServersTruncated ? TEXT(" | list capped") : TEXT("")));
+            }) ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(SHorizontalBox)
+            .Visibility_Lambda(IsNativeClientDisconnected)
+            + SHorizontalBox::Slot().FillWidth(1.0f).Padding(0.0f, 0.0f, 4.0f, 0.0f)
+            [ SAssignNew(NativeMultiplayerFilterBox, SEditableTextBox)
+                .HintText(FText::FromString(TEXT("Filter this page by server name, address or version"))) ]
+            + SHorizontalBox::Slot().AutoWidth()
+            [ SNew(SButton).OnClicked_Lambda([this]() { CycleNativeMultiplayerServerSort(); return FReply::Handled(); })
+                [ SNew(STextBlock).Text_Lambda([this]() { return GetNativeMultiplayerServerSortLabel(); }) ] ] ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(SBox).HeightOverride(170.0f)
+            .Visibility_Lambda(IsNativeClientDisconnected)
+            [ SNew(SScrollBox) + SScrollBox::Slot()[ ServerRows ] ] ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(STextBlock)
+            .AutoWrapText(true)
+            .Visibility_Lambda([GetSnapshot, IsNativeClientDisconnected]()
+            {
+                const auto* Snapshot = GetSnapshot();
+                return IsNativeClientDisconnected() == EVisibility::Visible && Snapshot &&
+                    Snapshot->MultiplayerServers.Num() > 0 ? EVisibility::Visible : EVisibility::Collapsed;
+            })
+            .Text_Lambda([GetSnapshot, GetSelectedServer, GetServerRowText]()
+            {
+                const auto* Selected = GetSelectedServer();
+                if (!Selected) return FText::FromString(TEXT("Select a server to see its details."));
+                const auto* Snapshot = GetSnapshot();
+                if (!Snapshot) return FText::GetEmpty();
+                for (int32 Index = 0; Index < Snapshot->MultiplayerServers.Num(); ++Index)
+                    if (&Snapshot->MultiplayerServers[Index] == Selected) return GetServerRowText(Index, true);
+                return FText::GetEmpty();
+            }) ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(SHorizontalBox)
+            .Visibility_Lambda(IsNativeClientDisconnected)
+            + SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 4.0f, 0.0f)
+            [ SNew(SButton)
+                .IsEnabled_Lambda([GetSnapshot]()
+                {
+                    const auto* S = GetSnapshot();
+                    return S && S->MultiplayerServerSearchState != static_cast<uint32>(Ttd3dBridge::MultiplayerServerSearchState::Searching) &&
+                        S->MultiplayerServerOffset >= Ttd3dBridge::MAX_MULTIPLAYER_SERVER_RECORDS;
+                })
+                .OnClicked_Lambda([this, GetSnapshot, ClearServerSelection]()
+                {
+                    const auto* Snapshot = GetSnapshot();
+                    if (Snapshot && Snapshot->MultiplayerServerOffset >= Ttd3dBridge::MAX_MULTIPLAYER_SERVER_RECORDS)
+                    {
+                        ClearServerSelection();
+                        if (ATtdPlayerController* PC = OwnerController.Get())
+                            if (ATtdGameWorldActor* WA = PC->GetWorldActor())
+                                WA->RequestNativeMultiplayerServerPage(Snapshot->MultiplayerServerOffset - Ttd3dBridge::MAX_MULTIPLAYER_SERVER_RECORDS);
+                    }
+                    return FReply::Handled();
+                })[ SNew(STextBlock).Text(FText::FromString(TEXT("Previous page"))) ] ]
+            + SHorizontalBox::Slot().AutoWidth()
+            [ SNew(SButton)
+                .IsEnabled_Lambda([GetSnapshot]()
+                {
+                    const auto* S = GetSnapshot();
+                    return S && S->MultiplayerServerSearchState != static_cast<uint32>(Ttd3dBridge::MultiplayerServerSearchState::Searching) &&
+                        S->MultiplayerServerOffset + S->MultiplayerServers.Num() < S->MultiplayerServerTotalCount;
+                })
+                .OnClicked_Lambda([this, GetSnapshot, ClearServerSelection]()
+                {
+                    const auto* Snapshot = GetSnapshot();
+                    if (Snapshot && Snapshot->MultiplayerServerOffset + Snapshot->MultiplayerServers.Num() < Snapshot->MultiplayerServerTotalCount)
+                    {
+                        ClearServerSelection();
+                        if (ATtdPlayerController* PC = OwnerController.Get())
+                            if (ATtdGameWorldActor* WA = PC->GetWorldActor())
+                                WA->RequestNativeMultiplayerServerPage(Snapshot->MultiplayerServerOffset + Ttd3dBridge::MAX_MULTIPLAYER_SERVER_RECORDS);
+                    }
+                    return FReply::Handled();
+                })[ SNew(STextBlock).Text(FText::FromString(TEXT("Next page"))) ] ] ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
         [ SAssignNew(NativeMultiplayerClientNameBox, SEditableTextBox)
             .Visibility_Lambda(IsNativeClientDisconnected)

@@ -67,6 +67,12 @@ struct FTtdOpenTTDRegionSnapshot
 	uint8 NativeGameMode = 0; // OpenTTD GameMode: Menu, Normal, Editor, Bootstrap.
 	bool bNativeNetworking = false;
 	Ttd3dBridge::MultiplayerStatusRecord Multiplayer{};
+	uint32 MultiplayerServerSearchState = 0;
+	uint32 MultiplayerServerSource = 0;
+	uint32 MultiplayerServerTotalCount = 0;
+	uint32 MultiplayerServerOffset = 0;
+	bool bMultiplayerServersTruncated = false;
+	TArray<Ttd3dBridge::MultiplayerServerRecord> MultiplayerServers;
 	uint8 NativeTreeTypeBase = 0;
 	uint8 NativeTreeTypeCount = 0;
 	uint8 VehicleBreakdowns = 1; // OpenTTD difficulty.vehicle_breakdowns: None, Reduced, Normal.
@@ -281,6 +287,8 @@ public:
 	bool RequestSelectNewGRFContent(uint32 ContentId, bool bSelected);
 	bool RequestDownloadNewGRFContent();
 	bool RequestCancelNewGRFContentDownload();
+	bool RequestSearchMultiplayerServers(bool bInternet);
+	bool RequestQueryMultiplayerServers(uint32 Offset, uint32 Limit = Ttd3dBridge::MAX_MULTIPLAYER_SERVER_RECORDS);
 	bool RequestModifyNewGRFs(uint8 Operation, int32 Index = 0);
 	bool RequestSetNewGRFParameter(uint32 ActiveGRFIndex, uint32 ParameterIndex, uint32 Value);
 	bool RequestInsertStationOrder(uint32 VehicleId, uint32 StationId, uint8 OrderIndex = 0);
@@ -331,6 +339,8 @@ public:
 	bool TryConsumeNewGRFContent(uint32& OutState, uint32& OutTotalCount, uint32& OutOffset,
 		uint32& OutDownloadTotalFiles, uint32& OutDownloadCompletedFiles, uint64& OutDownloadTotalBytes,
 		uint64& OutDownloadedBytes, bool& bOutTruncated, TArray<Ttd3dBridge::NewGRFContentRecord>& OutRecords);
+	bool TryConsumeMultiplayerServers(uint32& OutSearchState, uint32& OutSource, uint32& OutTotalCount,
+		uint32& OutOffset, bool& bOutTruncated, TArray<Ttd3dBridge::MultiplayerServerRecord>& OutRecords);
 
 	/** Consume the result of a completed native command. */
 	bool TryConsumeCommand(FTtdOpenTTDCommandResult& OutResult);

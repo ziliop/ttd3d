@@ -23,6 +23,7 @@
 #include "network_server.h"
 #include "network_stun.h"
 #include "table/strings.h"
+#include "../ttd3d_bridge.h"
 
 #include "../safeguards.h"
 
@@ -110,6 +111,7 @@ public:
 
 	void OnFailure() override
 	{
+		TTD3DBridge::NotifyMultiplayerServerSearchComplete(0, false);
 		_network_coordinator_client.connecting = false;
 		_network_coordinator_client.CloseConnection(true);
 	}
@@ -132,10 +134,12 @@ bool ClientNetworkCoordinatorSocketHandler::ReceiveGameCoordinatorError(Packet &
 
 	switch (error) {
 		case NetworkCoordinatorErrorType::Unknown:
+			TTD3DBridge::NotifyMultiplayerServerSearchComplete(0, false);
 			this->CloseConnection();
 			return false;
 
 		case NetworkCoordinatorErrorType::RegistrationFailed:
+			TTD3DBridge::NotifyMultiplayerServerSearchComplete(0, false);
 			ShowErrorMessage(GetEncodedString(STR_NETWORK_ERROR_COORDINATOR_REGISTRATION_FAILED), {}, WarningLevel::Error);
 
 			/* To prevent that we constantly try to reconnect, switch to local game. */
@@ -160,6 +164,7 @@ bool ClientNetworkCoordinatorSocketHandler::ReceiveGameCoordinatorError(Packet &
 		}
 
 		case NetworkCoordinatorErrorType::ReuseOfInviteCode:
+			TTD3DBridge::NotifyMultiplayerServerSearchComplete(0, false);
 			ShowErrorMessage(GetEncodedString(STR_NETWORK_ERROR_COORDINATOR_REUSE_OF_INVITE_CODE), {}, WarningLevel::Error);
 
 			/* To prevent that we constantly battle for the same invite-code, switch to local game. */
@@ -169,6 +174,7 @@ bool ClientNetworkCoordinatorSocketHandler::ReceiveGameCoordinatorError(Packet &
 			return false;
 
 		default:
+			TTD3DBridge::NotifyMultiplayerServerSearchComplete(0, false);
 			Debug(Facility::Net, Severity::Critical, "Invalid error type {} received from Game Coordinator", error);
 			this->CloseConnection();
 			return false;
@@ -243,6 +249,7 @@ bool ClientNetworkCoordinatorSocketHandler::ReceiveGameCoordinatorListing(Packet
 	/* End of list; we can now remove all expired items from the list. */
 	if (servers == 0) {
 		NetworkGameListRemoveExpired();
+		TTD3DBridge::NotifyMultiplayerServerSearchComplete(0, true);
 		return true;
 	}
 

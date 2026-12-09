@@ -16,6 +16,7 @@
 
 #include "../debug.h"
 #include "../settings_type.h"
+#include "../ttd3d_bridge.h"
 #include "network_internal.h"
 #include "network_udp.h"
 
@@ -163,6 +164,8 @@ void NetworkBackgroundUDPLoop()
 		_udp_server.ReceivePackets();
 	} else {
 		_udp_client.ReceivePackets();
-		if (_network_udp_broadcast > 0) _network_udp_broadcast--;
+		if (_network_udp_broadcast > 0 && --_network_udp_broadcast == 0) {
+			TTD3DBridge::NotifyMultiplayerServerSearchComplete(1, true);
+		}
 	}
 }

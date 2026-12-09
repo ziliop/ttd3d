@@ -281,6 +281,8 @@ public:
     bool ConnectNativeMultiplayer(const FString& Address, const FString& ClientName, const FString& Password = FString(), bool bJoinAsSpectator = false);
     bool SubmitNativeMultiplayerPassword(const FString& Password);
     bool DisconnectNativeMultiplayer();
+    bool RequestNativeMultiplayerServerSearch(bool bInternet);
+    bool RequestNativeMultiplayerServerPage(uint32 Offset);
     bool IsNativeMainMenu() const { return NativeOpenTTDSnapshot.NativeGameMode == 0; }
     bool RequestNativeSavegameList();
     bool RequestNativeNewGRFCatalog(uint8 Kind);
@@ -720,6 +722,7 @@ private:
     bool bNativeOpenTTDLaunchAttempted = false;
     bool bNativeOpenTTDLaunchTimeoutReported = false;
     float NativeRequestIntervalSeconds = 0.0f;
+    float NativeMultiplayerServerPollSeconds = -1.0f;
     float NativeVehicleInterpolationElapsed = 0.0f;
     float NativeVehicleInterpolationDuration = 1.0f;
     TMap<uint32, FNativeVehiclePresentation> NativeVehiclePresentations;

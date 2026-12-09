@@ -433,12 +433,33 @@ class MultiplayerStatusRecord(ctypes.Structure):
     ]
 
 
+class MultiplayerServerRecord(ctypes.Structure):
+    _fields_ = [
+        ("status", ctypes.c_uint32), ("flags", ctypes.c_uint32),
+        ("map_width", ctypes.c_uint16), ("map_height", ctypes.c_uint16),
+        ("clients_on", ctypes.c_uint8), ("clients_max", ctypes.c_uint8),
+        ("companies_on", ctypes.c_uint8), ("companies_max", ctypes.c_uint8),
+        ("spectators_on", ctypes.c_uint8), ("landscape", ctypes.c_uint8),
+        ("reserved", ctypes.c_uint16),
+        ("address", ctypes.c_char * 128), ("server_name", ctypes.c_char * 128),
+        ("revision", ctypes.c_char * 48), ("calendar_date", ctypes.c_int32),
+        ("ticks_playing", ctypes.c_uint64),
+    ]
+
+
+if ctypes.sizeof(MultiplayerServerRecord) != 336:
+    raise RuntimeError(f"Python MultiplayerServerRecord ABI mismatch: {ctypes.sizeof(MultiplayerServerRecord)} != 336")
+
+
 MULTIPLAYER_DISCONNECTED = 0
 MULTIPLAYER_CONNECTING = 1
 MULTIPLAYER_CONNECTED = 7
 MULTIPLAYER_FAILED = 8
 MULTIPLAYER_PASSWORD_REQUIRED = 9
 MULTIPLAYER_ERROR_NONE = 0
+MULTIPLAYER_SERVER_FLAG_MASK = 0x1F
+MULTIPLAYER_SERVER_STATUS_MAX = 4
+MULTIPLAYER_SERVER_SEARCH_STATE_MAX = 3
 
 
 for _cls, _expected in (
@@ -600,19 +621,26 @@ class SharedState(ctypes.Structure):
         ("town_detail", TownDetailRecord),
         ("industry_detail", IndustryDetailRecord),
         ("multiplayer", MultiplayerStatusRecord),
+        ("multiplayer_server_state", ctypes.c_uint32),
+        ("multiplayer_server_source", ctypes.c_uint32),
+        ("multiplayer_server_count", ctypes.c_uint32),
+        ("multiplayer_server_total_count", ctypes.c_uint32),
+        ("multiplayer_server_offset", ctypes.c_uint32),
+        ("multiplayer_servers_truncated", ctypes.c_uint32),
+        ("multiplayer_servers", MultiplayerServerRecord * 64),
     ]
 
 
-if ctypes.sizeof(SharedState) != 28912128:
-    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != 28912128")
+if ctypes.sizeof(SharedState) != 28933656:
+    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != 28933656")
 
 
-MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v146"
-REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v146.RequestMutex"
-SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v146.ServerMutex"
+MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v147"
+REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v147.RequestMutex"
+SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v147.ServerMutex"
 FILE_MAP_ALL_ACCESS = 0xF001F
 EXPECTED_MAGIC = 0x33445454
-EXPECTED_VERSION = 146
+EXPECTED_VERSION = 147
 SURFACE_SNOW = 0x20
 SURFACE_DESERT = 0x40
 SURFACE_RAINFOREST = 0x80
@@ -649,6 +677,7 @@ def main() -> int:
     parser.add_argument("--multiplayer-client-name", default="TTD3D conformance", help="Native client name for --multiplayer-join.")
     parser.add_argument("--multiplayer-spectator", action="store_true", help="Join the --multiplayer-join server as a spectator.")
     parser.add_argument("--multiplayer-expect-failure", action="store_true", help="Verify an unsuccessful password/server join never reaches networked map state.")
+    parser.add_argument("--multiplayer-discovery-only", action="store_true", help="Exercise native LAN server discovery and bounded server-list paging; requires --intro-startup.")
     parser.add_argument("--online-content-only", action="store_true", help="Exercise native BaNaNaS NewGRF listing, selection, and temporary download; requires --intro-startup.")
     parser.add_argument("--online-catalog-only", action="store_true", help="Exercise native BaNaNaS listing and selection without downloading; requires --intro-startup.")
     parser.add_argument("--online-download-timeout", type=float, default=180.0, help="Maximum seconds to wait for BaNaNaS download completion in --online-content-only mode.")
@@ -665,6 +694,8 @@ def main() -> int:
         parser.error("--multiplayer-join requires --intro-startup")
     if args.multiplayer_expect_failure and not args.multiplayer_join:
         parser.error("--multiplayer-expect-failure requires --multiplayer-join")
+    if args.multiplayer_discovery_only and not args.intro_startup:
+        parser.error("--multiplayer-discovery-only requires --intro-startup")
     if (args.online_content_only or args.online_catalog_only) and not args.intro_startup:
         parser.error("online content checks require --intro-startup")
     if args.online_download_timeout <= 0:
@@ -840,7 +871,8 @@ def main() -> int:
                                   options: dict[str, int] | None = None, argument: int = 0,
                                   request_width: int = 0, request_height: int = 0,
                                   filename: str | None = None, setting_name: str | None = None,
-                                  client_name: str | None = None, timeout_seconds: float = 5.0) -> None:
+                                  client_name: str | None = None, timeout_seconds: float = 5.0,
+                                  expect_failure: bool = False) -> None:
                     nonlocal sequence
                     lock_result = kernel32.WaitForSingleObject(request_mutex, 0)
                     if lock_result not in (0, 0x80):
@@ -865,11 +897,18 @@ def main() -> int:
                         time.sleep(0.02)
                     if state.response_sequence != sequence:
                         raise TimeoutError(f"OpenTTD did not complete intro request kind {kind}; response={state.response_sequence}, status={state.status}, command_result={state.command_result}, error={state.command_error:#x}, mode={state.native_game_mode}, paused={state.native_paused}, game_speed={state.native_game_speed}, company_valid={state.company_valid}")
-                    if kind in (56, 61, 63, 105) and (state.status != 4 or state.command_result != 1):
-                        raise RuntimeError(
-                            f"OpenTTD rejected intro request kind {kind}: "
-                            f"status={state.status}, result={state.command_result}, error={state.command_error:#x}"
-                        )
+                    if kind in (56, 61, 63, 105, 118, 119):
+                        if expect_failure:
+                            if state.status != 4 or state.command_result != 0 or state.command_error != INVALID_REQUEST:
+                                raise RuntimeError(
+                                    f"OpenTTD did not reject invalid intro request kind {kind}: "
+                                    f"status={state.status}, result={state.command_result}, error={state.command_error:#x}"
+                                )
+                        elif state.status != 4 or state.command_result != 1:
+                            raise RuntimeError(
+                                f"OpenTTD rejected intro request kind {kind}: "
+                                f"status={state.status}, result={state.command_result}, error={state.command_error:#x}"
+                            )
                     if kind == 67 and (state.status != 4 or state.command_result != 1):
                         raise RuntimeError(f"OpenTTD rejected intro setting request: result={state.command_result}, error={state.command_error:#x}")
                     if kind == 1 and state.status != 1:
@@ -923,6 +962,52 @@ def main() -> int:
                 intro_request(64)
                 if (state.native_game_mode & 0xFF) != 0:
                     raise RuntimeError(f"OpenTTD did not start at its native intro menu: mode={state.native_game_mode}")
+                if args.multiplayer_discovery_only:
+                    intro_request(118, argument=1)
+                    if state.multiplayer_server_source != 1 or state.multiplayer_server_state != 1:
+                        raise RuntimeError(
+                            f"OpenTTD returned invalid LAN discovery state/source: "
+                            f"state={state.multiplayer_server_state}, source={state.multiplayer_server_source}"
+                        )
+                    discovery_deadline = time.monotonic() + 15.0
+                    while time.monotonic() < discovery_deadline:
+                        intro_request(119, x=0, request_width=64)
+                        if state.multiplayer_server_state == 2:
+                            break
+                        if state.multiplayer_server_state == 3:
+                            raise RuntimeError("OpenTTD reported LAN server discovery failure")
+                        if state.multiplayer_server_state != 1:
+                            raise RuntimeError(f"OpenTTD returned invalid LAN discovery state {state.multiplayer_server_state}")
+                        time.sleep(0.25)
+                    if state.multiplayer_server_state != 2:
+                        raise TimeoutError("OpenTTD LAN server discovery did not transition from Searching to Ready")
+                    count = state.multiplayer_server_count
+                    total = state.multiplayer_server_total_count
+                    if (state.multiplayer_server_source != 1 or state.multiplayer_server_offset != 0 or
+                            count > 64 or count > total or state.multiplayer_servers_truncated not in (0, 1)):
+                        raise RuntimeError(
+                            f"OpenTTD returned inconsistent multiplayer server page: "
+                            f"count={count}, total={total}, offset={state.multiplayer_server_offset}, "
+                            f"truncated={state.multiplayer_servers_truncated}"
+                        )
+                    for index in range(count):
+                        row = MultiplayerServerRecord.from_buffer_copy(state.multiplayer_servers[index])
+                        if row.status > MULTIPLAYER_SERVER_STATUS_MAX or row.flags & ~MULTIPLAYER_SERVER_FLAG_MASK:
+                            raise RuntimeError(f"OpenTTD returned invalid server status/flags at row {index}")
+                        for field_name, capacity in (("address", 128), ("server_name", 128), ("revision", 48)):
+                            field_offset = getattr(MultiplayerServerRecord, field_name).offset
+                            field_bytes = ctypes.string_at(ctypes.addressof(row) + field_offset, capacity)
+                            if b"\0" not in field_bytes:
+                                raise RuntimeError(f"OpenTTD returned an unterminated {field_name} at row {index}")
+                    if state.multiplayer_servers_truncated != int(count < total):
+                        raise RuntimeError("OpenTTD multiplayer server truncated flag disagrees with page totals")
+                    if total < 0x7FFFFFFF:
+                        intro_request(119, x=total + 1, request_width=64, expect_failure=True)
+                    print(
+                        f"PASS: native LAN discovery transitioned Searching -> Ready and "
+                        f"published {count}/{total} bounded server records; out-of-range paging was rejected"
+                    )
+                    return 0
                 company_default = next((state.native_game_options[i] for i in range(state.native_game_option_count)
                     if bytes(state.native_game_options[i].name).split(b"\0", 1)[0].decode("utf-8") == "company.engine_renew"), None)
                 if company_default is None or not company_default.flags & (1 << 9) or not company_default.flags & 1:

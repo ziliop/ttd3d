@@ -5,6 +5,7 @@
 #include "ttd3d_bridge_protocol.h"
 
 class ATtdPlayerController;
+struct FTtdOpenTTDRegionSnapshot;
 class SVerticalBox;
 
 class STtdHudWidget : public SCompoundWidget
@@ -20,6 +21,9 @@ private:
     TSharedRef<SWidget> BuildNativeGroupWindow();
     TSharedRef<SWidget> BuildNativeAutoReplaceControls();
     TSharedRef<SWidget> BuildNativeMultiplayerWidget();
+    const TArray<int32>& GetNativeMultiplayerServerRows(const FTtdOpenTTDRegionSnapshot& Snapshot) const;
+    void CycleNativeMultiplayerServerSort();
+    FText GetNativeMultiplayerServerSortLabel() const;
     TSharedRef<SWidget> BuildNativeMapOverviewPanel();
     TSharedRef<SWidget> BuildNativeCompanyIdentityEditor();
     TSharedRef<SWidget> BuildNativeMapLegend();
@@ -209,6 +213,14 @@ private:
     TSharedPtr<class SEditableTextBox> NativeMultiplayerClientNameBox;
     TSharedPtr<class SEditableTextBox> NativeMultiplayerPasswordBox;
     TSharedPtr<class SEditableTextBox> NativeMultiplayerChallengePasswordBox;
+    TSharedPtr<class SEditableTextBox> NativeMultiplayerFilterBox;
+    FString NativeMultiplayerSelectedServerAddress;
+    int32 NativeMultiplayerServerSortMode = 5;
+    mutable uint32 NativeMultiplayerServerRowsCrc = UINT32_MAX;
+    mutable uint32 NativeMultiplayerServerRowsOffset = UINT32_MAX;
+    mutable int32 NativeMultiplayerServerRowsSortMode = INDEX_NONE;
+    mutable FString NativeMultiplayerServerRowsFilter;
+    mutable TArray<int32> NativeMultiplayerServerRowIndices;
     bool bNativeJoinAsSpectator = false;
     bool bNativeMultiplayerJoinQueued = false;
     bool bNativeMultiplayerPasswordSubmitQueued = false;

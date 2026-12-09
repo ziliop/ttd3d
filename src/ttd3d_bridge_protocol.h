@@ -13,11 +13,11 @@
 
 namespace Ttd3dBridge {
 
-inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v146";
-inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v146.RequestMutex";
-inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v146.ServerMutex";
+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v147";
+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v147.RequestMutex";
+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v147.ServerMutex";
 inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-inline constexpr uint32_t VERSION = 146;
+inline constexpr uint32_t VERSION = 147;
 /** request_argument bit used by native build requests that should only quote QueryCost. */
 inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
 inline constexpr uint32_t REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1u << 31;
@@ -36,6 +36,10 @@ inline constexpr uint32_t MAX_GAME_OPTIONS = 1024;
 inline constexpr uint32_t MAX_SUBSIDIES = 256;
 inline constexpr uint32_t MAX_GAME_OPTION_NAME_BYTES = 96;
 inline constexpr uint32_t MAX_NETWORK_CLIENT_NAME_BYTES = 25;
+inline constexpr uint32_t MAX_MULTIPLAYER_SERVER_RECORDS = 64;
+inline constexpr uint32_t MAX_MULTIPLAYER_SERVER_ADDRESS_BYTES = 128;
+inline constexpr uint32_t MAX_MULTIPLAYER_SERVER_NAME_BYTES = 128;
+inline constexpr uint32_t MAX_MULTIPLAYER_SERVER_REVISION_BYTES = 48;
 inline constexpr uint32_t MAX_GAME_OPTION_TITLE_BYTES = 512;
 inline constexpr uint32_t MAX_GAME_OPTION_HELP_BYTES = 1024;
 inline constexpr uint32_t MAX_GAME_OPTION_CHOICES = 32;
@@ -244,6 +248,8 @@ enum class RequestKind : uint32_t {
 	QueryIndustryDetail = 115,
 	DoTownAction = 116,
 	SubmitMultiplayerPassword = 117,
+	SearchMultiplayerServers = 118,
+	QueryMultiplayerServers = 119,
 };
 
 inline constexpr uint32_t NATIVE_NETWORKING_FLAG = 1u << 8;
@@ -823,6 +829,51 @@ struct MultiplayerStatusRecord {
 	uint32_t attempt_id; // Incremented whenever a bridge connect command is processed; zero means none yet.
 };
 
+enum class MultiplayerServerStatus : uint32_t {
+	Offline = 0,
+	Online = 1,
+	Full = 2,
+	Banned = 3,
+	TooOld = 4,
+};
+
+enum class MultiplayerServerSearchState : uint32_t {
+	Idle = 0,
+	Searching = 1,
+	Ready = 2,
+	Failed = 3,
+};
+
+enum class MultiplayerServerSource : uint32_t {
+	Internet = 0,
+	LAN = 1,
+};
+
+inline constexpr uint32_t MULTIPLAYER_SERVER_FLAG_REFRESHING = 1u << 0;
+inline constexpr uint32_t MULTIPLAYER_SERVER_FLAG_VERSION_COMPATIBLE = 1u << 1;
+inline constexpr uint32_t MULTIPLAYER_SERVER_FLAG_CONTENT_COMPATIBLE = 1u << 2;
+inline constexpr uint32_t MULTIPLAYER_SERVER_FLAG_PASSWORD = 1u << 3;
+inline constexpr uint32_t MULTIPLAYER_SERVER_FLAG_DEDICATED = 1u << 4;
+
+struct MultiplayerServerRecord {
+	uint32_t status; // MultiplayerServerStatus.
+	uint32_t flags; // MULTIPLAYER_SERVER_FLAG_*.
+	uint16_t map_width;
+	uint16_t map_height;
+	uint8_t clients_on;
+	uint8_t clients_max;
+	uint8_t companies_on;
+	uint8_t companies_max;
+	uint8_t spectators_on;
+	uint8_t landscape;
+	uint16_t reserved;
+	char address[MAX_MULTIPLAYER_SERVER_ADDRESS_BYTES];
+	char server_name[MAX_MULTIPLAYER_SERVER_NAME_BYTES];
+	char revision[MAX_MULTIPLAYER_SERVER_REVISION_BYTES];
+	int32_t calendar_date; // OpenTTD calendar days since the native calendar epoch.
+	uint64_t ticks_playing; // Native unpaused game ticks.
+};
+
 enum NewGRFContentCatalogState : uint32_t {
 	NewGRFContentIdle = 0,
 	NewGRFContentLoading = 1,
@@ -1028,6 +1079,13 @@ struct SharedState {
 	TownDetailRecord town_detail;
 	IndustryDetailRecord industry_detail;
 	MultiplayerStatusRecord multiplayer;
+	uint32_t multiplayer_server_state;
+	uint32_t multiplayer_server_source;
+	uint32_t multiplayer_server_count;
+	uint32_t multiplayer_server_total_count;
+	uint32_t multiplayer_server_offset;
+	uint32_t multiplayer_servers_truncated;
+	MultiplayerServerRecord multiplayer_servers[MAX_MULTIPLAYER_SERVER_RECORDS];
 };
 
 static_assert(sizeof(TileRecord) == 48);
@@ -1066,6 +1124,7 @@ static_assert(sizeof(IndustryProducedCargoRecord) == 692);
 static_assert(sizeof(IndustryAcceptedCargoRecord) == 72);
 static_assert(sizeof(IndustryDetailRecord) == 12600);
 static_assert(sizeof(MultiplayerStatusRecord) == 24);
+static_assert(sizeof(MultiplayerServerRecord) == 336);
 static_assert(std::is_standard_layout_v<TileRecord>);
 static_assert(std::is_standard_layout_v<VehicleRecord>);
 static_assert(std::is_standard_layout_v<TownDetailRecord>);
@@ -1078,7 +1137,7 @@ static_assert(offsetof(SharedState, vehicles) % alignof(VehicleRecord) == 0);
 static_assert(offsetof(SharedState, vehicle_details) == 3051160);
 static_assert(offsetof(SharedState, groups) == 12881568);
 static_assert(offsetof(SharedState, engine_count) == 18296496);
-static_assert(sizeof(SharedState) == 28912128);
+static_assert(sizeof(SharedState) == 28933656);
 
 } // namespace Ttd3dBridge
 

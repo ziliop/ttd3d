@@ -20,7 +20,10 @@
 #include "misc_cmd.h"
 #include "network/network.h"
 #include "network/network_client.h"
+#include "network/network_coordinator.h"
+#include "network/network_gamelist.h"
 #include "network/network_internal.h"
+#include "network/network_udp.h"
 #include "network/network_func.h"
 #include "network/core/config.h"
 #include "command_func.h"
@@ -148,6 +151,9 @@ uint32_t multiplayer_error_latched = static_cast<uint32_t>(Ttd3dBridge::Multipla
 uint32_t multiplayer_attempt_id = 0;
 bool multiplayer_password_required = false;
 bool multiplayer_connect_pending = false;
+uint32_t multiplayer_server_search_state = static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSearchState::Idle);
+uint32_t multiplayer_server_source = static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSource::Internet);
+std::chrono::steady_clock::time_point multiplayer_server_next_refresh{};
 
 template <typename T, typename TOutput>
 void CopyCargoHistoryRange(
@@ -4005,6 +4011,64 @@ void PopulateMultiplayerStatus() noexcept
 	}
 }
 
+void CopyMultiplayerServerPage(uint32_t offset, uint32_t limit) noexcept
+{
+	if (shared_state == nullptr) return;
+	limit = std::clamp(limit, 1u, Ttd3dBridge::MAX_MULTIPLAYER_SERVER_RECORDS);
+	const uint32_t total = static_cast<uint32_t>(std::min<size_t>(
+		_network_game_list.size(), std::numeric_limits<uint32_t>::max()));
+	shared_state->multiplayer_server_state = multiplayer_server_search_state;
+	shared_state->multiplayer_server_source = multiplayer_server_source;
+	shared_state->multiplayer_server_total_count = total;
+	shared_state->multiplayer_server_offset = offset;
+	shared_state->multiplayer_server_count = 0;
+	shared_state->multiplayer_servers_truncated = 0;
+	std::memset(shared_state->multiplayer_servers, 0, sizeof(shared_state->multiplayer_servers));
+
+	if (offset >= total) return;
+	const uint32_t end = offset + std::min<uint32_t>(limit, total - offset);
+	for (uint32_t index = offset; index < end; ++index) {
+		const NetworkGame &game = *_network_game_list[index];
+		auto &record = shared_state->multiplayer_servers[shared_state->multiplayer_server_count++];
+		record.status = to_underlying(game.status);
+		if (game.refreshing) record.flags |= Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_REFRESHING;
+		if (game.info.version_compatible) record.flags |= Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_VERSION_COMPATIBLE;
+		if (game.info.compatible) record.flags |= Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_CONTENT_COMPATIBLE;
+		if (game.info.use_password) record.flags |= Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_PASSWORD;
+		if (game.info.dedicated) record.flags |= Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_DEDICATED;
+		record.map_width = game.info.map_width;
+		record.map_height = game.info.map_height;
+		record.clients_on = game.info.clients_on;
+		record.clients_max = game.info.clients_max;
+		record.companies_on = game.info.companies_on;
+		record.companies_max = game.info.companies_max;
+		record.spectators_on = game.info.spectators_on;
+		record.landscape = to_underlying(game.info.landscape);
+		record.calendar_date = game.info.calendar_date.base();
+		record.ticks_playing = game.info.ticks_playing;
+		CopyUtf8Text(record.address, game.connection_string);
+		CopyUtf8Text(record.server_name, StripOpenTTDControlCodes(game.info.server_name));
+		CopyUtf8Text(record.revision, game.info.server_revision);
+		record.address[sizeof(record.address) - 1] = '\0';
+		record.server_name[sizeof(record.server_name) - 1] = '\0';
+		record.revision[sizeof(record.revision) - 1] = '\0';
+	}
+	shared_state->multiplayer_servers_truncated = end < total ? 1u : 0u;
+}
+
+void MaybeRefreshMultiplayerServerListing() noexcept
+{
+	if (multiplayer_server_source != static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSource::Internet) ||
+		(multiplayer_server_search_state != static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSearchState::Ready) &&
+			multiplayer_server_search_state != static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSearchState::Failed)) ||
+		multiplayer_server_next_refresh == std::chrono::steady_clock::time_point{} ||
+		std::chrono::steady_clock::now() < multiplayer_server_next_refresh) return;
+
+	multiplayer_server_search_state = static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSearchState::Searching);
+	if (shared_state != nullptr) shared_state->multiplayer_server_state = multiplayer_server_search_state;
+	_network_coordinator_client.GetListing();
+}
+
 void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 {
 	shared_state->industry_type_count = 0;
@@ -4687,6 +4751,19 @@ void NotifyMultiplayerPasswordSubmitted() noexcept
 	PopulateMultiplayerStatus();
 }
 
+void NotifyMultiplayerServerSearchComplete(uint32_t source, bool success) noexcept
+{
+	if (multiplayer_server_search_state != static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSearchState::Searching) ||
+		multiplayer_server_source != source) return;
+	multiplayer_server_search_state = static_cast<uint32_t>(success
+		? Ttd3dBridge::MultiplayerServerSearchState::Ready
+		: Ttd3dBridge::MultiplayerServerSearchState::Failed);
+	multiplayer_server_next_refresh = source == static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSource::Internet)
+		? std::chrono::steady_clock::now() + std::chrono::seconds(30)
+		: std::chrono::steady_clock::time_point{};
+	if (shared_state != nullptr) shared_state->multiplayer_server_state = multiplayer_server_search_state;
+}
+
 void NetworkCommandComplete(Commands cmd, const CommandCost &result, TileIndex tile)
 {
 	TTD3DBridge::OnCommandComplete(cmd, result, tile);
@@ -4786,6 +4863,7 @@ void PublishMapOverview(int32_t sequence) noexcept
 void ProcessRequest() noexcept
 {
 	if (!EnsureMapping()) return;
+	MaybeRefreshMultiplayerServerListing();
 	const int32_t request_sequence = std::atomic_ref<int32_t>(shared_state->request_sequence).load(std::memory_order_acquire);
 	const int32_t response_sequence = std::atomic_ref<int32_t>(shared_state->response_sequence).load(std::memory_order_acquire);
 	if (active_command_sequence != 0 || active_load_sequence != 0) {
@@ -5100,6 +5178,43 @@ void ProcessRequest() noexcept
 		ProcessDownloadNewGRFContent(request_sequence);
 	} else if (kind == Ttd3dBridge::RequestKind::CancelNewGRFContentDownload) {
 		ProcessCancelNewGRFContentDownload(request_sequence);
+	} else if (kind == Ttd3dBridge::RequestKind::SearchMultiplayerServers) {
+		shared_state->command_result = 0;
+		shared_state->command_cost = 0;
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		shared_state->command_extra_error = INVALID_STRING_ID.base();
+		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+		const uint32_t source = shared_state->request_argument;
+		if (source <= static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSource::LAN)) {
+			multiplayer_server_source = source;
+			multiplayer_server_next_refresh = {};
+			multiplayer_server_search_state = static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSearchState::Searching);
+			if (source == static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSource::Internet)) {
+				_network_coordinator_client.GetListing();
+			} else {
+				NetworkUDPSearchGame();
+			}
+			CopyMultiplayerServerPage(0, Ttd3dBridge::MAX_MULTIPLAYER_SERVER_RECORDS);
+			shared_state->command_result = 1;
+			shared_state->command_error = INVALID_STRING_ID.base();
+		}
+		PublishCommandResponse(request_sequence);
+	} else if (kind == Ttd3dBridge::RequestKind::QueryMultiplayerServers) {
+		const int32_t requested_offset = shared_state->request_x;
+		const uint32_t requested_limit = shared_state->request_width;
+		shared_state->command_result = 0;
+		shared_state->command_cost = 0;
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		shared_state->command_extra_error = INVALID_STRING_ID.base();
+		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+		if (requested_offset >= 0 && static_cast<uint64_t>(requested_offset) <= _network_game_list.size() &&
+			requested_limit > 0 &&
+			requested_limit <= Ttd3dBridge::MAX_MULTIPLAYER_SERVER_RECORDS) {
+			CopyMultiplayerServerPage(static_cast<uint32_t>(requested_offset), requested_limit);
+			shared_state->command_result = 1;
+			shared_state->command_error = INVALID_STRING_ID.base();
+		}
+		PublishCommandResponse(request_sequence);
 	} else if (kind == Ttd3dBridge::RequestKind::ConnectMultiplayer) {
 		if (++multiplayer_attempt_id == 0) ++multiplayer_attempt_id;
 		TTD3DBridge::CancelMultiplayerPasswordRequest();
@@ -5790,6 +5905,7 @@ void NotifyMapReplaced() noexcept {}
 void NotifyMultiplayerFailure(uint32_t) noexcept {}
 void NotifyMultiplayerPasswordRequired() noexcept {}
 void NotifyMultiplayerPasswordSubmitted() noexcept {}
+void NotifyMultiplayerServerSearchComplete(uint32_t, bool) noexcept {}
 void OnCommandComplete(Commands, const CommandCost &, TileIndex) {}
 void OnLoadComplete(bool, std::string_view, std::string_view) {}
 } // namespace TTD3DBridge

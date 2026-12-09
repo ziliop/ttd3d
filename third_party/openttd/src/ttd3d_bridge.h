@@ -34,6 +34,9 @@ void NotifyMultiplayerPasswordSubmitted() noexcept;
 /** Release any password challenge request held by the network client. */
 void CancelMultiplayerPasswordRequest() noexcept;
 
+/** Complete the currently active server-list search (internet or LAN). */
+void NotifyMultiplayerServerSearchComplete(uint32_t source, bool success) noexcept;
+
 /** Reply to the current native authentication password challenge. */
 bool SubmitMultiplayerPassword(std::string_view password);
 
