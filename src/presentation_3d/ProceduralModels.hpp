@@ -34,6 +34,7 @@ public:
     [[nodiscard]] static MeshData BuildOfficeTowerMesh();
     [[nodiscard]] static MeshData BuildChurchMesh();
     [[nodiscard]] static MeshData BuildShedPlotMesh();
+    [[nodiscard]] static MeshData BuildTownFountainMesh();
     [[nodiscard]] static MeshData BuildTownParkMesh();
     [[nodiscard]] static MeshData BuildTallFlatsMesh();
     [[nodiscard]] static MeshData BuildBroadleafTreeMesh();

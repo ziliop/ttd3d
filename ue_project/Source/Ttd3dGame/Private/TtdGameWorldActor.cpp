@@ -337,7 +337,10 @@ FLinearColor NativeTileColor(const Ttd3dBridge::TileRecord& Tile)
         // building, unlike OpenTTD's ground/building composition. Keep the
         // underlying terrain continuous and let the building footprint carry
         // the visual distinction.
-        case 3: return FLinearColor(0.22f + Variation, 0.42f + Variation, 0.17f + Variation, 1.0f); // Match surrounding grass; the house mesh carries the distinction.
+        case 3:
+            if ((Tile.feature_flags & Ttd3dBridge::SurfaceRainforest) != 0)
+                return FLinearColor(0.12f + Variation, 0.32f + Variation, 0.16f + Variation, 1.0f);
+            return FLinearColor(0.22f + Variation, 0.42f + Variation, 0.17f + Variation, 1.0f); // Match surrounding grass; the house mesh carries the distinction.
         case 4: return FLinearColor(0.12f, 0.31f, 0.12f, 1.0f); // Trees
         case 5: return FLinearColor(0.40f, 0.39f, 0.35f, 1.0f); // Station
         case 6:
@@ -708,6 +711,7 @@ ATtdGameWorldActor::ATtdGameWorldActor()
     OfficeTowerInstances = make_ism(TEXT("OfficeTowerInstances"));
     ChurchInstances = make_ism(TEXT("ChurchInstances"));
     ShedPlotInstances = make_ism(TEXT("ShedPlotInstances"));
+    TownFountainInstances = make_ism(TEXT("TownFountainInstances"));
     TownParkInstances = make_ism(TEXT("TownParkInstances"));
     TallFlatsInstances = make_ism(TEXT("TallFlatsInstances"));
     IndustryCoalInstances = make_ism(TEXT("IndustryCoalInstances"));
@@ -4013,6 +4017,7 @@ void ATtdGameWorldActor::SetupProceduralVisuals()
     bind_proc(OfficeTowerInstances, ttd3d::presentation::ProceduralModels::BuildOfficeTowerMesh());
     bind_proc(ChurchInstances, ttd3d::presentation::ProceduralModels::BuildChurchMesh());
     bind_proc(ShedPlotInstances, ttd3d::presentation::ProceduralModels::BuildShedPlotMesh());
+    bind_proc(TownFountainInstances, ttd3d::presentation::ProceduralModels::BuildTownFountainMesh());
     bind_proc(TownParkInstances, ttd3d::presentation::ProceduralModels::BuildTownParkMesh());
     bind_proc(TallFlatsInstances, ttd3d::presentation::ProceduralModels::BuildTallFlatsMesh());
     bind_proc(IndustryCoalInstances, ttd3d::presentation::ProceduralModels::BuildIndustryMesh(1));
@@ -4640,7 +4645,7 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
         TransmitterInstances, LighthouseInstances, StatueInstances, NativeObjectProxyInstances,
         TownHouse0Instances, TownHouse1Instances, TownHouse2Instances, TownHouse3Instances, TownHouse4Instances,
         TownHouse5Instances, StadiumInstances, OfficeTowerInstances, ChurchInstances,
-        ShedPlotInstances, TownParkInstances, TallFlatsInstances, IndustryCoalInstances, IndustryWoodInstances,
+        ShedPlotInstances, TownFountainInstances, TownParkInstances, TallFlatsInstances, IndustryCoalInstances, IndustryWoodInstances,
         IndustryFarmInstances, IndustryFactoryInstances, IndustrySteelInstances, IndustryPowerInstances, TreeInstances, BroadleafTreeInstances,
         ConiferTreeInstances, PalmTreeInstances, CactusInstances, DyingTreeInstances, DeadTreeInstances
     };
@@ -4683,6 +4688,20 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
         const FTransform Transform(FRotator::ZeroRotator, FVector(X + TileSize * 0.5f, Y + TileSize * 0.5f, Z), FVector::OneVector);
         if (Tile.tile_type == 3)
         {
+            const float ZN = HeightZ(Tile.corner_north_height);
+            const float ZE = HeightZ(Tile.corner_east_height);
+            const float ZS = HeightZ(Tile.corner_south_height);
+            const float ZW = HeightZ(Tile.corner_west_height);
+            const float MinCornerZ = FMath::Min(FMath::Min(ZN, ZE), FMath::Min(ZS, ZW));
+            const float LeveledZ = ttd3d::presentation::TownBuildingModels::ComputeLeveledFoundationZ(ZN, ZE, ZS, ZW);
+            if (LeveledZ > MinCornerZ + 1.0f)
+            {
+                const float FoundationHeight = (LeveledZ - MinCornerZ) + 20.0f;
+                const FVector FoundationCenter(X + TileSize * 0.5f, Y + TileSize * 0.5f, LeveledZ - FoundationHeight * 0.5f);
+                const FVector FoundationSize(TileSize, TileSize, FoundationHeight);
+                AppendNativeBox(NativeStructureMesh, FoundationCenter, FoundationSize,
+                    FLinearColor(0.56f, 0.54f, 0.49f, 1.0f), 1.0f / TileSize);
+            }
             if ((Tile.reserved & Ttd3dBridge::HOUSE_NORTH_TILE) != 0)
             {
                 const uint8 Footprint = (Tile.reserved & Ttd3dBridge::HOUSE_FOOTPRINT_MASK) >> Ttd3dBridge::HOUSE_FOOTPRINT_SHIFT;
@@ -4690,30 +4709,45 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
                 const float FootprintY = (Footprint & 0x02) != 0 ? 2.0f : 1.0f;
                 const bool bStadium = (Tile.reserved & Ttd3dBridge::HOUSE_STADIUM) != 0;
                 const bool bChurch = (Tile.reserved & Ttd3dBridge::HOUSE_CHURCH) != 0;
-                const bool bNativeStatue = Tile.entity_id == 9u || Tile.entity_id == 107u;
-                const bool bNativePark = Tile.entity_id == 10u || Tile.entity_id == 11u || Tile.entity_id == 12u;
                 UInstancedStaticMeshComponent* const TownHouseComponents[6] = {
                     TownHouse0Instances, TownHouse1Instances, TownHouse2Instances,
                     TownHouse3Instances, TownHouse4Instances, TownHouse5Instances
                 };
-                const ttd3d::presentation::TownBuildingArchetype Archetype =
-                    ttd3d::presentation::TownBuildingModels::SelectArchetypeForNativeHouseId(Tile.entity_id);
-                UInstancedStaticMeshComponent* House = bStadium ? StadiumInstances.Get()
-                    : (bChurch ? ChurchInstances.Get()
-                    : (bNativeStatue ? StatueInstances.Get()
-                    : (bNativePark ? TownParkInstances.Get() : TownHouseComponents[static_cast<size_t>(Archetype)])));
-                const uint8 Stage = Tile.reserved & Ttd3dBridge::HOUSE_STAGE_MASK;
-                const float StageScales[4] = { 0.38f, 0.58f, 0.80f, 1.0f };
-                const float StageScale = StageScales[Stage];
-                const FVector HouseLocation(X + TileSize * FootprintX * 0.5f,
-                    Y + TileSize * FootprintY * 0.5f, Z);
-                FVector HouseScale(FootprintX * StageScale, FootprintY * StageScale, StageScale);
-                if (!bStadium && !bChurch)
+                const ttd3d::presentation::NativeTownVisualKind VisualKind =
+                    ttd3d::presentation::TownBuildingModels::SelectNativeTownVisualKind(Tile.entity_id, bStadium, bChurch);
+                UInstancedStaticMeshComponent* House = nullptr;
+                switch (VisualKind)
                 {
-                    const ttd3d::presentation::Vec3f ComputedScale =
-                        ttd3d::presentation::TownBuildingModels::ComputeInstanceScale(Footprint, Stage, TileSize);
-                    HouseScale = FVector(ComputedScale.x, ComputedScale.y, ComputedScale.z);
+                    case ttd3d::presentation::NativeTownVisualKind::Stadium:
+                        House = StadiumInstances.Get();
+                        break;
+                    case ttd3d::presentation::NativeTownVisualKind::Church:
+                        House = ChurchInstances.Get();
+                        break;
+                    case ttd3d::presentation::NativeTownVisualKind::Statue:
+                        House = StatueInstances.Get();
+                        break;
+                    case ttd3d::presentation::NativeTownVisualKind::Fountain:
+                        House = TownFountainInstances.Get();
+                        break;
+                    case ttd3d::presentation::NativeTownVisualKind::Park:
+                        House = TownParkInstances.Get();
+                        break;
+                    case ttd3d::presentation::NativeTownVisualKind::Building:
+                    default:
+                    {
+                        const ttd3d::presentation::TownBuildingArchetype Archetype =
+                            ttd3d::presentation::TownBuildingModels::SelectArchetypeForNativeHouseId(Tile.entity_id);
+                        House = TownHouseComponents[static_cast<size_t>(Archetype)];
+                        break;
+                    }
                 }
+                const uint8 Stage = Tile.reserved & Ttd3dBridge::HOUSE_STAGE_MASK;
+                const FVector HouseLocation(X + TileSize * FootprintX * 0.5f,
+                    Y + TileSize * FootprintY * 0.5f, LeveledZ);
+                const ttd3d::presentation::Vec3f ComputedScale =
+                    ttd3d::presentation::TownBuildingModels::ComputeInstanceScale(Footprint, Stage, TileSize);
+                const FVector HouseScale(ComputedScale.x, ComputedScale.y, ComputedScale.z);
                 if (House) House->AddInstance(FTransform(FRotator::ZeroRotator, HouseLocation, HouseScale), false);
             }
         }
@@ -5431,6 +5465,7 @@ void ATtdGameWorldActor::RebuildStaticWorldMarkers()
     OfficeTowerInstances->ClearInstances();
     ChurchInstances->ClearInstances();
     ShedPlotInstances->ClearInstances();
+    TownFountainInstances->ClearInstances();
     TownParkInstances->ClearInstances();
     TallFlatsInstances->ClearInstances();
     OccupiedTownBuildingTiles.Reset();
@@ -5473,6 +5508,7 @@ void ATtdGameWorldActor::RebuildStaticWorldMarkers()
     OfficeTowerInstances->MarkRenderStateDirty();
     ChurchInstances->MarkRenderStateDirty();
     ShedPlotInstances->MarkRenderStateDirty();
+    TownFountainInstances->MarkRenderStateDirty();
     TownParkInstances->MarkRenderStateDirty();
     TallFlatsInstances->MarkRenderStateDirty();
 

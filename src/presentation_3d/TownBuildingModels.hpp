@@ -28,6 +28,15 @@ inline constexpr std::array<TownBuildingArchetype, kTownBuildingArchetypeCount> 
     TownBuildingArchetype::GlazedLowRiseCommercial,
 };
 
+enum class NativeTownVisualKind : uint8_t {
+    Building = 0,
+    Stadium = 1,
+    Church = 2,
+    Statue = 3,
+    Fountain = 4,
+    Park = 5,
+};
+
 struct TownBuildingBounds {
     Vec3f min_point{};
     Vec3f max_point{};
@@ -47,6 +56,22 @@ public:
     /// IDs (0..109) are mapped semantically; higher or custom IDs fall back
     /// deterministically across all six archetypes.
     [[nodiscard]] static TownBuildingArchetype SelectArchetypeForNativeHouseId(uint32_t native_house_id) noexcept;
+
+    /// Classifies an authoritative OpenTTD native house tile into its top-level
+    /// 3D visual dispatch category (stadium, church, town statue, town fountain,
+    /// town park, or general building archetype).
+    [[nodiscard]] static NativeTownVisualKind SelectNativeTownVisualKind(
+        uint32_t native_house_id,
+        bool is_stadium,
+        bool is_church) noexcept;
+
+    /// Computes OpenTTD's leveled foundation elevation (GetTileMaxZ) from the
+    /// four corner heights of a house tile.
+    [[nodiscard]] static float ComputeLeveledFoundationZ(
+        float z_north,
+        float z_east,
+        float z_south,
+        float z_west) noexcept;
 
     /// Computes instance scale compatible with OpenTTD's native footprint bits
     /// (bit 0 = 2x X, bit 1 = 2x Y) and construction stage (0..3), preserving

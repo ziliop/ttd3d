@@ -2793,6 +2793,42 @@ MeshData ProceduralModels::BuildShedPlotMesh() {
     return m;
 }
 
+MeshData ProceduralModels::BuildTownFountainMesh() {
+    MeshData m;
+    const Vec3f plaza_col{0.69f, 0.68f, 0.64f};
+    const Vec3f curb_col{0.78f, 0.76f, 0.71f};
+    const Vec3f stone_col{0.83f, 0.81f, 0.76f};
+    const Vec3f water_col{0.16f, 0.58f, 0.84f};
+    const Vec3f spray_col{0.74f, 0.88f, 0.96f};
+    const Vec3f bollard_col{0.34f, 0.36f, 0.38f};
+
+    // Paved town square slab (SPR_CONCRETE_GROUND semantics, no grass lawn)
+    AppendBox(m, {0.0f, 0.0f, 10.0f}, {920.0f, 920.0f, 20.0f}, plaza_col);
+    AppendBox(m, {0.0f, 0.0f, 24.0f}, {740.0f, 740.0f, 12.0f}, curb_col);
+
+    // Corner plaza bollards framing the square
+    for (int sx = -1; sx <= 1; sx += 2) {
+        for (int sy = -1; sy <= 1; sy += 2) {
+            const float bx = static_cast<float>(sx) * 340.0f;
+            const float by = static_cast<float>(sy) * 340.0f;
+            AppendCylinderZ(m, {bx, by, 20.0f}, 20.0f, 16.0f, 76.0f, 8, bollard_col);
+            AppendEllipsoid(m, {bx, by, 104.0f}, {20.0f, 20.0f, 18.0f}, 8, 6, curb_col);
+        }
+    }
+
+    // Stepped octagonal stone basin + water pool + tiered bowls + finial jet
+    AppendCylinderZ(m, {0.0f, 0.0f, 30.0f}, 240.0f, 232.0f, 22.0f, 8, curb_col);
+    AppendCylinderZ(m, {0.0f, 0.0f, 52.0f}, 212.0f, 218.0f, 56.0f, 16, stone_col);
+    AppendCylinderZ(m, {0.0f, 0.0f, 96.0f}, 182.0f, 182.0f, 16.0f, 16, water_col);
+    AppendCylinderZ(m, {0.0f, 0.0f, 100.0f}, 54.0f, 38.0f, 126.0f, 12, stone_col);
+    AppendCylinderZ(m, {0.0f, 0.0f, 220.0f}, 108.0f, 118.0f, 26.0f, 16, stone_col);
+    AppendCylinderZ(m, {0.0f, 0.0f, 240.0f}, 94.0f, 94.0f, 10.0f, 16, water_col);
+    AppendCylinderZ(m, {0.0f, 0.0f, 246.0f}, 28.0f, 18.0f, 78.0f, 10, stone_col);
+    AppendCylinderZ(m, {0.0f, 0.0f, 318.0f}, 56.0f, 62.0f, 18.0f, 12, stone_col);
+    AppendCylinderZ(m, {0.0f, 0.0f, 336.0f}, 16.0f, 4.0f, 74.0f, 10, spray_col);
+    return m;
+}
+
 MeshData ProceduralModels::BuildTownParkMesh() {
     MeshData m;
     const Vec3f lawn_col{0.24f, 0.54f, 0.20f};
