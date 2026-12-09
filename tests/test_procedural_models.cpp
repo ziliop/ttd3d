@@ -592,3 +592,270 @@ TEST_CASE("Vanilla industry fallbacks include distinct landmark construction det
     CHECK(has_vertex(factory, -278.0f, -151.0f, 557.0f)); // Roof light panel corner.
     CHECK(factory.positions.size() > 450);
 }
+
+TEST_CASE("Temperate conifer and broadleaf tree meshes have realistic silhouettes, material shading, and instancing budgets", "[presentation_3d][models][trees]") {
+    auto verify_tree_mesh = [](const MeshData& m) {
+        REQUIRE(m.IsValid());
+        REQUIRE_FALSE(m.positions.empty());
+        REQUIRE_FALSE(m.indices.empty());
+        REQUIRE((m.indices.size() % 3u) == 0u);
+        REQUIRE(m.colors.size() == m.positions.size());
+        REQUIRE(m.uvs.size() == m.positions.size());
+
+        for (size_t i = 0; i < m.positions.size(); ++i) {
+            const Vec3f& p = m.positions[i];
+            const Vec3f& n = m.normals[i];
+            const Vec2f& uv = m.uvs[i];
+            const Vec3f& c = m.colors[i];
+            REQUIRE(std::isfinite(p.x));
+            REQUIRE(std::isfinite(p.y));
+            REQUIRE(std::isfinite(p.z));
+            REQUIRE(std::isfinite(n.x));
+            REQUIRE(std::isfinite(n.y));
+            REQUIRE(std::isfinite(n.z));
+            REQUIRE(std::isfinite(uv.x));
+            REQUIRE(std::isfinite(uv.y));
+            REQUIRE(std::isfinite(c.x));
+            REQUIRE(std::isfinite(c.y));
+            REQUIRE(std::isfinite(c.z));
+            CHECK(n.Length() == Approx(1.0f).margin(1e-3f));
+            CHECK(c.x >= 0.0f);
+            CHECK(c.x <= 1.0f);
+            CHECK(c.y >= 0.0f);
+            CHECK(c.y <= 1.0f);
+            CHECK(c.z >= 0.0f);
+            CHECK(c.z <= 1.0f);
+        }
+
+        for (size_t t = 0; t + 2u < m.indices.size(); t += 3u) {
+            const uint32_t i0 = m.indices[t + 0u];
+            const uint32_t i1 = m.indices[t + 1u];
+            const uint32_t i2 = m.indices[t + 2u];
+            const Vec3f& p0 = m.positions[i0];
+            const Vec3f& p1 = m.positions[i1];
+            const Vec3f& p2 = m.positions[i2];
+            const Vec3f face_cross = Vec3f::Cross(p2 - p0, p1 - p0);
+            CHECK(face_cross.LengthSquared() > 1e-6f);
+            const Vec3f avg_n = m.normals[i0] + m.normals[i1] + m.normals[i2];
+            const float winding_dot = face_cross.x * avg_n.x + face_cross.y * avg_n.y + face_cross.z * avg_n.z;
+            CHECK(winding_dot > 0.0f);
+        }
+    };
+
+    auto verify_deterministic = [](const MeshData& a, const MeshData& b) {
+        REQUIRE(a.positions.size() == b.positions.size());
+        REQUIRE(a.normals.size() == b.normals.size());
+        REQUIRE(a.uvs.size() == b.uvs.size());
+        REQUIRE(a.colors.size() == b.colors.size());
+        REQUIRE(a.indices == b.indices);
+        for (size_t i = 0; i < a.positions.size(); ++i) {
+            CHECK(a.positions[i].x == b.positions[i].x);
+            CHECK(a.positions[i].y == b.positions[i].y);
+            CHECK(a.positions[i].z == b.positions[i].z);
+            CHECK(a.normals[i].x == b.normals[i].x);
+            CHECK(a.normals[i].y == b.normals[i].y);
+            CHECK(a.normals[i].z == b.normals[i].z);
+            CHECK(a.colors[i].x == b.colors[i].x);
+            CHECK(a.colors[i].y == b.colors[i].y);
+            CHECK(a.colors[i].z == b.colors[i].z);
+        }
+    };
+
+    struct Bounds {
+        float min_x = 1e9f, max_x = -1e9f;
+        float min_y = 1e9f, max_y = -1e9f;
+        float min_z = 1e9f, max_z = -1e9f;
+        float max_r = 0.0f;
+    };
+    auto compute_bounds = [](const MeshData& m) {
+        Bounds b;
+        for (const Vec3f& p : m.positions) {
+            b.min_x = std::min(b.min_x, p.x);
+            b.max_x = std::max(b.max_x, p.x);
+            b.min_y = std::min(b.min_y, p.y);
+            b.max_y = std::max(b.max_y, p.y);
+            b.min_z = std::min(b.min_z, p.z);
+            b.max_z = std::max(b.max_z, p.z);
+            b.max_r = std::max(b.max_r, std::sqrt(p.x * p.x + p.y * p.y));
+        }
+        return b;
+    };
+
+    const MeshData conifer = ProceduralModels::BuildConiferTreeMesh();
+    const MeshData conifer_repeat = ProceduralModels::BuildConiferTreeMesh();
+    const MeshData broadleaf = ProceduralModels::BuildBroadleafTreeMesh();
+    const MeshData broadleaf_repeat = ProceduralModels::BuildBroadleafTreeMesh();
+
+    verify_tree_mesh(conifer);
+    verify_tree_mesh(broadleaf);
+    verify_deterministic(conifer, conifer_repeat);
+    verify_deterministic(broadleaf, broadleaf_repeat);
+
+    const size_t conifer_tris = conifer.indices.size() / 3u;
+    const size_t broadleaf_tris = broadleaf.indices.size() / 3u;
+    // Practical triangle budgets for instanced forest rendering.
+    CHECK(conifer_tris >= 500u);
+    CHECK(conifer_tris <= 1400u);
+    CHECK(broadleaf_tris >= 700u);
+    CHECK(broadleaf_tris <= 1700u);
+
+    const Bounds cb = compute_bounds(conifer);
+    const Bounds bb = compute_bounds(broadleaf);
+
+    SECTION("Temperate conifer has flared trunk, scalloped layered boughs, closed undersides, and spire taper") {
+        CHECK(cb.min_z == Approx(0.0f).margin(1e-3f));
+        CHECK(cb.max_z >= 530.0f);
+        CHECK(cb.max_z <= 590.0f);
+        CHECK(cb.max_r >= 145.0f);
+        CHECK(cb.max_r <= 195.0f);
+
+        float root_max_r = 0.0f;
+        float mid_trunk_max_r = 0.0f;
+        float lower_skirt_max_r = 0.0f;
+        float lower_skirt_outer_min_r = 1e9f;
+        float mid_crown_max_r = 0.0f;
+        float upper_crown_max_r = 0.0f;
+        float spire_max_r = 0.0f;
+        float bark_min_r = 1.0f, bark_max_r = 0.0f;
+        float needle_min_g = 1.0f, needle_max_g = 0.0f;
+        float underside_green_sum = 0.0f;
+        size_t underside_count = 0u;
+        float upper_green_sum = 0.0f;
+        size_t upper_count = 0u;
+
+        for (size_t i = 0; i < conifer.positions.size(); ++i) {
+            const Vec3f& p = conifer.positions[i];
+            const Vec3f& n = conifer.normals[i];
+            const Vec3f& c = conifer.colors[i];
+            const float r = std::sqrt(p.x * p.x + p.y * p.y);
+            const bool is_bark = (c.x > c.y && c.x > c.z);
+            const bool is_foliage = (c.y > c.x && c.y > c.z);
+
+            if (is_bark) {
+                bark_min_r = std::min(bark_min_r, c.x);
+                bark_max_r = std::max(bark_max_r, c.x);
+                if (p.z <= 5.0f) {
+                    root_max_r = std::max(root_max_r, r);
+                }
+                if (p.z >= 35.0f && p.z <= 65.0f) {
+                    mid_trunk_max_r = std::max(mid_trunk_max_r, r);
+                }
+            }
+            if (is_foliage) {
+                needle_min_g = std::min(needle_min_g, c.y);
+                needle_max_g = std::max(needle_max_g, c.y);
+                if (p.z >= 85.0f && p.z <= 165.0f) {
+                    lower_skirt_max_r = std::max(lower_skirt_max_r, r);
+                    if (r >= 95.0f && p.z <= 120.0f) {
+                        lower_skirt_outer_min_r = std::min(lower_skirt_outer_min_r, r);
+                    }
+                }
+                if (p.z >= 260.0f && p.z <= 340.0f) {
+                    mid_crown_max_r = std::max(mid_crown_max_r, r);
+                }
+                if (p.z >= 415.0f && p.z <= 490.0f) {
+                    upper_crown_max_r = std::max(upper_crown_max_r, r);
+                }
+                if (p.z >= 525.0f) {
+                    spire_max_r = std::max(spire_max_r, r);
+                }
+                if (n.z < -0.35f) {
+                    underside_green_sum += c.y;
+                    ++underside_count;
+                }
+                if (n.z > 0.35f && p.z >= 320.0f) {
+                    upper_green_sum += c.y;
+                    ++upper_count;
+                }
+            }
+        }
+
+        // Flared root collar vs narrower trunk shaft
+        CHECK(root_max_r > mid_trunk_max_r + 8.0f);
+        // Progressive conical taper to a pointed spire
+        CHECK(lower_skirt_max_r > mid_crown_max_r + 18.0f);
+        CHECK(mid_crown_max_r > upper_crown_max_r + 25.0f);
+        CHECK(upper_crown_max_r > spire_max_r + 25.0f);
+        CHECK(spire_max_r > 0.0f);
+        CHECK(spire_max_r < 35.0f);
+        // Scalloped bough rim (non-circular azimuth variation)
+        REQUIRE(lower_skirt_outer_min_r < 1e8f);
+        CHECK((lower_skirt_max_r - lower_skirt_outer_min_r) > 25.0f);
+        // Closed shadowed undersides vs brighter sunlit upper boughs
+        REQUIRE(underside_count >= 40u);
+        REQUIRE(upper_count >= 40u);
+        CHECK((upper_green_sum / static_cast<float>(upper_count)) >
+              (underside_green_sum / static_cast<float>(underside_count)) + 0.14f);
+        // Rich bark and needle material variation
+        CHECK((bark_max_r - bark_min_r) > 0.05f);
+        CHECK((needle_max_g - needle_min_g) > 0.18f);
+    }
+
+    SECTION("Temperate broadleaf has flared trunk, forked limbs, wide organic crown, and sunlit-to-shaded leaf coloring") {
+        CHECK(bb.min_z == Approx(0.0f).margin(1e-3f));
+        CHECK(bb.max_z >= 415.0f);
+        CHECK(bb.max_z <= 470.0f);
+        CHECK((bb.max_x - bb.min_x) >= 310.0f);
+        CHECK((bb.max_y - bb.min_y) >= 285.0f);
+        CHECK(bb.max_r <= 215.0f);
+        // Distinct species silhouettes: conifer stands taller, broadleaf spreads wider across upper canopy
+        CHECK(cb.max_z > bb.max_z + 75.0f);
+        CHECK((bb.max_x - bb.min_x) > (cb.max_x - cb.min_x));
+
+        float root_max_r = 0.0f;
+        float mid_trunk_max_r = 0.0f;
+        float fork_branch_max_r = 0.0f;
+        float leaf_min_g = 1.0f, leaf_max_g = 0.0f;
+        float upper_green_sum = 0.0f, upper_warm_sum = 0.0f;
+        size_t upper_count = 0u;
+        float lower_green_sum = 0.0f, lower_warm_sum = 0.0f;
+        size_t lower_count = 0u;
+
+        for (size_t i = 0; i < broadleaf.positions.size(); ++i) {
+            const Vec3f& p = broadleaf.positions[i];
+            const Vec3f& n = broadleaf.normals[i];
+            const Vec3f& c = broadleaf.colors[i];
+            const float r = std::sqrt(p.x * p.x + p.y * p.y);
+            const bool is_bark = (c.x > c.y && c.x > c.z);
+            const bool is_foliage = (c.y > c.x && c.y > c.z);
+
+            if (is_bark) {
+                if (p.z <= 5.0f) {
+                    root_max_r = std::max(root_max_r, r);
+                }
+                if (p.z >= 75.0f && p.z <= 115.0f) {
+                    mid_trunk_max_r = std::max(mid_trunk_max_r, r);
+                }
+                if (p.z >= 175.0f && p.z <= 255.0f) {
+                    fork_branch_max_r = std::max(fork_branch_max_r, r);
+                }
+            }
+            if (is_foliage && p.z >= 195.0f) {
+                leaf_min_g = std::min(leaf_min_g, c.y);
+                leaf_max_g = std::max(leaf_max_g, c.y);
+                if (p.z >= 360.0f && n.z > 0.20f) {
+                    upper_green_sum += c.y;
+                    upper_warm_sum += (c.x - c.z);
+                    ++upper_count;
+                }
+                if (p.z <= 255.0f && n.z < -0.20f) {
+                    lower_green_sum += c.y;
+                    lower_warm_sum += (c.x - c.z);
+                    ++lower_count;
+                }
+            }
+        }
+
+        // Flared root buttresses and wide forked limbs reaching out under the crown
+        CHECK(root_max_r > mid_trunk_max_r + 12.0f);
+        CHECK(fork_branch_max_r > 70.0f);
+        // Sunlit warm upper foliage vs cool deeply shaded lower underside foliage
+        REQUIRE(upper_count >= 25u);
+        REQUIRE(lower_count >= 25u);
+        CHECK((leaf_max_g - leaf_min_g) > 0.18f);
+        CHECK((upper_green_sum / static_cast<float>(upper_count)) >
+              (lower_green_sum / static_cast<float>(lower_count)) + 0.12f);
+        CHECK((upper_warm_sum / static_cast<float>(upper_count)) >
+              (lower_warm_sum / static_cast<float>(lower_count)) + 0.04f);
+    }
+}
