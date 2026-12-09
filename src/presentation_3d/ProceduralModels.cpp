@@ -1,4 +1,5 @@
 #include "presentation_3d/ProceduralModels.hpp"
+#include "presentation_3d/FacilityModels.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1126,46 +1127,11 @@ MeshData ProceduralModels::BuildWaypointMarkerMesh() {
 }
 
 MeshData ProceduralModels::BuildDockMesh() {
-    MeshData m;
-    const Vec3f pier_col{0.42f, 0.32f, 0.22f};
-    const Vec3f edge_col{0.26f, 0.27f, 0.28f};
-    const Vec3f roof_col{0.30f, 0.34f, 0.38f};
-    const Vec3f steel_col{0.24f, 0.26f, 0.29f};
-    // Quay slab projects from the shoreline toward the water; the instance yaw
-    // comes from OpenTTD's native dock direction.
-    AppendBox(m, {170.0f, 0.0f, 28.0f}, {720.0f, 520.0f, 56.0f}, pier_col);
-    AppendBox(m, {170.0f, -258.0f, 60.0f}, {730.0f, 28.0f, 32.0f}, edge_col);
-    AppendBox(m, {170.0f,  258.0f, 60.0f}, {730.0f, 28.0f, 32.0f}, edge_col);
-    AppendBox(m, {-230.0f, 0.0f, 118.0f}, {250.0f, 340.0f, 180.0f}, {0.68f, 0.52f, 0.32f});
-    AppendPitchedRoof(m, {-230.0f, 0.0f, 208.0f}, 270.0f, 360.0f, 72.0f, roof_col);
-    AppendCylinderZ(m, {420.0f, 70.0f, 56.0f}, 24.0f, 24.0f, 250.0f, 10, steel_col);
-    AppendBox(m, {420.0f, 70.0f, 300.0f}, {300.0f, 36.0f, 30.0f}, steel_col);
-    AppendCylinderZ(m, {530.0f, 70.0f, 230.0f}, 12.0f, 12.0f, 145.0f, 8, steel_col);
-    AppendBox(m, {550.0f, 70.0f, 82.0f}, {12.0f, 12.0f, 115.0f}, edge_col);
-    return m;
+    return FacilityModels::BuildDockMesh();
 }
 
 MeshData ProceduralModels::BuildAirportMesh() {
-    MeshData m;
-    const Vec3f asphalt{0.20f, 0.22f, 0.23f};
-    const Vec3f concrete{0.48f, 0.49f, 0.47f};
-    const Vec3f terminal{0.72f, 0.69f, 0.60f};
-    const Vec3f glass{0.20f, 0.37f, 0.48f};
-    const Vec3f marking{0.93f, 0.91f, 0.80f};
-    // Readable fallback airfield footprint. Native airport type/rotation select
-    // the tile's overall scale and orientation; NewGRF layouts remain unknown.
-    AppendBox(m, {0.0f, 0.0f, 18.0f}, {3600.0f, 2800.0f, 36.0f}, concrete);
-    AppendBox(m, {0.0f, -660.0f, 42.0f}, {3400.0f, 520.0f, 20.0f}, asphalt);
-    for (int32_t stripe = -5; stripe <= 5; ++stripe)
-        AppendBox(m, {static_cast<float>(stripe) * 280.0f, -660.0f, 54.0f}, {150.0f, 28.0f, 4.0f}, marking);
-    AppendBox(m, {-740.0f, 500.0f, 150.0f}, {1180.0f, 720.0f, 260.0f}, terminal);
-    AppendBox(m, {-740.0f, 500.0f, 270.0f}, {1200.0f, 740.0f, 28.0f}, asphalt);
-    AppendBox(m, {-740.0f, 132.0f, 172.0f}, {1020.0f, 24.0f, 108.0f}, glass);
-    AppendBox(m, {-740.0f, 870.0f, 132.0f}, {1340.0f, 280.0f, 220.0f}, concrete);
-    AppendBox(m, {40.0f, 820.0f, 290.0f}, {320.0f, 300.0f, 560.0f}, terminal);
-    AppendBox(m, {40.0f, 820.0f, 585.0f}, {360.0f, 340.0f, 30.0f}, glass);
-    AppendBox(m, {0.0f, 820.0f, 900.0f}, {36.0f, 36.0f, 600.0f}, concrete);
-    return m;
+    return FacilityModels::BuildAirportMesh(AirportArchetype::SmallAirfield);
 }
 
 MeshData ProceduralModels::BuildSignalPostMesh(bool green_aspect) {
