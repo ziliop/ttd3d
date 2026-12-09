@@ -308,11 +308,22 @@ if ctypes.sizeof(NewGRFContentRecord) != 740:
 class TownSuppliedCargoRecord(ctypes.Structure):
     _fields_ = [
         ("cargo_type", ctypes.c_uint8), ("pct_transported_last_month", ctypes.c_uint8),
-        ("history_count", ctypes.c_uint8), ("reserved", ctypes.c_uint8),
+        ("history_count", ctypes.c_uint8), ("history_quarter_count", ctypes.c_uint8),
+        ("history_year_count", ctypes.c_uint8), ("reserved", ctypes.c_uint8),
+        ("legend_r", ctypes.c_uint8), ("legend_g", ctypes.c_uint8),
+        ("legend_b", ctypes.c_uint8), ("legend_a", ctypes.c_uint8),
+        ("history_month_valid_mask", ctypes.c_uint32),
+        ("history_quarter_valid_mask", ctypes.c_uint32), ("history_year_valid_mask", ctypes.c_uint32),
         ("production_last_month", ctypes.c_uint32), ("transported_last_month", ctypes.c_uint32),
         ("production_this_month", ctypes.c_uint32), ("transported_this_month", ctypes.c_uint32),
+        ("production_last_quarter", ctypes.c_uint32), ("transported_last_quarter", ctypes.c_uint32),
+        ("production_last_year", ctypes.c_uint32), ("transported_last_year", ctypes.c_uint32),
         ("production_history", ctypes.c_uint32 * 24),
         ("transported_history", ctypes.c_uint32 * 24),
+        ("production_quarter_history", ctypes.c_uint32 * 24),
+        ("transported_quarter_history", ctypes.c_uint32 * 24),
+        ("production_year_history", ctypes.c_uint32 * 24),
+        ("transported_year_history", ctypes.c_uint32 * 24),
         ("cargo_name", ctypes.c_char * 64),
     ]
 
@@ -367,11 +378,22 @@ class IndustryProducedCargoRecord(ctypes.Structure):
     _fields_ = [
         ("cargo_type", ctypes.c_uint8), ("rate", ctypes.c_uint8),
         ("pct_transported_last_month", ctypes.c_uint8), ("history_count", ctypes.c_uint8),
+        ("history_quarter_count", ctypes.c_uint8), ("history_year_count", ctypes.c_uint8),
+        ("legend_r", ctypes.c_uint8), ("legend_g", ctypes.c_uint8),
+        ("legend_b", ctypes.c_uint8), ("legend_a", ctypes.c_uint8),
+        ("history_month_valid_mask", ctypes.c_uint32),
+        ("history_quarter_valid_mask", ctypes.c_uint32), ("history_year_valid_mask", ctypes.c_uint32),
         ("waiting", ctypes.c_uint16),
         ("production_last_month", ctypes.c_uint16), ("transported_last_month", ctypes.c_uint16),
         ("production_this_month", ctypes.c_uint16), ("transported_this_month", ctypes.c_uint16),
+        ("production_last_quarter", ctypes.c_uint32), ("transported_last_quarter", ctypes.c_uint32),
+        ("production_last_year", ctypes.c_uint32), ("transported_last_year", ctypes.c_uint32),
         ("production_history", ctypes.c_uint32 * 24),
         ("transported_history", ctypes.c_uint32 * 24),
+        ("production_quarter_history", ctypes.c_uint32 * 24),
+        ("transported_quarter_history", ctypes.c_uint32 * 24),
+        ("production_year_history", ctypes.c_uint32 * 24),
+        ("transported_year_history", ctypes.c_uint32 * 24),
         ("cargo_name", ctypes.c_char * 64),
     ]
 
@@ -404,19 +426,45 @@ class IndustryDetailRecord(ctypes.Structure):
 
 
 for _cls, _expected in (
-    (TownSuppliedCargoRecord, 276),
+    (TownSuppliedCargoRecord, 696),
     (TownCargoGoalRecord, 76),
     (TownCompanyRatingRecord, 132),
     (TownActionRecord, 368),
-    (TownDetailRecord, 10304),
-    (IndustryProducedCargoRecord, 272),
+    (TownDetailRecord, 17024),
+    (IndustryProducedCargoRecord, 692),
     (IndustryAcceptedCargoRecord, 72),
-    (IndustryDetailRecord, 5880),
+    (IndustryDetailRecord, 12600),
 ):
     if ctypes.sizeof(_cls) != _expected:
         raise RuntimeError(f"Python {_cls.__name__} ABI mismatch: {ctypes.sizeof(_cls)} != {_expected}")
 
 MAX_CARGO_HISTORY_MONTHS = 24
+
+
+def validate_cargo_history_series(row, label: str, scale: str) -> None:
+    count_name = "history_count" if scale == "month" else f"history_{scale}_count"
+    mask_name = f"history_{scale}_valid_mask"
+    production_name = "production_history" if scale == "month" else f"production_{scale}_history"
+    transported_name = "transported_history" if scale == "month" else f"transported_{scale}_history"
+    count = getattr(row, count_name)
+    mask = getattr(row, mask_name)
+    production = getattr(row, production_name)
+    transported = getattr(row, transported_name)
+    mask_limit = (1 << MAX_CARGO_HISTORY_MONTHS) - 1
+    if count > MAX_CARGO_HISTORY_MONTHS or mask & ~mask_limit:
+        raise RuntimeError(f"{label} {scale} history has invalid count/mask: {count}/{mask:#x}")
+    if count != mask.bit_count():
+        raise RuntimeError(f"{label} {scale} history count {count} disagrees with validity mask {mask:#x}")
+    for index in range(MAX_CARGO_HISTORY_MONTHS):
+        if not (mask & (1 << index)) and (production[index] != 0 or transported[index] != 0):
+            raise RuntimeError(f"{label} {scale} history has data in invalid slot {index}")
+    newest_bit = 1 << (MAX_CARGO_HISTORY_MONTHS - 1)
+    if mask & newest_bit:
+        latest_production = getattr(row, f"production_last_{scale}")
+        latest_transported = getattr(row, f"transported_last_{scale}")
+        if (production[MAX_CARGO_HISTORY_MONTHS - 1] != latest_production or
+                transported[MAX_CARGO_HISTORY_MONTHS - 1] != latest_transported):
+            raise RuntimeError(f"{label} newest {scale} sample disagrees with native latest-period totals")
 
 
 class SharedState(ctypes.Structure):
@@ -538,16 +586,16 @@ class SharedState(ctypes.Structure):
     ]
 
 
-if ctypes.sizeof(SharedState) != 28898664:
-    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != 28898664")
+if ctypes.sizeof(SharedState) != 28912104:
+    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != 28912104")
 
 
-MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v144"
-REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v144.RequestMutex"
-SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v144.ServerMutex"
+MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v145"
+REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v145.RequestMutex"
+SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v145.ServerMutex"
 FILE_MAP_ALL_ACCESS = 0xF001F
 EXPECTED_MAGIC = 0x33445454
-EXPECTED_VERSION = 144
+EXPECTED_VERSION = 145
 SURFACE_SNOW = 0x20
 SURFACE_DESERT = 0x40
 SURFACE_RAINFOREST = 0x80
@@ -1728,6 +1776,8 @@ def main() -> int:
                          state.town_detail.supplied_count <= 16 and state.town_detail.goal_count <= 8 and
                          state.town_detail.rating_count <= 16 and state.town_detail.action_count <= 8 and
                          all(state.town_detail.supplied[i].history_count <= MAX_CARGO_HISTORY_MONTHS
+                             and state.town_detail.supplied[i].history_quarter_count <= MAX_CARGO_HISTORY_MONTHS
+                             and state.town_detail.supplied[i].history_year_count <= MAX_CARGO_HISTORY_MONTHS
                              for i in range(state.town_detail.supplied_count)))
                 detail = TownDetailRecord.from_buffer_copy(state.town_detail) if ready else None
                 kernel32.ReleaseMutex(request_mutex)
@@ -1755,6 +1805,8 @@ def main() -> int:
                 ready = (state.response_sequence == sequence and state.status == 19 and
                          state.industry_detail.produced_count <= 16 and state.industry_detail.accepted_count <= 16 and
                          all(state.industry_detail.produced[i].history_count <= MAX_CARGO_HISTORY_MONTHS
+                             and state.industry_detail.produced[i].history_quarter_count <= MAX_CARGO_HISTORY_MONTHS
+                             and state.industry_detail.produced[i].history_year_count <= MAX_CARGO_HISTORY_MONTHS
                              for i in range(state.industry_detail.produced_count)))
                 detail = IndustryDetailRecord.from_buffer_copy(state.industry_detail) if ready else None
                 kernel32.ReleaseMutex(request_mutex)
@@ -2253,15 +2305,10 @@ def main() -> int:
                 for sup_idx in range(town_detail.supplied_count):
                     sup = town_detail.supplied[sup_idx]
                     sup_name = bytes(sup.cargo_name).split(b"\0", 1)[0].decode("utf-8")
-                    if not sup_name or sup.pct_transported_last_month > 100:
+                    if not sup_name or sup.pct_transported_last_month > 100 or sup.legend_a == 0:
                         raise RuntimeError(f"Invalid town supplied cargo row: name={sup_name!r}, pct={sup.pct_transported_last_month}")
-                    if sup.history_count > MAX_CARGO_HISTORY_MONTHS:
-                        raise RuntimeError(f"Town supplied history has invalid count {sup.history_count}")
-                    if sup.history_count:
-                        newest = sup.history_count - 1
-                        if (sup.production_history[newest] != sup.production_last_month or
-                                sup.transported_history[newest] != sup.transported_last_month):
-                            raise RuntimeError(f"Town {sup_name} newest completed history sample disagrees with last-month totals")
+                    for range_name in ("month", "quarter", "year"):
+                        validate_cargo_history_series(sup, f"Town {sup_name}", range_name)
                 if town_detail.action_count != 8:
                     raise RuntimeError(f"QueryTownDetail expected 8 Local Authority actions, got {town_detail.action_count}")
                 for act_idx in range(town_detail.action_count):
@@ -2294,15 +2341,10 @@ def main() -> int:
                     for p_idx in range(ind_detail.produced_count):
                         p = ind_detail.produced[p_idx]
                         p_name = bytes(p.cargo_name).split(b"\0", 1)[0].decode("utf-8")
-                        if p.cargo_type >= 64 or not p_name or p.pct_transported_last_month > 100:
+                        if p.cargo_type >= 64 or not p_name or p.pct_transported_last_month > 100 or p.legend_a == 0:
                             raise RuntimeError(f"Invalid produced cargo row on industry {ind_row.id}: {p_name!r}")
-                        if p.history_count > MAX_CARGO_HISTORY_MONTHS:
-                            raise RuntimeError(f"Industry produced history has invalid count {p.history_count}")
-                        if p.history_count:
-                            newest = p.history_count - 1
-                            if (p.production_history[newest] != p.production_last_month or
-                                    p.transported_history[newest] != p.transported_last_month):
-                                raise RuntimeError(f"Industry {p_name} newest completed history sample disagrees with last-month totals")
+                        for range_name in ("month", "quarter", "year"):
+                            validate_cargo_history_series(p, f"Industry {p_name}", range_name)
                         rate_sum += p.rate
                         waiting_sum += p.waiting
                         prod_mask |= 1 << p.cargo_type
