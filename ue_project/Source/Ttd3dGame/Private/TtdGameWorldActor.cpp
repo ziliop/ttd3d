@@ -2071,6 +2071,17 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         return;
     }
 
+    if (bNativeAuthorityOverviewRefreshPending && bNativeOpenTTDViewActive &&
+        !NativeOpenTTDClient->HasOutstandingRequest())
+    {
+        if (RequestNativeMapOverview())
+        {
+            bNativeAuthorityOverviewRefreshPending = false;
+            NativeRequestIntervalSeconds = 0.0f;
+            return;
+        }
+    }
+
     if (const ATtdPlayerController* PC = Cast<ATtdPlayerController>(GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr);
         PC && PC->bShowNativeEntityDirectory && !IsNativeEntityDirectoryComplete() && !bNativeEntityDirectoryRequestPending)
     {
@@ -2270,7 +2281,7 @@ bool ATtdGameWorldActor::RequestNativeOpenTTDRegion(int32 X, int32 Y, uint32 Wid
 bool ATtdGameWorldActor::RequestNativeMapOverview()
 {
     if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || !NativeOpenTTDClient->IsConnected()) return false;
-    return NativeOpenTTDClient->RequestMapOverview();
+    return NativeOpenTTDClient->RequestMapOverview(NativeTownAuthorityZoneTownId);
 }
 
 bool ATtdGameWorldActor::RequestNativeEntityDirectory()
@@ -3196,6 +3207,7 @@ bool ATtdGameWorldActor::RequestNativeAutoReplaceCandidates(uint16 FromEngineId)
 void ATtdGameWorldActor::ResetNativeTownIndustryDetailCache()
 {
     NativeTownAuthorityZoneTownId = UINT32_MAX;
+    bNativeAuthorityOverviewRefreshPending = false;
     NativeTownDetail = Ttd3dBridge::TownDetailRecord{};
     NativeTownDetailId = UINT32_MAX;
     NativeTownDetailRequestedId = UINT32_MAX;
@@ -3226,6 +3238,8 @@ void ATtdGameWorldActor::SetNativeTownAuthorityZone(uint32 TownId, bool bVisible
     {
         NativeTownAuthorityZoneTownId = UINT32_MAX;
     }
+    bNativeAuthorityOverviewRefreshPending = true;
+    if (RequestNativeMapOverview()) bNativeAuthorityOverviewRefreshPending = false;
     if (NativeOpenTTDSnapshot.Tiles.Num() > 0) RebuildNativeOpenTTDWorld();
 }
 
@@ -4996,7 +5010,13 @@ void ATtdGameWorldActor::RebuildNativeOverviewTerrain()
             ColorSource.tile_type = Overview.tile_type;
             ColorSource.feature_flags = Overview.feature_flags;
             ColorSource.slope = Overview.slope;
-            const FLinearColor Color = NativeTileColor(ColorSource);
+            FLinearColor Color = NativeTileColor(ColorSource);
+            if (Overview.reserved > 0)
+            {
+                const float ZoneCoverage = static_cast<float>(Overview.reserved) / 255.0f;
+                Color = FLinearColor::LerpUsingHSV(Color,
+                    FLinearColor(0.72f, 0.035f, 0.025f, 1.0f), 0.38f * ZoneCoverage);
+            }
             const float X0 = static_cast<float>(CellX) * CellWidth * TileSize;
             const float X1 = static_cast<float>(CellX + 1) * CellWidth * TileSize;
             const float Y0 = static_cast<float>(CellY) * CellHeight * TileSize;

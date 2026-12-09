@@ -569,6 +569,7 @@ private:
     bool bNativeEntityDirectoryRequestPending = false;
     float NativeEntityDirectoryPendingSeconds = 0.0f;
     bool bNativeEntityDirectoryLoaded = false;
+    bool bNativeAuthorityOverviewRefreshPending = false;
     uint32 NativeEntityDirectoryRevision = 0;
     Ttd3dBridge::TownDetailRecord NativeTownDetail{};
     uint32 NativeTownAuthorityZoneTownId = UINT32_MAX;

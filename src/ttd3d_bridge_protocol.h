@@ -20,6 +20,7 @@ inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
 inline constexpr uint32_t VERSION = 143;
 /** request_argument bit used by native build requests that should only quote QueryCost. */
 inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
+inline constexpr uint32_t REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1u << 31;
 inline constexpr uint32_t MAX_GROUPS = 1024;
 inline constexpr uint32_t MAX_GROUP_NAME_BYTES = 128;
 inline constexpr uint32_t MAX_AUTOREPLACE_RULES = 4096;
@@ -591,7 +592,7 @@ struct MapOverviewRecord {
 	uint8_t tile_type;
 	uint8_t slope;
 	uint8_t owner;
-	uint8_t reserved;
+	uint8_t reserved; // 0..255: percentage coverage by the selected Local Authority zone.
 	uint8_t corner_north_height;
 	uint8_t corner_east_height;
 	uint8_t corner_south_height;

@@ -17,6 +17,7 @@ from pathlib import Path
 MAX_REGION_ENTITIES = 8192
 MAP_OVERVIEW_SIDE = 256
 MAP_OVERVIEW_CELLS = MAP_OVERVIEW_SIDE * MAP_OVERVIEW_SIDE
+REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1 << 31
 
 
 class TileRecord(ctypes.Structure):
@@ -2903,7 +2904,7 @@ def main() -> int:
                     time.sleep(0.05)
                 raise TimeoutError(f"Vehicle {vehicle_id} remained in OpenTTD fleet snapshots after sale")
 
-            def request_map_overview() -> list[int]:
+            def request_map_overview(authority_town_id: int | None = None) -> list[int]:
                 nonlocal sequence, owns_request_mutex
                 mutex_result = kernel32.WaitForSingleObject(request_mutex, 0)
                 if mutex_result not in (0, 0x80):
@@ -2911,7 +2912,9 @@ def main() -> int:
                 owns_request_mutex = True
                 sequence += 1
                 state.request_x = state.request_y = 0
-                state.request_width = state.request_height = state.request_argument = 0
+                state.request_width = state.request_height = 0
+                state.request_argument = (REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW | authority_town_id
+                                          if authority_town_id is not None else 0)
                 state.request_kind = 39
                 kernel32.FlushProcessWriteBuffers()
                 state.request_sequence = sequence
@@ -2926,7 +2929,8 @@ def main() -> int:
                 invalid_overview = [(index, cell.feature_flags, cell.elevation_quarters, cell.tile_type, cell.slope, cell.owner, cell.reserved)
                     for index, cell in enumerate(state.map_overview)
                     if cell.tile_type > 10 or cell.slope > 31 or cell.feature_flags & ~0x07FF or
-                       cell.elevation_quarters > 4 * 255 or not (cell.feature_flags & (1 << cell.tile_type)) or cell.reserved != 0 or
+                       cell.elevation_quarters > 4 * 255 or not (cell.feature_flags & (1 << cell.tile_type)) or
+                       (authority_town_id is None and cell.reserved != 0) or
                        max(cell.corner_north_height, cell.corner_east_height, cell.corner_south_height, cell.corner_west_height) > 255 or
                        cell.elevation_quarters != cell.corner_north_height + cell.corner_east_height + cell.corner_south_height + cell.corner_west_height]
                 if invalid_overview:
@@ -3061,6 +3065,26 @@ def main() -> int:
                 return (site.x, site.y), quote_cost, build_cost
 
             request_map_overview()
+
+            if args.mode == "singleplayer":
+                _, town_rows_for_zone = request_entity_directory(3)
+                if town_rows_for_zone:
+                    zone_town = town_rows_for_zone[0]
+                    zone_detail = request_town_detail(zone_town.id)
+                    if zone_detail.valid and zone_detail.reserved > 0:
+                        request_map_overview(zone_town.id)
+                        coverage_cells = [cell.reserved for cell in state.map_overview]
+                        center_cell_x = min(MAP_OVERVIEW_SIDE - 1,
+                            ((2 * zone_detail.tile_x + 1) * MAP_OVERVIEW_SIDE) // (2 * state.map_width))
+                        center_cell_y = min(MAP_OVERVIEW_SIDE - 1,
+                            ((2 * zone_detail.tile_y + 1) * MAP_OVERVIEW_SIDE) // (2 * state.map_height))
+                        center_coverage = coverage_cells[center_cell_y * MAP_OVERVIEW_SIDE + center_cell_x]
+                        if center_coverage == 0 or not any(coverage_cells):
+                            raise RuntimeError("Native authority-zone overview omitted the selected town center")
+                        request_map_overview()
+                        if any(cell.reserved for cell in state.map_overview):
+                            raise RuntimeError("Unselected native map overview retained town-zone coverage")
+                        print(f"PASS: native overview authority-zone coverage highlights town {zone_town.id} center cell ({center_cell_x},{center_cell_y}) with native distance {zone_detail.reserved}, then clears when disabled")
 
             if args.lock_only:
                 verify_native_lock()

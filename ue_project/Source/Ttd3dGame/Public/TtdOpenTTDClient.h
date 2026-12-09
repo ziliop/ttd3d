@@ -193,7 +193,7 @@ public:
 	/** Submit one bounded tile-region request. Only one request may be in flight. */
 	bool RequestRegion(int32 X, int32 Y, uint32 Width, uint32 Height);
 	bool RequestFleetSnapshot();
-	bool RequestMapOverview();
+	bool RequestMapOverview(uint32 AuthorityTownId = UINT32_MAX);
 	bool RequestRuntimeState();
 	bool RequestPause(bool bPause);
 	bool RequestFastForward(bool bEnable);
