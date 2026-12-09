@@ -235,21 +235,18 @@ TEST_CASE("ProceduralModels generators produce valid unit-normal vertex-colored 
     verify_mesh(evergreen);
     float evergreenGreenMin = 1.0f;
     float evergreenGreenMax = 0.0f;
+    size_t smoothCanopyVerts = 0u;
     for (size_t vertex = 0; vertex < evergreen.positions.size(); ++vertex) {
         if (evergreen.positions[vertex].z < 185.0f) continue;
         evergreenGreenMin = std::min(evergreenGreenMin, evergreen.colors[vertex].y);
         evergreenGreenMax = std::max(evergreenGreenMax, evergreen.colors[vertex].y);
-    }
-    CHECK(evergreenGreenMax - evergreenGreenMin > 0.025f);
-    bool foundSmoothCanopyPole = false;
-    for (size_t vertex = 0; vertex < evergreen.positions.size(); ++vertex) {
-        const Vec3f& p = evergreen.positions[vertex];
-        if (std::abs(p.x) < 0.001f && std::abs(p.y) < 0.001f && std::abs(p.z - 60.0f) < 0.001f) {
-            foundSmoothCanopyPole = true;
-            CHECK(evergreen.normals[vertex].z < -0.999f);
+        const Vec3f& n = evergreen.normals[vertex];
+        if (std::abs(n.x) > 0.15f && std::abs(n.y) > 0.15f && std::abs(n.z) > 0.15f) {
+            ++smoothCanopyVerts;
         }
     }
-    CHECK(foundSmoothCanopyPole);
+    CHECK(evergreenGreenMax - evergreenGreenMin > 0.025f);
+    CHECK(smoothCanopyVerts > 100u);
     verify_mesh(ProceduralModels::BuildConiferTreeMesh());
     const MeshData broadleaf = ProceduralModels::BuildBroadleafTreeMesh();
     verify_mesh(broadleaf);
@@ -857,6 +854,292 @@ TEST_CASE("Temperate conifer and broadleaf tree meshes have realistic silhouette
               (lower_green_sum / static_cast<float>(lower_count)) + 0.12f);
         CHECK((upper_warm_sum / static_cast<float>(upper_count)) >
               (lower_warm_sum / static_cast<float>(lower_count)) + 0.04f);
+    }
+}
+
+TEST_CASE("All native tree families and within-family variants have valid winding, grounding, natural silhouettes, and color variation",
+          "[presentation_3d][models][trees]") {
+    auto verify_mesh_and_winding = [](const MeshData& m) {
+        REQUIRE(m.IsValid());
+        REQUIRE_FALSE(m.positions.empty());
+        REQUIRE_FALSE(m.indices.empty());
+        REQUIRE((m.indices.size() % 3u) == 0u);
+        REQUIRE(m.colors.size() == m.positions.size());
+        REQUIRE(m.uvs.size() == m.positions.size());
+
+        for (size_t i = 0; i < m.positions.size(); ++i) {
+            const Vec3f& p = m.positions[i];
+            const Vec3f& n = m.normals[i];
+            const Vec2f& uv = m.uvs[i];
+            const Vec3f& c = m.colors[i];
+            REQUIRE(std::isfinite(p.x));
+            REQUIRE(std::isfinite(p.y));
+            REQUIRE(std::isfinite(p.z));
+            REQUIRE(std::isfinite(n.x));
+            REQUIRE(std::isfinite(n.y));
+            REQUIRE(std::isfinite(n.z));
+            REQUIRE(std::isfinite(uv.x));
+            REQUIRE(std::isfinite(uv.y));
+            REQUIRE(std::isfinite(c.x));
+            REQUIRE(std::isfinite(c.y));
+            REQUIRE(std::isfinite(c.z));
+            CHECK(n.Length() == Approx(1.0f).margin(1e-3f));
+            CHECK(c.x >= 0.0f);
+            CHECK(c.x <= 1.0f);
+            CHECK(c.y >= 0.0f);
+            CHECK(c.y <= 1.0f);
+            CHECK(c.z >= 0.0f);
+            CHECK(c.z <= 1.0f);
+        }
+
+        for (size_t t = 0; t + 2u < m.indices.size(); t += 3u) {
+            const uint32_t i0 = m.indices[t + 0u];
+            const uint32_t i1 = m.indices[t + 1u];
+            const uint32_t i2 = m.indices[t + 2u];
+            const Vec3f& p0 = m.positions[i0];
+            const Vec3f& p1 = m.positions[i1];
+            const Vec3f& p2 = m.positions[i2];
+            const Vec3f face_cross = Vec3f::Cross(p2 - p0, p1 - p0);
+            CHECK(face_cross.LengthSquared() > 1e-6f);
+            const Vec3f avg_n = m.normals[i0] + m.normals[i1] + m.normals[i2];
+            const float winding_dot = face_cross.x * avg_n.x + face_cross.y * avg_n.y + face_cross.z * avg_n.z;
+            CHECK(winding_dot > 0.0f);
+        }
+    };
+
+    struct Bounds {
+        float min_x = 1e9f, max_x = -1e9f;
+        float min_y = 1e9f, max_y = -1e9f;
+        float min_z = 1e9f, max_z = -1e9f;
+        float max_r = 0.0f;
+    };
+    auto compute_bounds = [](const MeshData& m) {
+        Bounds b;
+        for (const Vec3f& p : m.positions) {
+            b.min_x = std::min(b.min_x, p.x);
+            b.max_x = std::max(b.max_x, p.x);
+            b.min_y = std::min(b.min_y, p.y);
+            b.max_y = std::max(b.max_y, p.y);
+            b.min_z = std::min(b.min_z, p.z);
+            b.max_z = std::max(b.max_z, p.z);
+            b.max_r = std::max(b.max_r, std::sqrt(p.x * p.x + p.y * p.y));
+        }
+        return b;
+    };
+
+    auto meshes_identical = [](const MeshData& a, const MeshData& b) {
+        if (a.positions.size() != b.positions.size() || a.indices != b.indices) return false;
+        for (size_t i = 0; i < a.positions.size(); ++i) {
+            if (a.positions[i].x != b.positions[i].x ||
+                a.positions[i].y != b.positions[i].y ||
+                a.positions[i].z != b.positions[i].z ||
+                a.colors[i].x != b.colors[i].x ||
+                a.colors[i].y != b.colors[i].y ||
+                a.colors[i].z != b.colors[i].z) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    SECTION("Upright temperate deciduous (BuildTreeMesh) has flared trunk, ascending limbs, and distinct silhouette from broadleaf oak") {
+        const MeshData tree0 = ProceduralModels::BuildTreeMesh(0);
+        const MeshData oak0 = ProceduralModels::BuildBroadleafTreeMesh(0);
+        verify_mesh_and_winding(tree0);
+        const Bounds tb = compute_bounds(tree0);
+        const Bounds ob = compute_bounds(oak0);
+        CHECK(tb.min_z == Approx(0.0f).margin(1e-3f));
+        CHECK(tb.max_z >= 455.0f);
+        CHECK(tb.max_z <= 525.0f);
+        CHECK(tb.max_z > ob.max_z + 15.0f);
+        CHECK((tb.max_x - tb.min_x) < (ob.max_x - ob.min_x));
+
+        float root_max_r = 0.0f;
+        float mid_trunk_max_r = 0.0f;
+        float leaf_min_g = 1.0f, leaf_max_g = 0.0f;
+        for (size_t i = 0; i < tree0.positions.size(); ++i) {
+            const Vec3f& p = tree0.positions[i];
+            const Vec3f& c = tree0.colors[i];
+            const float r = std::sqrt(p.x * p.x + p.y * p.y);
+            if (c.x > c.y && c.x > c.z) {
+                if (p.z <= 5.0f) root_max_r = std::max(root_max_r, r);
+                if (p.z >= 75.0f && p.z <= 125.0f) mid_trunk_max_r = std::max(mid_trunk_max_r, r);
+            } else if (c.y > c.x && c.y > c.z) {
+                leaf_min_g = std::min(leaf_min_g, c.y);
+                leaf_max_g = std::max(leaf_max_g, c.y);
+            }
+        }
+        CHECK(root_max_r > mid_trunk_max_r + 10.0f);
+        CHECK((leaf_max_g - leaf_min_g) > 0.16f);
+    }
+
+    SECTION("Dying tree has exposed crooked limbs and sparse senescent autumn foliage") {
+        const MeshData dying = ProceduralModels::BuildDyingTreeMesh(0);
+        verify_mesh_and_winding(dying);
+        const Bounds b = compute_bounds(dying);
+        CHECK(b.min_z == Approx(0.0f).margin(1e-3f));
+        CHECK(b.max_z >= 450.0f);
+        CHECK(b.max_z <= 525.0f);
+        CHECK((b.max_x - b.min_x) >= 240.0f);
+        CHECK((b.max_y - b.min_y) >= 180.0f);
+
+        float root_max_r = 0.0f;
+        float mid_trunk_max_r = 0.0f;
+        float bare_limb_max_r = 0.0f;
+        float autumn_r_min = 1.0f, autumn_r_max = 0.0f;
+        size_t autumn_verts = 0u;
+        for (size_t i = 0; i < dying.positions.size(); ++i) {
+            const Vec3f& p = dying.positions[i];
+            const Vec3f& c = dying.colors[i];
+            const float r = std::sqrt(p.x * p.x + p.y * p.y);
+            const bool is_autumn_leaf = (c.x > 0.40f && c.y > 0.18f && c.x > c.y + 0.08f && c.z < 0.25f);
+            if (is_autumn_leaf && p.z >= 210.0f) {
+                autumn_r_min = std::min(autumn_r_min, c.x);
+                autumn_r_max = std::max(autumn_r_max, c.x);
+                ++autumn_verts;
+            } else {
+                if (p.z <= 5.0f) root_max_r = std::max(root_max_r, r);
+                if (p.z >= 100.0f && p.z <= 150.0f) mid_trunk_max_r = std::max(mid_trunk_max_r, r);
+                if (p.z >= 260.0f) bare_limb_max_r = std::max(bare_limb_max_r, r);
+            }
+        }
+        CHECK(root_max_r > mid_trunk_max_r + 10.0f);
+        CHECK(bare_limb_max_r > 100.0f);
+        CHECK(autumn_verts >= 100u);
+        CHECK((autumn_r_max - autumn_r_min) > 0.15f);
+    }
+
+    SECTION("Dead tree has flared weathered trunk and 3D multi-quadrant crooked branches") {
+        const MeshData dead = ProceduralModels::BuildDeadTreeMesh(0);
+        verify_mesh_and_winding(dead);
+        const Bounds b = compute_bounds(dead);
+        CHECK(b.min_z == Approx(0.0f).margin(1e-3f));
+        CHECK(b.max_z >= 455.0f);
+        CHECK(b.max_z <= 525.0f);
+        // Must span both X and Y (genuinely 3D, not planar XZ sticks).
+        CHECK((b.max_x - b.min_x) >= 220.0f);
+        CHECK((b.max_y - b.min_y) >= 170.0f);
+
+        float bark_min_r = 1.0f, bark_max_r = 0.0f;
+        bool has_green_foliage = false;
+        for (const Vec3f& c : dead.colors) {
+            bark_min_r = std::min(bark_min_r, c.x);
+            bark_max_r = std::max(bark_max_r, c.x);
+            if (c.y > c.x + 0.05f && c.y > c.z + 0.05f) {
+                has_green_foliage = true;
+            }
+        }
+        CHECK_FALSE(has_green_foliage);
+        CHECK((bark_max_r - bark_min_r) > 0.10f);
+    }
+
+    SECTION("Palm tree has curved leaning trunk, crownshaft/coconuts, and arched 3D V-folded fronds") {
+        const MeshData palm = ProceduralModels::BuildPalmTreeMesh(0);
+        verify_mesh_and_winding(palm);
+        const Bounds b = compute_bounds(palm);
+        CHECK(b.min_z == Approx(0.0f).margin(1e-3f));
+        CHECK(b.max_z >= 565.0f);
+        CHECK(b.max_z <= 675.0f);
+        CHECK(b.max_r >= 220.0f);
+        CHECK(b.max_r <= 340.0f);
+
+        // Trunk curves away from (0,0) as it rises.
+        float upper_trunk_x_sum = 0.0f;
+        size_t upper_trunk_count = 0u;
+        size_t upward_frond_verts = 0u;
+        size_t downward_frond_verts = 0u;
+        float frond_min_g = 1.0f, frond_max_g = 0.0f;
+        for (size_t i = 0; i < palm.positions.size(); ++i) {
+            const Vec3f& p = palm.positions[i];
+            const Vec3f& n = palm.normals[i];
+            const Vec3f& c = palm.colors[i];
+            if (c.x > c.y && p.z >= 420.0f && p.z <= 530.0f) {
+                upper_trunk_x_sum += p.x;
+                ++upper_trunk_count;
+            }
+            if (c.y > c.x && c.y > c.z && p.z >= 440.0f) {
+                frond_min_g = std::min(frond_min_g, c.y);
+                frond_max_g = std::max(frond_max_g, c.y);
+                if (n.z > 0.25f) ++upward_frond_verts;
+                if (n.z < -0.25f) ++downward_frond_verts;
+            }
+        }
+        REQUIRE(upper_trunk_count >= 10u);
+        CHECK(std::abs(upper_trunk_x_sum / static_cast<float>(upper_trunk_count)) > 15.0f);
+        CHECK(upward_frond_verts >= 80u);
+        CHECK(downward_frond_verts >= 80u);
+        CHECK((frond_max_g - frond_min_g) > 0.18f);
+    }
+
+    SECTION("Cactus has fluted ribbed stem, 3D curved elbow arms, rounded dome crowns, and ridge-to-pleat shading") {
+        const MeshData cactus = ProceduralModels::BuildCactusTreeMesh(0);
+        verify_mesh_and_winding(cactus);
+        const Bounds b = compute_bounds(cactus);
+        CHECK(b.min_z == Approx(0.0f).margin(1e-3f));
+        CHECK(b.max_z >= 460.0f);
+        CHECK(b.max_z <= 530.0f);
+        // 3D arms spread in both X and Y.
+        CHECK((b.max_x - b.min_x) >= 200.0f);
+        CHECK((b.max_y - b.min_y) >= 120.0f);
+
+        float stem_min_r = 1e9f, stem_max_r = 0.0f;
+        float green_min = 1.0f, green_max = 0.0f;
+        bool has_dome_slope_normals = false;
+        for (size_t i = 0; i < cactus.positions.size(); ++i) {
+            const Vec3f& p = cactus.positions[i];
+            const Vec3f& n = cactus.normals[i];
+            const Vec3f& c = cactus.colors[i];
+            const float r = std::sqrt(p.x * p.x + p.y * p.y);
+            green_min = std::min(green_min, c.y);
+            green_max = std::max(green_max, c.y);
+            if (p.z >= 140.0f && p.z <= 170.0f && r < 65.0f) {
+                stem_min_r = std::min(stem_min_r, r);
+                stem_max_r = std::max(stem_max_r, r);
+            }
+            if (p.z >= b.max_z - 32.0f && n.z > 0.30f && n.z < 0.92f) {
+                has_dome_slope_normals = true;
+            }
+        }
+        // Vertical saguaro fluting modulates stem radius cleanly.
+        REQUIRE(stem_min_r < 1e8f);
+        CHECK((stem_max_r - stem_min_r) > 5.0f);
+        CHECK(has_dome_slope_normals);
+        CHECK((green_max - green_min) > 0.14f);
+    }
+
+    SECTION("Within-family variants 0..2 are valid, grounded, deterministic, and measurably distinct across every tree family") {
+        using TreeBuilderFn = MeshData (*)(uint32_t);
+        const std::array<TreeBuilderFn, 7> builders = {{
+            &ProceduralModels::BuildTreeMesh,
+            &ProceduralModels::BuildBroadleafTreeMesh,
+            &ProceduralModels::BuildConiferTreeMesh,
+            &ProceduralModels::BuildDyingTreeMesh,
+            &ProceduralModels::BuildDeadTreeMesh,
+            &ProceduralModels::BuildPalmTreeMesh,
+            &ProceduralModels::BuildCactusTreeMesh,
+        }};
+
+        for (TreeBuilderFn build : builders) {
+            const MeshData v0 = build(0);
+            const MeshData v1 = build(1);
+            const MeshData v2 = build(2);
+            const MeshData v3 = build(3);
+            for (const MeshData& m : {v0, v1, v2}) {
+                verify_mesh_and_winding(m);
+                const Bounds b = compute_bounds(m);
+                CHECK(b.min_z == Approx(0.0f).margin(1e-3f));
+                CHECK(b.max_z >= 390.0f);
+                CHECK(b.max_z <= 700.0f);
+                const size_t tris = m.indices.size() / 3u;
+                CHECK(tris >= 300u);
+                CHECK(tris <= 2200u);
+            }
+            // Deterministic wrap-around & distinct within-family silhouettes/palettes.
+            CHECK(meshes_identical(v0, v3));
+            CHECK_FALSE(meshes_identical(v0, v1));
+            CHECK_FALSE(meshes_identical(v1, v2));
+            CHECK_FALSE(meshes_identical(v0, v2));
+        }
     }
 }
 

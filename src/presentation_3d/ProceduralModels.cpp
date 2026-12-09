@@ -1487,6 +1487,181 @@ void AppendFoliageCluster(
     }
 }
 
+struct PalmFrondSpec {
+    Vec3f origin{};
+    float azimuth = 0.0f;
+    float length = 220.0f;
+    float max_width = 46.0f;
+    float lift_height = 55.0f;
+    float arch_drop = 95.0f;
+    float droop_v = 16.0f;
+    float roll = 0.0f;
+    float phase = 0.0f;
+    int steps = 7;
+    Vec3f rachis_color{};
+    Vec3f blade_base_color{};
+    Vec3f blade_tip_color{};
+    Vec3f underside_color{};
+};
+
+void AppendPalmFrond(MeshData& mesh, const PalmFrondSpec& spec) {
+    const int steps = std::max(4, spec.steps);
+    const size_t n_stations = static_cast<size_t>(steps);
+
+    const Vec3f fwd{std::cos(spec.azimuth), std::sin(spec.azimuth), 0.0f};
+    const Vec3f side{-std::sin(spec.azimuth), std::cos(spec.azimuth), 0.0f};
+    const Vec3f up{0.0f, 0.0f, 1.0f};
+
+    const float cr = std::cos(spec.roll);
+    const float sr = std::sin(spec.roll);
+    const Vec3f rolled_side = (side * cr + up * sr).Normalized();
+    const Vec3f rolled_up = (up * cr - side * sr).Normalized();
+
+    auto eval_spine = [&](float t) -> Vec3f {
+        const float r = spec.length * t;
+        const float z = spec.lift_height * std::sin(t * kPi * 0.72f) - spec.arch_drop * t * t;
+        return spec.origin + fwd * r + up * z;
+    };
+
+    std::vector<Vec3f> top_pts(n_stations);
+    std::vector<Vec3f> left_pts(n_stations);
+    std::vector<Vec3f> right_pts(n_stations);
+    std::vector<Vec3f> bot_pts(n_stations);
+    std::vector<Vec3f> col_top(n_stations);
+    std::vector<Vec3f> col_side(n_stations);
+    std::vector<Vec3f> col_bot(n_stations);
+
+    for (size_t s = 0; s < n_stations; ++s) {
+        const float t = static_cast<float>(s) / static_cast<float>(steps);
+        const Vec3f center = eval_spine(t);
+
+        // Tapered pinnate silhouette: narrow petiole base, broad mid-blade, subtle leaflet serration.
+        const float env = (s == 0u)
+            ? 0.16f
+            : std::clamp(0.18f + 0.88f * std::pow(std::sin(t * kPi), 0.72f), 0.14f, 1.0f);
+        const float serrate = (s == 0u) ? 1.0f : (0.90f + 0.10f * std::sin(t * 20.0f + spec.phase));
+        const float half_w = spec.max_width * env * serrate;
+        const float ridge_h = std::max(2.2f, 5.5f * (1.0f - 0.65f * t));
+        const float leaflet_droop = spec.droop_v * (0.25f + 0.75f * env);
+
+        top_pts[s] = center + rolled_up * ridge_h;
+        left_pts[s] = center - rolled_side * half_w - rolled_up * leaflet_droop;
+        right_pts[s] = center + rolled_side * half_w - rolled_up * leaflet_droop;
+        bot_pts[s] = center - rolled_up * (ridge_h * 0.85f + leaflet_droop * 0.45f);
+
+        const float mottle = 0.06f * std::sin(9.0f * t + spec.phase);
+        col_top[s] = ClampColor(LerpVec3(spec.rachis_color, spec.blade_tip_color, 0.35f + 0.55f * t) * (1.0f + mottle));
+        col_side[s] = ClampColor(LerpVec3(spec.blade_base_color, spec.blade_tip_color, t) * (1.0f + mottle));
+        col_bot[s] = ClampColor(LerpVec3(spec.underside_color, spec.blade_base_color * 0.72f, 0.45f * t));
+    }
+
+    const Vec3f tip_pt = eval_spine(1.0f);
+    const Vec3f tip_col = ClampColor(spec.blade_tip_color * 1.04f);
+
+    auto oriented_quad = [&](const Vec3f& a, const Vec3f& b, const Vec3f& c, const Vec3f& d,
+                             const Vec3f& outward_hint,
+                             const Vec2f& uva, const Vec2f& uvb, const Vec2f& uvc, const Vec2f& uvd,
+                             const Vec3f& ca, const Vec3f& cb, const Vec3f& cc, const Vec3f& cd) {
+        Vec3f n = Vec3f::Cross(b - a, c - a) + Vec3f::Cross(c - a, d - a);
+        if (n.LengthSquared() <= 1e-8f) {
+            n = outward_hint.Normalized();
+        } else {
+            n = n.Normalized();
+            if (Dot(n, outward_hint) < 0.0f) {
+                n = n * -1.0f;
+            }
+        }
+        AppendSmoothColoredQuadUE5(mesh, a, b, c, d, n, n, n, n, uva, uvb, uvc, uvd, ca, cb, cc, cd);
+    };
+
+    auto oriented_tri = [&](const Vec3f& a, const Vec3f& b, const Vec3f& c,
+                            const Vec3f& outward_hint,
+                            const Vec2f& uva, const Vec2f& uvb, const Vec2f& uvc,
+                            const Vec3f& ca, const Vec3f& cb, const Vec3f& cc) {
+        Vec3f n = Vec3f::Cross(b - a, c - a);
+        if (n.LengthSquared() <= 1e-8f) {
+            n = outward_hint.Normalized();
+        } else {
+            n = n.Normalized();
+            if (Dot(n, outward_hint) < 0.0f) {
+                n = n * -1.0f;
+            }
+        }
+        AppendSmoothColoredTriUE5(mesh, a, b, c, n, n, n, uva, uvb, uvc, ca, cb, cc);
+    };
+
+    for (size_t s = 0; s + 1u < n_stations; ++s) {
+        const float v0 = static_cast<float>(s) / static_cast<float>(steps);
+        const float v1 = static_cast<float>(s + 1u) / static_cast<float>(steps);
+        // Upper-left & upper-right sunlit leaflet slopes
+        oriented_quad(top_pts[s], left_pts[s], left_pts[s + 1u], top_pts[s + 1u],
+            (rolled_up - rolled_side * 0.45f).Normalized(),
+            {0.5f, v0}, {0.0f, v0}, {0.0f, v1}, {0.5f, v1},
+            col_top[s], col_side[s], col_side[s + 1u], col_top[s + 1u]);
+        oriented_quad(top_pts[s], top_pts[s + 1u], right_pts[s + 1u], right_pts[s],
+            (rolled_up + rolled_side * 0.45f).Normalized(),
+            {0.5f, v0}, {0.5f, v1}, {1.0f, v1}, {1.0f, v0},
+            col_top[s], col_top[s + 1u], col_side[s + 1u], col_side[s]);
+        // Lower-left & lower-right shadowed undersides
+        oriented_quad(bot_pts[s], bot_pts[s + 1u], left_pts[s + 1u], left_pts[s],
+            (rolled_up * -1.0f - rolled_side * 0.35f).Normalized(),
+            {0.5f, v0}, {0.5f, v1}, {0.0f, v1}, {0.0f, v0},
+            col_bot[s], col_bot[s + 1u], col_side[s + 1u], col_side[s]);
+        oriented_quad(bot_pts[s], right_pts[s], right_pts[s + 1u], bot_pts[s + 1u],
+            (rolled_up * -1.0f + rolled_side * 0.35f).Normalized(),
+            {0.5f, v0}, {1.0f, v0}, {1.0f, v1}, {0.5f, v1},
+            col_bot[s], col_side[s], col_side[s + 1u], col_bot[s + 1u]);
+    }
+
+    const size_t last = n_stations - 1u;
+    const float vl = static_cast<float>(last) / static_cast<float>(steps);
+    oriented_tri(top_pts[last], left_pts[last], tip_pt,
+        (rolled_up - rolled_side * 0.4f).Normalized(),
+        {0.5f, vl}, {0.0f, vl}, {0.5f, 1.0f},
+        col_top[last], col_side[last], tip_col);
+    oriented_tri(top_pts[last], tip_pt, right_pts[last],
+        (rolled_up + rolled_side * 0.4f).Normalized(),
+        {0.5f, vl}, {0.5f, 1.0f}, {1.0f, vl},
+        col_top[last], tip_col, col_side[last]);
+    oriented_tri(bot_pts[last], tip_pt, left_pts[last],
+        (rolled_up * -1.0f - rolled_side * 0.3f).Normalized(),
+        {0.5f, vl}, {0.5f, 1.0f}, {0.0f, vl},
+        col_bot[last], tip_col, col_side[last]);
+    oriented_tri(bot_pts[last], right_pts[last], tip_pt,
+        (rolled_up * -1.0f + rolled_side * 0.3f).Normalized(),
+        {0.5f, vl}, {1.0f, vl}, {0.5f, 1.0f},
+        col_bot[last], col_side[last], tip_col);
+}
+
+void AppendDomedTube(
+    MeshData& mesh,
+    const std::vector<WoodRing>& rings,
+    int segments,
+    const Vec3f& ridge_color,
+    const Vec3f& valley_color,
+    float dome_height,
+    bool flat_base = false) {
+    if (rings.size() < 2u) {
+        return;
+    }
+    std::vector<WoodRing> domed = rings;
+    const WoodRing& last = rings.back();
+    const Vec3f tip_dir = (last.center - rings[rings.size() - 2u].center).Normalized();
+    const float h = std::max(dome_height, last.radius * 0.65f);
+    for (int k = 1; k <= 3; ++k) {
+        const float phi = static_cast<float>(k) * (kPi * 0.5f) / 3.4f;
+        const float cp = std::cos(phi);
+        const float sp = std::sin(phi);
+        WoodRing r = last;
+        r.center = last.center + tip_dir * (h * sp);
+        r.radius = std::max(3.5f, last.radius * cp);
+        r.flute_amp = last.flute_amp * cp;
+        r.shade = std::min(1.12f, last.shade + 0.08f * sp);
+        domed.push_back(r);
+    }
+    AppendWoodTube(mesh, domed, segments, ridge_color, valley_color, true, flat_base);
+}
+
 }  // namespace
 
 MeshData ProceduralModels::BuildLocomotiveMesh(uint8_t model_id) {
@@ -2036,22 +2211,99 @@ MeshData ProceduralModels::BuildIndustryMesh(uint8_t cargo_slot) {
     return m;
 }
 
-MeshData ProceduralModels::BuildTreeMesh() {
+MeshData ProceduralModels::BuildTreeMesh(uint32_t variant) {
     MeshData m;
-    // Tapered bark trunk, dense irregular crown lobes and subtle leaf-color
-    // breakup. Overlapping volumes are kept inside a shared species silhouette.
-    AppendCylinderZ(m, {0.0f, 0.0f, 0.0f}, 34.0f, 20.0f, 185.0f, 8, {0.40f, 0.26f, 0.15f});
-    auto AddCrownLobe = [&m](const Vec3f& center, const Vec3f& radii, const Vec3f& color, int segments) {
-        const size_t first = m.positions.size();
-        AppendEllipsoid(m, center, radii, segments, std::max(8, segments / 2), color);
-        ApplyFoliageVariation(m, first, center, radii, 0.16f);
+    // Temperate upright deciduous species (distinct from the wide spreading oak
+    // in BuildBroadleafTreeMesh): root-flared curved bark trunk, ascending
+    // structural limbs, and organically sculpted multi-tiered foliage clusters.
+    const uint32_t species = variant % 3u;
+
+    Vec3f bark_ridge{0.42f, 0.31f, 0.21f};
+    Vec3f bark_furrow{0.25f, 0.18f, 0.12f};
+    Vec3f leaf_base{0.15f, 0.42f, 0.14f};
+    Vec3f leaf_mid{0.19f, 0.47f, 0.15f};
+    Vec3f leaf_sun{0.24f, 0.52f, 0.17f};
+    float h_scale = 1.0f;
+    float r_scale = 1.0f;
+    float lean_x = 1.0f;
+    float phase_off = 0.0f;
+
+    if (species == 1u) {
+        // Silver birch: pale silvery bark with dark fissures, taller airy crown.
+        bark_ridge = {0.74f, 0.72f, 0.68f};
+        bark_furrow = {0.26f, 0.24f, 0.22f};
+        leaf_base = {0.20f, 0.46f, 0.15f};
+        leaf_mid = {0.26f, 0.53f, 0.17f};
+        leaf_sun = {0.33f, 0.58f, 0.19f};
+        h_scale = 1.06f;
+        r_scale = 0.88f;
+        lean_x = -1.2f;
+        phase_off = 1.7f;
+    } else if (species == 2u) {
+        // Field maple/alder: warm reddish-brown bark, fuller mid-canopy.
+        bark_ridge = {0.44f, 0.28f, 0.18f};
+        bark_furrow = {0.27f, 0.16f, 0.10f};
+        leaf_base = {0.18f, 0.40f, 0.12f};
+        leaf_mid = {0.24f, 0.46f, 0.13f};
+        leaf_sun = {0.31f, 0.51f, 0.15f};
+        h_scale = 0.94f;
+        r_scale = 1.06f;
+        lean_x = 0.6f;
+        phase_off = 3.1f;
+    }
+
+    const std::vector<WoodRing> trunk_rings = {
+        {{ 0.0f,         0.0f,   0.0f},            38.0f * r_scale, 0.20f, 5, 0.55f + phase_off, 0.74f},
+        {{ 2.5f * lean_x, 1.5f,  42.0f * h_scale}, 27.0f * r_scale, 0.09f, 5, 0.55f + phase_off, 0.90f},
+        {{ 5.5f * lean_x, 2.5f, 112.0f * h_scale}, 22.0f * r_scale, 0.03f, 5, 0.55f + phase_off, 1.00f},
+        {{ 3.0f * lean_x, -1.5f, 184.0f * h_scale}, 18.0f * r_scale, 0.01f, 5, 0.55f + phase_off, 0.92f},
+        {{-1.5f * lean_x, -2.5f, 248.0f * h_scale}, 13.5f * r_scale, 0.00f, 5, 0.55f + phase_off, 0.78f},
+        {{-2.0f * lean_x,  0.5f, 298.0f * h_scale},  8.5f * r_scale, 0.00f, 5, 0.55f + phase_off, 0.68f},
     };
-    AddCrownLobe({0.0f, 0.0f, 238.0f}, {142.0f, 128.0f, 178.0f}, {0.14f, 0.39f, 0.14f}, 24);
-    AddCrownLobe({-58.0f, 26.0f, 284.0f}, {101.0f, 94.0f, 126.0f}, {0.18f, 0.45f, 0.15f}, 20);
-    AddCrownLobe({54.0f, -36.0f, 300.0f}, {102.0f, 88.0f, 124.0f}, {0.20f, 0.48f, 0.16f}, 20);
-    AddCrownLobe({-18.0f, -58.0f, 336.0f}, {82.0f, 76.0f, 98.0f}, {0.17f, 0.43f, 0.14f}, 18);
-    AddCrownLobe({68.0f, 42.0f, 350.0f}, {78.0f, 73.0f, 96.0f}, {0.23f, 0.50f, 0.17f}, 18);
-    AddCrownLobe({-4.0f, 8.0f, 390.0f}, {58.0f, 56.0f, 79.0f}, {0.24f, 0.51f, 0.18f}, 16);
+    AppendWoodTube(m, trunk_rings, 10, bark_ridge, bark_furrow, true, true);
+
+    const std::array<std::vector<WoodRing>, 4> limbs = {{
+        {
+            {{  2.0f * lean_x,  -1.0f, 178.0f * h_scale}, 12.5f * r_scale, 0.0f, 4, 0.2f, 0.84f},
+            {{-36.0f * r_scale, 28.0f * r_scale, 234.0f * h_scale}, 8.5f * r_scale, 0.0f, 4, 0.2f, 0.74f},
+            {{-66.0f * r_scale, 46.0f * r_scale, 288.0f * h_scale}, 5.0f * r_scale, 0.0f, 4, 0.2f, 0.64f},
+        },
+        {
+            {{  2.5f * lean_x,  -1.5f, 188.0f * h_scale}, 12.0f * r_scale, 0.0f, 4, 1.1f, 0.84f},
+            {{ 42.0f * r_scale, -26.0f * r_scale, 246.0f * h_scale}, 8.0f * r_scale, 0.0f, 4, 1.1f, 0.74f},
+            {{ 70.0f * r_scale, -44.0f * r_scale, 298.0f * h_scale}, 4.8f * r_scale, 0.0f, 4, 1.1f, 0.64f},
+        },
+        {
+            {{ -0.5f * lean_x,  -2.0f, 206.0f * h_scale}, 10.5f * r_scale, 0.0f, 4, 2.0f, 0.80f},
+            {{-18.0f * r_scale, -44.0f * r_scale, 266.0f * h_scale}, 6.8f * r_scale, 0.0f, 4, 2.0f, 0.70f},
+            {{-28.0f * r_scale, -68.0f * r_scale, 322.0f * h_scale}, 4.2f * r_scale, 0.0f, 4, 2.0f, 0.62f},
+        },
+        {
+            {{ -1.0f * lean_x,   1.0f, 214.0f * h_scale}, 10.0f * r_scale, 0.0f, 4, 2.9f, 0.80f},
+            {{ 28.0f * r_scale,  38.0f * r_scale, 276.0f * h_scale}, 6.5f * r_scale, 0.0f, 4, 2.9f, 0.70f},
+            {{ 46.0f * r_scale,  62.0f * r_scale, 332.0f * h_scale}, 4.0f * r_scale, 0.0f, 4, 2.9f, 0.62f},
+        },
+    }};
+    for (const auto& limb : limbs) {
+        AppendWoodTube(m, limb, 6, bark_ridge, bark_furrow, true);
+    }
+
+    const Vec3f crown_center{0.0f, 0.0f, 336.0f * h_scale};
+    const Vec3f crown_radii{136.0f * r_scale, 130.0f * r_scale, 162.0f * h_scale};
+    const std::array<FoliageClusterSpec, 9> clusters = {{
+        {{  0.0f,            0.0f,            288.0f * h_scale}, { 88.0f * r_scale, 84.0f * r_scale, 84.0f * h_scale}, 10, 6, 0.13f, 0.22f, 0.40f + phase_off, leaf_base},
+        {{-64.0f * r_scale,  38.0f * r_scale, 286.0f * h_scale}, { 68.0f * r_scale, 64.0f * r_scale, 66.0f * h_scale}, 10, 6, 0.15f, 0.24f, 1.35f + phase_off, leaf_mid},
+        {{ 66.0f * r_scale, -38.0f * r_scale, 294.0f * h_scale}, { 68.0f * r_scale, 62.0f * r_scale, 64.0f * h_scale}, 10, 6, 0.15f, 0.24f, 2.50f + phase_off, leaf_base},
+        {{-24.0f * r_scale, -68.0f * r_scale, 318.0f * h_scale}, { 64.0f * r_scale, 60.0f * r_scale, 66.0f * h_scale}, 10, 6, 0.14f, 0.20f, 3.65f + phase_off, leaf_mid},
+        {{ 48.0f * r_scale,  56.0f * r_scale, 330.0f * h_scale}, { 64.0f * r_scale, 60.0f * r_scale, 68.0f * h_scale}, 10, 6, 0.14f, 0.20f, 4.80f + phase_off, leaf_mid},
+        {{-54.0f * r_scale, -14.0f * r_scale, 358.0f * h_scale}, { 62.0f * r_scale, 58.0f * r_scale, 64.0f * h_scale}, 10, 5, 0.14f, 0.16f, 5.55f + phase_off, leaf_mid},
+        {{ 44.0f * r_scale,  12.0f * r_scale, 372.0f * h_scale}, { 60.0f * r_scale, 56.0f * r_scale, 62.0f * h_scale}, 10, 5, 0.14f, 0.14f, 0.95f + phase_off, leaf_sun},
+        {{-12.0f * r_scale,  22.0f * r_scale, 412.0f * h_scale}, { 58.0f * r_scale, 54.0f * r_scale, 58.0f * h_scale}, 10, 5, 0.14f, 0.10f, 2.25f + phase_off, leaf_sun},
+        {{ 10.0f * r_scale, -10.0f * r_scale, 434.0f * h_scale}, { 44.0f * r_scale, 42.0f * r_scale, 46.0f * h_scale},  8, 5, 0.13f, 0.08f, 3.90f + phase_off, leaf_sun},
+    }};
+    for (const FoliageClusterSpec& cluster : clusters) {
+        AppendFoliageCluster(m, cluster, crown_center, crown_radii);
+    }
     return m;
 }
 
@@ -2878,55 +3130,87 @@ MeshData ProceduralModels::BuildTallFlatsMesh() {
     return m;
 }
 
-MeshData ProceduralModels::BuildBroadleafTreeMesh() {
+MeshData ProceduralModels::BuildBroadleafTreeMesh(uint32_t variant) {
     MeshData m;
-    // Temperate oak/beech: root-flared, gently curved bark trunk, forked primary
+    // Temperate broadleaf family (variant 0: spreading oak, 1: copper/spreading
+    // beech, 2: chestnut/linden): root-flared curved bark trunk, forked primary
     // structural limbs reaching under the canopy skirt, and sculpted multi-tiered
     // foliage clusters with warm-sunlit / cool-shaded leaf-mass vertex coloring.
-    const Vec3f bark_ridge{0.40f, 0.29f, 0.18f};
-    const Vec3f bark_furrow{0.24f, 0.17f, 0.11f};
+    const uint32_t species = variant % 3u;
+
+    Vec3f bark_ridge{0.40f, 0.29f, 0.18f};
+    Vec3f bark_furrow{0.24f, 0.17f, 0.11f};
+    Vec3f leaf_tint{1.0f, 1.0f, 1.0f};
+    float spread = 1.0f;
+    float h_scale = 1.0f;
+    float lean_sign = 1.0f;
+    float phase_off = 0.0f;
+
+    if (species == 1u) {
+        // Spreading beech: smoother gray-brown bark, wider domed canopy, warm sunlit tips.
+        bark_ridge = {0.44f, 0.39f, 0.33f};
+        bark_furrow = {0.27f, 0.23f, 0.19f};
+        leaf_tint = {1.12f, 0.96f, 0.88f};
+        spread = 1.06f;
+        h_scale = 0.97f;
+        lean_sign = -1.0f;
+        phase_off = 1.45f;
+    } else if (species == 2u) {
+        // Chestnut/linden: stouter trunk, slightly taller layered crown, fresh meadow green.
+        bark_ridge = {0.37f, 0.26f, 0.16f};
+        bark_furrow = {0.21f, 0.14f, 0.09f};
+        leaf_tint = {0.95f, 1.07f, 1.04f};
+        spread = 0.95f;
+        h_scale = 1.05f;
+        lean_sign = 0.75f;
+        phase_off = 2.85f;
+    }
+
+    auto tint_leaf = [&leaf_tint](const Vec3f& c) -> Vec3f {
+        return ClampColor({c.x * leaf_tint.x, c.y * leaf_tint.y, c.z * leaf_tint.z});
+    };
 
     const std::vector<WoodRing> trunk_rings = {
-        {{ 0.0f,  0.0f,   0.0f}, 49.0f, 0.22f, 5, 0.35f, 0.72f},
-        {{ 2.0f, -1.0f,  36.0f}, 35.0f, 0.11f, 5, 0.35f, 0.88f},
-        {{ 5.0f, -2.5f,  92.0f}, 29.0f, 0.04f, 5, 0.35f, 1.00f},
-        {{ 3.0f,  1.0f, 152.0f}, 25.5f, 0.02f, 5, 0.35f, 0.94f},
-        {{-1.0f,  3.0f, 198.0f}, 21.0f, 0.00f, 5, 0.35f, 0.78f},
-        {{-2.0f,  2.0f, 232.0f}, 13.0f, 0.00f, 5, 0.35f, 0.66f},
+        {{ 0.0f,             0.0f,             0.0f},            49.0f * spread, 0.22f, 5, 0.35f + phase_off, 0.72f},
+        {{ 2.0f * lean_sign, -1.0f * lean_sign, 36.0f * h_scale}, 35.0f,         0.11f, 5, 0.35f + phase_off, 0.88f},
+        {{ 5.0f * lean_sign, -2.5f * lean_sign, 92.0f * h_scale}, 29.0f,         0.04f, 5, 0.35f + phase_off, 1.00f},
+        {{ 3.0f * lean_sign,  1.0f * lean_sign, 152.0f * h_scale}, 25.5f,        0.02f, 5, 0.35f + phase_off, 0.94f},
+        {{-1.0f * lean_sign,  3.0f * lean_sign, 198.0f * h_scale}, 21.0f,        0.00f, 5, 0.35f + phase_off, 0.78f},
+        {{-2.0f * lean_sign,  2.0f * lean_sign, 232.0f * h_scale}, 13.0f,        0.00f, 5, 0.35f + phase_off, 0.66f},
     };
     AppendWoodTube(m, trunk_rings, 10, bark_ridge, bark_furrow, true, true);
 
     // Four primary boughs + two upward secondary forks visibly anchor the
     // spreading crown to the trunk from isometric and low camera angles.
     const std::vector<WoodRing> limb_wnw = {
-        {{   2.0f,  0.0f, 156.0f}, 16.5f, 0.0f, 4, 0.0f, 0.84f},
-        {{ -44.0f, 24.0f, 194.0f}, 12.5f, 0.0f, 4, 0.0f, 0.78f},
-        {{ -88.0f, 44.0f, 234.0f},  8.5f, 0.0f, 4, 0.0f, 0.68f},
-        {{-112.0f, 54.0f, 266.0f},  5.0f, 0.0f, 4, 0.0f, 0.60f},
+        {{   2.0f * lean_sign,  0.0f,          156.0f * h_scale}, 16.5f, 0.0f, 4, 0.0f, 0.84f},
+        {{ -44.0f * spread,    24.0f * spread, 194.0f * h_scale}, 12.5f, 0.0f, 4, 0.0f, 0.78f},
+        {{ -88.0f * spread,    44.0f * spread, 234.0f * h_scale},  8.5f, 0.0f, 4, 0.0f, 0.68f},
+        {{-112.0f * spread,    54.0f * spread, 266.0f * h_scale},  5.0f, 0.0f, 4, 0.0f, 0.60f},
     };
     const std::vector<WoodRing> limb_ese = {
-        {{  3.0f,  -1.0f, 162.0f}, 16.0f, 0.0f, 4, 0.8f, 0.84f},
-        {{ 46.0f, -32.0f, 200.0f}, 12.0f, 0.0f, 4, 0.8f, 0.78f},
-        {{ 90.0f, -54.0f, 238.0f},  8.0f, 0.0f, 4, 0.8f, 0.68f},
-        {{112.0f, -62.0f, 268.0f},  5.0f, 0.0f, 4, 0.8f, 0.60f},
+        {{  3.0f * lean_sign,  -1.0f,          162.0f * h_scale}, 16.0f, 0.0f, 4, 0.8f, 0.84f},
+        {{ 46.0f * spread,    -32.0f * spread, 200.0f * h_scale}, 12.0f, 0.0f, 4, 0.8f, 0.78f},
+        {{ 90.0f * spread,    -54.0f * spread, 238.0f * h_scale},  8.0f, 0.0f, 4, 0.8f, 0.68f},
+        {{112.0f * spread,    -62.0f * spread, 268.0f * h_scale},  5.0f, 0.0f, 4, 0.8f, 0.60f},
     };
     const std::vector<WoodRing> limb_ssw = {
-        {{  0.0f,  -2.0f, 170.0f}, 14.5f, 0.0f, 4, 1.6f, 0.82f},
-        {{-18.0f, -46.0f, 210.0f}, 10.5f, 0.0f, 4, 1.6f, 0.74f},
-        {{-34.0f, -84.0f, 250.0f},  7.0f, 0.0f, 4, 1.6f, 0.64f},
+        {{  0.0f,              -2.0f,          170.0f * h_scale}, 14.5f, 0.0f, 4, 1.6f, 0.82f},
+        {{-18.0f * spread,    -46.0f * spread, 210.0f * h_scale}, 10.5f, 0.0f, 4, 1.6f, 0.74f},
+        {{-34.0f * spread,    -84.0f * spread, 250.0f * h_scale},  7.0f, 0.0f, 4, 1.6f, 0.64f},
     };
     const std::vector<WoodRing> limb_nne = {
-        {{ -1.0f,   2.0f, 176.0f}, 15.0f, 0.0f, 4, 2.4f, 0.82f},
-        {{ 36.0f,  42.0f, 216.0f}, 11.0f, 0.0f, 4, 2.4f, 0.74f},
-        {{ 70.0f,  74.0f, 258.0f},  7.0f, 0.0f, 4, 2.4f, 0.64f},
+        {{ -1.0f * lean_sign,   2.0f,          176.0f * h_scale}, 15.0f, 0.0f, 4, 2.4f, 0.82f},
+        {{ 36.0f * spread,     42.0f * spread, 216.0f * h_scale}, 11.0f, 0.0f, 4, 2.4f, 0.74f},
+        {{ 70.0f * spread,     74.0f * spread, 258.0f * h_scale},  7.0f, 0.0f, 4, 2.4f, 0.64f},
     };
     const std::vector<WoodRing> fork_west = {
-        {{-44.0f, 24.0f, 194.0f}, 9.5f, 0.0f, 4, 0.4f, 0.76f},
-        {{-54.0f, -8.0f, 248.0f}, 5.5f, 0.0f, 4, 0.4f, 0.64f},
+        {{-44.0f * spread,     24.0f * spread, 194.0f * h_scale},  9.5f, 0.0f, 4, 0.4f, 0.76f},
+        {{-54.0f * spread,     -8.0f * spread, 248.0f * h_scale},  5.5f, 0.0f, 4, 0.4f, 0.64f},
     };
     const std::vector<WoodRing> fork_east = {
-        {{ 46.0f, -32.0f, 200.0f}, 9.5f, 0.0f, 4, 1.2f, 0.76f},
-        {{ 58.0f,  12.0f, 256.0f}, 5.5f, 0.0f, 4, 1.2f, 0.64f},
+        {{ 46.0f * spread,    -32.0f * spread, 200.0f * h_scale},  9.5f, 0.0f, 4, 1.2f, 0.76f},
+        {{ 58.0f * spread,     12.0f * spread, 256.0f * h_scale},  5.5f, 0.0f, 4, 1.2f, 0.64f},
     };
     AppendWoodTube(m, limb_wnw, 6, bark_ridge, bark_furrow, true);
     AppendWoodTube(m, limb_ese, 6, bark_ridge, bark_furrow, true);
@@ -2935,24 +3219,24 @@ MeshData ProceduralModels::BuildBroadleafTreeMesh() {
     AppendWoodTube(m, fork_west, 5, bark_ridge, bark_furrow, true);
     AppendWoodTube(m, fork_east, 5, bark_ridge, bark_furrow, true);
 
-    // Sculpted, organically displaced oak crown clusters (~1,320 tris total with trunk & boughs).
-    const Vec3f crown_center{0.0f, 0.0f, 292.0f};
-    const Vec3f crown_radii{175.0f, 165.0f, 152.0f};
+    // Sculpted, organically displaced broadleaf crown clusters (~1,320 tris total with trunk & boughs).
+    const Vec3f crown_center{0.0f, 0.0f, 292.0f * h_scale};
+    const Vec3f crown_radii{175.0f * spread, 165.0f * spread, 152.0f * h_scale};
     const std::array<FoliageClusterSpec, 10> clusters = {{
         // Inner core filler around the main branch crotch
-        {{  0.0f,   2.0f, 276.0f}, {106.0f, 100.0f, 86.0f}, 10, 6, 0.11f, 0.20f, 0.30f, {0.16f, 0.41f, 0.13f}},
+        {{  0.0f,            2.0f,            276.0f * h_scale}, {106.0f * spread, 100.0f * spread, 86.0f * h_scale}, 10, 6, 0.11f, 0.20f, 0.30f + phase_off, tint_leaf({0.16f, 0.41f, 0.13f})},
         // Four wide lower/mid bough shelves anchored over the primary limbs
-        {{-94.0f,  46.0f, 268.0f}, { 86.0f,  78.0f, 66.0f}, 12, 6, 0.15f, 0.26f, 1.20f, {0.19f, 0.46f, 0.14f}},
-        {{ 92.0f, -52.0f, 262.0f}, { 88.0f,  76.0f, 64.0f}, 12, 6, 0.15f, 0.26f, 2.40f, {0.17f, 0.43f, 0.13f}},
-        {{-34.0f, -88.0f, 276.0f}, { 80.0f,  76.0f, 62.0f}, 12, 6, 0.15f, 0.24f, 3.70f, {0.18f, 0.45f, 0.14f}},
-        {{ 72.0f,  74.0f, 286.0f}, { 82.0f,  74.0f, 66.0f}, 12, 6, 0.15f, 0.24f, 4.90f, {0.20f, 0.48f, 0.15f}},
+        {{-94.0f * spread,  46.0f * spread,   268.0f * h_scale}, { 86.0f * spread,  78.0f * spread, 66.0f * h_scale}, 12, 6, 0.15f, 0.26f, 1.20f + phase_off, tint_leaf({0.19f, 0.46f, 0.14f})},
+        {{ 92.0f * spread, -52.0f * spread,   262.0f * h_scale}, { 88.0f * spread,  76.0f * spread, 64.0f * h_scale}, 12, 6, 0.15f, 0.26f, 2.40f + phase_off, tint_leaf({0.17f, 0.43f, 0.13f})},
+        {{-34.0f * spread, -88.0f * spread,   276.0f * h_scale}, { 80.0f * spread,  76.0f * spread, 62.0f * h_scale}, 12, 6, 0.15f, 0.24f, 3.70f + phase_off, tint_leaf({0.18f, 0.45f, 0.14f})},
+        {{ 72.0f * spread,  74.0f * spread,   286.0f * h_scale}, { 82.0f * spread,  74.0f * spread, 66.0f * h_scale}, 12, 6, 0.15f, 0.24f, 4.90f + phase_off, tint_leaf({0.20f, 0.48f, 0.15f})},
         // Three staggered mid-upper billowy crown lobes
-        {{-26.0f,  86.0f, 314.0f}, { 76.0f,  70.0f, 62.0f}, 10, 6, 0.14f, 0.18f, 5.60f, {0.21f, 0.49f, 0.15f}},
-        {{ 96.0f,  16.0f, 322.0f}, { 74.0f,  68.0f, 62.0f}, 10, 6, 0.14f, 0.18f, 0.90f, {0.22f, 0.50f, 0.16f}},
-        {{-78.0f, -36.0f, 326.0f}, { 74.0f,  68.0f, 60.0f}, 10, 6, 0.14f, 0.18f, 2.10f, {0.20f, 0.47f, 0.15f}},
+        {{-26.0f * spread,  86.0f * spread,   314.0f * h_scale}, { 76.0f * spread,  70.0f * spread, 62.0f * h_scale}, 10, 6, 0.14f, 0.18f, 5.60f + phase_off, tint_leaf({0.21f, 0.49f, 0.15f})},
+        {{ 96.0f * spread,  16.0f * spread,   322.0f * h_scale}, { 74.0f * spread,  68.0f * spread, 62.0f * h_scale}, 10, 6, 0.14f, 0.18f, 0.90f + phase_off, tint_leaf({0.22f, 0.50f, 0.16f})},
+        {{-78.0f * spread, -36.0f * spread,   326.0f * h_scale}, { 74.0f * spread,  68.0f * spread, 60.0f * h_scale}, 10, 6, 0.14f, 0.18f, 2.10f + phase_off, tint_leaf({0.20f, 0.47f, 0.15f})},
         // Asymmetric sunlit upper crown dome and crest tuft
-        {{-10.0f,  12.0f, 376.0f}, { 80.0f,  74.0f, 66.0f}, 10, 5, 0.14f, 0.12f, 3.30f, {0.23f, 0.52f, 0.16f}},
-        {{ 36.0f, -18.0f, 386.0f}, { 62.0f,  58.0f, 54.0f}, 10, 5, 0.15f, 0.12f, 4.50f, {0.24f, 0.54f, 0.17f}},
+        {{-10.0f * spread,  12.0f * spread,   376.0f * h_scale}, { 80.0f * spread,  74.0f * spread, 66.0f * h_scale}, 10, 5, 0.14f, 0.12f, 3.30f + phase_off, tint_leaf({0.23f, 0.52f, 0.16f})},
+        {{ 36.0f * spread, -18.0f * spread,   386.0f * h_scale}, { 62.0f * spread,  58.0f * spread, 54.0f * h_scale}, 10, 5, 0.15f, 0.12f, 4.50f + phase_off, tint_leaf({0.24f, 0.54f, 0.17f})},
     }};
     for (const FoliageClusterSpec& cluster : clusters) {
         AppendFoliageCluster(m, cluster, crown_center, crown_radii);
@@ -2960,68 +3244,239 @@ MeshData ProceduralModels::BuildBroadleafTreeMesh() {
     return m;
 }
 
-MeshData ProceduralModels::BuildDyingTreeMesh() {
+MeshData ProceduralModels::BuildDyingTreeMesh(uint32_t variant) {
     MeshData m;
-    const Vec3f bark{0.34f, 0.24f, 0.16f};
-    const Vec3f amber{0.68f, 0.37f, 0.10f};
-    const Vec3f gold{0.79f, 0.55f, 0.14f};
-    AppendCylinderZ(m, {0.0f, 0.0f, 0.0f}, 38.0f, 18.0f, 500.0f, 10, bark);
-    // Sparse late-season foliage keeps the native dying stages visibly
-    // distinct from healthy green canopies without shrinking the tree away.
-    AppendEllipsoid(m, {0.0f, 0.0f, 284.0f}, {132.0f, 116.0f, 94.0f}, 18, 9, amber);
-    AppendEllipsoid(m, {-75.0f, 34.0f, 330.0f}, {76.0f, 70.0f, 70.0f}, 14, 8, gold);
-    AppendEllipsoid(m, {78.0f, -42.0f, 306.0f}, {72.0f, 68.0f, 66.0f}, 14, 8, amber);
-    AppendEllipsoid(m, {10.0f, 8.0f, 390.0f}, {54.0f, 52.0f, 48.0f}, 12, 7, gold);
-    return m;
-}
+    // OpenTTD TreeGrowthStage::Dying1/Dying2: root-flared leaning weathered trunk,
+    // exposed bare structural boughs and upper snag tips, plus sparse organically
+    // sculpted autumn/senescent foliage tufts so deadwood shows through the crown.
+    const uint32_t species = variant % 3u;
+    const Vec3f bark_ridge = (species == 1u) ? Vec3f{0.39f, 0.30f, 0.22f} : Vec3f{0.35f, 0.26f, 0.18f};
+    const Vec3f bark_furrow{0.21f, 0.15f, 0.10f};
+    const Vec3f amber = (species == 2u) ? Vec3f{0.58f, 0.28f, 0.11f} : Vec3f{0.68f, 0.37f, 0.11f};
+    const Vec3f russet = (species == 1u) ? Vec3f{0.62f, 0.30f, 0.10f} : Vec3f{0.56f, 0.31f, 0.11f};
+    const Vec3f gold = (species == 2u) ? Vec3f{0.66f, 0.42f, 0.14f} : Vec3f{0.78f, 0.52f, 0.14f};
 
-MeshData ProceduralModels::BuildDeadTreeMesh() {
-    MeshData m;
-    const Vec3f bark{0.34f, 0.27f, 0.21f};
-    AppendCylinderZ(m, {0.0f, 0.0f, 0.0f}, 38.0f, 13.0f, 500.0f, 10, bark);
-    auto append_branch = [&m, &bark](const Vec3f& center, float length, float radians) {
-        const size_t first_vertex = m.positions.size();
-        AppendCylinderX(m, center, 18.0f, length, 8, bark);
-        RotateMeshRangeAroundY(m, first_vertex, center, radians);
-    };
-    append_branch({-8.0f, 0.0f, 175.0f}, 210.0f, 0.58f);
-    append_branch({12.0f, 0.0f, 250.0f}, 230.0f, -0.52f);
-    append_branch({-4.0f, 0.0f, 332.0f}, 175.0f, 0.64f);
-    append_branch({8.0f, 0.0f, 402.0f}, 132.0f, -0.60f);
-    return m;
-}
-
-MeshData ProceduralModels::BuildConiferTreeMesh() {
-    MeshData m;
-    // Temperate spruce/fir: root-flared tapering bark trunk, subtle lower deadwood
-    // stubs, and staggered scalloped bough whorls with closed shadowed undersides
-    // tapering cleanly to a pointed spire leader (~850 tris for efficient instancing).
-    const Vec3f bark_ridge{0.33f, 0.23f, 0.15f};
-    const Vec3f bark_furrow{0.20f, 0.14f, 0.09f};
+    const float lean = (species == 1u) ? -1.35f : (species == 2u ? 0.65f : 1.0f);
+    const float h_scale = (species == 1u) ? 1.04f : (species == 2u ? 1.08f : 1.0f);
+    const float phase_off = static_cast<float>(species) * 1.65f;
 
     const std::vector<WoodRing> trunk_rings = {
-        {{ 0.0f,  0.0f,   0.0f}, 34.0f, 0.22f, 5, 0.20f, 0.72f},
-        {{ 2.0f, -1.0f,  38.0f}, 24.0f, 0.08f, 5, 0.20f, 0.90f},
-        {{ 3.5f, -1.5f, 110.0f}, 19.5f, 0.02f, 5, 0.20f, 0.92f},
-        {{ 1.5f,  1.5f, 240.0f}, 15.0f, 0.00f, 5, 0.20f, 0.72f},
-        {{-1.0f,  2.0f, 380.0f}, 10.5f, 0.00f, 5, 0.20f, 0.64f},
-        {{ 0.0f,  0.5f, 495.0f},  5.5f, 0.00f, 5, 0.20f, 0.58f},
+        {{ 0.0f,        0.0f,         0.0f},            42.0f, 0.22f, 5, 0.40f + phase_off, 0.72f},
+        {{ 3.0f * lean, -2.0f,        46.0f * h_scale}, 30.0f, 0.10f, 5, 0.40f + phase_off, 0.88f},
+        {{ 8.0f * lean, -4.0f,       126.0f * h_scale}, 24.5f, 0.04f, 5, 0.40f + phase_off, 0.96f},
+        {{ 5.0f * lean,  2.0f,       226.0f * h_scale}, 19.5f, 0.02f, 5, 0.40f + phase_off, 0.92f},
+        {{-2.0f * lean,  5.0f,       340.0f * h_scale}, 13.5f, 0.00f, 5, 0.40f + phase_off, 0.84f},
+        {{-6.0f * lean,  2.0f,       452.0f * h_scale},  6.5f, 0.00f, 5, 0.40f + phase_off, 0.76f},
+    };
+    AppendWoodTube(m, trunk_rings, 10, bark_ridge, bark_furrow, true, true);
+
+    // Crooked 3D structural limbs with bare tips emerging past the sparse foliage.
+    const std::array<std::vector<WoodRing>, 5> limbs = {{
+        {
+            {{  6.0f * lean, -2.0f, 184.0f * h_scale}, 13.5f, 0.0f, 4, 0.1f, 0.86f},
+            {{-48.0f,        24.0f, 232.0f * h_scale},  9.5f, 0.0f, 4, 0.1f, 0.80f},
+            {{-96.0f,        44.0f, 286.0f * h_scale},  6.0f, 0.0f, 4, 0.1f, 0.74f},
+            {{-126.0f,       52.0f, 326.0f * h_scale},  3.2f, 0.0f, 4, 0.1f, 0.68f},
+        },
+        {
+            {{  5.0f * lean,  1.0f, 210.0f * h_scale}, 13.0f, 0.0f, 4, 1.0f, 0.86f},
+            {{ 52.0f,       -34.0f, 258.0f * h_scale},  9.0f, 0.0f, 4, 1.0f, 0.78f},
+            {{ 98.0f,       -58.0f, 304.0f * h_scale},  5.5f, 0.0f, 4, 1.0f, 0.72f},
+            {{124.0f,       -64.0f, 342.0f * h_scale},  3.0f, 0.0f, 4, 1.0f, 0.66f},
+        },
+        {
+            {{  2.0f * lean,  3.0f, 248.0f * h_scale}, 11.0f, 0.0f, 4, 1.9f, 0.82f},
+            {{-24.0f,       -52.0f, 298.0f * h_scale},  7.5f, 0.0f, 4, 1.9f, 0.76f},
+            {{-40.0f,       -92.0f, 354.0f * h_scale},  4.0f, 0.0f, 4, 1.9f, 0.68f},
+        },
+        {
+            {{ -1.0f * lean,  4.0f, 276.0f * h_scale}, 10.5f, 0.0f, 4, 2.8f, 0.82f},
+            {{ 36.0f,        48.0f, 330.0f * h_scale},  7.0f, 0.0f, 4, 2.8f, 0.74f},
+            {{ 62.0f,        82.0f, 386.0f * h_scale},  3.6f, 0.0f, 4, 2.8f, 0.68f},
+        },
+        {
+            {{ -3.0f * lean,  4.0f, 344.0f * h_scale},  8.5f, 0.0f, 4, 3.6f, 0.80f},
+            {{ 28.0f * lean, -16.0f, 408.0f * h_scale}, 5.2f, 0.0f, 4, 3.6f, 0.74f},
+            {{ 46.0f * lean, -24.0f, 466.0f * h_scale}, 2.6f, 0.0f, 4, 3.6f, 0.68f},
+        },
+    }};
+    for (const auto& limb : limbs) {
+        AppendWoodTube(m, limb, 6, bark_ridge, bark_furrow, true);
+    }
+
+    // Sparse, ragged senescent foliage clusters leaving clear gaps around bare boughs.
+    const float crown_r = (species == 2u) ? 0.82f : 1.0f;
+    const Vec3f crown_center{0.0f, 0.0f, 316.0f * h_scale};
+    const Vec3f crown_radii{145.0f * crown_r, 138.0f * crown_r, 128.0f * h_scale};
+    const std::array<FoliageClusterSpec, 6> clusters = {{
+        {{-76.0f * crown_r,  34.0f * crown_r, 274.0f * h_scale}, {62.0f * crown_r, 56.0f * crown_r, 48.0f}, 10, 5, 0.18f, 0.24f, 0.60f + phase_off, amber},
+        {{ 78.0f * crown_r, -44.0f * crown_r, 294.0f * h_scale}, {58.0f * crown_r, 52.0f * crown_r, 46.0f}, 10, 5, 0.18f, 0.24f, 1.85f + phase_off, russet},
+        {{-28.0f * crown_r, -64.0f * crown_r, 320.0f * h_scale}, {52.0f * crown_r, 48.0f * crown_r, 44.0f}, 10, 5, 0.17f, 0.22f, 3.10f + phase_off, gold},
+        {{ 44.0f * crown_r,  54.0f * crown_r, 344.0f * h_scale}, {52.0f * crown_r, 48.0f * crown_r, 44.0f}, 10, 5, 0.17f, 0.20f, 4.35f + phase_off, amber},
+        {{-12.0f * crown_r,   8.0f * crown_r, 304.0f * h_scale}, {58.0f * crown_r, 54.0f * crown_r, 46.0f}, 10, 5, 0.16f, 0.22f, 5.20f + phase_off, russet},
+        {{  6.0f * crown_r,  -8.0f * crown_r, 388.0f * h_scale}, {42.0f * crown_r, 40.0f * crown_r, 38.0f},  8, 5, 0.18f, 0.16f, 2.40f + phase_off, gold},
+    }};
+    for (const FoliageClusterSpec& cluster : clusters) {
+        AppendFoliageCluster(m, cluster, crown_center, crown_radii);
+    }
+    return m;
+}
+
+MeshData ProceduralModels::BuildDeadTreeMesh(uint32_t variant) {
+    MeshData m;
+    // OpenTTD TreeGrowthStage::Dead: root-flared, twisted weathered silver-gray /
+    // driftwood snag with 3D crooked primary limbs and secondary forked twigs
+    // spanning all horizontal quadrants (no planar stick silhouette).
+    const uint32_t species = variant % 3u;
+    const Vec3f bark_ridge = (species == 1u)
+        ? Vec3f{0.48f, 0.44f, 0.39f}
+        : (species == 2u ? Vec3f{0.38f, 0.31f, 0.24f} : Vec3f{0.43f, 0.37f, 0.31f});
+    const Vec3f bark_furrow{0.23f, 0.19f, 0.15f};
+
+    const float lean_x = (species == 2u) ? 2.1f : (species == 1u ? -0.8f : 1.0f);
+    const float lean_y = (species == 2u) ? -1.4f : (species == 1u ? 0.9f : 0.6f);
+    const float h_scale = (species == 1u) ? 1.06f : (species == 2u ? 0.93f : 1.0f);
+    const float phase_off = static_cast<float>(species) * 1.5f;
+
+    const std::vector<WoodRing> trunk_rings = {
+        {{ 0.0f,           0.0f,          0.0f},            42.0f, 0.24f, 5, 0.25f + phase_off, 0.72f},
+        {{ 4.0f * lean_x,  2.5f * lean_y, 50.0f * h_scale}, 29.5f, 0.12f, 5, 0.25f + phase_off, 0.88f},
+        {{11.0f * lean_x,  5.5f * lean_y, 138.0f * h_scale}, 23.5f, 0.05f, 5, 0.25f + phase_off, 0.96f},
+        {{ 7.0f * lean_x, -2.0f * lean_y, 244.0f * h_scale}, 18.0f, 0.02f, 5, 0.25f + phase_off, 0.94f},
+        {{14.0f * lean_x, -7.0f * lean_y, 356.0f * h_scale}, 12.0f, 0.00f, 5, 0.25f + phase_off, 0.88f},
+        {{ 8.0f * lean_x, -4.0f * lean_y, 466.0f * h_scale},  5.5f, 0.00f, 5, 0.25f + phase_off, 0.82f},
+    };
+    AppendWoodTube(m, trunk_rings, 10, bark_ridge, bark_furrow, true, true);
+
+    const std::array<std::vector<WoodRing>, 6> primary_limbs = {{
+        // WNW gnarled bough
+        {
+            {{ 10.0f * lean_x,  4.0f * lean_y, 168.0f * h_scale}, 13.5f, 0.0f, 4, 0.2f, 0.88f},
+            {{-42.0f,          34.0f,          208.0f * h_scale},  9.5f, 0.0f, 4, 0.2f, 0.82f},
+            {{-92.0f,          58.0f,          258.0f * h_scale},  6.0f, 0.0f, 4, 0.2f, 0.78f},
+            {{-122.0f,         74.0f,          296.0f * h_scale},  2.8f, 0.0f, 4, 0.2f, 0.72f},
+        },
+        // ESE crooked bough
+        {
+            {{  8.0f * lean_x,  0.0f,          214.0f * h_scale}, 12.5f, 0.0f, 4, 1.1f, 0.88f},
+            {{ 54.0f,         -44.0f,          256.0f * h_scale},  8.8f, 0.0f, 4, 1.1f, 0.82f},
+            {{104.0f,         -74.0f,          312.0f * h_scale},  5.2f, 0.0f, 4, 1.1f, 0.76f},
+            {{132.0f,         -82.0f,          356.0f * h_scale},  2.6f, 0.0f, 4, 1.1f, 0.72f},
+        },
+        // SSW upward dead limb
+        {
+            {{  8.0f * lean_x, -2.0f * lean_y, 260.0f * h_scale}, 11.0f, 0.0f, 4, 2.0f, 0.86f},
+            {{-26.0f,         -60.0f,          314.0f * h_scale},  7.2f, 0.0f, 4, 2.0f, 0.80f},
+            {{-48.0f,        -106.0f,          376.0f * h_scale},  3.4f, 0.0f, 4, 2.0f, 0.74f},
+        },
+        // NNE sweeping upper limb
+        {
+            {{ 11.0f * lean_x, -5.0f * lean_y, 312.0f * h_scale}, 10.0f, 0.0f, 4, 2.9f, 0.86f},
+            {{ 44.0f,          52.0f,          368.0f * h_scale},  6.5f, 0.0f, 4, 2.9f, 0.80f},
+            {{ 72.0f,          94.0f,          428.0f * h_scale},  3.0f, 0.0f, 4, 2.9f, 0.74f},
+        },
+        // Split upper crown fork
+        {
+            {{ 13.0f * lean_x, -6.5f * lean_y, 362.0f * h_scale},  8.5f, 0.0f, 4, 3.7f, 0.84f},
+            {{-26.0f,          18.0f,          426.0f * h_scale},  5.2f, 0.0f, 4, 3.7f, 0.80f},
+            {{-42.0f,          28.0f,          482.0f * h_scale},  2.4f, 0.0f, 4, 3.7f, 0.76f},
+        },
+        // Low broken stub
+        {
+            {{  9.0f * lean_x,  4.0f * lean_y, 118.0f * h_scale},  8.0f, 0.0f, 4, 4.4f, 0.82f},
+            {{ 38.0f,          22.0f,          106.0f * h_scale},  4.0f, 0.0f, 4, 4.4f, 0.74f},
+        },
+    }};
+    for (const auto& limb : primary_limbs) {
+        AppendWoodTube(m, limb, 6, bark_ridge, bark_furrow, true);
+    }
+
+    // Secondary forked twigs for natural broken-snag silhouette breakup.
+    const std::array<std::vector<WoodRing>, 3> forks = {{
+        {
+            {{-42.0f,  34.0f, 208.0f * h_scale}, 6.2f, 0.0f, 4, 0.5f, 0.80f},
+            {{-66.0f, -12.0f, 266.0f * h_scale}, 3.6f, 0.0f, 4, 0.5f, 0.74f},
+            {{-78.0f, -32.0f, 304.0f * h_scale}, 2.0f, 0.0f, 4, 0.5f, 0.70f},
+        },
+        {
+            {{ 54.0f, -44.0f, 256.0f * h_scale}, 5.8f, 0.0f, 4, 1.4f, 0.80f},
+            {{ 74.0f,   8.0f, 318.0f * h_scale}, 3.4f, 0.0f, 4, 1.4f, 0.74f},
+            {{ 88.0f,  26.0f, 354.0f * h_scale}, 1.9f, 0.0f, 4, 1.4f, 0.70f},
+        },
+        {
+            {{-26.0f, -60.0f, 314.0f * h_scale}, 5.0f, 0.0f, 4, 2.3f, 0.78f},
+            {{ 14.0f, -84.0f, 368.0f * h_scale}, 2.4f, 0.0f, 4, 2.3f, 0.72f},
+        },
+    }};
+    for (const auto& fork : forks) {
+        AppendWoodTube(m, fork, 5, bark_ridge, bark_furrow, true);
+    }
+    return m;
+}
+
+MeshData ProceduralModels::BuildConiferTreeMesh(uint32_t variant) {
+    MeshData m;
+    // Temperate & sub-arctic conifer family (variant 0: Norway spruce, 1: Scots /
+    // alpine pine with higher exposed reddish trunk, 2: narrow boreal fir):
+    // root-flared tapering bark trunk, lower deadwood stubs, and staggered
+    // scalloped bough whorls with closed shadowed undersides tapering to a spire.
+    const uint32_t species = variant % 3u;
+
+    Vec3f bark_ridge{0.33f, 0.23f, 0.15f};
+    Vec3f bark_furrow{0.20f, 0.14f, 0.09f};
+    Vec3f needle_tint{1.0f, 1.0f, 1.0f};
+    float radius_scale = 1.0f;
+    float height_scale = 1.0f;
+    float skirt_lift = 0.0f;
+    float phase_off = 0.0f;
+
+    if (species == 1u) {
+        // Scots/alpine pine: warmer reddish-brown bark, taller exposed lower trunk, blue-green needles.
+        bark_ridge = {0.46f, 0.26f, 0.16f};
+        bark_furrow = {0.26f, 0.15f, 0.09f};
+        needle_tint = {0.92f, 1.02f, 1.18f};
+        radius_scale = 1.06f;
+        height_scale = 0.98f;
+        skirt_lift = 44.0f;
+        phase_off = 1.15f;
+    } else if (species == 2u) {
+        // Narrow sub-arctic fir: slender columnar spire, cooler boreal blue-spruce green.
+        bark_ridge = {0.29f, 0.22f, 0.17f};
+        bark_furrow = {0.17f, 0.13f, 0.10f};
+        needle_tint = {0.86f, 0.98f, 1.24f};
+        radius_scale = 0.82f;
+        height_scale = 1.06f;
+        skirt_lift = -10.0f;
+        phase_off = 2.35f;
+    }
+
+    auto tint_needle = [&needle_tint](const Vec3f& c) -> Vec3f {
+        return ClampColor({c.x * needle_tint.x, c.y * needle_tint.y, c.z * needle_tint.z});
+    };
+
+    const std::vector<WoodRing> trunk_rings = {
+        {{ 0.0f,  0.0f,   0.0f},                34.0f, 0.22f, 5, 0.20f + phase_off, 0.72f},
+        {{ 2.0f, -1.0f,  38.0f * height_scale}, 24.0f, 0.08f, 5, 0.20f + phase_off, 0.90f},
+        {{ 3.5f, -1.5f, 110.0f * height_scale}, 19.5f, 0.02f, 5, 0.20f + phase_off, 0.92f},
+        {{ 1.5f,  1.5f, 240.0f * height_scale}, 15.0f, 0.00f, 5, 0.20f + phase_off, 0.72f},
+        {{-1.0f,  2.0f, 380.0f * height_scale}, 10.5f, 0.00f, 5, 0.20f + phase_off, 0.64f},
+        {{ 0.0f,  0.5f, 495.0f * height_scale},  5.5f, 0.00f, 5, 0.20f + phase_off, 0.58f},
     };
     AppendWoodTube(m, trunk_rings, 10, bark_ridge, bark_furrow, true, true);
 
     // Subtle weathered lower dead-branch stubs peeking below the lowest skirt.
     const std::array<std::vector<WoodRing>, 3> lower_stubs = {{
         {
-            {{ 4.0f,  0.0f, 82.0f}, 5.5f, 0.0f, 4, 0.0f, 0.74f},
-            {{32.0f, 14.0f, 76.0f}, 2.2f, 0.0f, 4, 0.0f, 0.64f},
+            {{ 4.0f,  0.0f,  (82.0f + skirt_lift * 0.5f) * height_scale}, 5.5f, 0.0f, 4, 0.0f, 0.74f},
+            {{32.0f, 14.0f,  (76.0f + skirt_lift * 0.5f) * height_scale}, 2.2f, 0.0f, 4, 0.0f, 0.64f},
         },
         {
-            {{  2.0f,  -2.0f, 94.0f}, 5.0f, 0.0f, 4, 0.7f, 0.72f},
-            {{-26.0f, -20.0f, 87.0f}, 2.0f, 0.0f, 4, 0.7f, 0.62f},
+            {{  2.0f,  -2.0f, (94.0f + skirt_lift * 0.5f) * height_scale}, 5.0f, 0.0f, 4, 0.7f, 0.72f},
+            {{-26.0f, -20.0f, (87.0f + skirt_lift * 0.5f) * height_scale}, 2.0f, 0.0f, 4, 0.7f, 0.62f},
         },
         {
-            {{  1.0f,   2.0f, 102.0f}, 4.8f, 0.0f, 4, 1.4f, 0.70f},
-            {{-18.0f,  28.0f,  96.0f}, 1.9f, 0.0f, 4, 1.4f, 0.60f},
+            {{  1.0f,   2.0f, (102.0f + skirt_lift * 0.5f) * height_scale}, 4.8f, 0.0f, 4, 1.4f, 0.70f},
+            {{-18.0f,  28.0f,  (96.0f + skirt_lift * 0.5f) * height_scale}, 1.9f, 0.0f, 4, 1.4f, 0.60f},
         },
     }};
     for (const auto& stub : lower_stubs) {
@@ -3030,20 +3485,20 @@ MeshData ProceduralModels::BuildConiferTreeMesh() {
 
     // Seven staggered, scalloped, drooping evergreen whorls from lower skirt to spire apex.
     const std::array<ConiferWhorlSpec, 7> whorls = {{
-        {{ 3.0f, -2.0f, 128.0f}, 15.0f, 132.0f, 22.0f, 108.0f, 34.0f, 20, 6, 0.00f, 0.22f, 16.0f,
-         {0.09f, 0.26f, 0.11f}, {0.15f, 0.35f, 0.14f}, {0.05f, 0.14f, 0.07f}, false},
-        {{-3.0f,  3.0f, 202.0f}, 14.0f, 118.0f, 20.0f, 104.0f, 30.0f, 20, 6, 0.52f, 0.22f, 14.0f,
-         {0.10f, 0.29f, 0.12f}, {0.17f, 0.38f, 0.15f}, {0.06f, 0.16f, 0.08f}, false},
-        {{ 4.0f,  2.0f, 274.0f}, 12.0f, 100.0f, 18.0f,  98.0f, 24.0f, 18, 5, 1.18f, 0.21f, 13.0f,
-         {0.11f, 0.32f, 0.13f}, {0.18f, 0.41f, 0.16f}, {0.07f, 0.18f, 0.08f}, false},
-        {{-4.0f, -3.0f, 344.0f}, 10.0f,  80.0f, 15.0f,  90.0f, 19.0f, 18, 5, 1.85f, 0.20f, 11.0f,
-         {0.13f, 0.35f, 0.14f}, {0.20f, 0.44f, 0.17f}, {0.08f, 0.20f, 0.09f}, false},
-        {{ 2.0f, -2.0f, 408.0f},  8.5f,  61.0f, 12.0f,  80.0f, 14.0f, 16, 5, 2.52f, 0.19f,  9.0f,
-         {0.14f, 0.38f, 0.15f}, {0.22f, 0.47f, 0.18f}, {0.09f, 0.22f, 0.10f}, false},
-        {{-1.0f,  2.0f, 464.0f},  6.5f,  42.0f,  9.0f,  68.0f,  8.5f, 14, 4, 3.20f, 0.18f,  7.0f,
-         {0.16f, 0.41f, 0.16f}, {0.24f, 0.49f, 0.19f}, {0.10f, 0.24f, 0.11f}, false},
-        {{ 0.0f,  0.0f, 510.0f},  4.5f,  25.0f,  6.0f,  54.0f,  0.0f, 12, 4, 0.40f, 0.15f,  4.0f,
-         {0.18f, 0.43f, 0.17f}, {0.26f, 0.52f, 0.20f}, {0.11f, 0.26f, 0.12f}, true},
+        {{ 3.0f, -2.0f, (128.0f + skirt_lift) * height_scale}, 15.0f, 132.0f * radius_scale, 22.0f, 108.0f * height_scale, 34.0f * radius_scale, 20, 6, 0.00f + phase_off, 0.22f, 16.0f,
+         tint_needle({0.09f, 0.26f, 0.11f}), tint_needle({0.15f, 0.35f, 0.14f}), tint_needle({0.05f, 0.14f, 0.07f}), false},
+        {{-3.0f,  3.0f, (202.0f + skirt_lift * 0.80f) * height_scale}, 14.0f, 118.0f * radius_scale, 20.0f, 104.0f * height_scale, 30.0f * radius_scale, 20, 6, 0.52f + phase_off, 0.22f, 14.0f,
+         tint_needle({0.10f, 0.29f, 0.12f}), tint_needle({0.17f, 0.38f, 0.15f}), tint_needle({0.06f, 0.16f, 0.08f}), false},
+        {{ 4.0f,  2.0f, (274.0f + skirt_lift * 0.60f) * height_scale}, 12.0f, 100.0f * radius_scale, 18.0f,  98.0f * height_scale, 24.0f * radius_scale, 18, 5, 1.18f + phase_off, 0.21f, 13.0f,
+         tint_needle({0.11f, 0.32f, 0.13f}), tint_needle({0.18f, 0.41f, 0.16f}), tint_needle({0.07f, 0.18f, 0.08f}), false},
+        {{-4.0f, -3.0f, (344.0f + skirt_lift * 0.40f) * height_scale}, 10.0f,  80.0f * radius_scale, 15.0f,  90.0f * height_scale, 19.0f * radius_scale, 18, 5, 1.85f + phase_off, 0.20f, 11.0f,
+         tint_needle({0.13f, 0.35f, 0.14f}), tint_needle({0.20f, 0.44f, 0.17f}), tint_needle({0.08f, 0.20f, 0.09f}), false},
+        {{ 2.0f, -2.0f, (408.0f + skirt_lift * 0.24f) * height_scale},  8.5f,  61.0f * radius_scale, 12.0f,  80.0f * height_scale, 14.0f * radius_scale, 16, 5, 2.52f + phase_off, 0.19f,  9.0f,
+         tint_needle({0.14f, 0.38f, 0.15f}), tint_needle({0.22f, 0.47f, 0.18f}), tint_needle({0.09f, 0.22f, 0.10f}), false},
+        {{-1.0f,  2.0f, (464.0f + skirt_lift * 0.10f) * height_scale},  6.5f,  42.0f * radius_scale,  9.0f,  68.0f * height_scale,  8.5f * radius_scale, 14, 4, 3.20f + phase_off, 0.18f,  7.0f,
+         tint_needle({0.16f, 0.41f, 0.16f}), tint_needle({0.24f, 0.49f, 0.19f}), tint_needle({0.10f, 0.24f, 0.11f}), false},
+        {{ 0.0f,  0.0f, 510.0f * height_scale},  4.5f,  25.0f * radius_scale,  6.0f,  54.0f * height_scale,  0.0f, 12, 4, 0.40f + phase_off, 0.15f,  4.0f,
+         tint_needle({0.18f, 0.43f, 0.17f}), tint_needle({0.26f, 0.52f, 0.20f}), tint_needle({0.11f, 0.26f, 0.12f}), true},
     }};
     for (const ConiferWhorlSpec& whorl : whorls) {
         AppendConiferWhorl(m, whorl);
@@ -3051,40 +3506,181 @@ MeshData ProceduralModels::BuildConiferTreeMesh() {
     return m;
 }
 
-MeshData ProceduralModels::BuildPalmTreeMesh() {
+MeshData ProceduralModels::BuildPalmTreeMesh(uint32_t variant) {
     MeshData m;
-    const Vec3f trunk{0.43f, 0.31f, 0.19f};
-    AppendCylinderZ(m, {0.0f, 0.0f, 0.0f}, 39.0f, 25.0f, 590.0f, 12, trunk);
-    for (int i = 0; i < 8; ++i) {
-        const float angle = static_cast<float>(i) * (kPi / 4.0f);
-        const size_t first = m.positions.size();
-        AppendEllipsoid(m, {125.0f, 0.0f, 555.0f}, {178.0f, 34.0f, 24.0f}, 20, 8,
-            (i & 1) == 0 ? Vec3f{0.18f, 0.43f, 0.13f} : Vec3f{0.22f, 0.48f, 0.16f});
-        const float c = std::cos(angle), s = std::sin(angle);
-        for (size_t v = first; v < m.positions.size(); ++v) {
-            Vec3f& p = m.positions[v];
-            const float x = p.x - 0.0f, y = p.y - 0.0f;
-            p.x = c * x - s * y;
-            p.y = s * x + c * y;
-            Vec3f& n = m.normals[v];
-            const float nx = n.x, ny = n.y;
-            n.x = c * nx - s * ny;
-            n.y = s * nx + c * ny;
-        }
+    // OpenTTD tropical/sub-tropical palm family (variant 0: leaning coconut palm,
+    // 1: tall rainforest canopy palm, 2: coastal wind-bent palm): root-flared
+    // curved ringed trunk, fibrous crownshaft + coconut cluster, and two staggered
+    // tiers of arched, V-folded 3D pinnate palm fronds.
+    const uint32_t species = variant % 3u;
+    const Vec3f trunk_ridge = (species == 1u) ? Vec3f{0.48f, 0.40f, 0.30f} : Vec3f{0.46f, 0.34f, 0.22f};
+    const Vec3f trunk_scar{0.27f, 0.19f, 0.12f};
+    const Vec3f rachis_col{0.34f, 0.54f, 0.16f};
+    const Vec3f blade_base = (species == 1u) ? Vec3f{0.14f, 0.40f, 0.13f} : Vec3f{0.17f, 0.44f, 0.13f};
+    const Vec3f blade_tip = (species == 2u) ? Vec3f{0.36f, 0.56f, 0.16f} : Vec3f{0.29f, 0.55f, 0.16f};
+    const Vec3f blade_under{0.08f, 0.23f, 0.08f};
+
+    const float h_scale = (species == 1u) ? 1.08f : (species == 2u ? 0.92f : 1.0f);
+    const float curve_x = (species == 2u) ? 58.0f : (species == 1u ? 18.0f : 36.0f);
+    const float curve_y = (species == 2u) ? -28.0f : (species == 1u ? 14.0f : -16.0f);
+    const float az_off = static_cast<float>(species) * 0.42f;
+
+    // Gently curving segmented trunk with subtle annular leaf-scar swells.
+    const std::vector<WoodRing> trunk_rings = {
+        {{ 0.0f,            0.0f,             0.0f},            42.0f, 0.14f, 6, 0.3f, 0.72f},
+        {{ 0.10f * curve_x, 0.10f * curve_y,  52.0f * h_scale}, 31.0f, 0.05f, 6, 0.3f, 0.88f},
+        {{ 0.26f * curve_x, 0.24f * curve_y, 134.0f * h_scale}, 27.5f, 0.02f, 6, 0.3f, 0.98f},
+        {{ 0.48f * curve_x, 0.44f * curve_y, 228.0f * h_scale}, 24.5f, 0.02f, 6, 0.3f, 0.92f},
+        {{ 0.70f * curve_x, 0.66f * curve_y, 330.0f * h_scale}, 22.0f, 0.02f, 6, 0.3f, 0.98f},
+        {{ 0.88f * curve_x, 0.84f * curve_y, 434.0f * h_scale}, 19.5f, 0.02f, 6, 0.3f, 0.92f},
+        {{ 0.98f * curve_x, 0.95f * curve_y, 514.0f * h_scale}, 17.5f, 0.01f, 6, 0.3f, 0.84f},
+        {{ 1.00f * curve_x, 1.00f * curve_y, 558.0f * h_scale}, 22.0f, 0.04f, 6, 0.3f, 0.76f},
+    };
+    AppendWoodTube(m, trunk_rings, 10, trunk_ridge, trunk_scar, true, true);
+
+    const Vec3f crown_origin{curve_x, curve_y, 554.0f * h_scale};
+
+    // Fibrous green-brown crownshaft heart and tucked coconut cluster.
+    const std::vector<WoodRing> crownshaft = {
+        {crown_origin + Vec3f{0.0f, 0.0f, -12.0f}, 21.0f, 0.03f, 6, 0.0f, 0.86f},
+        {crown_origin + Vec3f{0.0f, 0.0f,  16.0f}, 24.0f, 0.04f, 6, 0.0f, 0.94f},
+        {crown_origin + Vec3f{0.0f, 0.0f,  34.0f}, 12.0f, 0.00f, 6, 0.0f, 0.98f},
+    };
+    AppendWoodTube(m, crownshaft, 8, {0.30f, 0.42f, 0.16f}, {0.20f, 0.28f, 0.11f}, true, false);
+
+    for (int c = 0; c < 3; ++c) {
+        const float ca = az_off + static_cast<float>(c) * (2.0f * kPi / 3.0f) + 0.35f;
+        const Vec3f nut_pos = crown_origin + Vec3f{std::cos(ca) * 19.0f, std::sin(ca) * 19.0f, -12.0f};
+        AppendCleanEllipsoid(m, nut_pos, {10.5f, 9.5f, 12.0f}, 8, 5, {0.36f, 0.24f, 0.12f});
     }
-    AppendEllipsoid(m, {0.0f, 0.0f, 595.0f}, {62.0f, 62.0f, 54.0f}, 16, 8, {0.34f, 0.48f, 0.16f});
+
+    // Lower drooping older frond tier (5 fronds, wider & heavier arch).
+    for (int i = 0; i < 5; ++i) {
+        const float fi = static_cast<float>(i);
+        const float az = az_off + fi * (2.0f * kPi / 5.0f) + 0.12f * std::sin(fi * 2.1f);
+        PalmFrondSpec frond{};
+        frond.origin = crown_origin + Vec3f{0.0f, 0.0f, 4.0f};
+        frond.azimuth = az;
+        frond.length = 232.0f + 18.0f * std::sin(fi * 1.7f + az_off);
+        frond.max_width = 44.0f;
+        frond.lift_height = 46.0f + 8.0f * std::cos(fi * 1.9f);
+        frond.arch_drop = 124.0f + 16.0f * std::sin(fi * 2.3f);
+        frond.droop_v = 18.0f;
+        frond.roll = 0.16f * std::sin(fi * 2.7f);
+        frond.phase = fi * 1.3f + az_off;
+        frond.steps = 7;
+        frond.rachis_color = rachis_col;
+        frond.blade_base_color = blade_base;
+        frond.blade_tip_color = blade_tip;
+        frond.underside_color = blade_under;
+        AppendPalmFrond(m, frond);
+    }
+
+    // Upper arching younger frond tier (6 fronds, higher lift & brighter green).
+    const int upper_count = (species == 1u) ? 7 : 6;
+    for (int i = 0; i < upper_count; ++i) {
+        const float fi = static_cast<float>(i);
+        const float az = az_off + 0.31f + fi * (2.0f * kPi / static_cast<float>(upper_count)) +
+                         0.09f * std::cos(fi * 2.5f);
+        PalmFrondSpec frond{};
+        frond.origin = crown_origin + Vec3f{0.0f, 0.0f, 16.0f};
+        frond.azimuth = az;
+        frond.length = 192.0f + 16.0f * std::cos(fi * 1.5f + az_off);
+        frond.max_width = 38.0f;
+        frond.lift_height = 84.0f + 10.0f * std::sin(fi * 1.8f);
+        frond.arch_drop = 76.0f + 12.0f * std::cos(fi * 2.1f);
+        frond.droop_v = 14.0f;
+        frond.roll = -0.14f * std::cos(fi * 2.3f);
+        frond.phase = fi * 1.7f + 0.8f + az_off;
+        frond.steps = 6;
+        frond.rachis_color = ClampColor(rachis_col * 1.06f);
+        frond.blade_base_color = ClampColor(blade_base * 1.12f);
+        frond.blade_tip_color = ClampColor(blade_tip * 1.06f);
+        frond.underside_color = blade_under;
+        AppendPalmFrond(m, frond);
+    }
+
+    // Emerging central spear frond rising above the crown.
+    PalmFrondSpec spear{};
+    spear.origin = crown_origin + Vec3f{0.0f, 0.0f, 22.0f};
+    spear.azimuth = az_off + 0.9f;
+    spear.length = 72.0f;
+    spear.max_width = 16.0f;
+    spear.lift_height = 76.0f;
+    spear.arch_drop = 12.0f;
+    spear.droop_v = 6.0f;
+    spear.roll = 0.0f;
+    spear.phase = 0.5f;
+    spear.steps = 5;
+    spear.rachis_color = {0.40f, 0.62f, 0.18f};
+    spear.blade_base_color = {0.28f, 0.56f, 0.16f};
+    spear.blade_tip_color = {0.42f, 0.64f, 0.18f};
+    spear.underside_color = {0.14f, 0.34f, 0.10f};
+    AppendPalmFrond(m, spear);
     return m;
 }
 
-MeshData ProceduralModels::BuildCactusTreeMesh() {
+MeshData ProceduralModels::BuildCactusTreeMesh(uint32_t variant) {
     MeshData m;
-    const Vec3f cactus{0.18f, 0.38f, 0.19f};
-    AppendCylinderZ(m, {0.0f, 0.0f, 0.0f}, 46.0f, 38.0f, 480.0f, 14, cactus);
-    // Horizontal arms join the upright branches to the main stem.
-    AppendCylinderX(m, {-72.0f, 0.0f, 252.0f}, 23.0f, 110.0f, 12, cactus);
-    AppendCylinderZ(m, {-120.0f, 0.0f, 252.0f}, 23.0f, 20.0f, 180.0f, 12, cactus);
-    AppendCylinderX(m, {68.0f, 0.0f, 336.0f}, 21.0f, 104.0f, 12, cactus);
-    AppendCylinderZ(m, {112.0f, 0.0f, 336.0f}, 21.0f, 18.0f, 144.0f, 12, cactus);
+    // OpenTTD desert saguaro cactus family (variant 0: classic three-arm saguaro,
+    // 1: tall twin-arm saguaro, 2: stout multi-branch saguaro): vertically fluted
+    // ribbed stem, woody base darkening, smoothly curved 3D L-elbow arms, and
+    // hemispherical dome-capped crowns.
+    const uint32_t species = variant % 3u;
+    const Vec3f ridge_col = (species == 1u)
+        ? Vec3f{0.25f, 0.45f, 0.24f}
+        : (species == 2u ? Vec3f{0.28f, 0.44f, 0.21f} : Vec3f{0.24f, 0.44f, 0.22f});
+    const Vec3f pleat_col = (species == 1u)
+        ? Vec3f{0.11f, 0.24f, 0.12f}
+        : Vec3f{0.12f, 0.24f, 0.11f};
+
+    const float h_scale = (species == 1u) ? 1.07f : (species == 2u ? 0.94f : 1.0f);
+    const float r_scale = (species == 2u) ? 1.08f : (species == 1u ? 0.94f : 1.0f);
+    const float phase_off = static_cast<float>(species) * 0.85f;
+
+    // Vertically fluted main saguaro column with subtle organic sway and dome tip.
+    const std::vector<WoodRing> main_stem = {
+        {{ 0.0f,  0.0f,   0.0f},            46.0f * r_scale, 0.13f, 9, 0.10f + phase_off, 0.72f},
+        {{ 1.5f, -1.0f,  58.0f * h_scale},  43.0f * r_scale, 0.14f, 9, 0.10f + phase_off, 0.88f},
+        {{ 4.0f, -2.0f, 154.0f * h_scale},  41.0f * r_scale, 0.14f, 9, 0.10f + phase_off, 0.98f},
+        {{ 2.0f,  1.0f, 266.0f * h_scale},  39.0f * r_scale, 0.14f, 9, 0.10f + phase_off, 1.00f},
+        {{-1.5f,  2.0f, 376.0f * h_scale},  36.0f * r_scale, 0.13f, 9, 0.10f + phase_off, 1.02f},
+        {{-2.0f,  1.0f, 452.0f * h_scale},  33.0f * r_scale, 0.11f, 9, 0.10f + phase_off, 1.04f},
+    };
+    AppendDomedTube(m, main_stem, 18, ridge_col, pleat_col, 34.0f, true);
+
+    auto append_saguaro_arm = [&](float start_z, float azimuth, float reach, float rise, float radius) {
+        const float ca = std::cos(azimuth);
+        const float sa = std::sin(azimuth);
+        const auto pt = [&](float radial, float dz) -> Vec3f {
+            return {ca * radial, sa * radial, start_z + dz};
+        };
+        const std::vector<WoodRing> arm_rings = {
+            {pt(16.0f * r_scale,   0.0f),       radius * 0.86f, 0.10f, 8, azimuth, 0.84f},
+            {pt(reach * 0.52f,    -4.0f),       radius * 0.96f, 0.13f, 8, azimuth, 0.92f},
+            {pt(reach * 0.84f,    12.0f),       radius * 1.00f, 0.14f, 8, azimuth, 0.96f},
+            {pt(reach * 0.98f,    46.0f),       radius * 0.96f, 0.14f, 8, azimuth, 1.00f},
+            {pt(reach,            rise * 0.60f), radius * 0.90f, 0.13f, 8, azimuth, 1.02f},
+            {pt(reach * 0.98f,    rise),        radius * 0.82f, 0.11f, 8, azimuth, 1.04f},
+        };
+        AppendDomedTube(m, arm_rings, 14, ridge_col, pleat_col, radius * 0.95f, false);
+    };
+
+    if (species == 0u) {
+        // Classic three-arm saguaro distributed in 3D azimuths (not planar XZ).
+        append_saguaro_arm(212.0f * h_scale, 2.92f, 118.0f, 196.0f * h_scale, 25.0f * r_scale);
+        append_saguaro_arm(286.0f * h_scale, 0.34f, 108.0f, 162.0f * h_scale, 23.0f * r_scale);
+        append_saguaro_arm(250.0f * h_scale, 4.62f,  86.0f, 118.0f * h_scale, 19.5f * r_scale);
+    } else if (species == 1u) {
+        // Tall twin-arm saguaro with high sweeping opposing arms.
+        append_saguaro_arm(256.0f * h_scale, 2.65f, 114.0f, 206.0f * h_scale, 23.5f * r_scale);
+        append_saguaro_arm(314.0f * h_scale, 5.75f, 104.0f, 174.0f * h_scale, 21.5f * r_scale);
+    } else {
+        // Stout multi-branch desert saguaro with lower, wider 3D arms.
+        append_saguaro_arm(184.0f * h_scale, 3.30f, 128.0f, 188.0f * h_scale, 26.0f * r_scale);
+        append_saguaro_arm(232.0f * h_scale, 0.78f, 122.0f, 174.0f * h_scale, 24.5f * r_scale);
+        append_saguaro_arm(292.0f * h_scale, 5.05f,  98.0f, 134.0f * h_scale, 21.0f * r_scale);
+    }
     return m;
 }
 

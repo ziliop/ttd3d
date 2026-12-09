@@ -19,10 +19,10 @@ public:
     [[nodiscard]] static MeshData BuildSemaphoreSignalMesh(bool green_aspect);
     [[nodiscard]] static MeshData BuildTownHouseMesh(uint32_t variant = 0);
     [[nodiscard]] static MeshData BuildIndustryMesh(uint8_t cargo_slot = 1);
-    [[nodiscard]] static MeshData BuildTreeMesh();
-    [[nodiscard]] static MeshData BuildConiferTreeMesh();
-    [[nodiscard]] static MeshData BuildPalmTreeMesh();
-    [[nodiscard]] static MeshData BuildCactusTreeMesh();
+    [[nodiscard]] static MeshData BuildTreeMesh(uint32_t variant = 0);
+    [[nodiscard]] static MeshData BuildConiferTreeMesh(uint32_t variant = 0);
+    [[nodiscard]] static MeshData BuildPalmTreeMesh(uint32_t variant = 0);
+    [[nodiscard]] static MeshData BuildCactusTreeMesh(uint32_t variant = 0);
     [[nodiscard]] static MeshData BuildBusMesh();
     [[nodiscard]] static MeshData BuildTruckMesh(uint8_t cargo_slot = 1);
     [[nodiscard]] static MeshData BuildShipMesh();
@@ -37,9 +37,9 @@ public:
     [[nodiscard]] static MeshData BuildTownFountainMesh();
     [[nodiscard]] static MeshData BuildTownParkMesh();
     [[nodiscard]] static MeshData BuildTallFlatsMesh();
-    [[nodiscard]] static MeshData BuildBroadleafTreeMesh();
-    [[nodiscard]] static MeshData BuildDyingTreeMesh();
-    [[nodiscard]] static MeshData BuildDeadTreeMesh();
+    [[nodiscard]] static MeshData BuildBroadleafTreeMesh(uint32_t variant = 0);
+    [[nodiscard]] static MeshData BuildDyingTreeMesh(uint32_t variant = 0);
+    [[nodiscard]] static MeshData BuildDeadTreeMesh(uint32_t variant = 0);
     [[nodiscard]] static MeshData BuildBusStopMesh();
     [[nodiscard]] static MeshData BuildTruckStopMesh();
 };
