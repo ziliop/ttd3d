@@ -66,6 +66,7 @@ struct FTtdOpenTTDRegionSnapshot
 	uint32 GenerationSeed = 0;
 	uint8 NativeGameMode = 0; // OpenTTD GameMode: Menu, Normal, Editor, Bootstrap.
 	bool bNativeNetworking = false;
+	bool bNativeNetworkServer = false;
 	Ttd3dBridge::MultiplayerStatusRecord Multiplayer{};
 	uint32 MultiplayerLocalClientId = UINT32_MAX;
 	bool bMultiplayerCanCreateCompany = false;
@@ -213,6 +214,9 @@ public:
 	bool RequestQuickSave();
 	bool RequestQuickLoad();
 	bool RequestStartNewGame(const FTtdOpenTTDNewGameOptions& Options);
+	bool RequestStartHostedNewGame(const FTtdOpenTTDNewGameOptions& Options,
+		const Ttd3dBridge::MultiplayerHostConfigRecord& HostConfig, const FString& Password);
+	bool RequestStopHostedGame();
 	bool RequestStartScenarioEditor();
 	bool RequestReturnToMenu();
 	bool RequestConnectMultiplayer(const FString& Address, const FString& ClientName, const FString& Password = FString(), bool bJoinAsSpectator = false);

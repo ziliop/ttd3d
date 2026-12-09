@@ -216,6 +216,8 @@ private:
     TSharedPtr<class SEditableTextBox> NativeMultiplayerFilterBox;
     TSharedPtr<class SEditableTextBox> NativeMultiplayerChatBox;
     TSharedPtr<class SEditableTextBox> NativeMultiplayerChatRecipientBox;
+    TSharedPtr<class SEditableTextBox> NativeMultiplayerHostNameBox;
+    TSharedPtr<class SEditableTextBox> NativeMultiplayerHostPasswordBox;
     FString NativeMultiplayerSelectedServerAddress;
     int32 NativeMultiplayerServerSortMode = 5;
     mutable uint32 NativeMultiplayerServerRowsCrc = UINT32_MAX;
@@ -226,6 +228,12 @@ private:
     bool bNativeJoinAsSpectator = true;
     bool bNativeMultiplayerJoinQueued = false;
     bool bNativeMultiplayerPasswordSubmitQueued = false;
+    bool bShowNativeHostSetup = false;
+    bool bConfirmStopNativeHost = false;
+    uint8 NativeMultiplayerHostVisibility = 0; // Local, Public, InviteOnly.
+    uint32 NativeMultiplayerHostMaxClients = 15;
+    uint32 NativeMultiplayerHostMaxCompanies = 8;
+    FString NativeMultiplayerHostValidationError;
     uint8 NativeMultiplayerChatDestination = 0; // 0 All, 1 Team, 2 Direct.
     uint32 NativeMultiplayerPendingAttemptId = 0;
     TSharedPtr<class SEditableTextBox> NativeEntityDirectorySearchBox;

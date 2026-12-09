@@ -27,6 +27,7 @@
 #include "network/network_func.h"
 #include "network/network_base.h"
 #include "network/core/config.h"
+#include "string_func.h"
 #include "command_func.h"
 #include "gfx_func.h"
 #include "fios.h"
@@ -4040,6 +4041,7 @@ void PopulateMultiplayerStatus() noexcept
 void PopulateMultiplayerLobbySnapshot() noexcept
 {
 	if (shared_state == nullptr) return;
+	shared_state->multiplayer_is_server = _networking && _network_server && !_network_dedicated ? 1u : 0u;
 	shared_state->multiplayer_local_client_id = 0;
 	shared_state->multiplayer_company_count = 0;
 	shared_state->multiplayer_client_count = 0;
@@ -5550,7 +5552,45 @@ void ProcessRequest() noexcept
 			shared_state->command_result = 1;
 		}
 		PublishCommandResponse(request_sequence);
-	} else if (kind == Ttd3dBridge::RequestKind::StartNewGame) {
+	} else if (kind == Ttd3dBridge::RequestKind::StartNewGame ||
+		kind == Ttd3dBridge::RequestKind::StartHostedNewGame) {
+		const bool start_as_server = kind == Ttd3dBridge::RequestKind::StartHostedNewGame;
+		std::string host_name;
+		std::string host_password;
+		bool host_config_valid = true;
+		if (start_as_server) {
+			const char *name_end = std::find(shared_state->request_host_config.server_name,
+				shared_state->request_host_config.server_name + sizeof(shared_state->request_host_config.server_name), '\0');
+			const size_t name_length = static_cast<size_t>(name_end - shared_state->request_host_config.server_name);
+			const char *password_end = std::find(shared_state->request_host_password,
+				shared_state->request_host_password + sizeof(shared_state->request_host_password), '\0');
+			const size_t password_length = static_cast<size_t>(password_end - shared_state->request_host_password);
+			if (name_length < sizeof(shared_state->request_host_config.server_name)) {
+				host_name.assign(shared_state->request_host_config.server_name, name_length);
+				StrTrimInPlace(host_name);
+				if (host_name.empty() || !NetworkValidateServerName(host_name)) host_config_valid = false;
+			} else {
+				host_config_valid = false;
+			}
+			if (password_length < sizeof(shared_state->request_host_password)) {
+				host_password.assign(shared_state->request_host_password, password_length);
+				if (host_password == "*") host_password.clear(); // Match OpenTTD's password setting convention.
+				for (unsigned char ch : host_password) {
+					if (!((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9'))) {
+						host_config_valid = false;
+						break;
+					}
+				}
+			} else {
+				host_config_valid = false;
+			}
+			std::memset(shared_state->request_host_password, 0, sizeof(shared_state->request_host_password));
+			host_config_valid = host_config_valid && !host_name.empty() && host_name.size() < NETWORK_NAME_LENGTH &&
+				password_length < NETWORK_PASSWORD_LENGTH &&
+				shared_state->request_host_config.visibility <= to_underlying(ServerGameType::InviteOnly) &&
+				shared_state->request_host_config.max_clients >= 2 && shared_state->request_host_config.max_clients <= MAX_CLIENTS &&
+				shared_state->request_host_config.max_companies >= 1 && shared_state->request_host_config.max_companies <= MAX_COMPANIES;
+		}
 		shared_state->command_result = 0;
 		shared_state->command_cost = 0;
 		shared_state->command_error = INVALID_STRING_ID.base();
@@ -5558,6 +5598,8 @@ void ProcessRequest() noexcept
 		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
 		if (_networking) {
 			shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+		} else if (start_as_server && (!host_config_valid || _network_dedicated)) {
+			shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
 		} else if (shared_state->request_x < MIN_MAP_SIZE_BITS || shared_state->request_x > MAX_MAP_SIZE_BITS ||
 			shared_state->request_y < MIN_MAP_SIZE_BITS || shared_state->request_y > MAX_MAP_SIZE_BITS ||
 			shared_state->new_game_settings.landscape >= NUM_LANDSCAPE ||
@@ -5636,8 +5678,29 @@ void ProcessRequest() noexcept
 			_settings_game.game_creation.water_borders = _settings_newgame.game_creation.water_borders;
 			_settings_game.game_creation.water_border_presets = _settings_newgame.game_creation.water_border_presets;
 			_settings_game.construction.freeform_edges = _settings_newgame.construction.freeform_edges;
+			if (start_as_server) {
+				SetSettingValue(GetSettingFromName("network.server_name")->AsStringSetting(), std::move(host_name));
+				SetSettingValue(GetSettingFromName("network.server_game_type")->AsIntSetting(), static_cast<int32_t>(shared_state->request_host_config.visibility));
+				_settings_client.network.max_clients = static_cast<uint8_t>(shared_state->request_host_config.max_clients);
+				_settings_client.network.max_companies = static_cast<uint8_t>(shared_state->request_host_config.max_companies);
+				_settings_client.network.server_password = std::move(host_password);
+				_is_network_server = true;
+			}
 			_switch_mode = SwitchMode::NewGame;
 			shared_state->command_result = 1;
+		}
+		PublishCommandResponse(request_sequence);
+	} else if (kind == Ttd3dBridge::RequestKind::StopHostedGame) {
+		shared_state->command_result = 0;
+		shared_state->command_cost = 0;
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		shared_state->command_extra_error = INVALID_STRING_ID.base();
+		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+		if (_network_server && !_network_dedicated && _is_network_server) {
+			/* SwitchToMode performs OpenTTD's native NetworkDisconnect and clears _is_network_server. */
+			_switch_mode = SwitchMode::Menu;
+			shared_state->command_result = 1;
+			shared_state->command_error = INVALID_STRING_ID.base();
 		}
 		PublishCommandResponse(request_sequence);
 	} else if (kind == Ttd3dBridge::RequestKind::ReturnToMenu) {
@@ -6055,6 +6118,12 @@ void NotifyMapReplaced() noexcept
 	if (++map_generation == 0) map_generation = 1;
 }
 
+void NotifyHostedServerStopped() noexcept
+{
+	_settings_client.network.server_password.clear();
+	if (shared_state != nullptr) shared_state->multiplayer_is_server = 0;
+}
+
 } // namespace TTD3DBridge
 
 #else
@@ -6062,6 +6131,7 @@ void NotifyMapReplaced() noexcept
 namespace TTD3DBridge {
 void ProcessRequest() noexcept {}
 void NotifyMapReplaced() noexcept {}
+void NotifyHostedServerStopped() noexcept {}
 void CaptureMultiplayerChat(uint32_t, uint32_t, std::string_view) noexcept {}
 void NotifyMultiplayerFailure(uint32_t) noexcept {}
 void NotifyMultiplayerPasswordRequired() noexcept {}

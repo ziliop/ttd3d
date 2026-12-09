@@ -1,68 +1,68 @@
 ﻿openTTD_commit,command_id,command,description,procedure,command_type,flags,trait_source,bridge_direct_reference,bridge_source_lines
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,0,BuildRailLong,build a rail track,CmdBuildRailroadTrack,LandscapeConstruction,"CommandFlags({CommandFlag::Auto, CommandFlag::NoWater})",third_party/openttd/src/rail_cmd.h:30,yes,1042;1046
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,1,RemoveRailLong,remove a rail track,CmdRemoveRailroadTrack,LandscapeConstruction,CommandFlag::Auto,third_party/openttd/src/rail_cmd.h:31,yes,1041;1045
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,2,BuildRail,build a single rail track,CmdBuildSingleRail,LandscapeConstruction,"CommandFlags({CommandFlag::Auto, CommandFlag::NoWater})",third_party/openttd/src/rail_cmd.h:32,yes,991;1006
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,3,RemoveRail,remove a single rail track,CmdRemoveSingleRail,LandscapeConstruction,CommandFlag::Auto,third_party/openttd/src/rail_cmd.h:33,yes,990;1005
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,0,BuildRailLong,build a rail track,CmdBuildRailroadTrack,LandscapeConstruction,"CommandFlags({CommandFlag::Auto, CommandFlag::NoWater})",third_party/openttd/src/rail_cmd.h:30,yes,1125;1129
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,1,RemoveRailLong,remove a rail track,CmdRemoveRailroadTrack,LandscapeConstruction,CommandFlag::Auto,third_party/openttd/src/rail_cmd.h:31,yes,1124;1128
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,2,BuildRail,build a single rail track,CmdBuildSingleRail,LandscapeConstruction,"CommandFlags({CommandFlag::Auto, CommandFlag::NoWater})",third_party/openttd/src/rail_cmd.h:32,yes,1074;1089
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,3,RemoveRail,remove a single rail track,CmdRemoveSingleRail,LandscapeConstruction,CommandFlag::Auto,third_party/openttd/src/rail_cmd.h:33,yes,1073;1088
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,4,LandscapeClear,demolish a tile,CmdLandscapeClear,LandscapeConstruction,CommandFlag::Deity,third_party/openttd/src/landscape_cmd.h:18,no,
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,5,BuildBridge,build a bridge,CmdBuildBridge,LandscapeConstruction,"CommandFlags({CommandFlag::Deity, CommandFlag::Auto, CommandFlag::NoWater})",third_party/openttd/src/tunnelbridge_cmd.h:22,yes,1486;1497
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,6,BuildRailStation,build a rail station,CmdBuildRailStation,LandscapeConstruction,"CommandFlags({CommandFlag::Auto, CommandFlag::NoWater})",third_party/openttd/src/station_cmd.h:41,yes,1211;1224
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,7,BuildRailDepot,build a train depot,CmdBuildTrainDepot,LandscapeConstruction,"CommandFlags({CommandFlag::Auto, CommandFlag::NoWater})",third_party/openttd/src/rail_cmd.h:34,yes,1307;1318
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,8,BuildSignal,build a signal,CmdBuildSingleSignal,LandscapeConstruction,CommandFlag::Auto,third_party/openttd/src/rail_cmd.h:35,yes,1085;1101
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,9,RemoveSignal,remove a signal,CmdRemoveSingleSignal,LandscapeConstruction,CommandFlag::Auto,third_party/openttd/src/rail_cmd.h:36,yes,1084;1100
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,10,TerraformLand,terraform a tile,CmdTerraformLand,LandscapeConstruction,"CommandFlags({CommandFlag::AllTiles, CommandFlag::Auto})",third_party/openttd/src/terraform_cmd.h:20,yes,5508;5510
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,11,BuildObject,build an object,CmdBuildObject,LandscapeConstruction,"CommandFlags({CommandFlag::Deity, CommandFlag::NoWater, CommandFlag::Auto})",third_party/openttd/src/object_cmd.h:19,yes,1641;1643;5457;5459
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,12,BuildObjectArea,build an area of objects,CmdBuildObjectArea,LandscapeConstruction,"CommandFlags({CommandFlag::Deity, CommandFlag::NoWater, CommandFlag::NoTest, CommandFlag::Auto})",third_party/openttd/src/object_cmd.h:20,yes,5304;5319
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,13,BuildTunnel,build a tunnel,CmdBuildTunnel,LandscapeConstruction,"CommandFlags({CommandFlag::Deity, CommandFlag::Auto})",third_party/openttd/src/tunnelbridge_cmd.h:23,yes,1438;1449
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,14,RemoveFromRailStation,remove a (rectangle of) tiles from a rail station,CmdRemoveFromRailStation,LandscapeConstruction,{},third_party/openttd/src/station_cmd.h:42,yes,1210;1223
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,15,ConvertRail,convert a rail type,CmdConvertRail,LandscapeConstruction,{},third_party/openttd/src/rail_cmd.h:37,yes,1350;1362
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,16,BuildRailWaypoint,build a waypoint,CmdBuildRailWaypoint,LandscapeConstruction,{},third_party/openttd/src/waypoint_cmd.h:26,yes,1853;1867
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,5,BuildBridge,build a bridge,CmdBuildBridge,LandscapeConstruction,"CommandFlags({CommandFlag::Deity, CommandFlag::Auto, CommandFlag::NoWater})",third_party/openttd/src/tunnelbridge_cmd.h:22,yes,1569;1580
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,6,BuildRailStation,build a rail station,CmdBuildRailStation,LandscapeConstruction,"CommandFlags({CommandFlag::Auto, CommandFlag::NoWater})",third_party/openttd/src/station_cmd.h:41,yes,1294;1307
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,7,BuildRailDepot,build a train depot,CmdBuildTrainDepot,LandscapeConstruction,"CommandFlags({CommandFlag::Auto, CommandFlag::NoWater})",third_party/openttd/src/rail_cmd.h:34,yes,1390;1401
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,8,BuildSignal,build a signal,CmdBuildSingleSignal,LandscapeConstruction,CommandFlag::Auto,third_party/openttd/src/rail_cmd.h:35,yes,1168;1184
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,9,RemoveSignal,remove a signal,CmdRemoveSingleSignal,LandscapeConstruction,CommandFlag::Auto,third_party/openttd/src/rail_cmd.h:36,yes,1167;1183
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,10,TerraformLand,terraform a tile,CmdTerraformLand,LandscapeConstruction,"CommandFlags({CommandFlag::AllTiles, CommandFlag::Auto})",third_party/openttd/src/terraform_cmd.h:20,yes,6081;6083
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,11,BuildObject,build an object,CmdBuildObject,LandscapeConstruction,"CommandFlags({CommandFlag::Deity, CommandFlag::NoWater, CommandFlag::Auto})",third_party/openttd/src/object_cmd.h:19,yes,1724;1726;6030;6032
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,12,BuildObjectArea,build an area of objects,CmdBuildObjectArea,LandscapeConstruction,"CommandFlags({CommandFlag::Deity, CommandFlag::NoWater, CommandFlag::NoTest, CommandFlag::Auto})",third_party/openttd/src/object_cmd.h:20,yes,5877;5892
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,13,BuildTunnel,build a tunnel,CmdBuildTunnel,LandscapeConstruction,"CommandFlags({CommandFlag::Deity, CommandFlag::Auto})",third_party/openttd/src/tunnelbridge_cmd.h:23,yes,1521;1532
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,14,RemoveFromRailStation,remove a (rectangle of) tiles from a rail station,CmdRemoveFromRailStation,LandscapeConstruction,{},third_party/openttd/src/station_cmd.h:42,yes,1293;1306
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,15,ConvertRail,convert a rail type,CmdConvertRail,LandscapeConstruction,{},third_party/openttd/src/rail_cmd.h:37,yes,1433;1445
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,16,BuildRailWaypoint,build a waypoint,CmdBuildRailWaypoint,LandscapeConstruction,{},third_party/openttd/src/waypoint_cmd.h:26,yes,1936;1950
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,17,RenameWaypoint,rename a waypoint,CmdRenameWaypoint,OtherManagement,{},third_party/openttd/src/waypoint_cmd.h:31,no,
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,18,MoveWaypointNAme,move a waypoint name,CmdMoveWaypointName,OtherManagement,{},third_party/openttd/src/waypoint_cmd.h:32,no,
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,19,RemoveFromRailWaypoint,remove a (rectangle of) tiles from a rail waypoint,CmdRemoveFromRailWaypoint,LandscapeConstruction,{},third_party/openttd/src/waypoint_cmd.h:27,yes,1902;1905
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,19,RemoveFromRailWaypoint,remove a (rectangle of) tiles from a rail waypoint,CmdRemoveFromRailWaypoint,LandscapeConstruction,{},third_party/openttd/src/waypoint_cmd.h:27,yes,1985;1988
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,20,BuildRoadWaypoint,build a road waypoint,CmdBuildRoadWaypoint,LandscapeConstruction,{},third_party/openttd/src/waypoint_cmd.h:28,no,
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,21,RemoveFromRoadWaypoint,remove a (rectangle of) tiles from a road waypoint,CmdRemoveFromRoadWaypoint,LandscapeConstruction,{},third_party/openttd/src/waypoint_cmd.h:29,no,
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,22,BuildRoadStop,build a road stop,CmdBuildRoadStop,LandscapeConstruction,"CommandFlags({CommandFlag::Auto, CommandFlag::NoWater})",third_party/openttd/src/station_cmd.h:43,yes,2064;2074
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,22,BuildRoadStop,build a road stop,CmdBuildRoadStop,LandscapeConstruction,"CommandFlags({CommandFlag::Auto, CommandFlag::NoWater})",third_party/openttd/src/station_cmd.h:43,yes,2147;2157
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,23,RemoveRoadStop,remove a road stop,CmdRemoveRoadStop,LandscapeConstruction,{},third_party/openttd/src/station_cmd.h:44,no,
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,24,BuildRoadLong,"build a complete road (not a ""half"" one)",CmdBuildLongRoad,LandscapeConstruction,"CommandFlags({CommandFlag::Auto, CommandFlag::NoWater, CommandFlag::Deity})",third_party/openttd/src/road_cmd.h:26,yes,1260;1276
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,25,RemoveRoadLong,"remove a complete road (not a ""half"" one)",CmdRemoveLongRoad,LandscapeConstruction,"CommandFlags({CommandFlag::Auto, CommandFlag::NoTest})",third_party/openttd/src/road_cmd.h:27,yes,3855;3859
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,24,BuildRoadLong,"build a complete road (not a ""half"" one)",CmdBuildLongRoad,LandscapeConstruction,"CommandFlags({CommandFlag::Auto, CommandFlag::NoWater, CommandFlag::Deity})",third_party/openttd/src/road_cmd.h:26,yes,1343;1359
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,25,RemoveRoadLong,"remove a complete road (not a ""half"" one)",CmdRemoveLongRoad,LandscapeConstruction,"CommandFlags({CommandFlag::Auto, CommandFlag::NoTest})",third_party/openttd/src/road_cmd.h:27,yes,3960;3964
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,26,BuildRoad,"build a ""half"" road",CmdBuildRoad,LandscapeConstruction,"CommandFlags({CommandFlag::Auto, CommandFlag::NoWater, CommandFlag::Deity})",third_party/openttd/src/road_cmd.h:28,no,
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,27,BuildRoadDepot,build a road depot,CmdBuildRoadDepot,LandscapeConstruction,"CommandFlags({CommandFlag::Auto, CommandFlag::NoWater})",third_party/openttd/src/road_cmd.h:29,yes,1804;1815
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,28,ConvertRoad,convert a road type,CmdConvertRoad,LandscapeConstruction,{},third_party/openttd/src/road_cmd.h:30,yes,1395;1407
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,29,BuildAirport,build an airport,CmdBuildAirport,LandscapeConstruction,"CommandFlags({CommandFlag::Auto, CommandFlag::NoWater})",third_party/openttd/src/station_cmd.h:39,yes,2018;2027
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,30,BuildDock,build a dock,CmdBuildDock,LandscapeConstruction,CommandFlag::Auto,third_party/openttd/src/station_cmd.h:40,yes,1970;1977
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,31,BuildShipDepot,build a ship depot,CmdBuildShipDepot,LandscapeConstruction,CommandFlag::Auto,third_party/openttd/src/water_cmd.h:20,yes,1981;1988
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,27,BuildRoadDepot,build a road depot,CmdBuildRoadDepot,LandscapeConstruction,"CommandFlags({CommandFlag::Auto, CommandFlag::NoWater})",third_party/openttd/src/road_cmd.h:29,yes,1887;1898
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,28,ConvertRoad,convert a road type,CmdConvertRoad,LandscapeConstruction,{},third_party/openttd/src/road_cmd.h:30,yes,1478;1490
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,29,BuildAirport,build an airport,CmdBuildAirport,LandscapeConstruction,"CommandFlags({CommandFlag::Auto, CommandFlag::NoWater})",third_party/openttd/src/station_cmd.h:39,yes,2101;2110
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,30,BuildDock,build a dock,CmdBuildDock,LandscapeConstruction,CommandFlag::Auto,third_party/openttd/src/station_cmd.h:40,yes,2053;2060
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,31,BuildShipDepot,build a ship depot,CmdBuildShipDepot,LandscapeConstruction,CommandFlag::Auto,third_party/openttd/src/water_cmd.h:20,yes,2064;2071
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,32,BuildBuoy,build a buoy,CmdBuildBuoy,LandscapeConstruction,CommandFlag::Auto,third_party/openttd/src/waypoint_cmd.h:30,no,
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,33,PlantTree,plant a tree,CmdPlantTree,LandscapeConstruction,CommandFlag::Auto,third_party/openttd/src/tree_cmd.h:19,yes,5345;5359
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,34,BuildVehicle,build a vehicle,CmdBuildVehicle,VehicleConstruction,CommandFlag::ClientID,third_party/openttd/src/vehicle_cmd.h:32,yes,1677;1681;1944;1948;1995;1997;2034;2036
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,35,SellVehicle,sell a vehicle,CmdSellVehicle,VehicleConstruction,"CommandFlags({CommandFlag::ClientID, CommandFlag::Location})",third_party/openttd/src/vehicle_cmd.h:33,yes,1741;1744;2098;2101;2126;2129;2154;2157
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,36,RefitVehicle,refit the cargo space of a vehicle,CmdRefitVehicle,VehicleConstruction,CommandFlag::Location,third_party/openttd/src/vehicle_cmd.h:34,yes,2185;2189;2930
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,37,SendVehicleToDepot,send a vehicle to a depot,CmdSendVehicleToDepot,VehicleManagement,{},third_party/openttd/src/vehicle_cmd.h:35,yes,3384;3387
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,33,PlantTree,plant a tree,CmdPlantTree,LandscapeConstruction,CommandFlag::Auto,third_party/openttd/src/tree_cmd.h:19,yes,5918;5932
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,34,BuildVehicle,build a vehicle,CmdBuildVehicle,VehicleConstruction,CommandFlag::ClientID,third_party/openttd/src/vehicle_cmd.h:32,yes,1760;1764;2027;2031;2078;2080;2117;2119
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,35,SellVehicle,sell a vehicle,CmdSellVehicle,VehicleConstruction,"CommandFlags({CommandFlag::ClientID, CommandFlag::Location})",third_party/openttd/src/vehicle_cmd.h:33,yes,1824;1827;2181;2184;2209;2212;2237;2240
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,36,RefitVehicle,refit the cargo space of a vehicle,CmdRefitVehicle,VehicleConstruction,CommandFlag::Location,third_party/openttd/src/vehicle_cmd.h:34,yes,2268;2272;3035
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,37,SendVehicleToDepot,send a vehicle to a depot,CmdSendVehicleToDepot,VehicleManagement,{},third_party/openttd/src/vehicle_cmd.h:35,yes,3489;3492
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,38,SetVehicleVisibility,hide or unhide a vehicle in the build vehicle and autoreplace GUIs,CmdSetVehicleVisibility,CompanySetting,{},third_party/openttd/src/engine_cmd.h:24,no,
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,39,MoveRailVehicle,move a rail vehicle (in the depot),CmdMoveRailVehicle,VehicleConstruction,CommandFlag::Location,third_party/openttd/src/train_cmd.h:25,yes,1713;1716
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,39,MoveRailVehicle,move a rail vehicle (in the depot),CmdMoveRailVehicle,VehicleConstruction,CommandFlag::Location,third_party/openttd/src/train_cmd.h:25,yes,1796;1799
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,40,ForceTrainProceed,proceed a train to pass a red signal,CmdForceTrainProceed,VehicleManagement,CommandFlag::Location,third_party/openttd/src/train_cmd.h:26,no,
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,41,ReverseTrainDirection,turn a train around,CmdReverseTrainDirection,VehicleManagement,CommandFlag::Location,third_party/openttd/src/train_cmd.h:27,yes,3353;3356
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,41,ReverseTrainDirection,turn a train around,CmdReverseTrainDirection,VehicleManagement,CommandFlag::Location,third_party/openttd/src/train_cmd.h:27,yes,3458;3461
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,42,ClearOrderBackup,clear the order backup of a given user/tile,CmdClearOrderBackup,ServerSetting,CommandFlag::ClientID,third_party/openttd/src/order_cmd.h:33,no,
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,43,ModifyOrder,modify an order (like set full-load),CmdModifyOrder,RouteManagement,CommandFlag::Location,third_party/openttd/src/order_cmd.h:26,yes,3615;3618
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,44,SkipToOrder,skip an order to the next of specific one,CmdSkipToOrder,RouteManagement,CommandFlag::Location,third_party/openttd/src/order_cmd.h:27,yes,3583;3586
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,45,DeleteOrder,delete an order,CmdDeleteOrder,RouteManagement,CommandFlag::Location,third_party/openttd/src/order_cmd.h:28,yes,3489;3554;3557
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,46,InsertOrder,insert a new order,CmdInsertOrder,RouteManagement,CommandFlag::Location,third_party/openttd/src/order_cmd.h:29,yes,3086;3089;3145;3148;3177;3180
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,43,ModifyOrder,modify an order (like set full-load),CmdModifyOrder,RouteManagement,CommandFlag::Location,third_party/openttd/src/order_cmd.h:26,yes,3720;3723
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,44,SkipToOrder,skip an order to the next of specific one,CmdSkipToOrder,RouteManagement,CommandFlag::Location,third_party/openttd/src/order_cmd.h:27,yes,3688;3691
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,45,DeleteOrder,delete an order,CmdDeleteOrder,RouteManagement,CommandFlag::Location,third_party/openttd/src/order_cmd.h:28,yes,3594;3659;3662
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,46,InsertOrder,insert a new order,CmdInsertOrder,RouteManagement,CommandFlag::Location,third_party/openttd/src/order_cmd.h:29,yes,3191;3194;3250;3253;3282;3285
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,47,ChangeServiceInterval,change the server interval of a vehicle,CmdChangeServiceInt,VehicleManagement,{},third_party/openttd/src/vehicle_cmd.h:36,no,
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,48,BuildIndustry,build a new industry,CmdBuildIndustry,LandscapeConstruction,CommandFlag::Deity,third_party/openttd/src/industry_cmd.h:24,yes,1570;1573
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,48,BuildIndustry,build a new industry,CmdBuildIndustry,LandscapeConstruction,CommandFlag::Deity,third_party/openttd/src/industry_cmd.h:24,yes,1653;1656
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,49,IndustrySetFlags,change industry control flags,CmdIndustrySetFlags,OtherManagement,CommandFlag::Deity,third_party/openttd/src/industry_cmd.h:25,no,
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,50,IndustrySetExclusivity,change industry exclusive consumer/supplier,CmdIndustrySetExclusivity,OtherManagement,CommandFlag::Deity,third_party/openttd/src/industry_cmd.h:26,no,
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,51,IndustrySetText,change additional text for the industry,CmdIndustrySetText,OtherManagement,"CommandFlags({CommandFlag::Deity, CommandFlag::StrCtrl})",third_party/openttd/src/industry_cmd.h:27,no,
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,52,IndustrySetProduction,change industry production,CmdIndustrySetProduction,OtherManagement,CommandFlag::Deity,third_party/openttd/src/industry_cmd.h:28,no,
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,53,SetCompanyManagerFace,set the manager's face of the company,CmdSetCompanyManagerFace,CompanySetting,{},third_party/openttd/src/company_cmd.h:33,no,
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,54,SetCompanyColour,set the colour of the company,CmdSetCompanyColour,CompanySetting,{},third_party/openttd/src/company_cmd.h:34,no,
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,55,IncreaseLoan,increase the loan from the bank,CmdIncreaseLoan,MoneyManagement,{},third_party/openttd/src/misc_cmd.h:33,yes,5530;5534
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,56,DecreaseLoan,decrease the loan from the bank,CmdDecreaseLoan,MoneyManagement,{},third_party/openttd/src/misc_cmd.h:34,yes,5531;5535
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,55,IncreaseLoan,increase the loan from the bank,CmdIncreaseLoan,MoneyManagement,{},third_party/openttd/src/misc_cmd.h:33,yes,6103;6107
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,56,DecreaseLoan,decrease the loan from the bank,CmdDecreaseLoan,MoneyManagement,{},third_party/openttd/src/misc_cmd.h:34,yes,6104;6108
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,57,SetCompanyMaxLoan,sets the max loan for the company,CmdSetCompanyMaxLoan,MoneyManagement,CommandFlag::Deity,third_party/openttd/src/misc_cmd.h:35,no,
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,58,WantEnginePreview,confirm the preview of an engine,CmdWantEnginePreview,VehicleManagement,{},third_party/openttd/src/engine_cmd.h:21,no,
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,59,EngineControl,control availability of the engine for companies,CmdEngineCtrl,VehicleManagement,CommandFlag::Deity,third_party/openttd/src/engine_cmd.h:22,no,
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,60,RenameVehicle,rename a whole vehicle,CmdRenameVehicle,OtherManagement,{},third_party/openttd/src/vehicle_cmd.h:37,yes,3426;3429
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,60,RenameVehicle,rename a whole vehicle,CmdRenameVehicle,OtherManagement,{},third_party/openttd/src/vehicle_cmd.h:37,yes,3531;3534
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,61,RenameEngine,rename a engine (in the engine list),CmdRenameEngine,OtherManagement,CommandFlag::Server,third_party/openttd/src/engine_cmd.h:23,no,
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,62,RenameCompany,change the company name,CmdRenameCompany,CompanySetting,{},third_party/openttd/src/company_cmd.h:31,yes,3464;3466
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,63,RenamePresident,change the president name,CmdRenamePresident,CompanySetting,{},third_party/openttd/src/company_cmd.h:32,yes,3459;3461
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,62,RenameCompany,change the company name,CmdRenameCompany,CompanySetting,{},third_party/openttd/src/company_cmd.h:31,yes,3569;3571
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,63,RenamePresident,change the president name,CmdRenamePresident,CompanySetting,{},third_party/openttd/src/company_cmd.h:32,yes,3564;3566
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,64,RenameStation,rename a station,CmdRenameStation,OtherManagement,{},third_party/openttd/src/station_cmd.h:45,no,
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,65,MoveStationName,move a station name,CmdMoveStationName,OtherManagement,{},third_party/openttd/src/station_cmd.h:46,no,
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,66,RenameDepot,rename a depot,CmdRenameDepot,OtherManagement,{},third_party/openttd/src/depot_cmd.h:19,no,
@@ -70,11 +70,11 @@ f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,67,PlaceSign,place a sign,CmdPlaceSign,
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,68,RenameSign,rename a sign,CmdRenameSign,OtherManagement,CommandFlag::Deity,third_party/openttd/src/signs_cmd.h:22,no,
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,69,MoveSign,move a sign,CmdMoveSign,OtherManagement,CommandFlag::Deity,third_party/openttd/src/signs_cmd.h:23,no,
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,70,TurnRoadVehicle,turn a road vehicle around,CmdTurnRoadVeh,VehicleManagement,CommandFlag::Location,third_party/openttd/src/roadveh_cmd.h:25,no,
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,71,Pause,pause the game,CmdPause,ServerSetting,"CommandFlags({CommandFlag::Server, CommandFlag::NoEst})",third_party/openttd/src/misc_cmd.h:36,yes,4975
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,71,Pause,pause the game,CmdPause,ServerSetting,"CommandFlags({CommandFlag::Server, CommandFlag::NoEst})",third_party/openttd/src/misc_cmd.h:36,yes,5487
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,72,BuyCompany,buy a company which is bankrupt,CmdBuyCompany,MoneyManagement,{},third_party/openttd/src/economy_cmd.h:18,no,
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,73,FoundTown,found a town,CmdFoundTown,LandscapeConstruction,"CommandFlags({CommandFlag::Deity, CommandFlag::NoTest})",third_party/openttd/src/town_cmd.h:33,yes,1532;1536
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,73,FoundTown,found a town,CmdFoundTown,LandscapeConstruction,"CommandFlags({CommandFlag::Deity, CommandFlag::NoTest})",third_party/openttd/src/town_cmd.h:33,yes,1615;1619
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,74,RenameTown,rename a town,CmdRenameTown,OtherManagement,"CommandFlags({CommandFlag::Deity, CommandFlag::Server})",third_party/openttd/src/town_cmd.h:34,no,
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,75,TownAction,do a action from the town detail window (like advertises or bribe),CmdDoTownAction,LandscapeConstruction,CommandFlags({CommandFlag::Location}),third_party/openttd/src/town_cmd.h:35,yes,2583;2597
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,75,TownAction,do a action from the town detail window (like advertises or bribe),CmdDoTownAction,LandscapeConstruction,CommandFlags({CommandFlag::Location}),third_party/openttd/src/town_cmd.h:35,yes,2688;2702
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,76,TownCargoGoal,set the goal of a cargo for a town,CmdTownCargoGoal,OtherManagement,CommandFlags({CommandFlag::Deity}),third_party/openttd/src/town_cmd.h:36,no,
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,77,TownGrowthRate,set the town growth rate,CmdTownGrowthRate,OtherManagement,CommandFlags({CommandFlag::Deity}),third_party/openttd/src/town_cmd.h:37,no,
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,78,TownRating,set rating of a company in a town,CmdTownRating,OtherManagement,CommandFlags({CommandFlag::Deity}),third_party/openttd/src/town_cmd.h:38,no,
@@ -83,14 +83,14 @@ f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,80,ExpandTown,expand a town,CmdExpandTo
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,81,DeleteTown,delete a town,CmdDeleteTown,LandscapeConstruction,CommandFlags({CommandFlag::Offline}),third_party/openttd/src/town_cmd.h:41,no,
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,82,PlaceHouse,place a house,CmdPlaceHouse,OtherManagement,CommandFlags({CommandFlag::Deity}),third_party/openttd/src/town_cmd.h:42,no,
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,83,PlaceHouseArea,place an area of houses,CmdPlaceHouseArea,OtherManagement,CommandFlags({ CommandFlag::Deity }),third_party/openttd/src/town_cmd.h:43,no,
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,84,OrderRefit,"change the refit information of an order (for ""goto depot"" )",CmdOrderRefit,RouteManagement,CommandFlag::Location,third_party/openttd/src/order_cmd.h:30,yes,3815;3818
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,84,OrderRefit,"change the refit information of an order (for ""goto depot"" )",CmdOrderRefit,RouteManagement,CommandFlag::Location,third_party/openttd/src/order_cmd.h:30,yes,3920;3923
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,85,CloneOrder,clone (and share) an order,CmdCloneOrder,RouteManagement,CommandFlag::Location,third_party/openttd/src/order_cmd.h:31,no,
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,86,ClearArea,clear an area,CmdClearArea,LandscapeConstruction,CommandFlag::NoTest,third_party/openttd/src/landscape_cmd.h:19,yes,5277;5280
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,86,ClearArea,clear an area,CmdClearArea,LandscapeConstruction,CommandFlag::NoTest,third_party/openttd/src/landscape_cmd.h:19,yes,5850;5853
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,87,MoneyCheat,do the money cheat,CmdMoneyCheat,Cheat,"CommandFlags({CommandFlag::Offline, CommandFlag::NoEst})",third_party/openttd/src/misc_cmd.h:31,no,
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,88,ChangeBankBalance,change bank balance to charge costs or give money from a GS,CmdChangeBankBalance,MoneyManagement,CommandFlag::Deity,third_party/openttd/src/misc_cmd.h:32,no,
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,89,BuildCanal,build a canal,CmdBuildCanal,LandscapeConstruction,CommandFlag::Auto,third_party/openttd/src/water_cmd.h:21,yes,5388;5402
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,89,BuildCanal,build a canal,CmdBuildCanal,LandscapeConstruction,CommandFlag::Auto,third_party/openttd/src/water_cmd.h:21,yes,5961;5975
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,90,CreateSubsidy,create a new subsidy,CmdCreateSubsidy,OtherManagement,CommandFlag::Deity,third_party/openttd/src/subsidy_cmd.h:20,no,
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,91,CompanyControl,used in multiplayer to create a new companies etc.,CmdCompanyCtrl,ServerSetting,"CommandFlags({CommandFlag::Spectator, CommandFlag::ClientID, CommandFlag::NoEst})",third_party/openttd/src/company_cmd.h:28,no,
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,91,CompanyControl,used in multiplayer to create a new companies etc.,CmdCompanyCtrl,ServerSetting,"CommandFlags({CommandFlag::Spectator, CommandFlag::ClientID, CommandFlag::NoEst})",third_party/openttd/src/company_cmd.h:28,yes,5419
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,92,CompanyAllowListControl,Used in multiplayer to add/remove a client's public key to/from the company's allow list.,CmdCompanyAllowListCtrl,ServerSetting,CommandFlag::NoEst,third_party/openttd/src/company_cmd.h:29,no,
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,93,CreateCustomNewsItem,create a custom news message,CmdCustomNewsItem,OtherManagement,"CommandFlags({CommandFlag::StrCtrl, CommandFlag::Deity})",third_party/openttd/src/news_cmd.h:19,no,
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,94,CreateGoal,create a new goal,CmdCreateGoal,OtherManagement,"CommandFlags({CommandFlag::Deity, CommandFlag::StrCtrl})",third_party/openttd/src/goal_cmd.h:25,no,
@@ -111,34 +111,34 @@ f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,108,RemoveStoryPage,remove a story page
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,109,RemoveStoryPageElement,remove a story page element,CmdRemoveStoryPageElement,OtherManagement,CommandFlag::Deity,third_party/openttd/src/story_cmd.h:35,no,
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,110,ScrollViewport,scroll main viewport of players,CmdScrollViewport,OtherManagement,CommandFlag::Deity,third_party/openttd/src/viewport_cmd.h:18,no,
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,111,StoryPageButton,selection via story page button,CmdStoryPageButton,OtherManagement,CommandFlag::Deity,third_party/openttd/src/story_cmd.h:36,no,
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,112,LevelLand,level land,CmdLevelLand,LandscapeConstruction,"CommandFlags({CommandFlag::AllTiles, CommandFlag::Auto, CommandFlag::NoTest})",third_party/openttd/src/terraform_cmd.h:21,yes,5483;5486
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,113,BuildLock,build a lock,CmdBuildLock,LandscapeConstruction,CommandFlag::Auto,third_party/openttd/src/water_cmd.h:22,yes,5422;5435
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,114,BuildSignalLong,add signals along a track (by dragging),CmdBuildSignalTrack,LandscapeConstruction,CommandFlag::Auto,third_party/openttd/src/rail_cmd.h:38,yes,1149;1166
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,115,RemoveSignalLong,remove signals along a track (by dragging),CmdRemoveSignalTrack,LandscapeConstruction,CommandFlag::Auto,third_party/openttd/src/rail_cmd.h:39,yes,1148;1165
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,112,LevelLand,level land,CmdLevelLand,LandscapeConstruction,"CommandFlags({CommandFlag::AllTiles, CommandFlag::Auto, CommandFlag::NoTest})",third_party/openttd/src/terraform_cmd.h:21,yes,6056;6059
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,113,BuildLock,build a lock,CmdBuildLock,LandscapeConstruction,CommandFlag::Auto,third_party/openttd/src/water_cmd.h:22,yes,5995;6008
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,114,BuildSignalLong,add signals along a track (by dragging),CmdBuildSignalTrack,LandscapeConstruction,CommandFlag::Auto,third_party/openttd/src/rail_cmd.h:38,yes,1232;1249
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,115,RemoveSignalLong,remove signals along a track (by dragging),CmdRemoveSignalTrack,LandscapeConstruction,CommandFlag::Auto,third_party/openttd/src/rail_cmd.h:39,yes,1231;1248
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,116,GiveMoney,give money to another company,CmdGiveMoney,MoneyManagement,{},third_party/openttd/src/company_cmd.h:30,no,
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,117,ChangeSetting,change a setting,CmdChangeSetting,ServerSetting,"CommandFlags({CommandFlag::Server, CommandFlag::NoEst})",third_party/openttd/src/settings_cmd.h:18,no,
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,118,ChangeCompanySetting,change a company setting,CmdChangeCompanySetting,CompanySetting,CommandFlag::NoEst,third_party/openttd/src/settings_cmd.h:19,no,
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,119,SetAutoreplace,set an autoreplace entry,CmdSetAutoReplace,VehicleManagement,{},third_party/openttd/src/autoreplace_cmd.h:23,yes,3287;3290
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,120,CloneVehicle,clone a vehicle,CmdCloneVehicle,VehicleConstruction,CommandFlag::NoTest,third_party/openttd/src/vehicle_cmd.h:38,yes,1770;1773
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,121,StartStopVehicle,start or stop a vehicle,CmdStartStopVehicle,VehicleManagement,CommandFlag::Location,third_party/openttd/src/vehicle_cmd.h:39,yes,3113;3116
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,119,SetAutoreplace,set an autoreplace entry,CmdSetAutoReplace,VehicleManagement,{},third_party/openttd/src/autoreplace_cmd.h:23,yes,3392;3395
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,120,CloneVehicle,clone a vehicle,CmdCloneVehicle,VehicleConstruction,CommandFlag::NoTest,third_party/openttd/src/vehicle_cmd.h:38,yes,1853;1856
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,121,StartStopVehicle,start or stop a vehicle,CmdStartStopVehicle,VehicleManagement,CommandFlag::Location,third_party/openttd/src/vehicle_cmd.h:39,yes,3218;3221
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,122,MassStartStop,start/stop all vehicles (in a depot),CmdMassStartStopVehicle,VehicleManagement,{},third_party/openttd/src/vehicle_cmd.h:40,no,
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,123,AutoreplaceVehicle,replace/renew a vehicle while it is in a depot,CmdAutoreplaceVehicle,VehicleManagement,{},third_party/openttd/src/autoreplace_cmd.h:22,yes,2998;3011
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,123,AutoreplaceVehicle,replace/renew a vehicle while it is in a depot,CmdAutoreplaceVehicle,VehicleManagement,{},third_party/openttd/src/autoreplace_cmd.h:22,yes,3103;3116
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,124,DepotMassSell,sell all vehicles which are in a given depot,CmdDepotSellAllVehicles,VehicleConstruction,{},third_party/openttd/src/vehicle_cmd.h:41,no,
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,125,DepotMassAutoreplace,force the autoreplace to take action in a given depot,CmdDepotMassAutoReplace,VehicleConstruction,{},third_party/openttd/src/vehicle_cmd.h:42,yes,3038;3051
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,126,CreateGroup,create a new group,CmdCreateGroup,RouteManagement,{},third_party/openttd/src/group_cmd.h:37,yes,3210;3213
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,127,DeleteGroup,delete a group,CmdDeleteGroup,RouteManagement,{},third_party/openttd/src/group_cmd.h:38,yes,3242;3244
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,128,AlterGroup,alter a group,CmdAlterGroup,OtherManagement,{},third_party/openttd/src/group_cmd.h:39,yes,3227;3230;3324;3327
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,129,AddVehicleToGroup,add a vehicle to a group,CmdAddVehicleGroup,RouteManagement,{},third_party/openttd/src/group_cmd.h:40,yes,3259;3269
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,125,DepotMassAutoreplace,force the autoreplace to take action in a given depot,CmdDepotMassAutoReplace,VehicleConstruction,{},third_party/openttd/src/vehicle_cmd.h:42,yes,3143;3156
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,126,CreateGroup,create a new group,CmdCreateGroup,RouteManagement,{},third_party/openttd/src/group_cmd.h:37,yes,3315;3318
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,127,DeleteGroup,delete a group,CmdDeleteGroup,RouteManagement,{},third_party/openttd/src/group_cmd.h:38,yes,3347;3349
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,128,AlterGroup,alter a group,CmdAlterGroup,OtherManagement,{},third_party/openttd/src/group_cmd.h:39,yes,3332;3335;3429;3432
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,129,AddVehicleToGroup,add a vehicle to a group,CmdAddVehicleGroup,RouteManagement,{},third_party/openttd/src/group_cmd.h:40,yes,3364;3374
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,130,AddSharedVehiclesToGroup,add all other shared vehicles to a group which are missing,CmdAddSharedVehicleGroup,RouteManagement,{},third_party/openttd/src/group_cmd.h:41,no,
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,131,RemoveAllVehiclesGroup,remove all vehicles from a group,CmdRemoveAllVehiclesGroup,RouteManagement,{},third_party/openttd/src/group_cmd.h:42,no,
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,132,SetGroupFlag,set/clear a flag for a group,CmdSetGroupFlag,RouteManagement,{},third_party/openttd/src/group_cmd.h:43,yes,3307;3310
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,132,SetGroupFlag,set/clear a flag for a group,CmdSetGroupFlag,RouteManagement,{},third_party/openttd/src/group_cmd.h:43,yes,3412;3415
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,133,SetGroupLivery,set the livery for a group,CmdSetGroupLivery,RouteManagement,{},third_party/openttd/src/group_cmd.h:44,no,
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,134,MoveOrder,move an order,CmdMoveOrder,RouteManagement,CommandFlag::Location,third_party/openttd/src/order_cmd.h:32,yes,3525;3528
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,135,ChangeTimetable,change the timetable for a vehicle,CmdChangeTimetable,RouteManagement,{},third_party/openttd/src/timetable_cmd.h:24,yes,3651;3654
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,136,ChangeTimetableBulk,change the timetable for all orders of a vehicle,CmdBulkChangeTimetable,RouteManagement,{},third_party/openttd/src/timetable_cmd.h:25,yes,3684;3686
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,137,SetVehicleOnTime,set the vehicle on time feature (timetable),CmdSetVehicleOnTime,RouteManagement,{},third_party/openttd/src/timetable_cmd.h:26,yes,3740;3743
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,138,AutofillTimetable,autofill the timetable,CmdAutofillTimetable,RouteManagement,{},third_party/openttd/src/timetable_cmd.h:27,yes,3712;3715
-f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,139,SetTimetableStart,set the date that a timetable should start,CmdSetTimetableStart,RouteManagement,{},third_party/openttd/src/timetable_cmd.h:28,yes,3785;3788
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,134,MoveOrder,move an order,CmdMoveOrder,RouteManagement,CommandFlag::Location,third_party/openttd/src/order_cmd.h:32,yes,3630;3633
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,135,ChangeTimetable,change the timetable for a vehicle,CmdChangeTimetable,RouteManagement,{},third_party/openttd/src/timetable_cmd.h:24,yes,3756;3759
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,136,ChangeTimetableBulk,change the timetable for all orders of a vehicle,CmdBulkChangeTimetable,RouteManagement,{},third_party/openttd/src/timetable_cmd.h:25,yes,3789;3791
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,137,SetVehicleOnTime,set the vehicle on time feature (timetable),CmdSetVehicleOnTime,RouteManagement,{},third_party/openttd/src/timetable_cmd.h:26,yes,3845;3848
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,138,AutofillTimetable,autofill the timetable,CmdAutofillTimetable,RouteManagement,{},third_party/openttd/src/timetable_cmd.h:27,yes,3817;3820
+f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,139,SetTimetableStart,set the date that a timetable should start,CmdSetTimetableStart,RouteManagement,{},third_party/openttd/src/timetable_cmd.h:28,yes,3890;3893
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,140,OpenCloseAirport,open/close an airport to incoming aircraft,CmdOpenCloseAirport,RouteManagement,{},third_party/openttd/src/station_cmd.h:47,no,
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,141,CreateLeagueTable,create a new league table,CmdCreateLeagueTable,OtherManagement,"CommandFlags({CommandFlag::Deity, CommandFlag::StrCtrl})",third_party/openttd/src/league_cmd.h:23,no,
 f6c54ba09e4c1d17eaad5fbbc0242beb0773915e,142,CreateLeagueTableElement,create a new element in a league table,CmdCreateLeagueTableElement,OtherManagement,"CommandFlags({CommandFlag::Deity, CommandFlag::StrCtrl})",third_party/openttd/src/league_cmd.h:24,no,

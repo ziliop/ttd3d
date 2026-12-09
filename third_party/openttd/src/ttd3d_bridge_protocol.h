@@ -13,11 +13,11 @@
 
 namespace Ttd3dBridge {
 
-inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v148";
-inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v148.RequestMutex";
-inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v148.ServerMutex";
+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v149";
+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v149.RequestMutex";
+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v149.ServerMutex";
 inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-inline constexpr uint32_t VERSION = 148;
+inline constexpr uint32_t VERSION = 149;
 /** request_argument bit used by native build requests that should only quote QueryCost. */
 inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
 inline constexpr uint32_t REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1u << 31;
@@ -43,6 +43,8 @@ inline constexpr uint32_t MAX_MULTIPLAYER_CHAT_MESSAGES = 64;
 inline constexpr uint32_t MAX_MULTIPLAYER_CHAT_BYTES = 900;
 inline constexpr uint32_t MAX_MULTIPLAYER_COMPANY_NAME_BYTES = 128;
 inline constexpr uint32_t MAX_MULTIPLAYER_PRESIDENT_NAME_BYTES = 96;
+inline constexpr uint32_t MAX_MULTIPLAYER_HOST_NAME_BYTES = 80;
+inline constexpr uint32_t MAX_MULTIPLAYER_HOST_PASSWORD_BYTES = 33;
 inline constexpr uint32_t MAX_MULTIPLAYER_SERVER_ADDRESS_BYTES = 128;
 inline constexpr uint32_t MAX_MULTIPLAYER_SERVER_NAME_BYTES = 128;
 inline constexpr uint32_t MAX_MULTIPLAYER_SERVER_REVISION_BYTES = 48;
@@ -259,6 +261,8 @@ enum class RequestKind : uint32_t {
 	MoveMultiplayerCompany = 120,
 	CreateMultiplayerCompany = 121,
 	SendMultiplayerChat = 122,
+	StartHostedNewGame = 123,
+	StopHostedGame = 124,
 };
 
 inline constexpr uint32_t MULTIPLAYER_COMPANY_FLAG_AI = 1u << 0;
@@ -898,6 +902,13 @@ struct MultiplayerChatRecord {
 	char message[MAX_MULTIPLAYER_CHAT_BYTES]; // Formatted native message, UTF-8.
 };
 
+struct MultiplayerHostConfigRecord {
+	uint32_t visibility; // ServerGameType: Local=0, Public=1, InviteOnly=2.
+	uint32_t max_clients; // OpenTTD limit: 2..255.
+	uint32_t max_companies; // OpenTTD limit: 1..15.
+	char server_name[MAX_MULTIPLAYER_HOST_NAME_BYTES]; // UTF-8, null-terminated.
+};
+
 struct MultiplayerServerRecord {
 	uint32_t status; // MultiplayerServerStatus.
 	uint32_t flags; // MULTIPLAYER_SERVER_FLAG_*.
@@ -1140,6 +1151,10 @@ struct SharedState {
 	MultiplayerClientRecord multiplayer_clients[MAX_MULTIPLAYER_CLIENTS];
 	MultiplayerChatRecord multiplayer_chat[MAX_MULTIPLAYER_CHAT_MESSAGES];
 	char request_multiplayer_chat[MAX_MULTIPLAYER_CHAT_BYTES]; // UTF-8, null-terminated.
+	uint8_t multiplayer_is_server; // 1 only for an active non-dedicated network server.
+	uint8_t multiplayer_host_reserved[3];
+	MultiplayerHostConfigRecord request_host_config;
+	char request_host_password[MAX_MULTIPLAYER_HOST_PASSWORD_BYTES]; // UTF-8, cleared by OpenTTD after submission.
 };
 
 static_assert(sizeof(TileRecord) == 48);
@@ -1147,6 +1162,7 @@ static_assert(sizeof(VehicleRecord) == 40);
 static_assert(sizeof(MultiplayerCompanyRecord) == 232);
 static_assert(sizeof(MultiplayerClientRecord) == 40);
 static_assert(sizeof(MultiplayerChatRecord) == 912);
+static_assert(sizeof(MultiplayerHostConfigRecord) == 92);
 static_assert(sizeof(SavegameRecord) == 2056);
 static_assert(sizeof(HighScoreRecord) == 100);
 static_assert(sizeof(NewsRecord) == 528);
@@ -1194,7 +1210,7 @@ static_assert(offsetof(SharedState, vehicles) % alignof(VehicleRecord) == 0);
 static_assert(offsetof(SharedState, vehicle_details) == 3051160);
 static_assert(offsetof(SharedState, groups) == 12881568);
 static_assert(offsetof(SharedState, engine_count) == 18296496);
-static_assert(sizeof(SharedState) == 29006672);
+static_assert(sizeof(SharedState) == 29006800);
 
 } // namespace Ttd3dBridge
 

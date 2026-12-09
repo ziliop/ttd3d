@@ -43,6 +43,9 @@ bool SubmitMultiplayerPassword(std::string_view password);
 /** Mark the authoritative map allocation boundary for renderer cache invalidation. */
 void NotifyMapReplaced() noexcept;
 
+/** Clear credentials after OpenTTD has closed a hosted server's network listeners. */
+void NotifyHostedServerStopped() noexcept;
+
 /** Capture a formatted native chat line for the fixed-size bridge snapshot. */
 void CaptureMultiplayerChat(uint32_t packed_colour, uint32_t duration, std::string_view message) noexcept;
 

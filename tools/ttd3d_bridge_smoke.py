@@ -1,4 +1,4 @@
-﻿"""Start pinned OpenTTD and verify native snapshots and command authority over shared memory."""
+"""Start pinned OpenTTD and verify native snapshots and command authority over shared memory."""
 
 from __future__ import annotations
 
@@ -475,6 +475,11 @@ class MultiplayerChatRecord(ctypes.Structure):
     ]
 
 
+class MultiplayerHostConfigRecord(ctypes.Structure):
+    _fields_ = [("visibility", ctypes.c_uint32), ("max_clients", ctypes.c_uint32),
+                ("max_companies", ctypes.c_uint32), ("server_name", ctypes.c_char * 80)]
+
+
 assert ctypes.sizeof(MultiplayerCompanyRecord) == 232
 assert ctypes.sizeof(MultiplayerClientRecord) == 40
 assert ctypes.sizeof(MultiplayerChatRecord) == 912
@@ -668,16 +673,20 @@ class SharedState(ctypes.Structure):
         ("multiplayer_clients", MultiplayerClientRecord * 256),
         ("multiplayer_chat", MultiplayerChatRecord * 64),
         ("request_multiplayer_chat", ctypes.c_char * 900),
+        ("multiplayer_is_server", ctypes.c_uint8), ("multiplayer_host_reserved", ctypes.c_uint8 * 3),
+        ("request_host_config", MultiplayerHostConfigRecord),
+        ("request_host_password", ctypes.c_char * 33),
     ]
 
 
-if ctypes.sizeof(SharedState) != 29006672:
-    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != 29006672")
+if ctypes.sizeof(SharedState) != 29006800:
+    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != 29006800")
 
 
 def validate_multiplayer_lobby_snapshot(state: SharedState) -> None:
     if (state.multiplayer_company_count > 15 or state.multiplayer_client_count > 256 or
-            state.multiplayer_chat_count > 64 or state.multiplayer_can_create_company not in (0, 1)):
+            state.multiplayer_chat_count > 64 or state.multiplayer_can_create_company not in (0, 1) or
+            state.multiplayer_is_server not in (0, 1)):
         raise RuntimeError(
             "OpenTTD published invalid multiplayer roster bounds: "
             f"companies={state.multiplayer_company_count}, clients={state.multiplayer_client_count}, "
@@ -713,12 +722,12 @@ def validate_multiplayer_lobby_snapshot(state: SharedState) -> None:
         previous_sequence = row.sequence
 
 
-MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v148"
-REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v148.RequestMutex"
-SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v148.ServerMutex"
+MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v149"
+REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v149.RequestMutex"
+SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v149.ServerMutex"
 FILE_MAP_ALL_ACCESS = 0xF001F
 EXPECTED_MAGIC = 0x33445454
-EXPECTED_VERSION = 148
+EXPECTED_VERSION = 149
 SURFACE_SNOW = 0x20
 SURFACE_DESERT = 0x40
 SURFACE_RAINFOREST = 0x80
@@ -756,6 +765,7 @@ def main() -> int:
     parser.add_argument("--multiplayer-spectator", action="store_true", help="Join the --multiplayer-join server as a spectator.")
     parser.add_argument("--multiplayer-expect-failure", action="store_true", help="Verify an unsuccessful password/server join never reaches networked map state.")
     parser.add_argument("--multiplayer-lobby-actions", action="store_true", help="On a disposable server, test roster publication, native company creation/spectating, and broadcast chat after joining as spectator.")
+    parser.add_argument("--multiplayer-host-fixture", action="store_true", help="Start and stop a generated-world native host through the bridge, verifying server state and listener release.")
     parser.add_argument("--multiplayer-lobby-fixture", action="store_true", help="Start a temporary local dedicated OpenTTD server after the bridge-owning client starts, then exercise lobby actions. Requires --new-game-only and --intro-startup.")
     parser.add_argument("--multiplayer-password-fixture", action="store_true", help="Run the disposable lobby fixture with a password-protected server; verify wrong-password failure, retry, and correct in-place challenge response.")
     parser.add_argument("--multiplayer-discovery-only", action="store_true", help="Exercise native LAN server discovery and bounded server-list paging; requires --intro-startup.")
@@ -769,6 +779,8 @@ def main() -> int:
         help="Choose which native scenario transition order the fixture smoke exercises.",
     )
     args = parser.parse_args()
+    if args.multiplayer_host_fixture and (not args.new_game_only or not args.intro_startup or args.mode != "singleplayer" or args.multiplayer_join):
+        parser.error("--multiplayer-host-fixture requires --new-game-only --intro-startup, singleplayer mode, and no --multiplayer-join")
     if args.multiplayer_password_fixture:
         if args.multiplayer_password:
             parser.error("--multiplayer-password-fixture must start with an empty client password to exercise the challenge")
@@ -861,6 +873,12 @@ def main() -> int:
         )
         if mode_index is not None:
             config_text += f"\n[gui]\ntimetable_mode = {mode_index}\n"
+        host_fixture_port = None
+        if args.multiplayer_host_fixture:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as port_probe:
+                port_probe.bind(("127.0.0.1", 0))
+                host_fixture_port = port_probe.getsockname()[1]
+            config_text += f"\n[network]\nserver_port = {host_fixture_port}\n"
         config.write_text(config_text, encoding="ascii")
         fixture_name = f"ttd3d_bridge_{temp_path.name[-10:]}.bmp"
         fixture_path = temp_path / "scenario" / "heightmap" / fixture_name
@@ -967,6 +985,7 @@ def main() -> int:
                                   request_width: int = 0, request_height: int = 0,
                                   filename: str | None = None, setting_name: str | None = None,
                                   client_name: str | None = None, chat_message: str | None = None,
+                                  host_config: tuple[int, int, int, str] | None = None, host_password: str | None = None,
                                   timeout_seconds: float = 5.0,
                                   expect_failure: bool = False) -> None:
                     nonlocal sequence
@@ -987,6 +1006,21 @@ def main() -> int:
                     if len(encoded_chat) >= 900:
                         raise ValueError("Multiplayer test chat message exceeds the native bridge limit")
                     state.request_multiplayer_chat = encoded_chat
+                    state.request_host_password = b""
+                    if host_config is not None:
+                        visibility, max_clients, max_companies, host_name = host_config
+                        encoded_name = host_name.encode("utf-8")
+                        if len(encoded_name) >= 80:
+                            raise ValueError("Host fixture server name exceeds the native bridge limit")
+                        state.request_host_config.visibility = visibility
+                        state.request_host_config.max_clients = max_clients
+                        state.request_host_config.max_companies = max_companies
+                        state.request_host_config.server_name = encoded_name
+                    if host_password:
+                        encoded_password = host_password.encode("utf-8")
+                        if len(encoded_password) >= 33:
+                            raise ValueError("Host fixture password exceeds the native bridge limit")
+                        state.request_host_password = encoded_password
                     for name, value in (options or {}).items():
                         setattr(state.new_game_settings, name, value)
                     state.request_kind = kind
@@ -997,7 +1031,7 @@ def main() -> int:
                         time.sleep(0.02)
                     if state.response_sequence != sequence:
                         raise TimeoutError(f"OpenTTD did not complete intro request kind {kind}; response={state.response_sequence}, status={state.status}, command_result={state.command_result}, error={state.command_error:#x}, mode={state.native_game_mode}, paused={state.native_paused}, game_speed={state.native_game_speed}, company_valid={state.company_valid}")
-                    if kind in (56, 61, 63, 105, 117, 118, 119, 120, 121, 122):
+                    if kind in (56, 61, 63, 105, 117, 118, 119, 120, 121, 122, 123, 124):
                         if expect_failure:
                             if state.status != 4 or state.command_result != 0 or state.command_error != INVALID_REQUEST:
                                 raise RuntimeError(
@@ -1064,6 +1098,46 @@ def main() -> int:
                 intro_request(64)
                 if (state.native_game_mode & 0xFF) != 0:
                     raise RuntimeError(f"OpenTTD did not start at its native intro menu: mode={state.native_game_mode}")
+                if args.multiplayer_host_fixture:
+                    if host_fixture_port is None:
+                        raise RuntimeError("Host fixture did not reserve a test port")
+                    host_options = {"custom_town_number": 15, "custom_industry_number": 25,
+                                    "custom_terrain_type": 30, "custom_sea_level": 1,
+                                    "water_border_preset": 1, "water_borders": 5, "freeform_edges": 1}
+                    intro_request(123, x=8, y=8, options=host_options,
+                                  host_config=(0, 8, 4, "TTD3D host lifecycle fixture"),
+                                  host_password="TTD3Dfixture123")
+                    wait_for_mode(1, timeout=120)
+                    host_deadline = time.monotonic() + 30
+                    while time.monotonic() < host_deadline:
+                        intro_request(64)
+                        if state.multiplayer_is_server and state.native_game_mode & 0x100:
+                            break
+                        time.sleep(0.2)
+                    if not state.multiplayer_is_server or not (state.native_game_mode & 0x100):
+                        raise RuntimeError("Generated-world host did not publish native server state")
+                    if bytes(state.request_host_password).split(b"\0", 1)[0]:
+                        raise RuntimeError("OpenTTD did not clear the shared host password after accepting it")
+                    if not state.multiplayer_client_count:
+                        raise RuntimeError("Generated-world host did not publish its local client roster")
+                    with socket.create_connection(("127.0.0.1", host_fixture_port), timeout=2):
+                        pass
+                    intro_request(124)
+                    menu_deadline = time.monotonic() + 30
+                    while time.monotonic() < menu_deadline:
+                        intro_request(64)
+                        if (state.native_game_mode & 0xFF) == 0 and not state.multiplayer_is_server:
+                            break
+                        time.sleep(0.2)
+                    if (state.native_game_mode & 0xFF) != 0 or state.native_game_mode & 0x100 or state.multiplayer_is_server:
+                        raise RuntimeError("Stop hosted game did not return OpenTTD to menu and clear server state")
+                    try:
+                        with socket.create_connection(("127.0.0.1", host_fixture_port), timeout=0.3):
+                            raise RuntimeError("Hosted server listener remained open after returning to menu")
+                    except OSError:
+                        pass
+                    print("PASS: generated-world local host started and Stop Host returned to menu with listener released")
+                    return 0
                 if args.multiplayer_discovery_only:
                     intro_request(118, argument=1)
                     if state.multiplayer_server_source != 1 or state.multiplayer_server_state != 1:

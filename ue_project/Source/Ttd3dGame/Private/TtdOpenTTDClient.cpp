@@ -463,6 +463,70 @@ bool FTtdOpenTTDClient::RequestStartNewGame(const FTtdOpenTTDNewGameOptions& Opt
 #endif
 }
 
+bool FTtdOpenTTDClient::RequestStartHostedNewGame(const FTtdOpenTTDNewGameOptions& Options,
+	const Ttd3dBridge::MultiplayerHostConfigRecord& HostConfig, const FString& Password)
+{
+	if (Options.MapX < 6 || Options.MapX > 12 || Options.MapY < 6 || Options.MapY > 12 || Options.Landscape > 3 ||
+		Options.LandGenerator > 1 || Options.Smoothness > 3 || Options.Variety > 3 || Options.NumberTowns > 4 ||
+		Options.IndustryDensity > 6 || Options.AverageHeight > 3 || Options.AmountOfRivers > 3 || Options.TerrainType > 5 ||
+		Options.SeaLakes > 4 || Options.StartingYear < 0 || Options.StartingYear > 5000000 ||
+		Options.SnowCoverage > 100 || Options.DesertCoverage > 100 || Options.WaterBorders > 31 ||
+		Options.WaterBorderPreset > 2 || Options.FreeformEdges > 1 ||
+		Options.CustomTownNumber < 1 || Options.CustomTownNumber > 5000 ||
+		Options.CustomIndustryNumber < 1 || Options.CustomIndustryNumber > 64000 || Options.CustomTerrainType < 1 ||
+		Options.CustomSeaLevel < 1 || Options.CustomSeaLevel > 90 || HostConfig.visibility > 2 ||
+		HostConfig.max_clients < 2 || HostConfig.max_clients > 255 ||
+		HostConfig.max_companies < 1 || HostConfig.max_companies > 15 ||
+		std::memchr(HostConfig.server_name, '\0', sizeof(HostConfig.server_name)) == nullptr) return false;
+	const size_t NameBytes = std::strlen(HostConfig.server_name);
+	if (NameBytes == 0) return false;
+	for (const TCHAR Character : Password)
+	{
+		const bool bAlphanumeric = (Character >= TEXT('A') && Character <= TEXT('Z')) ||
+			(Character >= TEXT('a') && Character <= TEXT('z')) ||
+			(Character >= TEXT('0') && Character <= TEXT('9'));
+		if (!bAlphanumeric) return false;
+	}
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || !AcquireRequestMutex()) return false;
+	FTCHARToUTF8 PasswordUtf8(*Password);
+	const int32 PasswordBytes = PasswordUtf8.Length();
+	if (PasswordBytes < 0 || PasswordBytes >= static_cast<int32>(sizeof(SharedState->request_host_password)))
+	{
+		ReleaseRequestMutex();
+		return false;
+	}
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = Options.MapX;
+	SharedState->request_y = Options.MapY;
+	SharedState->request_width = 0;
+	SharedState->request_height = 0;
+	SharedState->request_argument = 0;
+	SharedState->new_game_settings = Ttd3dBridge::NewGameSettingsRecord{
+		Options.CustomTownNumber, Options.CustomIndustryNumber, Options.LandGenerator, Options.Smoothness, Options.Variety,
+		Options.Landscape, Options.NumberTowns, Options.IndustryDensity, Options.AverageHeight, Options.AmountOfRivers,
+		Options.TerrainType, Options.SeaLakes, Options.CustomTerrainType, Options.CustomSeaLevel, Options.GenerationSeed,
+		Options.StartingYear, Options.SnowCoverage, Options.DesertCoverage, Options.WaterBorders,
+		Options.WaterBorderPreset, Options.FreeformEdges};
+	SharedState->request_host_config = HostConfig;
+	FMemory::Memzero(SharedState->request_host_password, sizeof(SharedState->request_host_password));
+	if (PasswordBytes > 0) FMemory::Memcpy(SharedState->request_host_password, PasswordUtf8.Get(), PasswordBytes);
+	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::StartHostedNewGame);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Ttd3dBridge::RequestKind::StartHostedNewGame;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::RequestStopHostedGame()
+{
+	return RequestSimpleCommand(Ttd3dBridge::RequestKind::StopHostedGame);
+}
+
 bool FTtdOpenTTDClient::RequestSavegameList(uint8 FileType, uint32 Offset)
 {
 	if (FileType > 2 || Offset > static_cast<uint32>(MAX_int32)) return false;
@@ -1785,6 +1849,7 @@ bool FTtdOpenTTDClient::TryConsume(FTtdOpenTTDRegionSnapshot& OutSnapshot)
 		SharedState->multiplayer_company_count > Ttd3dBridge::MAX_MULTIPLAYER_COMPANIES ||
 		SharedState->multiplayer_client_count > Ttd3dBridge::MAX_MULTIPLAYER_CLIENTS ||
 		SharedState->multiplayer_chat_count > Ttd3dBridge::MAX_MULTIPLAYER_CHAT_MESSAGES ||
+		SharedState->multiplayer_is_server > 1 ||
 		SharedState->multiplayer_server_offset > SharedState->multiplayer_server_total_count ||
 		SharedState->multiplayer_server_count > SharedState->multiplayer_server_total_count - SharedState->multiplayer_server_offset)
 	{
@@ -1840,6 +1905,7 @@ bool FTtdOpenTTDClient::TryConsume(FTtdOpenTTDRegionSnapshot& OutSnapshot)
 	Snapshot.NewGameMapY = SharedState->native_newgame_map_y;
 	Snapshot.NativeGameMode = static_cast<uint8>(SharedState->native_game_mode & 0xFFu);
 	Snapshot.bNativeNetworking = (SharedState->native_game_mode & Ttd3dBridge::NATIVE_NETWORKING_FLAG) != 0;
+	Snapshot.bNativeNetworkServer = SharedState->multiplayer_is_server != 0;
 	Snapshot.Multiplayer = SharedState->multiplayer;
 	Snapshot.MultiplayerLocalClientId = SharedState->multiplayer_local_client_id;
 	Snapshot.bMultiplayerCanCreateCompany = SharedState->multiplayer_can_create_company != 0;

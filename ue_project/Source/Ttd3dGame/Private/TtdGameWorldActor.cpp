@@ -1410,7 +1410,14 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 SetToast(FString::Printf(TEXT("OpenTTD is generating the selected %u x %u %s world."),
                     1u << PendingNewGameMapX, 1u << PendingNewGameMapY, LandscapeNames[LandscapeIndex]));
             }
-            else if (CommandResult.Kind == Ttd3dBridge::RequestKind::ReturnToMenu)
+            else if (CommandResult.Kind == Ttd3dBridge::RequestKind::StartHostedNewGame)
+            {
+                if (ATtdPlayerController* PC = Cast<ATtdPlayerController>(GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr))
+                    PC->bShowNativeNewGRFManager = false;
+                SetToast(TEXT("OpenTTD is generating the hosted multiplayer world."));
+            }
+            else if (CommandResult.Kind == Ttd3dBridge::RequestKind::ReturnToMenu ||
+                CommandResult.Kind == Ttd3dBridge::RequestKind::StopHostedGame)
             {
                 ResetNativeTownIndustryDetailCache();
                 NativeMapWidth = 0;
@@ -1931,6 +1938,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                     NativeOpenTTDSnapshot.CalendarMonth = Latest->CalendarMonth;
                     NativeOpenTTDSnapshot.CalendarDay = Latest->CalendarDay;
                     NativeOpenTTDSnapshot.bNativeNetworking = Latest->bNativeNetworking;
+                    NativeOpenTTDSnapshot.bNativeNetworkServer = Latest->bNativeNetworkServer;
                     NativeOpenTTDSnapshot.Multiplayer = Latest->Multiplayer;
                     NativeOpenTTDSnapshot.MultiplayerLocalClientId = Latest->MultiplayerLocalClientId;
                     NativeOpenTTDSnapshot.bMultiplayerCanCreateCompany = Latest->bMultiplayerCanCreateCompany;
@@ -5997,6 +6005,32 @@ bool ATtdGameWorldActor::StartNativeNewGame(const FTtdOpenTTDNewGameOptions& Opt
         PendingNewGameLandscape = Options.Landscape;
     }
     return bRequested;
+}
+
+bool ATtdGameWorldActor::StartNativeMultiplayerHost(const FTtdOpenTTDNewGameOptions& Options,
+    const Ttd3dBridge::MultiplayerHostConfigRecord& HostConfig, const FString& Password)
+{
+    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || NativeOpenTTDSnapshot.bNativeNetworking ||
+        NativeOpenTTDSnapshot.NativeGameMode != 0 || HostConfig.visibility > 2 ||
+        HostConfig.max_clients < 2 || HostConfig.max_clients > 255 ||
+        HostConfig.max_companies < 1 || HostConfig.max_companies > 15) return false;
+    const char* NameEnd = static_cast<const char*>(std::memchr(HostConfig.server_name, '\0', sizeof(HostConfig.server_name)));
+    if (NameEnd == nullptr || NameEnd == HostConfig.server_name) return false;
+    return SubmitOrQueueNativeAction(
+        [this, Options, HostConfig, Password]()
+        { return NativeOpenTTDClient && NativeOpenTTDClient->RequestStartHostedNewGame(Options, HostConfig, Password); },
+        TEXT("Starting the native OpenTTD hosted multiplayer game; the current unsaved map will be replaced."),
+        TEXT("OpenTTD is busy; try hosting the game again."));
+}
+
+bool ATtdGameWorldActor::StopNativeMultiplayerHost()
+{
+    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient ||
+        !NativeOpenTTDSnapshot.bNativeNetworking || !NativeOpenTTDSnapshot.bNativeNetworkServer) return false;
+    return SubmitOrQueueNativeAction([this]()
+        { return NativeOpenTTDClient && NativeOpenTTDClient->RequestStopHostedGame(); },
+        TEXT("Stopping the OpenTTD multiplayer server and returning to the main menu."),
+        TEXT("OpenTTD is busy; try stopping the hosted game again."));
 }
 
 bool ATtdGameWorldActor::SetNativeVehicleBreakdowns(uint8 Value)

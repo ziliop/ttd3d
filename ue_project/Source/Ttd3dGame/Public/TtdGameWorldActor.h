@@ -272,6 +272,9 @@ public:
     bool QuickSave();
     bool QuickLoad();
     bool StartNativeNewGame(const FTtdOpenTTDNewGameOptions& Options);
+    bool StartNativeMultiplayerHost(const FTtdOpenTTDNewGameOptions& Options,
+        const Ttd3dBridge::MultiplayerHostConfigRecord& HostConfig, const FString& Password);
+    bool StopNativeMultiplayerHost();
     bool SetNativeVehicleBreakdowns(uint8 Value);
     bool SetNativeEconomyInflation(bool bEnabled);
     bool SetNativeDisastersEnabled(bool bEnabled);

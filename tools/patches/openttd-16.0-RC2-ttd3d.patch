@@ -1,4 +1,234 @@
+diff --git a/.ottdrev b/.ottdrev
+new file mode 100644
+index 0000000..affae86
+--- /dev/null
++++ b/.ottdrev
+@@ -0,0 +1 @@
++16.0-RC2	20261130	0	f6c54ba09e4c1d17eaad5fbbc0242beb0773915e	1	0
+diff --git a/TTD3D_BASE_REVISION b/TTD3D_BASE_REVISION
+new file mode 100644
+index 0000000..70a5a5c
+--- /dev/null
++++ b/TTD3D_BASE_REVISION
+@@ -0,0 +1 @@
++f6c54ba09e4c1d17eaad5fbbc0242beb0773915e
+diff --git a/cmake/scripts/Regression.cmake b/cmake/scripts/Regression.cmake
+index ce31781..cf45761 100644
+--- a/cmake/scripts/Regression.cmake
++++ b/cmake/scripts/Regression.cmake
+@@ -22,10 +22,11 @@ endif()
+ # subsystem to console. The copy is needed as multiple regressions can run
+ # at the same time.
+ if(EDITBIN_EXECUTABLE)
+-    execute_process(COMMAND ${CMAKE_COMMAND} -E copy ${OPENTTD_EXECUTABLE} regression_${REGRESSION_TEST}.exe)
+-    set(OPENTTD_EXECUTABLE "regression_${REGRESSION_TEST}.exe")
++    set(REGRESSION_EXECUTABLE "${CMAKE_CURRENT_BINARY_DIR}/regression_${REGRESSION_TEST}.exe")
++    execute_process(COMMAND ${CMAKE_COMMAND} -E copy ${OPENTTD_EXECUTABLE} ${REGRESSION_EXECUTABLE})
+ 
+-    execute_process(COMMAND ${EDITBIN_EXECUTABLE} /nologo /subsystem:console ${OPENTTD_EXECUTABLE})
++    execute_process(COMMAND ${EDITBIN_EXECUTABLE} /nologo /subsystem:console ${REGRESSION_EXECUTABLE})
++    set(OPENTTD_EXECUTABLE "${REGRESSION_EXECUTABLE}")
+ endif()
+ 
+ # Remove previous crash files
+@@ -44,11 +45,16 @@ execute_process(COMMAND ${OPENTTD_EXECUTABLE}
+                         -vnull:ticks=30000
+                         -d script=2
+                         -Q
++                RESULT_VARIABLE REGRESSION_EXIT_CODE
+                 OUTPUT_VARIABLE REGRESSION_OUTPUT
+                 ERROR_VARIABLE REGRESSION_RESULT
+                 OUTPUT_STRIP_TRAILING_WHITESPACE
+ )
+ 
++if(NOT REGRESSION_EXIT_CODE EQUAL 0)
++    message(FATAL_ERROR "Regression process exited with ${REGRESSION_EXIT_CODE}: ${REGRESSION_RESULT}")
++endif()
++
+ # Detect any crash
+ file(GLOB CRASH_FILES "regression/crash*.log")
+ if (CRASH_FILES)
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 6005a8c..f03bb1a 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -508,6 +508,9 @@ add_files(
+     terraform_cmd.h
+     terraform_gui.cpp
+     terraform_gui.h
++    ttd3d_bridge.cpp
++    ttd3d_bridge.h
++    ttd3d_bridge_protocol.h
+     textbuf.cpp
+     textbuf_gui.h
+     textbuf_type.h
+diff --git a/src/autoreplace_cmd.h b/src/autoreplace_cmd.h
+index f0b5a78..1de213b 100644
+--- a/src/autoreplace_cmd.h
++++ b/src/autoreplace_cmd.h
+@@ -17,6 +17,7 @@
+ 
+ CommandCost CmdAutoreplaceVehicle(DoCommandFlags flags, VehicleID veh_id);
+ CommandCost CmdSetAutoReplace(DoCommandFlags flags, GroupID id_g, EngineID old_engine_type, EngineID new_engine_type, bool when_old);
++bool CheckAutoreplaceValidity(EngineID from, EngineID to, CompanyID company);
+ 
+ DEF_CMD_TRAIT(Commands::AutoreplaceVehicle, CmdAutoreplaceVehicle, {}, CommandType::VehicleManagement)
+ DEF_CMD_TRAIT(Commands::SetAutoreplace, CmdSetAutoReplace, {}, CommandType::VehicleManagement)
+diff --git a/src/command_func.h b/src/command_func.h
+index 11c88aa..efb2b1b 100644
+--- a/src/command_func.h
++++ b/src/command_func.h
+@@ -29,6 +29,10 @@ static const CommandCost CMD_ERROR = CommandCost(INVALID_STRING_ID);
+ 
+ void NetworkSendCommand(Commands cmd, StringID err_message, CommandCallback *callback, CompanyID company, const CommandDataBuffer &cmd_data);
+ bool IsNetworkRegisteredCallback(CommandCallback *callback);
++namespace TTD3DBridge {
++/** Notify the bridge after an owned network command has executed locally. */
++void NetworkCommandComplete(Commands cmd, const CommandCost &result, TileIndex tile);
++}
+ 
+ bool IsValidCommand(Commands cmd);
+ CommandFlags GetCommandFlags(Commands cmd);
+@@ -359,6 +363,8 @@ protected:
+ 				}
+ 			}
+ 		}
++		/* Keep bridge completion reporting out of the wire callback table. */
++		if (network_command && my_cmd) TTD3DBridge::NetworkCommandComplete(Tcmd, ExtractCommandCost(res), tile);
+ 
+ 		return ExtractCommandCost(res).Succeeded();
+ 	}
+diff --git a/src/map.cpp b/src/map.cpp
+index 0220bb3..8c8c09a 100644
+--- a/src/map.cpp
++++ b/src/map.cpp
+@@ -12,6 +12,7 @@
+ #include "water_map.h"
+ #include "error_func.h"
+ #include "pathfinder/water_regions.h"
++#include "ttd3d_bridge.h"
+ 
+ #include "safeguards.h"
+ 
+@@ -45,6 +46,7 @@
+ 	}
+ 
+ 	Debug(Facility::Map, Severity::Error, "Allocating map of size {}x{}", size_x, size_y);
++	TTD3DBridge::NotifyMapReplaced();
+ 
+ 	Map::log_x = FindFirstBit(size_x);
+ 	Map::log_y = FindFirstBit(size_y);
+diff --git a/src/network/core/http_winhttp.cpp b/src/network/core/http_winhttp.cpp
+index 8331b30..57da092 100644
+--- a/src/network/core/http_winhttp.cpp
++++ b/src/network/core/http_winhttp.cpp
+@@ -32,6 +32,9 @@ private:
+ 	HINTERNET connection = nullptr;      ///< Current connection object.
+ 	HINTERNET request = nullptr;         ///< Current request object.
+ 	std::atomic<bool> finished = false;  ///< Whether we are finished with the request.
++	DWORD expected_body_size = 0;         ///< Content-Length when supplied by the server.
++	uint64_t received_body_size = 0;      ///< Bytes delivered by WinHTTP for the current response.
++	bool has_expected_body_size = false; ///< Whether Content-Length was supplied.
+ 	int depth = 0;                       ///< Current redirect depth we are in.
+ 
+ public:
+@@ -141,6 +144,13 @@ void NetworkHTTPRequest::WinHttpCallback(DWORD code, void *info, DWORD length)
+ 			DWORD status_code_size = sizeof(status_code);
+ 			WinHttpQueryHeaders(this->request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status_code, &status_code_size, WINHTTP_NO_HEADER_INDEX);
+ 			Debug(Facility::Net, Severity::Notice, "HTTP request status code: {}", status_code);
++			this->expected_body_size = 0;
++			DWORD content_length_size = sizeof(this->expected_body_size);
++			this->has_expected_body_size = WinHttpQueryHeaders(this->request,
++				WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
++				&this->expected_body_size, &content_length_size, WINHTTP_NO_HEADER_INDEX) != FALSE;
++			this->received_body_size = 0;
++			Debug(Facility::Net, Severity::Notice, "HTTP response Content-Length known={} bytes={}", this->has_expected_body_size, this->expected_body_size);
+ 
+ 			/* If there is any error, we simply abort the request. */
+ 			if (status_code >= 400) {
+@@ -151,23 +161,24 @@ void NetworkHTTPRequest::WinHttpCallback(DWORD code, void *info, DWORD length)
+ 				return;
+ 			}
+ 
+-			/* Next step: query for any data. */
++			/* Next step: query for available data. */
+ 			WinHttpQueryDataAvailable(this->request, nullptr);
+ 		} break;
+ 
+ 		case WINHTTP_CALLBACK_STATUS_DATA_AVAILABLE:
+ 		{
+-			/* Retrieve the amount of data available to process. */
++			/* A one-byte read at zero availability lets WinHTTP report EOF with a
++			 * zero-length READ_COMPLETE without passing it a null/zero buffer. */
+ 			DWORD size = *(DWORD *)info;
+-
+-			/* Next step: read the data in a temporary allocated buffer.
+-			 * The buffer will be freed by OnReceiveData() in the next step. */
+-			char *buffer = size == 0 ? nullptr : new char[size];
+-			WinHttpReadData(this->request, buffer, size, 0);
++			DWORD read_size = size == 0 ? 1 : size;
++			Debug(Facility::Net, Severity::Notice, "HTTP response data available={} read={}", size, read_size);
++			char *buffer = new char[read_size];
++			WinHttpReadData(this->request, buffer, read_size, nullptr);
+ 		} break;
+ 
+ 		case WINHTTP_CALLBACK_STATUS_READ_COMPLETE:
+ 			Debug(Facility::Net, Severity::Debug2, "HTTP callback: {} bytes", length);
++			Debug(Facility::Net, Severity::Notice, "HTTP response read-complete bytes={} cumulative={}", length, this->received_body_size + length);
+ 
+ 			this->callback.OnReceiveData(std::unique_ptr<char[]>(static_cast<char *>(info)), length);
+ 
+@@ -176,8 +187,17 @@ void NetworkHTTPRequest::WinHttpCallback(DWORD code, void *info, DWORD length)
+ 				this->finished = true;
+ 				Debug(Facility::Net, Severity::Error, "HTTP request succeeded");
+ 			} else {
+-				/* Next step: query for more data. */
+-				WinHttpQueryDataAvailable(this->request, nullptr);
++				this->received_body_size += length;
++				if (this->has_expected_body_size && this->received_body_size >= this->expected_body_size) {
++					/* Content-Length is the authoritative HTTP message boundary. Deliver
++					 * the same EOF callback that a zero-byte READ_COMPLETE would provide. */
++					this->callback.OnReceiveData(nullptr, 0);
++					this->finished = true;
++					Debug(Facility::Net, Severity::Error, "HTTP request succeeded at Content-Length boundary");
++				} else {
++					/* Next step: query for more data. */
++					WinHttpQueryDataAvailable(this->request, nullptr);
++				}
+ 			}
+ 
+ 			break;
+diff --git a/src/network/network.cpp b/src/network/network.cpp
+index 3c7fa3d..4b32944 100644
+--- a/src/network/network.cpp
++++ b/src/network/network.cpp
+@@ -10,6 +10,8 @@
+ #include "../stdafx.h"
+ 
+ #include "../command_func.h"
++#include "../ttd3d_bridge.h"
++#include "../ttd3d_bridge_protocol.h"
+ #include "../string_func.h"
+ #include "../strings_func.h"
+ #include "../timer/timer_game_tick.h"
+@@ -770,6 +772,7 @@ public:
+ 	void OnFailure() override
+ 	{
+ 		Debug(Facility::Net, Severity::Trace3, "Client::OnFailure(): connection_string={}", this->connection_string);
++		TTD3DBridge::NotifyMultiplayerFailure(static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ConnectionFailed));
+ 
+ 		ShowNetworkError(STR_NETWORK_ERROR_NOCONNECTION);
+ 	}
+@@ -1030,6 +1033,7 @@ void NetworkReboot()
+  */
+ void NetworkDisconnect(bool close_admins)
+ {
++	TTD3DBridge::CancelMultiplayerPasswordRequest();
+ 	if (_network_server) {
+ 		for (NetworkClientSocket *cs : NetworkClientSocket::Iterate()) {
+ 			cs->SendShutdown();
 diff --git a/src/network/network_chat_gui.cpp b/src/network/network_chat_gui.cpp
+index e500fff..1ee3ad5 100644
 --- a/src/network/network_chat_gui.cpp
 +++ b/src/network/network_chat_gui.cpp
 @@ -24,6 +24,7 @@
@@ -9,7 +239,7 @@ diff --git a/src/network/network_chat_gui.cpp b/src/network/network_chat_gui.cpp
  
  #include "../widgets/network_chat_widget.h"
  
-@@ -85,6 +86,9 @@
+@@ -85,6 +86,9 @@ static inline bool HaveChatMessages(bool show_all)
   */
  void CDECL NetworkAddChatMessage(ExtendedTextColour colour, uint duration, const std::string &message)
  {
@@ -19,6 +249,203 @@ diff --git a/src/network/network_chat_gui.cpp b/src/network/network_chat_gui.cpp
  	if (_chatmsg_list.size() == MAX_CHAT_MESSAGES) {
  		_chatmsg_list.pop_back();
  	}
+diff --git a/src/network/network_client.cpp b/src/network/network_client.cpp
+index 0c45b97..35b7308 100644
+--- a/src/network/network_client.cpp
++++ b/src/network/network_client.cpp
+@@ -10,6 +10,8 @@
+ #include "../stdafx.h"
+ #include "network_gui.h"
+ #include "../saveload/saveload_func.h"
++#include "../ttd3d_bridge.h"
++#include "../ttd3d_bridge_protocol.h"
+ #include "../saveload/saveload_filter.h"
+ #include "../command_func.h"
+ #include "../console_func.h"
+@@ -39,6 +41,8 @@
+ 
+ /* This file handles all the client-commands */
+ 
++static std::shared_ptr<NetworkAuthenticationPasswordRequest> ttd3d_pending_multiplayer_password_request;
++
+ /** Read some packets, and when do use that data as initial load filter. */
+ struct PacketReader : LoadFilter {
+ 	using Buffer = std::deque<uint8_t>; ///< The underlying buffer type that's being use.
+@@ -146,6 +150,25 @@ NetworkRecvStatus ClientNetworkGameSocketHandler::CloseConnection(NetworkRecvSta
+ void ClientNetworkGameSocketHandler::ClientError(NetworkRecvStatus res)
+ {
+ 	if (this->IsPendingDeletion()) return;
++	ttd3d_pending_multiplayer_password_request.reset();
++	if (res != NetworkRecvStatus::CloseQuery) {
++		using Ttd3dBridge::MultiplayerError;
++		MultiplayerError bridge_error = MultiplayerError::ServerRejected;
++		switch (res) {
++			case NetworkRecvStatus::Desync: bridge_error = MultiplayerError::Desync; break;
++			case NetworkRecvStatus::Savegame: bridge_error = MultiplayerError::Savegame; break;
++			case NetworkRecvStatus::NewGRFMismatch: bridge_error = MultiplayerError::NewGRFMismatch; break;
++			case NetworkRecvStatus::MalformedPacket: bridge_error = MultiplayerError::MalformedPacket; break;
++			case NetworkRecvStatus::ServerFull: bridge_error = MultiplayerError::ServerFull; break;
++			case NetworkRecvStatus::ServerBanned: bridge_error = MultiplayerError::ServerBanned; break;
++			case NetworkRecvStatus::ConnectionLost:
++			case NetworkRecvStatus::ClientQuit: bridge_error = MultiplayerError::ConnectionLost; break;
++			case NetworkRecvStatus::ServerError: bridge_error = MultiplayerError::ServerRejected; break;
++			case NetworkRecvStatus::Okay:
++			case NetworkRecvStatus::CloseQuery: return;
++		}
++		TTD3DBridge::NotifyMultiplayerFailure(static_cast<uint32_t>(bridge_error));
++	}
+ 
+ 	/* We just want to close the connection.. */
+ 	if (res == NetworkRecvStatus::CloseQuery) {
+@@ -715,11 +738,32 @@ class ClientGamePasswordRequestHandler : public NetworkAuthenticationPasswordReq
+ 		if (!_network_join.server_password.empty()) {
+ 			request->Reply(_network_join.server_password);
+ 		} else {
+-			ShowNetworkNeedPassword(std::move(request));
++			/* The bridge client has no OpenTTD GUI in which to answer this challenge.
++			 * Retain the native authentication callback until Unreal submits a password. */
++			ttd3d_pending_multiplayer_password_request = std::move(request);
++			TTD3DBridge::NotifyMultiplayerPasswordRequired();
+ 		}
+ 	}
+ };
+ 
++namespace TTD3DBridge {
++
++bool SubmitMultiplayerPassword(std::string_view password)
++{
++	if (password.empty() || ttd3d_pending_multiplayer_password_request == nullptr) return false;
++	auto request = std::move(ttd3d_pending_multiplayer_password_request);
++	request->Reply(std::string(password));
++	NotifyMultiplayerPasswordSubmitted();
++	return true;
++}
++
++void CancelMultiplayerPasswordRequest() noexcept
++{
++	ttd3d_pending_multiplayer_password_request.reset();
++}
++
++} // namespace TTD3DBridge
++
+ NetworkRecvStatus ClientNetworkGameSocketHandler::ReceiveServerAuthenticationRequest(Packet &p)
+ {
+ 	if (this->status != ServerStatus::Join && this->status != ServerStatus::AuthGame) return NetworkRecvStatus::MalformedPacket;
+diff --git a/src/network/network_command.cpp b/src/network/network_command.cpp
+index f018861..1021a6e 100644
+--- a/src/network/network_command.cpp
++++ b/src/network/network_command.cpp
+@@ -38,6 +38,7 @@
+ #include "../settings_cmd.h"
+ #include "../signs_cmd.h"
+ #include "../station_cmd.h"
++#include "../ttd3d_bridge.h"
+ #include "../string_func.h"
+ #include "../story_cmd.h"
+ #include "../subsidy_cmd.h"
+@@ -84,7 +85,9 @@ static constexpr auto _callback_tuple = std::make_tuple(
+ 	&CcGame,
+ 	&CcAddVehicleNewGroup,
+ 	&CcMoveStationName,
+-	&CcMoveWaypointName
++	&CcMoveWaypointName,
++	/* Bridge-only callback. Networked bridge commands send callback index 0. */
++	&TTD3DBridge::OnCommandComplete
+ );
+ 
+ #ifdef SILENCE_GCC_FUNCTION_POINTER_CAST
+diff --git a/src/network/network_content.cpp b/src/network/network_content.cpp
+index aa84ce1..273110c 100644
+--- a/src/network/network_content.cpp
++++ b/src/network/network_content.cpp
+@@ -26,7 +26,6 @@
+ #include "network_content.h"
+ 
+ #include "table/strings.h"
+-
+ #if defined(WITH_ZLIB)
+ #	include <zlib.h>
+ #	if defined(_WIN32)
+@@ -390,7 +389,8 @@ static bool GunzipFile(const ContentInfo &ci)
+ 	bool ret = true;
+ 
+ 	/* Need to open the file with fopen() to support non-ASCII on Windows. */
+-	auto ftmp = FileHandle::Open(GetFullFilename(ci, true), "rb");
++	std::string source_path = GetFullFilename(ci, true);
++	auto ftmp = FileHandle::Open(source_path, "rb");
+ 	if (!ftmp.has_value()) return false;
+ 	/* Duplicate the handle, and close the FILE*, to avoid double-closing the handle later. */
+ 	int fdup = dup(fileno(*ftmp));
+@@ -439,7 +439,6 @@ static bool GunzipFile(const ContentInfo &ci)
+ 		/* Failing gzdopen does not close the passed file descriptor. */
+ 		close(fdup);
+ 	}
+-
+ 	return ret;
+ #else
+ 	NOT_REACHED();
+@@ -449,6 +448,11 @@ static bool GunzipFile(const ContentInfo &ci)
+ bool ClientNetworkContentSocketHandler::ReceiveServerContent(Packet &p)
+ {
+ 	if (!this->cur_file.has_value()) {
++		if (this->consume_empty_content_terminator && p.RemainingBytesToTransfer() == 0) {
++			this->consume_empty_content_terminator = false;
++			return true;
++		}
++		this->consume_empty_content_terminator = false;
+ 		/* When we haven't opened a file this must be our first packet with metadata. */
+ 		this->cur_info = std::make_unique<ContentInfo>();
+ 		this->cur_info->type     = (ContentType)p.Recv_uint8();
+@@ -488,8 +492,12 @@ bool ClientNetworkContentSocketHandler::ReceiveServerContent(Packet &p)
+ 		}
+ 
+ 		this->OnDownloadProgress(*this->cur_info, to_read);
++		if (to_read > 0) this->cur_file_bytes_received += to_read;
+ 
+-		if (to_read == 0) this->AfterDownload();
++		if (to_read == 0 || this->cur_file_bytes_received >= this->cur_info->filesize) {
++			this->AfterDownload();
++			this->consume_empty_content_terminator = to_read != 0;
++		}
+ 	}
+ 
+ 	return true;
+@@ -519,6 +527,7 @@ bool ClientNetworkContentSocketHandler::BeforeDownload()
+ 			return false;
+ 		}
+ 	}
++	this->cur_file_bytes_received = 0;
+ 	return true;
+ }
+ 
+@@ -616,6 +625,14 @@ void ClientNetworkContentSocketHandler::OnReceiveData(std::unique_ptr<char[]> da
+ 		} else {
+ 			/* Just received the data. */
+ 			this->OnDownloadProgress(*this->cur_info, length);
++			this->cur_file_bytes_received += length;
++			if (this->cur_info != nullptr && this->cur_file_bytes_received >= this->cur_info->filesize) {
++				/* Some asynchronous HTTP backends do not reliably report a final
++				 * zero-length read when the server keeps its connection alive. The
++				 * BaNaNaS manifest declares the exact archive size, so use that boundary
++				 * to run the same extraction/completion path once all bytes are written. */
++				this->OnReceiveData(nullptr, 0);
++			}
+ 		}
+ 
+ 		/* Nothing more to do now. */
+diff --git a/src/network/network_content.h b/src/network/network_content.h
+index 3978a3b..97dcf26 100644
+--- a/src/network/network_content.h
++++ b/src/network/network_content.h
+@@ -75,6 +75,8 @@ protected:
+ 
+ 	std::optional<FileHandle> cur_file; ///< Currently downloaded file
+ 	std::unique_ptr<ContentInfo> cur_info; ///< Information about the currently downloaded file
++	uint64_t cur_file_bytes_received = 0; ///< Bytes written for the current HTTP download.
++	bool consume_empty_content_terminator = false; ///< Whether the fallback stream may send an empty file terminator next.
+ 	bool is_connecting = false; ///< Whether we're connecting
+ 	bool is_cancelled = false; ///< Whether the download has been cancelled
+ 	std::chrono::steady_clock::time_point last_activity = std::chrono::steady_clock::now(); ///< The last time there was network activity
 diff --git a/src/network/network_coordinator.cpp b/src/network/network_coordinator.cpp
 index fc4787e..b26520d 100644
 --- a/src/network/network_coordinator.cpp
@@ -98,11 +525,93 @@ index ef8a94f..e18f457 100644
 +		}
  	}
  }
+diff --git a/src/openttd.cpp b/src/openttd.cpp
+index f392064..f991134 100644
+--- a/src/openttd.cpp
++++ b/src/openttd.cpp
+@@ -53,6 +53,7 @@
+ #include "engine_func.h"
+ #include "core/random_func.hpp"
+ #include "rail_gui.h"
++#include "ttd3d_bridge.h"
+ #include "core/backup_type.hpp"
+ #include "hotkeys.h"
+ #include "newgrf.h"
+@@ -1029,6 +1030,7 @@ void SwitchToMode(SwitchMode new_mode)
+ 			} else {
+ 				/* This client no longer wants to be a network-server */
+ 				_is_network_server = false;
++				TTD3DBridge::NotifyHostedServerStopped();
+ 			}
+ 		}
+ 	}
+@@ -1087,7 +1089,10 @@ void SwitchToMode(SwitchMode new_mode)
+ 			ResetGRFConfig(true);
+ 			ResetWindowSystem();
+ 
+-			if (!SafeLoad(_file_to_saveload.name, _file_to_saveload.file_op, _file_to_saveload.ftype.detailed, GameMode::Normal, Subdirectory::None)) {
++			const bool loaded = SafeLoad(_file_to_saveload.name, _file_to_saveload.file_op, _file_to_saveload.ftype.detailed, GameMode::Normal, Subdirectory::None);
++			if (!loaded) {
++				Debug(Facility::Misc, Severity::Critical, "TTD3D bridge LoadGame failed: {} / {}",
++					GetSaveLoadErrorType().GetDecodedString(), GetSaveLoadErrorMessage().GetDecodedString());
+ 				ShowErrorMessage(GetSaveLoadErrorType(), GetSaveLoadErrorMessage(), WarningLevel::Critical);
+ 			} else {
+ 				if (_file_to_saveload.ftype.abstract == AbstractFileType::Scenario) {
+@@ -1099,6 +1104,7 @@ void SwitchToMode(SwitchMode new_mode)
+ 			}
+ 
+ 			UpdateSocialIntegration(GameMode::Normal);
++			TTD3DBridge::OnLoadComplete(loaded, GetSaveLoadErrorType().GetDecodedString(), GetSaveLoadErrorMessage().GetDecodedString());
+ 			break;
+ 		}
+ 
+@@ -1108,6 +1114,7 @@ void SwitchToMode(SwitchMode new_mode)
+ 			GenerateSavegameId();
+ 
+ 			UpdateSocialIntegration(GameMode::Normal);
++			TTD3DBridge::OnLoadComplete(true, {}, {});
+ 			break;
+ 
+ 		case SwitchMode::LoadHeightmap: // Load heightmap from scenario editor
+@@ -1123,17 +1130,21 @@ void SwitchToMode(SwitchMode new_mode)
+ 			break;
+ 
+ 		case SwitchMode::LoadScenario: { // Load scenario from scenario editor
+-			if (SafeLoad(_file_to_saveload.name, _file_to_saveload.file_op, _file_to_saveload.ftype.detailed, GameMode::Editor, Subdirectory::None)) {
++			const bool loaded = SafeLoad(_file_to_saveload.name, _file_to_saveload.file_op, _file_to_saveload.ftype.detailed, GameMode::Editor, Subdirectory::None);
++			if (loaded) {
+ 				SetLocalCompany(OWNER_NONE);
+ 				GenerateSavegameId();
+ 				_settings_newgame.game_creation.starting_year = TimerGameCalendar::year;
+ 				/* Cancel the saveload pausing */
+ 				Command<Commands::Pause>::Post(PauseMode::SaveLoad, false);
+ 			} else {
++				Debug(Facility::Misc, Severity::Critical, "TTD3D bridge LoadScenario failed: {} / {}",
++					GetSaveLoadErrorType().GetDecodedString(), GetSaveLoadErrorMessage().GetDecodedString());
+ 				ShowErrorMessage(GetSaveLoadErrorType(), GetSaveLoadErrorMessage(), WarningLevel::Critical);
+ 			}
+ 
+ 			UpdateSocialIntegration(GameMode::Editor);
++			TTD3DBridge::OnLoadComplete(loaded, GetSaveLoadErrorType().GetDecodedString(), GetSaveLoadErrorMessage().GetDecodedString());
+ 			break;
+ 		}
+ 
+@@ -1327,6 +1338,9 @@ void GameLoop()
+ 		return;
+ 	}
+ 
++	/* Serve bridge requests on the game thread in both the normal and network game loops. */
++	TTD3DBridge::ProcessRequest();
++
+ 	if (_request_newgrf_scan) {
+ 		ScanNewGRFFiles(_request_newgrf_scan_callback);
+ 		_request_newgrf_scan = false;
 diff --git a/src/ttd3d_bridge.cpp b/src/ttd3d_bridge.cpp
 new file mode 100644
+index 0000000..4906000
 --- /dev/null
 +++ b/src/ttd3d_bridge.cpp
-@@ -0,0 +1,6074 @@
+@@ -0,0 +1,6144 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -132,6 +641,7 @@ new file mode 100644
 +#include "network/network_func.h"
 +#include "network/network_base.h"
 +#include "network/core/config.h"
++#include "string_func.h"
 +#include "command_func.h"
 +#include "gfx_func.h"
 +#include "fios.h"
@@ -4145,6 +4655,7 @@ new file mode 100644
 +void PopulateMultiplayerLobbySnapshot() noexcept
 +{
 +	if (shared_state == nullptr) return;
++	shared_state->multiplayer_is_server = _networking && _network_server && !_network_dedicated ? 1u : 0u;
 +	shared_state->multiplayer_local_client_id = 0;
 +	shared_state->multiplayer_company_count = 0;
 +	shared_state->multiplayer_client_count = 0;
@@ -5655,7 +6166,45 @@ new file mode 100644
 +			shared_state->command_result = 1;
 +		}
 +		PublishCommandResponse(request_sequence);
-+	} else if (kind == Ttd3dBridge::RequestKind::StartNewGame) {
++	} else if (kind == Ttd3dBridge::RequestKind::StartNewGame ||
++		kind == Ttd3dBridge::RequestKind::StartHostedNewGame) {
++		const bool start_as_server = kind == Ttd3dBridge::RequestKind::StartHostedNewGame;
++		std::string host_name;
++		std::string host_password;
++		bool host_config_valid = true;
++		if (start_as_server) {
++			const char *name_end = std::find(shared_state->request_host_config.server_name,
++				shared_state->request_host_config.server_name + sizeof(shared_state->request_host_config.server_name), '\0');
++			const size_t name_length = static_cast<size_t>(name_end - shared_state->request_host_config.server_name);
++			const char *password_end = std::find(shared_state->request_host_password,
++				shared_state->request_host_password + sizeof(shared_state->request_host_password), '\0');
++			const size_t password_length = static_cast<size_t>(password_end - shared_state->request_host_password);
++			if (name_length < sizeof(shared_state->request_host_config.server_name)) {
++				host_name.assign(shared_state->request_host_config.server_name, name_length);
++				StrTrimInPlace(host_name);
++				if (host_name.empty() || !NetworkValidateServerName(host_name)) host_config_valid = false;
++			} else {
++				host_config_valid = false;
++			}
++			if (password_length < sizeof(shared_state->request_host_password)) {
++				host_password.assign(shared_state->request_host_password, password_length);
++				if (host_password == "*") host_password.clear(); // Match OpenTTD's password setting convention.
++				for (unsigned char ch : host_password) {
++					if (!((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9'))) {
++						host_config_valid = false;
++						break;
++					}
++				}
++			} else {
++				host_config_valid = false;
++			}
++			std::memset(shared_state->request_host_password, 0, sizeof(shared_state->request_host_password));
++			host_config_valid = host_config_valid && !host_name.empty() && host_name.size() < NETWORK_NAME_LENGTH &&
++				password_length < NETWORK_PASSWORD_LENGTH &&
++				shared_state->request_host_config.visibility <= to_underlying(ServerGameType::InviteOnly) &&
++				shared_state->request_host_config.max_clients >= 2 && shared_state->request_host_config.max_clients <= MAX_CLIENTS &&
++				shared_state->request_host_config.max_companies >= 1 && shared_state->request_host_config.max_companies <= MAX_COMPANIES;
++		}
 +		shared_state->command_result = 0;
 +		shared_state->command_cost = 0;
 +		shared_state->command_error = INVALID_STRING_ID.base();
@@ -5663,6 +6212,8 @@ new file mode 100644
 +		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
 +		if (_networking) {
 +			shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
++		} else if (start_as_server && (!host_config_valid || _network_dedicated)) {
++			shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
 +		} else if (shared_state->request_x < MIN_MAP_SIZE_BITS || shared_state->request_x > MAX_MAP_SIZE_BITS ||
 +			shared_state->request_y < MIN_MAP_SIZE_BITS || shared_state->request_y > MAX_MAP_SIZE_BITS ||
 +			shared_state->new_game_settings.landscape >= NUM_LANDSCAPE ||
@@ -5741,8 +6292,29 @@ new file mode 100644
 +			_settings_game.game_creation.water_borders = _settings_newgame.game_creation.water_borders;
 +			_settings_game.game_creation.water_border_presets = _settings_newgame.game_creation.water_border_presets;
 +			_settings_game.construction.freeform_edges = _settings_newgame.construction.freeform_edges;
++			if (start_as_server) {
++				SetSettingValue(GetSettingFromName("network.server_name")->AsStringSetting(), std::move(host_name));
++				SetSettingValue(GetSettingFromName("network.server_game_type")->AsIntSetting(), static_cast<int32_t>(shared_state->request_host_config.visibility));
++				_settings_client.network.max_clients = static_cast<uint8_t>(shared_state->request_host_config.max_clients);
++				_settings_client.network.max_companies = static_cast<uint8_t>(shared_state->request_host_config.max_companies);
++				_settings_client.network.server_password = std::move(host_password);
++				_is_network_server = true;
++			}
 +			_switch_mode = SwitchMode::NewGame;
 +			shared_state->command_result = 1;
++		}
++		PublishCommandResponse(request_sequence);
++	} else if (kind == Ttd3dBridge::RequestKind::StopHostedGame) {
++		shared_state->command_result = 0;
++		shared_state->command_cost = 0;
++		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
++		shared_state->command_extra_error = INVALID_STRING_ID.base();
++		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
++		if (_network_server && !_network_dedicated && _is_network_server) {
++			/* SwitchToMode performs OpenTTD's native NetworkDisconnect and clears _is_network_server. */
++			_switch_mode = SwitchMode::Menu;
++			shared_state->command_result = 1;
++			shared_state->command_error = INVALID_STRING_ID.base();
 +		}
 +		PublishCommandResponse(request_sequence);
 +	} else if (kind == Ttd3dBridge::RequestKind::ReturnToMenu) {
@@ -6160,6 +6732,12 @@ new file mode 100644
 +	if (++map_generation == 0) map_generation = 1;
 +}
 +
++void NotifyHostedServerStopped() noexcept
++{
++	_settings_client.network.server_password.clear();
++	if (shared_state != nullptr) shared_state->multiplayer_is_server = 0;
++}
++
 +} // namespace TTD3DBridge
 +
 +#else
@@ -6167,6 +6745,7 @@ new file mode 100644
 +namespace TTD3DBridge {
 +void ProcessRequest() noexcept {}
 +void NotifyMapReplaced() noexcept {}
++void NotifyHostedServerStopped() noexcept {}
 +void CaptureMultiplayerChat(uint32_t, uint32_t, std::string_view) noexcept {}
 +void NotifyMultiplayerFailure(uint32_t) noexcept {}
 +void NotifyMultiplayerPasswordRequired() noexcept {}
@@ -6179,9 +6758,10 @@ new file mode 100644
 +#endif
 diff --git a/src/ttd3d_bridge.h b/src/ttd3d_bridge.h
 new file mode 100644
+index 0000000..9e71e84
 --- /dev/null
 +++ b/src/ttd3d_bridge.h
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,54 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -6227,6 +6807,9 @@ new file mode 100644
 +/** Mark the authoritative map allocation boundary for renderer cache invalidation. */
 +void NotifyMapReplaced() noexcept;
 +
++/** Clear credentials after OpenTTD has closed a hosted server's network listeners. */
++void NotifyHostedServerStopped() noexcept;
++
 +/** Capture a formatted native chat line for the fixed-size bridge snapshot. */
 +void CaptureMultiplayerChat(uint32_t packed_colour, uint32_t duration, std::string_view message) noexcept;
 +
@@ -6235,9 +6818,10 @@ new file mode 100644
 +#endif // TTD3D_BRIDGE_H
 diff --git a/src/ttd3d_bridge_protocol.h b/src/ttd3d_bridge_protocol.h
 new file mode 100644
+index 0000000..d910529
 --- /dev/null
 +++ b/src/ttd3d_bridge_protocol.h
-@@ -0,0 +1,1201 @@
+@@ -0,0 +1,1217 @@
 +/*
 + * TTD3D/OpenTTD local snapshot protocol.
 + * This header is included by both the OpenTTD process and the Unreal client.
@@ -6253,11 +6837,11 @@ new file mode 100644
 +
 +namespace Ttd3dBridge {
 +
-+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v148";
-+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v148.RequestMutex";
-+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v148.ServerMutex";
++inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v149";
++inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v149.RequestMutex";
++inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v149.ServerMutex";
 +inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-+inline constexpr uint32_t VERSION = 148;
++inline constexpr uint32_t VERSION = 149;
 +/** request_argument bit used by native build requests that should only quote QueryCost. */
 +inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
 +inline constexpr uint32_t REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1u << 31;
@@ -6283,6 +6867,8 @@ new file mode 100644
 +inline constexpr uint32_t MAX_MULTIPLAYER_CHAT_BYTES = 900;
 +inline constexpr uint32_t MAX_MULTIPLAYER_COMPANY_NAME_BYTES = 128;
 +inline constexpr uint32_t MAX_MULTIPLAYER_PRESIDENT_NAME_BYTES = 96;
++inline constexpr uint32_t MAX_MULTIPLAYER_HOST_NAME_BYTES = 80;
++inline constexpr uint32_t MAX_MULTIPLAYER_HOST_PASSWORD_BYTES = 33;
 +inline constexpr uint32_t MAX_MULTIPLAYER_SERVER_ADDRESS_BYTES = 128;
 +inline constexpr uint32_t MAX_MULTIPLAYER_SERVER_NAME_BYTES = 128;
 +inline constexpr uint32_t MAX_MULTIPLAYER_SERVER_REVISION_BYTES = 48;
@@ -6499,6 +7085,8 @@ new file mode 100644
 +	MoveMultiplayerCompany = 120,
 +	CreateMultiplayerCompany = 121,
 +	SendMultiplayerChat = 122,
++	StartHostedNewGame = 123,
++	StopHostedGame = 124,
 +};
 +
 +inline constexpr uint32_t MULTIPLAYER_COMPANY_FLAG_AI = 1u << 0;
@@ -7138,6 +7726,13 @@ new file mode 100644
 +	char message[MAX_MULTIPLAYER_CHAT_BYTES]; // Formatted native message, UTF-8.
 +};
 +
++struct MultiplayerHostConfigRecord {
++	uint32_t visibility; // ServerGameType: Local=0, Public=1, InviteOnly=2.
++	uint32_t max_clients; // OpenTTD limit: 2..255.
++	uint32_t max_companies; // OpenTTD limit: 1..15.
++	char server_name[MAX_MULTIPLAYER_HOST_NAME_BYTES]; // UTF-8, null-terminated.
++};
++
 +struct MultiplayerServerRecord {
 +	uint32_t status; // MultiplayerServerStatus.
 +	uint32_t flags; // MULTIPLAYER_SERVER_FLAG_*.
@@ -7380,6 +7975,10 @@ new file mode 100644
 +	MultiplayerClientRecord multiplayer_clients[MAX_MULTIPLAYER_CLIENTS];
 +	MultiplayerChatRecord multiplayer_chat[MAX_MULTIPLAYER_CHAT_MESSAGES];
 +	char request_multiplayer_chat[MAX_MULTIPLAYER_CHAT_BYTES]; // UTF-8, null-terminated.
++	uint8_t multiplayer_is_server; // 1 only for an active non-dedicated network server.
++	uint8_t multiplayer_host_reserved[3];
++	MultiplayerHostConfigRecord request_host_config;
++	char request_host_password[MAX_MULTIPLAYER_HOST_PASSWORD_BYTES]; // UTF-8, cleared by OpenTTD after submission.
 +};
 +
 +static_assert(sizeof(TileRecord) == 48);
@@ -7387,6 +7986,7 @@ new file mode 100644
 +static_assert(sizeof(MultiplayerCompanyRecord) == 232);
 +static_assert(sizeof(MultiplayerClientRecord) == 40);
 +static_assert(sizeof(MultiplayerChatRecord) == 912);
++static_assert(sizeof(MultiplayerHostConfigRecord) == 92);
 +static_assert(sizeof(SavegameRecord) == 2056);
 +static_assert(sizeof(HighScoreRecord) == 100);
 +static_assert(sizeof(NewsRecord) == 528);
@@ -7434,7 +8034,7 @@ new file mode 100644
 +static_assert(offsetof(SharedState, vehicle_details) == 3051160);
 +static_assert(offsetof(SharedState, groups) == 12881568);
 +static_assert(offsetof(SharedState, engine_count) == 18296496);
-+static_assert(sizeof(SharedState) == 29006672);
++static_assert(sizeof(SharedState) == 29006800);
 +
 +} // namespace Ttd3dBridge
 +

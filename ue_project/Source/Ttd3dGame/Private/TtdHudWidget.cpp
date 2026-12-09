@@ -26,6 +26,7 @@
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SOverlay.h"
 #include "Widgets/Text/STextBlock.h"
+#include "Containers/StringConv.h"
 #include "presentation_3d/NativeFleetSort.hpp"
 
 #include <cstring>
@@ -1159,6 +1160,34 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
         const auto* WA = PC ? PC->GetWorldActor() : nullptr;
         return WA && PC->IsNativeOpenTTDViewportMode() ? &WA->GetNativeOpenTTDSnapshot() : nullptr;
     };
+    const auto BuildNewGameOptions = [this]()
+    {
+        FTtdOpenTTDNewGameOptions Options;
+        Options.MapX = NativeNewGameMapX;
+        Options.MapY = NativeNewGameMapY;
+        Options.Landscape = NativeNewGameLandscape;
+        Options.LandGenerator = NativeNewGameGenerator;
+        Options.Smoothness = NativeNewGameSmoothness;
+        Options.Variety = NativeNewGameVariety;
+        Options.NumberTowns = NativeNewGameTowns;
+        Options.IndustryDensity = NativeNewGameIndustries;
+        Options.AverageHeight = NativeNewGameAverageHeight;
+        Options.AmountOfRivers = NativeNewGameRivers;
+        Options.TerrainType = NativeNewGameTerrainType;
+        Options.SeaLakes = NativeNewGameSeaLakes;
+        Options.CustomTerrainType = NativeNewGameCustomTerrain;
+        Options.CustomSeaLevel = NativeNewGameCustomSeaLevel;
+        Options.CustomTownNumber = NativeNewGameCustomTowns;
+        Options.CustomIndustryNumber = NativeNewGameCustomIndustries;
+        Options.GenerationSeed = NativeNewGameSeed;
+        Options.StartingYear = NativeNewGameStartingYear;
+        Options.SnowCoverage = NativeNewGameSnowCoverage;
+        Options.DesertCoverage = NativeNewGameDesertCoverage;
+        Options.WaterBorders = NativeNewGameWaterBorders;
+        Options.WaterBorderPreset = NativeNewGameWaterBorderPreset;
+        Options.FreeformEdges = bNativeNewGameFreeformEdges ? 1 : 0;
+        return Options;
+    };
     const auto IsJoinInProgress = [](Ttd3dBridge::MultiplayerJoinState State)
     {
         return State >= Ttd3dBridge::MultiplayerJoinState::Connecting &&
@@ -1172,6 +1201,23 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
         const bool bCanRetry = State == Ttd3dBridge::MultiplayerJoinState::Disconnected ||
             State == Ttd3dBridge::MultiplayerJoinState::Failed;
         return !Snapshot->bNativeNetworking && bCanRetry && !IsJoinInProgress(State)
+            ? EVisibility::Visible : EVisibility::Collapsed;
+    };
+    const auto IsNativeHostedServer = [GetSnapshot]()
+    {
+        const auto* Snapshot = GetSnapshot();
+        return Snapshot && Snapshot->bNativeNetworking && Snapshot->bNativeNetworkServer
+            ? EVisibility::Visible : EVisibility::Collapsed;
+    };
+    const auto IsNativeHostStartAvailable = [GetSnapshot, IsNativeClientDisconnected]()
+    {
+        const auto* Snapshot = GetSnapshot();
+        return Snapshot && Snapshot->NativeGameMode == 0 && IsNativeClientDisconnected() == EVisibility::Visible
+            ? EVisibility::Visible : EVisibility::Collapsed;
+    };
+    const auto IsNativeHostSetupVisible = [this, IsNativeHostStartAvailable]()
+    {
+        return IsNativeHostStartAvailable() == EVisibility::Visible && bShowNativeHostSetup
             ? EVisibility::Visible : EVisibility::Collapsed;
     };
     const auto GetStatusText = [this, GetSnapshot]() -> FText
@@ -1459,6 +1505,33 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
             }) ];
     }
     return SNew(SVerticalBox)
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(STextBlock).AutoWrapText(true)
+            .Visibility_Lambda(IsNativeHostedServer)
+            .Text(FText::FromString(TEXT("Hosting an OpenTTD multiplayer game. Open this menu to stop hosting."))) ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(SHorizontalBox).Visibility_Lambda(IsNativeHostedServer)
+            + SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 5.0f, 0.0f)
+            [ SNew(SButton).OnClicked_Lambda([this]() { bConfirmStopNativeHost = !bConfirmStopNativeHost; return FReply::Handled(); })
+                [ SNew(STextBlock).Text_Lambda([this]() { return FText::FromString(bConfirmStopNativeHost ? TEXT("Cancel Stop") : TEXT("Stop Hosting")); }) ] ]
+            + SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
+            [ SNew(STextBlock).Visibility_Lambda([this, IsNativeHostedServer]()
+                { return IsNativeHostedServer() == EVisibility::Visible && bConfirmStopNativeHost ? EVisibility::Visible : EVisibility::Collapsed; })
+                .AutoWrapText(true)
+                .Text(FText::FromString(TEXT("Stopping returns to the menu and discards unsaved changes. Save first if you need this world."))) ]
+            + SHorizontalBox::Slot().AutoWidth()
+            [ SNew(SButton).Visibility_Lambda([this, IsNativeHostedServer]()
+                { return IsNativeHostedServer() == EVisibility::Visible && bConfirmStopNativeHost ? EVisibility::Visible : EVisibility::Collapsed; })
+                .OnClicked_Lambda([this]()
+                {
+                    if (ATtdPlayerController* PC = OwnerController.Get())
+                        if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA && WA->StopNativeMultiplayerHost())
+                        {
+                            bConfirmStopNativeHost = false;
+                            PC->bShowGameMenu = false;
+                        }
+                    return FReply::Handled();
+                })[ SNew(STextBlock).Text(FText::FromString(TEXT("Stop and Discard"))) ] ] ]
         + SVerticalBox::Slot().AutoHeight()
         [ SNew(SHorizontalBox).Visibility_Lambda(IsNativeClientDisconnected)
             + SHorizontalBox::Slot().FillWidth(1.0f).Padding(0.0f, 0.0f, 6.0f, 0.0f)
@@ -1489,6 +1562,126 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                 })
                 [ SNew(STextBlock).Text(FText::FromString(TEXT("Join Multiplayer"))) ] ]
         ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+        [ SNew(SButton).Visibility_Lambda(IsNativeHostStartAvailable)
+            .OnClicked_Lambda([this]()
+            {
+                bShowNativeHostSetup = !bShowNativeHostSetup;
+                bConfirmStopNativeHost = false;
+                if (!bShowNativeHostSetup && NativeMultiplayerHostPasswordBox.IsValid())
+                    NativeMultiplayerHostPasswordBox->SetText(FText::GetEmpty());
+                return FReply::Handled();
+            })
+            [ SNew(STextBlock).Text_Lambda([this]() { return FText::FromString(bShowNativeHostSetup ? TEXT("Cancel Host Setup") : TEXT("Host a New Multiplayer World")); }) ] ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(STextBlock).AutoWrapText(true)
+            .Visibility_Lambda(IsNativeHostSetupVisible)
+            .Text(FText::FromString(TEXT("Hosting generates a new world using the settings above. Save-game, scenario, and heightmap hosting are not available here yet."))) ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SAssignNew(NativeMultiplayerHostNameBox, SEditableTextBox)
+            .Visibility_Lambda(IsNativeHostSetupVisible)
+            .Text(FText::FromString(TEXT("TTD3D OpenTTD Server")))
+            .OnTextChanged_Lambda([this](const FText&) { NativeMultiplayerHostValidationError.Reset(); })
+            .HintText(FText::FromString(TEXT("Server name (up to 79 UTF-8 bytes)"))) ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(SHorizontalBox).Visibility_Lambda(IsNativeHostSetupVisible)
+            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 5.0f, 0.0f)
+            [ SNew(STextBlock).Text(FText::FromString(TEXT("Visibility"))) ]
+            + SHorizontalBox::Slot().FillWidth(1.0f)
+            [ SNew(SButton).OnClicked_Lambda([this]() { NativeMultiplayerHostVisibility = (NativeMultiplayerHostVisibility + 1) % 3; return FReply::Handled(); })
+                [ SNew(STextBlock).Text_Lambda([this]()
+                    {
+                        static const TCHAR* Names[] = { TEXT("Local (LAN only)"), TEXT("Public"), TEXT("Invite only") };
+                        return FText::FromString(Names[FMath::Min<uint8>(NativeMultiplayerHostVisibility, 2)]);
+                    }) ] ] ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(SHorizontalBox).Visibility_Lambda(IsNativeHostSetupVisible)
+            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 5.0f, 0.0f)
+            [ SNew(STextBlock).Text_Lambda([this]() { return FText::FromString(FString::Printf(TEXT("Maximum clients: %u"), NativeMultiplayerHostMaxClients)); }) ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f, 0.0f)
+            [ SNew(SButton).IsEnabled_Lambda([this]() { return NativeMultiplayerHostMaxClients > 2; })
+                .OnClicked_Lambda([this]() { NativeMultiplayerHostMaxClients = FMath::Max<uint32>(2, NativeMultiplayerHostMaxClients - 1); return FReply::Handled(); })
+                [ SNew(STextBlock).Text(FText::FromString(TEXT("-"))) ] ]
+            + SHorizontalBox::Slot().AutoWidth()
+            [ SNew(SButton).IsEnabled_Lambda([this]() { return NativeMultiplayerHostMaxClients < 255; })
+                .OnClicked_Lambda([this]() { NativeMultiplayerHostMaxClients = FMath::Min<uint32>(255, NativeMultiplayerHostMaxClients + 1); return FReply::Handled(); })
+                [ SNew(STextBlock).Text(FText::FromString(TEXT("+"))) ] ] ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(SHorizontalBox).Visibility_Lambda(IsNativeHostSetupVisible)
+            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 5.0f, 0.0f)
+            [ SNew(STextBlock).Text_Lambda([this]() { return FText::FromString(FString::Printf(TEXT("Maximum companies: %u"), NativeMultiplayerHostMaxCompanies)); }) ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f, 0.0f)
+            [ SNew(SButton).IsEnabled_Lambda([this]() { return NativeMultiplayerHostMaxCompanies > 1; })
+                .OnClicked_Lambda([this]() { NativeMultiplayerHostMaxCompanies = FMath::Max<uint32>(1, NativeMultiplayerHostMaxCompanies - 1); return FReply::Handled(); })
+                [ SNew(STextBlock).Text(FText::FromString(TEXT("-"))) ] ]
+            + SHorizontalBox::Slot().AutoWidth()
+            [ SNew(SButton).IsEnabled_Lambda([this]() { return NativeMultiplayerHostMaxCompanies < 15; })
+                .OnClicked_Lambda([this]() { NativeMultiplayerHostMaxCompanies = FMath::Min<uint32>(15, NativeMultiplayerHostMaxCompanies + 1); return FReply::Handled(); })
+                [ SNew(STextBlock).Text(FText::FromString(TEXT("+"))) ] ] ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SAssignNew(NativeMultiplayerHostPasswordBox, SEditableTextBox)
+            .Visibility_Lambda(IsNativeHostSetupVisible)
+            .IsPassword(true)
+            .OnTextChanged_Lambda([this](const FText&) { NativeMultiplayerHostValidationError.Reset(); })
+            .HintText(FText::FromString(TEXT("Optional alphanumeric server password (up to 32 characters)"))) ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 1.0f)
+        [ SNew(STextBlock).AutoWrapText(true)
+            .Visibility_Lambda([this, IsNativeHostSetupVisible]()
+            { return IsNativeHostSetupVisible() == EVisibility::Visible && !NativeMultiplayerHostValidationError.IsEmpty() ? EVisibility::Visible : EVisibility::Collapsed; })
+            .ColorAndOpacity(FLinearColor(1.0f, 0.42f, 0.36f))
+            .Text_Lambda([this]() { return FText::FromString(NativeMultiplayerHostValidationError); }) ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(SButton).Visibility_Lambda(IsNativeHostSetupVisible)
+            .OnClicked_Lambda([this, BuildNewGameOptions]()
+            {
+                NativeMultiplayerHostValidationError.Reset();
+                if (!NativeMultiplayerHostNameBox.IsValid() || !NativeMultiplayerHostPasswordBox.IsValid()) return FReply::Handled();
+                const FString ServerName = NativeMultiplayerHostNameBox->GetText().ToString().TrimStartAndEnd();
+                FTCHARToUTF8 ServerNameUtf8(*ServerName);
+                if (ServerNameUtf8.Length() <= 0)
+                {
+                    NativeMultiplayerHostValidationError = TEXT("Enter a server name.");
+                    return FReply::Handled();
+                }
+                if (ServerNameUtf8.Length() >= Ttd3dBridge::MAX_MULTIPLAYER_HOST_NAME_BYTES)
+                {
+                    NativeMultiplayerHostValidationError = TEXT("Server name must be 79 UTF-8 bytes or fewer.");
+                    return FReply::Handled();
+                }
+                Ttd3dBridge::MultiplayerHostConfigRecord HostConfig{};
+                HostConfig.visibility = NativeMultiplayerHostVisibility;
+                HostConfig.max_clients = NativeMultiplayerHostMaxClients;
+                HostConfig.max_companies = NativeMultiplayerHostMaxCompanies;
+                FMemory::Memcpy(HostConfig.server_name, ServerNameUtf8.Get(), ServerNameUtf8.Length());
+                const FString Password = NativeMultiplayerHostPasswordBox->GetText().ToString();
+                FTCHARToUTF8 PasswordUtf8(*Password);
+                if (PasswordUtf8.Length() >= Ttd3dBridge::MAX_MULTIPLAYER_HOST_PASSWORD_BYTES)
+                {
+                    NativeMultiplayerHostValidationError = TEXT("Server password must be 32 characters or fewer.");
+                    return FReply::Handled();
+                }
+                for (const TCHAR Character : Password)
+                {
+                    const bool bAlphanumeric = (Character >= TEXT('A') && Character <= TEXT('Z')) ||
+                        (Character >= TEXT('a') && Character <= TEXT('z')) ||
+                        (Character >= TEXT('0') && Character <= TEXT('9'));
+                    if (!bAlphanumeric)
+                    {
+                        NativeMultiplayerHostValidationError = TEXT("OpenTTD server passwords can contain letters and digits only.");
+                        return FReply::Handled();
+                    }
+                }
+                if (ATtdPlayerController* PC = OwnerController.Get())
+                    if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA &&
+                        WA->StartNativeMultiplayerHost(BuildNewGameOptions(), HostConfig, Password))
+                    {
+                        NativeMultiplayerHostPasswordBox->SetText(FText::GetEmpty());
+                        bShowNativeHostSetup = false;
+                        PC->bShowGameMenu = false;
+                    }
+                return FReply::Handled();
+            })
+            [ SNew(STextBlock).Text(FText::FromString(TEXT("Generate World and Host"))) ] ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
         [ SNew(STextBlock).Text(FText::FromString(TEXT("Server Browser"))).Font(FCoreStyle::GetDefaultFontStyle("Bold", 10))
             .Visibility_Lambda(IsNativeClientDisconnected) ]
