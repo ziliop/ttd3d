@@ -28,6 +28,7 @@
 #include "TtdCameraPawn.h"
 #include "TtdPlayerController.h"
 #include "UObject/ConstructorHelpers.h"
+#include "presentation_3d/FacilityModels.hpp"
 #include "presentation_3d/ProceduralModels.hpp"
 #include "presentation_3d/NativeTerrainAppearance.hpp"
 #include "presentation_3d/NativeVehiclePresentation.hpp"
@@ -685,6 +686,13 @@ ATtdGameWorldActor::ATtdGameWorldActor()
     WaypointInstances = make_ism(TEXT("WaypointInstances"));
     DockInstances = make_ism(TEXT("DockInstances"));
     AirportInstances = make_ism(TEXT("AirportInstances"));
+    AirportCityInstances = make_ism(TEXT("AirportCityInstances"));
+    AirportInternationalInstances = make_ism(TEXT("AirportInternationalInstances"));
+    AirportIntercontinentalInstances = make_ism(TEXT("AirportIntercontinentalInstances"));
+    HeliportInstances = make_ism(TEXT("HeliportInstances"));
+    HelidepotInstances = make_ism(TEXT("HelidepotInstances"));
+    HelistationInstances = make_ism(TEXT("HelistationInstances"));
+    OilRigInstances = make_ism(TEXT("OilRigInstances"));
     StationPropInstances = make_ism(TEXT("StationPropInstances"));
     SignalGreenInstances = make_ism(TEXT("SignalGreenInstances"));
     SignalRedInstances = make_ism(TEXT("SignalRedInstances"));
@@ -3982,8 +3990,15 @@ void ATtdGameWorldActor::SetupProceduralVisuals()
     bind_proc(NativeObjectProxyInstances, ttd3d::presentation::ProceduralModels::BuildMapObjectMesh(UINT16_MAX));
     bind_proc(StationPlatformInstances, ttd3d::presentation::ProceduralModels::BuildStationMesh());
     bind_proc(WaypointInstances, ttd3d::presentation::ProceduralModels::BuildWaypointMarkerMesh());
-    bind_proc(DockInstances, ttd3d::presentation::ProceduralModels::BuildDockMesh());
-    bind_proc(AirportInstances, ttd3d::presentation::ProceduralModels::BuildAirportMesh());
+    bind_proc(DockInstances, ttd3d::presentation::FacilityModels::BuildDockMesh());
+    bind_proc(AirportInstances, ttd3d::presentation::FacilityModels::BuildAirportMesh(ttd3d::presentation::AirportArchetype::SmallAirfield));
+    bind_proc(AirportCityInstances, ttd3d::presentation::FacilityModels::BuildAirportMesh(ttd3d::presentation::AirportArchetype::CityAirport));
+    bind_proc(AirportInternationalInstances, ttd3d::presentation::FacilityModels::BuildAirportMesh(ttd3d::presentation::AirportArchetype::InternationalHub));
+    bind_proc(AirportIntercontinentalInstances, ttd3d::presentation::FacilityModels::BuildAirportMesh(ttd3d::presentation::AirportArchetype::IntercontinentalHub));
+    bind_proc(HeliportInstances, ttd3d::presentation::FacilityModels::BuildAirportMesh(ttd3d::presentation::AirportArchetype::Heliport));
+    bind_proc(HelidepotInstances, ttd3d::presentation::FacilityModels::BuildAirportMesh(ttd3d::presentation::AirportArchetype::Helidepot));
+    bind_proc(HelistationInstances, ttd3d::presentation::FacilityModels::BuildAirportMesh(ttd3d::presentation::AirportArchetype::Helistation));
+    bind_proc(OilRigInstances, ttd3d::presentation::FacilityModels::BuildAirportMesh(ttd3d::presentation::AirportArchetype::OilRig));
     bind_proc(SignalGreenInstances, ttd3d::presentation::ProceduralModels::BuildSignalPostMesh(true));
     bind_proc(SignalRedInstances, ttd3d::presentation::ProceduralModels::BuildSignalPostMesh(false));
     bind_proc(SemaphoreGreenInstances, ttd3d::presentation::ProceduralModels::BuildSemaphoreSignalMesh(true));
@@ -4618,7 +4633,9 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
         LocomotiveInstances, LocomotiveDieselInstances, LocomotiveElectricInstances,
         LocomotiveMonorailInstances, LocomotiveMaglevInstances, WagonInstances, WagonPassengerInstances,
         WagonWoodInstances, WagonGoodsInstances, WagonTankInstances, BusInstances, TruckInstances, ShipInstances, AircraftInstances, DepotInstances,
-        RoadDepotInstances, BusStopInstances, TruckStopInstances, HqInstances, StationPlatformInstances, WaypointInstances, DockInstances, AirportInstances,
+        RoadDepotInstances, BusStopInstances, TruckStopInstances, HqInstances, StationPlatformInstances, WaypointInstances, DockInstances,
+        AirportInstances, AirportCityInstances, AirportInternationalInstances, AirportIntercontinentalInstances,
+        HeliportInstances, HelidepotInstances, HelistationInstances, OilRigInstances,
         StationPropInstances, SignalGreenInstances, SignalRedInstances, SemaphoreGreenInstances, SemaphoreRedInstances,
         TransmitterInstances, LighthouseInstances, StatueInstances, NativeObjectProxyInstances,
         TownHouse0Instances, TownHouse1Instances, TownHouse2Instances, TownHouse3Instances, TownHouse4Instances,
@@ -4634,8 +4651,28 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
     }
 
     // Rebuild static tile markers from this native chunk.
+    struct FObservedAirportAggregate
+    {
+        int32 MinTileX = 0;
+        int32 MinTileY = 0;
+        int32 MaxTileX = 0;
+        int32 MaxTileY = 0;
+        float GroundZCm = 0.0f;
+        uint8 RawType = 0;
+        uint8 Rotation = 0;
+    };
     TSet<uint32> SeenIndustries;
-    TSet<uint32> SeenAirports;
+    TMap<uint32, FObservedAirportAggregate> ObservedAirports;
+    struct FObservedOilRigIndustry
+    {
+        int32 MinTileX = 0;
+        int32 MinTileY = 0;
+        int32 MaxTileX = 0;
+        int32 MaxTileY = 0;
+        float GroundZCm = 0.0f;
+    };
+    TMap<uint32, FObservedOilRigIndustry> ObservedOilRigIndustries;
+    std::vector<ttd3d::presentation::OilRigStationInput> ObservedOilRigStations;
     TSet<uint8> SeenHeadquarters;
     for (const Ttd3dBridge::TileRecord& Tile : NativeOpenTTDSnapshot.Tiles)
     {
@@ -4790,26 +4827,67 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
         }
         else if (Tile.tile_type == 5 && Tile.station_type == 5 && DockInstances)
         {
-            const float DockYaw = static_cast<float>(Tile.reserved & 0x03u) * 90.0f;
-            DockInstances->AddInstance(FTransform(FRotator(0.0f, DockYaw, 0.0f), Transform.GetLocation(), FVector::OneVector), false);
-        }
-        else if (Tile.tile_type == 5 && Tile.station_type == 1 && AirportInstances && !SeenAirports.Contains(Tile.entity_id))
-        {
-            SeenAirports.Add(Tile.entity_id);
-            FVector AirportLocation = Transform.GetLocation();
-            if (const auto* AirportEntity = NativeOpenTTDSnapshot.Entities.FindByPredicate([&Tile](const auto& Entity)
-                { return Entity.kind == static_cast<uint8>(Ttd3dBridge::EntityKind::Station) && Entity.id == Tile.entity_id; }))
+            ttd3d::presentation::DockPlacementInput DockInput{};
+            DockInput.tile_x = static_cast<int32>(Tile.x);
+            DockInput.tile_y = static_cast<int32>(Tile.y);
+            DockInput.slope = Tile.slope;
+            DockInput.native_direction = Tile.reserved;
+            DockInput.corner_north_height = Tile.corner_north_height;
+            DockInput.corner_east_height = Tile.corner_east_height;
+            DockInput.corner_south_height = Tile.corner_south_height;
+            DockInput.corner_west_height = Tile.corner_west_height;
+            DockInput.tile_size_cm = TileSize;
+            DockInput.height_step_cm = HeightStep;
+            const ttd3d::presentation::DockPlacement DockPlacement =
+                ttd3d::presentation::FacilityModels::ComputeDockPlacement(DockInput);
+            if (DockPlacement.should_render)
             {
-                const ttd3d::sim::TileCoord Location{AirportEntity->tile_x, AirportEntity->tile_y};
-                const bool bCanonicalTileLoaded = NativeOpenTTDSnapshot.Tiles.ContainsByPredicate([AirportEntity](const auto& NativeTile)
-                    { return NativeTile.x == AirportEntity->tile_x && NativeTile.y == AirportEntity->tile_y; });
-                if (bCanonicalTileLoaded)
-                    AirportLocation = FVector((AirportEntity->tile_x + 0.5f) * TileSize,
-                        (AirportEntity->tile_y + 0.5f) * TileSize, GetTerrainWorldZ(Location));
+                DockInstances->AddInstance(
+                    FTransform(
+                        FRotator(0.0f, DockPlacement.yaw_deg, 0.0f),
+                        FVector(DockPlacement.world_origin.x, DockPlacement.world_origin.y, DockPlacement.world_origin.z),
+                        FVector(DockPlacement.scale.x, DockPlacement.scale.y, DockPlacement.scale.z)),
+                    false);
             }
-            const float AirportYaw = static_cast<float>(Tile.reserved & 0x07u) * 45.0f;
-            const float AirportScale = Tile.raw_type == 0 ? 0.8f : (Tile.raw_type == 1 ? 1.2f : 1.0f);
-            AirportInstances->AddInstance(FTransform(FRotator(0.0f, AirportYaw, 0.0f), AirportLocation, FVector(AirportScale)), false);
+        }
+        else if (Tile.tile_type == 5 &&
+            (Tile.station_type == ttd3d::presentation::FacilityModels::kOpenTtdStationTypeOilRig ||
+             (Tile.station_type == ttd3d::presentation::FacilityModels::kOpenTtdStationTypeAirport &&
+              Tile.raw_type == ttd3d::presentation::FacilityModels::kOpenTtdAirportTypeOilRig)))
+        {
+            ttd3d::presentation::OilRigStationInput RigStation{};
+            RigStation.station_id = Tile.entity_id;
+            RigStation.tile_x = static_cast<int32>(Tile.x);
+            RigStation.tile_y = static_cast<int32>(Tile.y);
+            RigStation.ground_z_cm = Z;
+            RigStation.tile_size_cm = TileSize;
+            RigStation.height_step_cm = HeightStep;
+            ObservedOilRigStations.push_back(RigStation);
+        }
+        else if (Tile.tile_type == 5 &&
+            Tile.station_type == ttd3d::presentation::FacilityModels::kOpenTtdStationTypeAirport)
+        {
+            const int32 TileX = static_cast<int32>(Tile.x);
+            const int32 TileY = static_cast<int32>(Tile.y);
+            if (FObservedAirportAggregate* Existing = ObservedAirports.Find(Tile.entity_id))
+            {
+                Existing->MinTileX = FMath::Min(Existing->MinTileX, TileX);
+                Existing->MinTileY = FMath::Min(Existing->MinTileY, TileY);
+                Existing->MaxTileX = FMath::Max(Existing->MaxTileX, TileX);
+                Existing->MaxTileY = FMath::Max(Existing->MaxTileY, TileY);
+                Existing->GroundZCm = FMath::Max(Existing->GroundZCm, Z);
+            }
+            else
+            {
+                FObservedAirportAggregate& Agg = ObservedAirports.Add(Tile.entity_id);
+                Agg.MinTileX = TileX;
+                Agg.MinTileY = TileY;
+                Agg.MaxTileX = TileX;
+                Agg.MaxTileY = TileY;
+                Agg.GroundZCm = Z;
+                Agg.RawType = Tile.raw_type;
+                Agg.Rotation = Tile.reserved;
+            }
         }
         else if (Tile.tile_type == 5 && Tile.station_type == 3 && BusStopInstances)
         {
@@ -4828,6 +4906,33 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
         {
             const float DepotYaw = 45.0f + static_cast<float>(Tile.reserved % 4) * 90.0f;
             RoadDepotInstances->AddInstance(FTransform(FRotator(0.0f, DepotYaw, 0.0f), Transform.GetLocation(), FVector::OneVector), false);
+        }
+        else if (Tile.tile_type == 8 && Tile.entity_id != 0xFFFFFFFFu &&
+            Tile.reserved == ttd3d::presentation::FacilityModels::kOpenTtdIndustryTypeOilRig)
+        {
+            // OpenTTD IT_OIL_RIG occupies a 2x3 native industry layout whose (0,0) tile
+            // becomes StationType::Oilrig / AT_OILRIG. Aggregate observed industry tiles
+            // so CollectOilRigPlacements recovers the full 2x3 anchor and deduplicates
+            // against the associated StationType::Oilrig tile.
+            const int32 TileX = static_cast<int32>(Tile.x);
+            const int32 TileY = static_cast<int32>(Tile.y);
+            if (FObservedOilRigIndustry* Existing = ObservedOilRigIndustries.Find(Tile.entity_id))
+            {
+                Existing->MinTileX = FMath::Min(Existing->MinTileX, TileX);
+                Existing->MinTileY = FMath::Min(Existing->MinTileY, TileY);
+                Existing->MaxTileX = FMath::Max(Existing->MaxTileX, TileX);
+                Existing->MaxTileY = FMath::Max(Existing->MaxTileY, TileY);
+                Existing->GroundZCm = FMath::Max(Existing->GroundZCm, Z);
+            }
+            else
+            {
+                FObservedOilRigIndustry& Agg = ObservedOilRigIndustries.Add(Tile.entity_id);
+                Agg.MinTileX = TileX;
+                Agg.MinTileY = TileY;
+                Agg.MaxTileX = TileX;
+                Agg.MaxTileY = TileY;
+                Agg.GroundZCm = Z;
+            }
         }
         else if (Tile.tile_type == 8 && Tile.entity_id != 0xFFFFFFFFu && !SeenIndustries.Contains(Tile.entity_id))
         {
@@ -4881,6 +4986,110 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
                 ? (bGreen ? SemaphoreGreenInstances : SemaphoreRedInstances)
                 : (bGreen ? SignalGreenInstances : SignalRedInstances);
             if (SignalInstances) SignalInstances->AddInstance(SignalTransform, false);
+        }
+    }
+
+    // Place each observed OpenTTD airport once using its aggregated footprint,
+    // AirportRecord dimensions, and native Direction rotation.
+    for (const TPair<uint32, FObservedAirportAggregate>& Entry : ObservedAirports)
+    {
+        const uint32 StationId = Entry.Key;
+        const FObservedAirportAggregate& Agg = Entry.Value;
+        ttd3d::presentation::AirportPlacementInput AirportInput{};
+        AirportInput.native_airport_type = Agg.RawType;
+        AirportInput.native_rotation = Agg.Rotation;
+        AirportInput.observed.min_tile_x = Agg.MinTileX;
+        AirportInput.observed.min_tile_y = Agg.MinTileY;
+        AirportInput.observed.max_tile_x = Agg.MaxTileX;
+        AirportInput.observed.max_tile_y = Agg.MaxTileY;
+        AirportInput.observed.ground_z_cm = Agg.GroundZCm;
+        AirportInput.tile_size_cm = TileSize;
+
+        if (const Ttd3dBridge::AirportRecord* CatalogRecord = NativeOpenTTDSnapshot.Airports.FindByPredicate(
+            [RawType = Agg.RawType](const Ttd3dBridge::AirportRecord& Record)
+            {
+                return Record.type == RawType;
+            }))
+        {
+            AirportInput.catalog_size_x = CatalogRecord->size_x;
+            AirportInput.catalog_size_y = CatalogRecord->size_y;
+        }
+        if (const Ttd3dBridge::NativeEntityRecord* AirportEntity = NativeOpenTTDSnapshot.Entities.FindByPredicate(
+            [StationId](const Ttd3dBridge::NativeEntityRecord& Entity)
+            {
+                return Entity.kind == static_cast<uint8>(Ttd3dBridge::EntityKind::Station) && Entity.id == StationId;
+            }))
+        {
+            AirportInput.has_station_entity_tile = true;
+            AirportInput.station_entity_tile_x = static_cast<int32>(AirportEntity->tile_x);
+            AirportInput.station_entity_tile_y = static_cast<int32>(AirportEntity->tile_y);
+        }
+
+        const ttd3d::presentation::AirportPlacement Placement =
+            ttd3d::presentation::FacilityModels::ComputeAirportPlacement(AirportInput);
+        UInstancedStaticMeshComponent* TargetComponent = AirportInstances;
+        switch (Placement.archetype)
+        {
+            case ttd3d::presentation::AirportArchetype::SmallAirfield:       TargetComponent = AirportInstances; break;
+            case ttd3d::presentation::AirportArchetype::CityAirport:         TargetComponent = AirportCityInstances; break;
+            case ttd3d::presentation::AirportArchetype::InternationalHub:    TargetComponent = AirportInternationalInstances; break;
+            case ttd3d::presentation::AirportArchetype::IntercontinentalHub: TargetComponent = AirportIntercontinentalInstances; break;
+            case ttd3d::presentation::AirportArchetype::Heliport:            TargetComponent = HeliportInstances; break;
+            case ttd3d::presentation::AirportArchetype::Helidepot:           TargetComponent = HelidepotInstances; break;
+            case ttd3d::presentation::AirportArchetype::Helistation:         TargetComponent = HelistationInstances; break;
+            case ttd3d::presentation::AirportArchetype::OilRig:              TargetComponent = OilRigInstances; break;
+            default:                                                         TargetComponent = AirportInstances; break;
+        }
+        if (TargetComponent)
+        {
+            TargetComponent->AddInstance(
+                FTransform(
+                    FRotator(0.0f, Placement.yaw_deg, 0.0f),
+                    FVector(Placement.world_center.x, Placement.world_center.y, Placement.world_center.z),
+                    FVector(Placement.scale.x, Placement.scale.y, Placement.scale.z)),
+                false);
+        }
+    }
+
+    // Place each observed OpenTTD 2x3 offshore oil rig once using IT_OIL_RIG
+    // industry tiles/anchors deduplicated against StationType::Oilrig / AT_OILRIG.
+    if (OilRigInstances && (!ObservedOilRigIndustries.IsEmpty() || !ObservedOilRigStations.empty()))
+    {
+        std::vector<ttd3d::presentation::OilRigIndustryInput> RigIndustries;
+        RigIndustries.reserve(static_cast<size_t>(ObservedOilRigIndustries.Num()));
+        for (const TPair<uint32, FObservedOilRigIndustry>& Entry : ObservedOilRigIndustries)
+        {
+            ttd3d::presentation::OilRigIndustryInput IndInput{};
+            IndInput.industry_id = Entry.Key;
+            IndInput.observed.min_tile_x = Entry.Value.MinTileX;
+            IndInput.observed.min_tile_y = Entry.Value.MinTileY;
+            IndInput.observed.max_tile_x = Entry.Value.MaxTileX;
+            IndInput.observed.max_tile_y = Entry.Value.MaxTileY;
+            IndInput.observed.ground_z_cm = Entry.Value.GroundZCm;
+            IndInput.tile_size_cm = TileSize;
+            IndInput.height_step_cm = HeightStep;
+            if (const Ttd3dBridge::NativeEntityRecord* IndustryEntity = NativeOpenTTDSnapshot.Entities.FindByPredicate(
+                [IndustryId = Entry.Key](const Ttd3dBridge::NativeEntityRecord& Entity)
+                {
+                    return Entity.kind == static_cast<uint8>(Ttd3dBridge::EntityKind::Industry) && Entity.id == IndustryId;
+                }))
+            {
+                IndInput.has_industry_entity_anchor = true;
+                IndInput.industry_entity_tile_x = static_cast<int32>(IndustryEntity->tile_x);
+                IndInput.industry_entity_tile_y = static_cast<int32>(IndustryEntity->tile_y);
+            }
+            RigIndustries.push_back(IndInput);
+        }
+        const std::vector<ttd3d::presentation::OilRigPlacement> RigPlacements =
+            ttd3d::presentation::FacilityModels::CollectOilRigPlacements(RigIndustries, ObservedOilRigStations);
+        for (const ttd3d::presentation::OilRigPlacement& RigPlacement : RigPlacements)
+        {
+            OilRigInstances->AddInstance(
+                FTransform(
+                    FRotator(0.0f, RigPlacement.yaw_deg, 0.0f),
+                    FVector(RigPlacement.world_center.x, RigPlacement.world_center.y, RigPlacement.world_center.z),
+                    FVector(RigPlacement.scale.x, RigPlacement.scale.y, RigPlacement.scale.z)),
+                false);
         }
     }
 
@@ -5448,6 +5657,13 @@ void ATtdGameWorldActor::SyncDynamicEntities()
     StationPlatformInstances->ClearInstances();
     DockInstances->ClearInstances();
     AirportInstances->ClearInstances();
+    if (AirportCityInstances) AirportCityInstances->ClearInstances();
+    if (AirportInternationalInstances) AirportInternationalInstances->ClearInstances();
+    if (AirportIntercontinentalInstances) AirportIntercontinentalInstances->ClearInstances();
+    if (HeliportInstances) HeliportInstances->ClearInstances();
+    if (HelidepotInstances) HelidepotInstances->ClearInstances();
+    if (HelistationInstances) HelistationInstances->ClearInstances();
+    if (OilRigInstances) OilRigInstances->ClearInstances();
     BusStopInstances->ClearInstances();
     TruckStopInstances->ClearInstances();
     if (Engine)
@@ -5490,6 +5706,13 @@ void ATtdGameWorldActor::SyncDynamicEntities()
     StationPlatformInstances->MarkRenderStateDirty();
     DockInstances->MarkRenderStateDirty();
     AirportInstances->MarkRenderStateDirty();
+    if (AirportCityInstances) AirportCityInstances->MarkRenderStateDirty();
+    if (AirportInternationalInstances) AirportInternationalInstances->MarkRenderStateDirty();
+    if (AirportIntercontinentalInstances) AirportIntercontinentalInstances->MarkRenderStateDirty();
+    if (HeliportInstances) HeliportInstances->MarkRenderStateDirty();
+    if (HelidepotInstances) HelidepotInstances->MarkRenderStateDirty();
+    if (HelistationInstances) HelistationInstances->MarkRenderStateDirty();
+    if (OilRigInstances) OilRigInstances->MarkRenderStateDirty();
     BusStopInstances->MarkRenderStateDirty();
     TruckStopInstances->MarkRenderStateDirty();
 
