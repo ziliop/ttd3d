@@ -606,7 +606,7 @@ bool FTtdOpenTTDClient::RequestBrowseFileDirectory(uint8 FileType, const FString
 #endif
 }
 
-bool FTtdOpenTTDClient::RequestNamedSavegame(const FString& Name, bool bLoad, bool bConfirmOverwrite, uint8 FileType, bool bEditScenario)
+bool FTtdOpenTTDClient::RequestNamedSavegame(const FString& Name, bool bLoad, bool bConfirmOverwrite, uint8 FileType, bool bEditScenario, const FString& Directory)
 {
 	if (FileType > 2 || (bEditScenario && (!bLoad || FileType != 1))) return false;
 #if !PLATFORM_WINDOWS
@@ -616,6 +616,13 @@ bool FTtdOpenTTDClient::RequestNamedSavegame(const FString& Name, bool bLoad, bo
 	FTCHARToUTF8 Utf8(*Name);
 	const int32 ByteCount = Utf8.Length();
 	if (ByteCount <= 0 || ByteCount >= static_cast<int32>(Ttd3dBridge::MAX_SAVEGAME_NAME_BYTES))
+	{
+		ReleaseRequestMutex();
+		return false;
+	}
+	FTCHARToUTF8 DirectoryUtf8(*Directory);
+	const int32 DirectoryBytes = DirectoryUtf8.Length();
+	if (bLoad && FileType <= 1 && (DirectoryBytes <= 0 || DirectoryBytes >= static_cast<int32>(sizeof(SharedState->request_file_directory))))
 	{
 		ReleaseRequestMutex();
 		return false;
@@ -630,6 +637,9 @@ bool FTtdOpenTTDClient::RequestNamedSavegame(const FString& Name, bool bLoad, bo
 		: (FileType == 1 ? (bConfirmOverwrite ? 0x101u : 0x100u) : (bConfirmOverwrite ? 1u : 0u));
 	FMemory::Memzero(SharedState->request_filename, sizeof(SharedState->request_filename));
 	FMemory::Memcpy(SharedState->request_filename, Utf8.Get(), ByteCount);
+	FMemory::Memzero(SharedState->request_file_directory, sizeof(SharedState->request_file_directory));
+	if (bLoad && FileType <= 1 && DirectoryBytes > 0)
+		FMemory::Memcpy(SharedState->request_file_directory, DirectoryUtf8.Get(), DirectoryBytes);
 	const Ttd3dBridge::RequestKind Kind = bLoad
 		? Ttd3dBridge::RequestKind::LoadNamed
 		: Ttd3dBridge::RequestKind::SaveNamed;
@@ -638,6 +648,42 @@ bool FTtdOpenTTDClient::RequestNamedSavegame(const FString& Name, bool bLoad, bo
 	OutstandingSequence = Sequence;
 	OutstandingSinceSeconds = FPlatformTime::Seconds();
 	OutstandingKind = Kind;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::RequestFileLoadCheck(uint8 FileType, const FString& Name, const FString& Directory)
+{
+	if (FileType > 1 || Name.IsEmpty() || Directory.IsEmpty()) return false;
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || !AcquireRequestMutex()) return false;
+	FTCHARToUTF8 NameUtf8(*Name);
+	FTCHARToUTF8 DirectoryUtf8(*Directory);
+	const int32 NameBytes = NameUtf8.Length();
+	const int32 DirectoryBytes = DirectoryUtf8.Length();
+	if (NameBytes <= 0 || NameBytes >= static_cast<int32>(sizeof(SharedState->request_filename)) ||
+		DirectoryBytes <= 0 || DirectoryBytes >= static_cast<int32>(sizeof(SharedState->request_file_directory)))
+	{
+		ReleaseRequestMutex();
+		return false;
+	}
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = 0;
+	SharedState->request_y = 0;
+	SharedState->request_width = 0;
+	SharedState->request_height = 0;
+	SharedState->request_argument = FileType;
+	FMemory::Memzero(SharedState->request_filename, sizeof(SharedState->request_filename));
+	FMemory::Memcpy(SharedState->request_filename, NameUtf8.Get(), NameBytes);
+	FMemory::Memzero(SharedState->request_file_directory, sizeof(SharedState->request_file_directory));
+	FMemory::Memcpy(SharedState->request_file_directory, DirectoryUtf8.Get(), DirectoryBytes);
+	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::CheckNamedLoad);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Ttd3dBridge::RequestKind::CheckNamedLoad;
 	return true;
 #endif
 }
@@ -2147,7 +2193,7 @@ bool FTtdOpenTTDClient::TryConsume(FTtdOpenTTDRegionSnapshot& OutSnapshot)
 }
 
 bool FTtdOpenTTDClient::TryConsumeSavegames(TArray<FTtdOpenTTDSavegame>& OutSavegames, uint8& OutFileType,
-	uint32& OutOffset, uint32& OutTotalCount)
+	uint32& OutOffset, uint32& OutTotalCount, FString& OutDirectory)
 {
 #if !PLATFORM_WINDOWS
 	return false;
@@ -2173,6 +2219,14 @@ bool FTtdOpenTTDClient::TryConsumeSavegames(TArray<FTtdOpenTTDSavegame>& OutSave
 		OutstandingSinceSeconds = 0.0; ReleaseRequestMutex();
 		return false;
 	}
+	const char* DirectoryEnd = static_cast<const char*>(std::memchr(SharedState->savegame_directory, '\0', sizeof(SharedState->savegame_directory)));
+	if (DirectoryEnd == nullptr || DirectoryEnd == SharedState->savegame_directory)
+	{
+		OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None;
+		OutstandingSinceSeconds = 0.0; ReleaseRequestMutex();
+		return false;
+	}
+	FUTF8ToTCHAR DirectoryText(SharedState->savegame_directory, static_cast<int32>(DirectoryEnd - SharedState->savegame_directory));
 	TArray<FTtdOpenTTDSavegame> Savegames;
 	const uint8 FileType = static_cast<uint8>(SharedState->request_argument);
 	Savegames.Reserve(static_cast<int32>(SharedState->savegame_count));
@@ -2197,6 +2251,65 @@ bool FTtdOpenTTDClient::TryConsumeSavegames(TArray<FTtdOpenTTDSavegame>& OutSave
 	OutFileType = FileType;
 	OutOffset = SharedState->savegame_offset;
 	OutTotalCount = SharedState->savegame_total_count;
+	OutDirectory = FString(DirectoryText.Length(), DirectoryText.Get());
+	OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None;
+	OutstandingSinceSeconds = 0.0; ReleaseRequestMutex();
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::TryConsumeFileLoadCheck(FTtdOpenTTDLoadCheck& OutCheck)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence == 0 || OutstandingKind != Ttd3dBridge::RequestKind::CheckNamedLoad) return false;
+	if (!IsConnected()) { Disconnect(); return false; }
+	const int32 ResponseSequence = std::atomic_ref<int32>(SharedState->response_sequence).load(std::memory_order_acquire);
+	if (ResponseSequence != OutstandingSequence) {
+		if (FPlatformTime::Seconds() - OutstandingSinceSeconds > 10.0) {
+			OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None;
+			OutstandingSinceSeconds = 0.0; ReleaseRequestMutex();
+		}
+		return false;
+	}
+	const auto ReadUtf8 = [](const char* Buffer, size_t Capacity, FString& Out) -> bool {
+		const char* End = static_cast<const char*>(std::memchr(Buffer, '\0', Capacity));
+		if (End == nullptr) return false;
+		FUTF8ToTCHAR Text(Buffer, static_cast<int32>(End - Buffer));
+		Out = FString(Text.Length(), Text.Get());
+		return true;
+	};
+	FTtdOpenTTDLoadCheck Check;
+	const bool FieldsValid = SharedState->status == static_cast<uint32>(Ttd3dBridge::Status::FileLoadCheckReady) &&
+		SharedState->load_check_file_type <= 1 && SharedState->load_check_valid <= 1 &&
+		SharedState->load_check_checkable <= 1 && SharedState->load_check_allowed <= 1 &&
+		SharedState->load_check_landscape <= 3 && SharedState->load_check_grf_compatibility <= 2 &&
+		ReadUtf8(SharedState->load_check_name, sizeof(SharedState->load_check_name), Check.Name) &&
+		ReadUtf8(SharedState->load_check_directory, sizeof(SharedState->load_check_directory), Check.Directory) &&
+		ReadUtf8(SharedState->load_check_error, sizeof(SharedState->load_check_error), Check.Error);
+	if (FieldsValid) {
+		FString RequestName, RequestDirectory;
+		const bool RequestValid = ReadUtf8(SharedState->request_filename, sizeof(SharedState->request_filename), RequestName) &&
+			ReadUtf8(SharedState->request_file_directory, sizeof(SharedState->request_file_directory), RequestDirectory);
+		Check.FileType = static_cast<uint8>(SharedState->load_check_file_type);
+		Check.bValid = SharedState->load_check_valid != 0;
+		Check.bCheckable = SharedState->load_check_checkable != 0;
+		Check.bAllowed = RequestValid && SharedState->request_argument == SharedState->load_check_file_type &&
+			Check.Name == RequestName && Check.Directory == RequestDirectory && SharedState->load_check_allowed != 0;
+		Check.MapWidth = SharedState->load_check_map_width;
+		Check.MapHeight = SharedState->load_check_map_height;
+		Check.StartingYear = SharedState->load_check_starting_year;
+		Check.Landscape = SharedState->load_check_landscape;
+		Check.GrfCompatibility = SharedState->load_check_grf_compatibility;
+		Check.GrfCount = SharedState->load_check_grf_count;
+	}
+	if (std::atomic_ref<int32>(SharedState->response_sequence).load(std::memory_order_acquire) != ResponseSequence) {
+		OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None;
+		OutstandingSinceSeconds = 0.0; ReleaseRequestMutex();
+		return false;
+	}
+	OutCheck = MoveTemp(Check);
 	OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None;
 	OutstandingSinceSeconds = 0.0; ReleaseRequestMutex();
 	return true;

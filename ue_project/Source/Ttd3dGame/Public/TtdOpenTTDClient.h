@@ -172,6 +172,7 @@ struct FTtdOpenTTDCommandResult
 struct FTtdOpenTTDSavegame
 {
 	FString Name;
+	FString Directory;
 	int64 ModifiedTime = 0;
 };
 
@@ -186,6 +187,23 @@ struct FTtdOpenTTDScenarioPreview
 	uint8 GrfCompatibility = 0;
 	uint16 GrfCount = 0;
 	FString Error;
+};
+
+struct FTtdOpenTTDLoadCheck
+{
+	FString Name;
+	FString Directory;
+	FString Error;
+	uint8 FileType = 0;
+	bool bValid = false;
+	bool bCheckable = false;
+	bool bAllowed = false;
+	uint32 MapWidth = 0;
+	uint32 MapHeight = 0;
+	int32 StartingYear = 0;
+	uint8 Landscape = 0;
+	uint8 GrfCompatibility = 2;
+	uint16 GrfCount = 0;
 };
 
 /** Local read/request client for the OpenTTD game-thread snapshot bridge. */
@@ -235,7 +253,8 @@ public:
 	bool RequestSavegameList(uint8 FileType = 0, uint32 Offset = 0);
 	bool RequestScenarioPreview(const FString& FilePath);
 	bool RequestBrowseFileDirectory(uint8 FileType, const FString& DirectoryEntryName);
-	bool RequestNamedSavegame(const FString& Name, bool bLoad, bool bConfirmOverwrite = false, uint8 FileType = 0, bool bEditScenario = false);
+	bool RequestNamedSavegame(const FString& Name, bool bLoad, bool bConfirmOverwrite = false, uint8 FileType = 0, bool bEditScenario = false, const FString& Directory = FString());
+	bool RequestFileLoadCheck(uint8 FileType, const FString& Name, const FString& Directory);
 
 	/** Ask the authoritative OpenTTD process to build one rail track through its native command system. */
 	bool RequestBuildSingleRail(int32 X, int32 Y, uint8 Track, uint8 RailType = 0, bool bQuoteOnly = false);
@@ -336,7 +355,8 @@ public:
 	/** Copy a completed response into OutSnapshot. Returns false until it is ready. */
 	bool TryConsume(FTtdOpenTTDRegionSnapshot& OutSnapshot);
 	bool TryConsumeSavegames(TArray<FTtdOpenTTDSavegame>& OutSavegames, uint8& OutFileType,
-		uint32& OutOffset, uint32& OutTotalCount);
+		uint32& OutOffset, uint32& OutTotalCount, FString& OutDirectory);
+	bool TryConsumeFileLoadCheck(FTtdOpenTTDLoadCheck& OutCheck);
 	bool TryConsumeScenarioPreview(FTtdOpenTTDScenarioPreview& OutPreview);
 	bool TryConsumeRefitOptions(uint32& OutVehicleId, TArray<Ttd3dBridge::RefitOptionRecord>& OutOptions);
 	bool TryConsumeAutoReplaceCandidates(uint32& OutFromEngineId, FString& OutFromEngineName,
