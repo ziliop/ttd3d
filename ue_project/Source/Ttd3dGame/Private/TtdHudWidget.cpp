@@ -6280,6 +6280,39 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeIndustryDetailWindow()
                     SNew(SScrollBox)
                     + SScrollBox::Slot()
                     [ SNew(STextBlock).Text(this, &STtdHudWidget::GetNativeIndustryDetailText).AutoWrapText(true) ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
+                        [
+                            SNew(SVerticalBox)
+                            .Visibility_Lambda([this]()
+                            {
+                                const auto* PC = OwnerController.Get();
+                                const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                                if (!PC || !WA || PC->OpenNativeIndustryId < 0) return EVisibility::Collapsed;
+                                const auto* Detail = WA->GetNativeIndustryDetail(static_cast<uint32>(PC->OpenNativeIndustryId));
+                                return (Detail && Detail->produced_count > 0) ? EVisibility::Visible : EVisibility::Collapsed;
+                            })
+                            + SVerticalBox::Slot().AutoHeight()
+                            [
+                                SNew(STextBlock)
+                                .Font(FCoreStyle::GetDefaultFontStyle("Bold", 11))
+                                .Text(FText::FromString(TEXT("Produced cargo history")))
+                            ]
+                            + SVerticalBox::Slot().AutoHeight()
+                            [
+                                SNew(STextBlock)
+                                .Text_Lambda([this]()
+                                {
+                                    const auto* PC = OwnerController.Get();
+                                    const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                                    if (!PC || !WA || PC->OpenNativeIndustryId < 0) return FText::GetEmpty();
+                                    const auto* Detail = WA->GetNativeIndustryDetail(static_cast<uint32>(PC->OpenNativeIndustryId));
+                                    if (!Detail || Detail->produced_count == 0) return FText::FromString(TEXT("No produced cargo"));
+                                    const auto& P = Detail->produced[0];
+                                    if (P.history_count == 0) return FText::FromString(TEXT("No history yet"));
+                                    return FText::FromString(FString::Printf(TEXT("%s: %u months (blue=produced, orange=transported)"), UTF8_TO_TCHAR(P.cargo_name), P.history_count));
+                                })
+                            ]
+                        ]
                 ]
             ]
         ];
