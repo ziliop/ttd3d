@@ -688,6 +688,8 @@ void PublishSavegameList(int32_t sequence, uint32_t requested_file_type) noexcep
 	const AbstractFileType requested_type = static_cast<AbstractFileType>(requested_file_type + to_underlying(AbstractFileType::Savegame));
 	FileList files;
 	files.BuildFileList(requested_type, SaveLoadOperation::Load, true);
+	std::memset(shared_state->savegame_directory, 0, sizeof(shared_state->savegame_directory));
+	CopyUtf8Text(shared_state->savegame_directory, FiosGetCurrentPath());
 	for (const FiosItem &item : files) {
 		const bool is_directory = item.type.detailed == DetailedFileType::FiosParent ||
 			item.type.detailed == DetailedFileType::FiosDirectory || item.type.detailed == DetailedFileType::FiosDrive;
@@ -703,6 +705,125 @@ void PublishSavegameList(int32_t sequence, uint32_t requested_file_type) noexcep
 		record.modified_time = is_directory ? Ttd3dBridge::FIOS_DIRECTORY_MTIME : item.mtime;
 	}
 	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::SavegamesReady);
+	std::atomic_ref<int32_t>(shared_state->response_sequence).store(sequence, std::memory_order_release);
+}
+
+void PublishFileLoadCheck(int32_t sequence) noexcept
+{
+	shared_state->load_check_valid = 0;
+	shared_state->load_check_file_type = shared_state->request_argument;
+	shared_state->load_check_checkable = 0;
+	shared_state->load_check_allowed = 0;
+	shared_state->load_check_map_width = 0;
+	shared_state->load_check_map_height = 0;
+	shared_state->load_check_starting_year = 0;
+	shared_state->load_check_landscape = 0;
+	shared_state->load_check_grf_compatibility = to_underlying(GRFListCompatibility::NotFound);
+	shared_state->load_check_grf_count = 0;
+	std::memset(shared_state->load_check_name, 0, sizeof(shared_state->load_check_name));
+	std::memset(shared_state->load_check_directory, 0, sizeof(shared_state->load_check_directory));
+	std::memset(shared_state->load_check_error, 0, sizeof(shared_state->load_check_error));
+
+	const uint32_t file_type = shared_state->request_argument;
+	const char *name_end = std::find(shared_state->request_filename,
+		shared_state->request_filename + sizeof(shared_state->request_filename), '\0');
+	const char *directory_end = std::find(shared_state->request_file_directory,
+		shared_state->request_file_directory + sizeof(shared_state->request_file_directory), '\0');
+	const size_t name_length = static_cast<size_t>(name_end - shared_state->request_filename);
+	const size_t directory_length = static_cast<size_t>(directory_end - shared_state->request_file_directory);
+	if (file_type > 1 || name_length == 0 || name_length >= sizeof(shared_state->request_filename) ||
+		directory_length == 0 || directory_length >= sizeof(shared_state->request_file_directory)) {
+		CopyUtf8Text(shared_state->load_check_error, "The selected file path is invalid. Refresh the file list and select it again.");
+		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::FileLoadCheckReady);
+		std::atomic_ref<int32_t>(shared_state->response_sequence).store(sequence, std::memory_order_release);
+		return;
+	}
+
+	const std::string_view selected_name(shared_state->request_filename, name_length);
+	const std::string_view selected_directory(shared_state->request_file_directory, directory_length);
+	shared_state->load_check_file_type = file_type;
+	CopyUtf8Text(shared_state->load_check_name, selected_name);
+	CopyUtf8Text(shared_state->load_check_directory, selected_directory);
+	const auto reject = [&](std::string_view message) {
+		CopyUtf8Text(shared_state->load_check_error, message);
+		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::FileLoadCheckReady);
+		std::atomic_ref<int32_t>(shared_state->response_sequence).store(sequence, std::memory_order_release);
+	};
+
+	const AbstractFileType requested_type = static_cast<AbstractFileType>(file_type + to_underlying(AbstractFileType::Savegame));
+	FileList files;
+	files.BuildFileList(requested_type, SaveLoadOperation::Load, false);
+	if (FiosGetCurrentPath() != selected_directory) {
+		reject("The file folder changed. Refresh the list and select the file again.");
+		return;
+	}
+	const FiosItem *item = nullptr;
+	for (const FiosItem &candidate : files) {
+		if (candidate.name == selected_name && candidate.type.abstract == requested_type &&
+			candidate.type.detailed != DetailedFileType::FiosParent &&
+			candidate.type.detailed != DetailedFileType::FiosDirectory &&
+			candidate.type.detailed != DetailedFileType::FiosDrive) {
+			item = &candidate;
+			break;
+		}
+	}
+	if (item == nullptr) {
+		reject("The selected file is no longer in this folder. Refresh the list and select it again.");
+		return;
+	}
+	if (item->type.detailed == DetailedFileType::OldGameFile) {
+		/* OpenTTD's legacy TTO/TTD/TTDPatch loader has no LoadCheck operation.
+		 * Preserve the native file-selection behavior after the exact FIOS path
+		 * has been verified; the legacy reader reports corruption on load. */
+		shared_state->load_check_valid = 0;
+		shared_state->load_check_checkable = 0;
+		shared_state->load_check_allowed = 1;
+		CopyUtf8Text(shared_state->load_check_error,
+			"This legacy file cannot be prechecked. Loading will use OpenTTD's native legacy reader, which reports errors while loading.");
+		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::FileLoadCheckReady);
+		std::atomic_ref<int32_t>(shared_state->response_sequence).store(sequence, std::memory_order_release);
+		return;
+	}
+	if (item->type.detailed != DetailedFileType::GameFile) {
+		reject("OpenTTD cannot precheck this file type. Refresh the file list and select a supported save or scenario.");
+		return;
+	}
+
+	_load_check_data.Clear();
+	try {
+		SaveOrLoad(item->name, SaveLoadOperation::Check, item->type.detailed, Subdirectory::None, false);
+	} catch (...) {
+		CopyUtf8Text(shared_state->load_check_error, "OpenTTD could not inspect this file.");
+		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::FileLoadCheckReady);
+		std::atomic_ref<int32_t>(shared_state->response_sequence).store(sequence, std::memory_order_release);
+		return;
+	}
+
+	shared_state->load_check_checkable = _load_check_data.checkable ? 1u : 0u;
+	shared_state->load_check_valid = !_load_check_data.HasErrors() ? 1u : 0u;
+	shared_state->load_check_map_width = _load_check_data.map_size_x;
+	shared_state->load_check_map_height = _load_check_data.map_size_y;
+	shared_state->load_check_starting_year = _load_check_data.starting_year.base();
+	shared_state->load_check_landscape = to_underlying(_load_check_data.landscape);
+	shared_state->load_check_grf_count = static_cast<uint16_t>(std::min<size_t>(
+		_load_check_data.grfconfig.size(), std::numeric_limits<uint16_t>::max()));
+	shared_state->load_check_grf_compatibility = to_underlying(_load_check_data.grf_compatibility);
+	const bool has_missing_grfs = _load_check_data.HasNewGrfs() &&
+		_load_check_data.grf_compatibility == GRFListCompatibility::NotFound;
+	shared_state->load_check_allowed = shared_state->load_check_valid != 0 &&
+		shared_state->load_check_checkable != 0 &&
+		!has_missing_grfs ? 1u : 0u;
+	if (shared_state->load_check_valid == 0) {
+		const std::string message = _load_check_data.error == INVALID_STRING_ID
+			? "OpenTTD could not inspect this save or scenario."
+			: StripOpenTTDControlCodes(GetString(_load_check_data.error, _load_check_data.error_msg));
+		CopyUtf8Text(shared_state->load_check_error, message);
+	} else if (shared_state->load_check_checkable == 0) {
+		CopyUtf8Text(shared_state->load_check_error, "This older file format cannot be checked by OpenTTD. Loading is blocked until it can be validated.");
+	} else if (has_missing_grfs) {
+		CopyUtf8Text(shared_state->load_check_error, "One or more required NewGRFs are missing. Configure the required NewGRFs in OpenTTD before loading.");
+	}
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::FileLoadCheckReady);
 	std::atomic_ref<int32_t>(shared_state->response_sequence).store(sequence, std::memory_order_release);
 }
 
@@ -5806,6 +5927,8 @@ void ProcessRequest() noexcept
 		}
 	} else if (kind == Ttd3dBridge::RequestKind::PreviewScenario) {
 		PublishScenarioPreview(request_sequence);
+	} else if (kind == Ttd3dBridge::RequestKind::CheckNamedLoad) {
+		PublishFileLoadCheck(request_sequence);
 	} else if (kind == Ttd3dBridge::RequestKind::SaveNamed) {
 		shared_state->command_result = 0;
 		shared_state->command_cost = 0;
@@ -5871,12 +5994,41 @@ void ProcessRequest() noexcept
 			const AbstractFileType requested_type = static_cast<AbstractFileType>(file_type_argument + to_underlying(AbstractFileType::Savegame));
 			FileList files;
 			files.BuildFileList(requested_type, SaveLoadOperation::Load, false);
-			const FiosItem *found = files.FindItem(name);
-			if (found == nullptr) {
+			const char *directory_end = std::find(shared_state->request_file_directory,
+				shared_state->request_file_directory + sizeof(shared_state->request_file_directory), '\0');
+			const size_t directory_length = static_cast<size_t>(directory_end - shared_state->request_file_directory);
+			const bool directory_matches = file_type_argument == 2 ||
+				(directory_length > 0 && directory_length < sizeof(shared_state->request_file_directory) &&
+					FiosGetCurrentPath() == std::string_view(shared_state->request_file_directory, directory_length));
+			const FiosItem *found = nullptr;
+			if (directory_matches) {
 				for (const FiosItem &item : files) {
-					const size_t separator = item.name.find_last_of("/\\");
-					if (std::string_view(item.name).substr(separator == std::string::npos ? 0 : separator + 1) == name) { found = &item; break; }
+					if (item.name == name && item.type.abstract == requested_type &&
+						item.type.detailed != DetailedFileType::FiosParent &&
+						item.type.detailed != DetailedFileType::FiosDirectory &&
+						item.type.detailed != DetailedFileType::FiosDrive) {
+						found = &item;
+						break;
+					}
 				}
+			}
+			if (found != nullptr && file_type_argument <= 1 &&
+				found->type.detailed == DetailedFileType::GameFile) {
+				_load_check_data.Clear();
+				SaveOrLoad(found->name, SaveLoadOperation::Check, found->type.detailed, Subdirectory::None, false);
+				const bool has_missing_grfs = _load_check_data.HasNewGrfs() &&
+					_load_check_data.grf_compatibility == GRFListCompatibility::NotFound;
+				const bool allowed = _load_check_data.checkable && !_load_check_data.HasErrors() && !has_missing_grfs;
+				if (!allowed) {
+					shared_state->command_error = Ttd3dBridge::SAVE_LOAD_FAILED;
+					shared_state->command_extra_error = _load_check_data.error.base();
+					if (has_missing_grfs) shared_state->command_extra_error = STR_NEWGRF_SETTINGS_NOT_FOUND.base();
+					PublishCommandResponse(request_sequence);
+					return;
+				}
+			} else if (found != nullptr && file_type_argument <= 1 &&
+				found->type.detailed != DetailedFileType::OldGameFile) {
+				found = nullptr;
 			}
 			if (const FiosItem *item = found; item != nullptr && item->type.abstract == requested_type) {
 				_file_to_saveload.Set(*item);

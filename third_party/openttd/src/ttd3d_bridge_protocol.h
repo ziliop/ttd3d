@@ -13,11 +13,11 @@
 
 namespace Ttd3dBridge {
 
-inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v150";
-inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v150.RequestMutex";
-inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v150.ServerMutex";
+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v151";
+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v151.RequestMutex";
+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v151.ServerMutex";
 inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-inline constexpr uint32_t VERSION = 150;
+inline constexpr uint32_t VERSION = 151;
 /** request_argument bit used by native build requests that should only quote QueryCost. */
 inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
 inline constexpr uint32_t REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1u << 31;
@@ -136,6 +136,7 @@ enum class Status : uint32_t {
 	AutoReplaceCandidatesReady = 17,
 	TownDetailReady = 18,
 	IndustryDetailReady = 19,
+	FileLoadCheckReady = 20,
 };
 
 enum class RequestKind : uint32_t {
@@ -265,6 +266,7 @@ enum class RequestKind : uint32_t {
 	StartHostedNewGame = 123,
 	StopHostedGame = 124,
 	RefreshMultiplayerServer = 125,
+	CheckNamedLoad = 126,
 };
 
 inline constexpr uint32_t MULTIPLAYER_COMPANY_FLAG_AI = 1u << 0;
@@ -1001,9 +1003,24 @@ struct SharedState {
 	uint16_t native_custom_industry_number;
 	uint32_t native_generation_seed;
 	char request_filename[MAX_SAVEGAME_NAME_BYTES];
+	char request_file_directory[MAX_SAVEGAME_NAME_BYTES]; // Exact FIOS directory captured with the selected file.
+	uint32_t load_check_file_type; // AbstractFileType: Savegame=0, Scenario=1.
+	uint32_t load_check_valid;
+	uint32_t load_check_checkable;
+	uint32_t load_check_allowed;
+	uint32_t load_check_map_width;
+	uint32_t load_check_map_height;
+	int32_t load_check_starting_year;
+	uint8_t load_check_landscape;
+	uint8_t load_check_grf_compatibility;
+	uint16_t load_check_grf_count;
+	char load_check_name[MAX_SAVEGAME_NAME_BYTES];
+	char load_check_directory[MAX_SAVEGAME_NAME_BYTES];
+	char load_check_error[MAX_COMMAND_ERROR_BYTES];
 	uint32_t savegame_count;
 	uint32_t savegame_offset;
 	uint32_t savegame_total_count;
+	char savegame_directory[MAX_SAVEGAME_NAME_BYTES]; // FIOS directory for the current page.
 	SavegameRecord savegames[MAX_SAVEGAMES];
 	uint32_t entity_count;
 	NativeEntityRecord entities[MAX_REGION_ENTITIES];
@@ -1209,10 +1226,10 @@ static_assert(offsetof(SharedState, request_kind) % alignof(uint32_t) == 0);
 static_assert(std::atomic_ref<int32_t>::is_always_lock_free);
 static_assert(offsetof(SharedState, tiles) % alignof(TileRecord) == 0);
 static_assert(offsetof(SharedState, vehicles) % alignof(VehicleRecord) == 0);
-static_assert(offsetof(SharedState, vehicle_details) == 3051160);
-static_assert(offsetof(SharedState, groups) == 12881568);
-static_assert(offsetof(SharedState, engine_count) == 18296496);
-static_assert(sizeof(SharedState) == 29006800);
+static_assert(offsetof(SharedState, vehicle_details) == 3059896);
+static_assert(offsetof(SharedState, groups) == 12890304);
+static_assert(offsetof(SharedState, engine_count) == 18305232);
+static_assert(sizeof(SharedState) == 29015536);
 
 } // namespace Ttd3dBridge
 

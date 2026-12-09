@@ -640,8 +640,16 @@ class SharedState(ctypes.Structure):
         ("native_custom_terrain_type", ctypes.c_uint8), ("native_custom_sea_level", ctypes.c_uint8),
         ("native_custom_town_number", ctypes.c_uint16), ("native_custom_industry_number", ctypes.c_uint16),
         ("native_generation_seed", ctypes.c_uint32),
-        ("request_filename", ctypes.c_char * 2048), ("savegame_count", ctypes.c_uint32),
-        ("savegame_offset", ctypes.c_uint32), ("savegame_total_count", ctypes.c_uint32),
+        ("request_filename", ctypes.c_char * 2048), ("request_file_directory", ctypes.c_char * 2048),
+        ("load_check_file_type", ctypes.c_uint32), ("load_check_valid", ctypes.c_uint32),
+        ("load_check_checkable", ctypes.c_uint32), ("load_check_allowed", ctypes.c_uint32),
+        ("load_check_map_width", ctypes.c_uint32), ("load_check_map_height", ctypes.c_uint32),
+        ("load_check_starting_year", ctypes.c_int32), ("load_check_landscape", ctypes.c_uint8),
+        ("load_check_grf_compatibility", ctypes.c_uint8), ("load_check_grf_count", ctypes.c_uint16),
+        ("load_check_name", ctypes.c_char * 2048), ("load_check_directory", ctypes.c_char * 2048),
+        ("load_check_error", ctypes.c_char * 512),
+        ("savegame_count", ctypes.c_uint32), ("savegame_offset", ctypes.c_uint32),
+        ("savegame_total_count", ctypes.c_uint32), ("savegame_directory", ctypes.c_char * 2048),
         ("savegames", SavegameRecord * 128),
         ("entity_count", ctypes.c_uint32), ("entities", NativeEntityRecord * MAX_REGION_ENTITIES),
         ("station_cargo_count", ctypes.c_uint32), ("station_cargo_truncated", ctypes.c_uint32),
@@ -748,8 +756,8 @@ class SharedState(ctypes.Structure):
     ]
 
 
-if ctypes.sizeof(SharedState) != 29006800:
-    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != 29006800")
+if ctypes.sizeof(SharedState) != 29015536:
+    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != {29015536}")
 
 
 def validate_multiplayer_lobby_snapshot(state: SharedState) -> None:
@@ -791,12 +799,12 @@ def validate_multiplayer_lobby_snapshot(state: SharedState) -> None:
         previous_sequence = row.sequence
 
 
-MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v150"
-REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v150.RequestMutex"
-SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v150.ServerMutex"
+MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v151"
+REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v151.RequestMutex"
+SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v151.ServerMutex"
 FILE_MAP_ALL_ACCESS = 0xF001F
 EXPECTED_MAGIC = 0x33445454
-EXPECTED_VERSION = 150
+EXPECTED_VERSION = 151
 SURFACE_SNOW = 0x20
 SURFACE_DESERT = 0x40
 SURFACE_RAINFOREST = 0x80
@@ -968,17 +976,62 @@ def main() -> int:
         paged_heightmap_names = [f"ttd3d_page_{temp_path.name[-8:]}_{index:03}.bmp" for index in range(136)]
         empty_scenario_fixture_name = f"ttd3d_empty_{temp_path.name[-10:]}.scn"
         empty_scenario_fixture_path = temp_path / "scenario" / empty_scenario_fixture_name
+        corrupt_scenario_fixture_name = f"ttd3d_corrupt_{temp_path.name[-10:]}.scn"
+        corrupt_scenario_fixture_path = temp_path / "scenario" / corrupt_scenario_fixture_name
+        legacy_tto_save_name = f"ttd3d_legacy_tto_{temp_path.name[-8:]}.sv1"
+        legacy_ttd_save_name = f"ttd3d_legacy_ttd_{temp_path.name[-8:]}.ss1"
+        legacy_ttdp_save_name = f"ttd3d_legacy_ttdp_{temp_path.name[-8:]}.sv2"
+        legacy_tto_scenario_name = f"ttd3d_legacy_tto_{temp_path.name[-8:]}.sv0"
+        legacy_ttdp_scenario_name = f"ttd3d_legacy_ttdp_{temp_path.name[-8:]}.ss0"
+        legacy_save_dir = temp_path / "save"
+        legacy_save_paths = {
+            legacy_tto_save_name: legacy_save_dir / legacy_tto_save_name,
+            legacy_ttd_save_name: legacy_save_dir / legacy_ttd_save_name,
+            legacy_ttdp_save_name: legacy_save_dir / legacy_ttdp_save_name,
+        }
+        legacy_scenario_paths = {
+            legacy_tto_scenario_name: temp_path / "scenario" / legacy_tto_scenario_name,
+            legacy_ttdp_scenario_name: temp_path / "scenario" / legacy_ttdp_scenario_name,
+        }
         scenario_fixture_name = f"ttd3d_conformance_{temp_path.name[-10:]}.scn"
         nested_scenario_dir = temp_path / "scenario" / f"ttd3d_nested_{temp_path.name[-8:]}"
         scenario_fixture_path = nested_scenario_dir / scenario_fixture_name
         if args.file_catalogs_only:
             fixture_path.parent.mkdir(parents=True, exist_ok=True)
             empty_scenario_fixture_path.parent.mkdir(parents=True, exist_ok=True)
+            legacy_save_dir.mkdir(parents=True, exist_ok=True)
             nested_scenario_dir.mkdir(parents=True, exist_ok=True)
             scenario_fixture_source = Path(__file__).parent / "fixtures" / "openttd16rc2_empty.scn"
             if not scenario_fixture_source.is_file():
                 parser.error(f"Missing OpenTTD-generated scenario fixture: {scenario_fixture_source}")
             empty_scenario_fixture_path.write_bytes(scenario_fixture_source.read_bytes())
+            corrupt_scenario_fixture_path.write_bytes(b"TTD3D corrupt scenario fixture\0not an OpenTTD save")
+
+            def make_legacy_header(format_name: str, title: str) -> bytes:
+                header_size = 41 if format_name == "TTO" else 49
+                header = bytearray(b" " * header_size)
+                title_bytes = title.encode("ascii")[:header_size - 2]
+                header[:len(title_bytes)] = title_bytes
+                checksum = 0
+                for value in header[:-2]:
+                    checksum = (checksum + value) & 0xFFFF
+                    checksum = ((checksum << 1) | (checksum >> 15)) & 0xFFFF
+                checksum ^= 0xAAAA
+                header[-2:] = checksum.to_bytes(2, "little")
+                # The source loader reads 49 bytes while classifying a TTO header.
+                # Payload bytes are deliberately malformed so the test can verify
+                # that native loading, rather than modern LoadCheck, handles errors.
+                return bytes(header) + bytes(max(0, 49 - header_size)) + b"\x00" * 8
+
+            legacy_fixtures = (
+                ("TTO", legacy_save_paths[legacy_tto_save_name], "TTD3D TTO save fixture"),
+                ("TTD", legacy_save_paths[legacy_ttd_save_name], "TTD3D TTD save fixture"),
+                ("TTD", legacy_save_paths[legacy_ttdp_save_name], "TTD3D TTDPatch save fixture"),
+                ("TTO", legacy_scenario_paths[legacy_tto_scenario_name], "TTD3D TTO scenario fixture"),
+                ("TTD", legacy_scenario_paths[legacy_ttdp_scenario_name], "TTD3D TTDPatch scenario fixture"),
+            )
+            for legacy_format, legacy_path, legacy_title in legacy_fixtures:
+                legacy_path.write_bytes(make_legacy_header(legacy_format, legacy_title))
             width = height = 64
             row_stride = (width * 3 + 3) & ~3
             pixels = bytearray()
@@ -1065,6 +1118,7 @@ def main() -> int:
                                   options: dict[str, int] | None = None, argument: int = 0,
                                   request_width: int = 0, request_height: int = 0,
                                   filename: str | None = None, setting_name: str | None = None,
+                                  file_directory: str | None = None,
                                   client_name: str | None = None, chat_message: str | None = None,
                                   host_config: tuple[int, int, int, str] | None = None, host_password: str | None = None,
                                   timeout_seconds: float = 5.0,
@@ -1081,6 +1135,7 @@ def main() -> int:
                     state.request_argument = argument
                     state.request_width = request_width
                     state.request_filename = filename.encode("utf-8") if filename else b""
+                    state.request_file_directory = file_directory.encode("utf-8") if file_directory else b""
                     state.request_game_option_name = setting_name.encode("utf-8") if setting_name else b""
                     state.request_network_client_name = client_name.encode("utf-8") if client_name else b""
                     encoded_chat = chat_message.encode("utf-8") if chat_message else b""
@@ -1124,6 +1179,8 @@ def main() -> int:
                                 f"OpenTTD rejected intro request kind {kind}: "
                                 f"status={state.status}, result={state.command_result}, error={state.command_error:#x}"
                             )
+                    if kind == 126 and state.status != 20:
+                        raise RuntimeError(f"OpenTTD returned invalid native load-check status {state.status}")
                     if kind == 67 and (state.status != 4 or state.command_result != 1):
                         raise RuntimeError(f"OpenTTD rejected intro setting request: result={state.command_result}, error={state.command_error:#x}")
                     if kind == 1 and state.status != 1:
@@ -2345,7 +2402,7 @@ def main() -> int:
             first_tile_info = (tile.x, tile.y, tile.tile_type, tile.slope)
             single_rail_tile = (build_tile.x, build_tile.y)
 
-            def request_command(kind: int, argument: int, x: int, y: int, end_x: int | None = None, end_y: int | None = None, filename: str | None = None, command_width: int | None = None, command_height: int | None = None, command_new_game_options: dict[str, int] | None = None, setting_name: str | None = None) -> tuple[int, int, int, int]:
+            def request_command(kind: int, argument: int, x: int, y: int, end_x: int | None = None, end_y: int | None = None, filename: str | None = None, command_width: int | None = None, command_height: int | None = None, command_new_game_options: dict[str, int] | None = None, setting_name: str | None = None, directory: str | None = None, timeout_seconds: float = 5.0) -> tuple[int, int, int, int]:
                 nonlocal sequence
                 mutex_result = kernel32.WaitForSingleObject(request_mutex, 0)
                 if mutex_result not in (0, 0x80):
@@ -2359,13 +2416,14 @@ def main() -> int:
                 state.request_height = (y if end_y is None else end_y) if command_height is None else command_height
                 state.request_argument = argument
                 state.request_filename = filename.encode("utf-8") if filename else b""
+                state.request_file_directory = directory.encode("utf-8") if directory else b""
                 state.request_game_option_name = setting_name.encode("utf-8") if setting_name else b""
                 for name, value in (command_new_game_options or {}).items():
                     setattr(state.new_game_settings, name, value)
                 state.request_kind = kind
                 kernel32.FlushProcessWriteBuffers()
                 state.request_sequence = sequence
-                command_deadline = time.monotonic() + 5
+                command_deadline = time.monotonic() + timeout_seconds
                 while state.response_sequence != sequence and time.monotonic() < command_deadline:
                     time.sleep(0.02)
                 response_ready = state.response_sequence == sequence
@@ -2592,7 +2650,7 @@ def main() -> int:
 
             def request_file_page(file_type: int, offset: int = 0, kind: int = 16,
                                   entry_name: str = "") -> tuple[list[tuple[str, int]], int, int]:
-                nonlocal sequence, owns_request_mutex
+                nonlocal sequence, owns_request_mutex, last_file_page_directory
                 mutex_result = kernel32.WaitForSingleObject(request_mutex, 0)
                 if mutex_result not in (0, 0x80):
                     raise TimeoutError("Another bridge client owns the shared request slot")
@@ -2602,6 +2660,7 @@ def main() -> int:
                 state.request_x = offset if kind == 16 else 0
                 state.request_argument = file_type
                 state.request_filename = entry_name.encode("utf-8")
+                state.request_file_directory = b""
                 kernel32.FlushProcessWriteBuffers()
                 state.request_sequence = sequence
                 deadline = time.monotonic() + 5
@@ -2611,6 +2670,7 @@ def main() -> int:
                 entries = [(bytes(state.savegames[i].name).split(b"\\0", 1)[0].decode("utf-8"), state.savegames[i].modified_time) for i in range(state.savegame_count)] if ready else []
                 response_offset = state.savegame_offset if ready else 0
                 total_count = state.savegame_total_count if ready else 0
+                last_file_page_directory = bytes(state.savegame_directory).split(b"\0", 1)[0].decode("utf-8") if ready else ""
                 kernel32.ReleaseMutex(request_mutex)
                 owns_request_mutex = False
                 if not ready:
@@ -2620,6 +2680,52 @@ def main() -> int:
                 if len(entries) > 128 or total_count < response_offset + len(entries):
                     raise RuntimeError(f"OpenTTD returned inconsistent paged file catalog metadata: offset={response_offset}, page={len(entries)}, total={total_count}")
                 return entries, response_offset, total_count
+
+            last_file_page_directory = ""
+
+            def request_file_load_check(file_type: int, name: str, directory: str) -> dict[str, object]:
+                nonlocal sequence, owns_request_mutex
+                mutex_result = kernel32.WaitForSingleObject(request_mutex, 0)
+                if mutex_result not in (0, 0x80):
+                    raise TimeoutError("Another bridge client owns the shared request slot")
+                owns_request_mutex = True
+                sequence += 1
+                state.request_x = 0
+                state.request_y = 0
+                state.request_width = 0
+                state.request_height = 0
+                state.request_argument = file_type
+                state.request_filename = name.encode("utf-8")
+                state.request_file_directory = directory.encode("utf-8")
+                state.request_kind = 126
+                kernel32.FlushProcessWriteBuffers()
+                state.request_sequence = sequence
+                deadline = time.monotonic() + 10
+                while state.response_sequence != sequence and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                ready = state.response_sequence == sequence and state.status == 20
+                result = {
+                    "file_type": state.load_check_file_type,
+                    "valid": bool(state.load_check_valid),
+                    "checkable": bool(state.load_check_checkable),
+                    "allowed": bool(state.load_check_allowed),
+                    "width": state.load_check_map_width,
+                    "height": state.load_check_map_height,
+                    "year": state.load_check_starting_year,
+                    "landscape": state.load_check_landscape,
+                    "grf_compatibility": state.load_check_grf_compatibility,
+                    "grf_count": state.load_check_grf_count,
+                    "name": bytes(state.load_check_name).split(b"\0", 1)[0].decode("utf-8", errors="replace"),
+                    "directory": bytes(state.load_check_directory).split(b"\0", 1)[0].decode("utf-8", errors="replace"),
+                    "error": bytes(state.load_check_error).split(b"\0", 1)[0].decode("utf-8", errors="replace"),
+                }
+                kernel32.ReleaseMutex(request_mutex)
+                owns_request_mutex = False
+                if not ready:
+                    raise TimeoutError(f"OpenTTD native file preflight did not complete (status={state.status})")
+                if result["file_type"] != file_type or result["name"] != name or result["directory"] != directory:
+                    raise RuntimeError(f"OpenTTD preflight response was not bound to the requested path: {result}")
+                return result
 
             def request_scenario_preview(filename: str) -> dict[str, object]:
                 nonlocal sequence, owns_request_mutex
@@ -2679,6 +2785,38 @@ def main() -> int:
 
             def request_browse_directory(file_type: int, entry_name: str) -> list[tuple[str, int]]:
                 return request_file_entries(file_type, 65, entry_name)
+
+            def select_fios_file(file_type: int, requested_name: str) -> tuple[str, str]:
+                entries, _, _ = request_file_page(file_type)
+                parts = requested_name.replace("/", "\\").split("\\")
+                if len(parts) > 1:
+                    for part in parts[:-1]:
+                        directory_entry = next((name for name, modified_time in entries
+                            if modified_time == -(1 << 63) and (name == part or name.endswith("\\" + part))), None)
+                        if directory_entry is None:
+                            raise RuntimeError(f"Could not find FIOS folder {part!r} while resolving {requested_name!r}: {entries}")
+                        entries = request_browse_directory(file_type, directory_entry)
+                        entries, _, _ = request_file_page(file_type)
+                target = next((name for name, modified_time in entries
+                    if modified_time != -(1 << 63) and (name == parts[-1] or name.endswith("\\" + parts[-1]))), None)
+                if target is None and len(parts) == 1:
+                    root_directory = last_file_page_directory
+                    directories = [name for name, modified_time in entries if modified_time == -(1 << 63)
+                                   and name not in ("..", ".")]
+                    for directory_entry in directories:
+                        request_browse_directory(file_type, directory_entry)
+                        entries, _, _ = request_file_page(file_type)
+                        target = next((name for name, modified_time in entries
+                            if modified_time != -(1 << 63) and (name == parts[0] or name.endswith("\\" + parts[0]))), None)
+                        if target is not None:
+                            return target, last_file_page_directory
+                        request_browse_directory(file_type, "..")
+                        entries, _, _ = request_file_page(file_type)
+                        if last_file_page_directory != root_directory:
+                            raise RuntimeError(f"FIOS folder scan failed to restore {root_directory!r}")
+                if target is None:
+                    raise RuntimeError(f"Could not resolve exact FIOS file {requested_name!r}: {entries}")
+                return target, last_file_page_directory
 
             def request_browse_directory_all(file_type: int, entry_name: str) -> list[tuple[str, int]]:
                 request_browse_directory(file_type, entry_name)
@@ -3089,7 +3227,8 @@ def main() -> int:
 
                 def restore_town_authority_state() -> None:
                     gen_before_restore = state.map_generation
-                    load_res, load_err, _, _ = request_command(18, 0, 0, 0, filename="ttd3d_town_authority_restore.sav")
+                    restore_name, restore_directory = select_fios_file(0, "ttd3d_town_authority_restore.sav")
+                    load_res, load_err, _, _ = request_command(18, 0, 0, 0, filename=restore_name, directory=restore_directory)
                     if load_res != 1:
                         raise RuntimeError(f"Could not restore pre-mutation save after Local Authority check: {load_res}/{load_err:#x}")
                     restore_deadline = time.monotonic() + 15
@@ -3293,8 +3432,9 @@ def main() -> int:
                 scenario_name: str | None = None,
             ) -> tuple[int, tuple[tuple[int, ...], ...]]:
                 request_argument = 0x101 if edit_mode else 1
+                selected_name, selected_directory = select_fios_file(1, scenario_name or scenario_fixture_name)
                 result, error, _, _ = request_command(
-                    18, request_argument, 0, 0, filename=scenario_name or scenario_fixture_name
+                    18, request_argument, 0, 0, filename=selected_name, directory=selected_directory
                 )
                 mode_name = "Edit Scenario" if edit_mode else "Play Scenario"
                 if result != 1:
@@ -3384,7 +3524,8 @@ def main() -> int:
                     if file_entry_matches(name, nested_heightmap_dir.name) and modified_time == -(1 << 63)), None)
                 if nested_heightmap_entry is None:
                     raise RuntimeError(f"Native heightmap catalog omitted nested directory {nested_heightmap_dir.name}: {heightmap_entries}")
-                missing_scenario, missing_error, _, _ = request_command(18, 1, 0, 0, filename="ttd3d_missing_fixture.scn")
+                request_file_page(1)
+                missing_scenario, missing_error, _, _ = request_command(18, 1, 0, 0, filename="ttd3d_missing_fixture.scn", directory=last_file_page_directory)
                 if missing_scenario != 0 or missing_error != 0xFFFFFFFD:
                     raise RuntimeError(f"Native scenario loader accepted a missing scenario: {missing_scenario}/{missing_error}")
                 nested_entries = request_browse_directory(2, nested_heightmap_entry)
@@ -3395,6 +3536,57 @@ def main() -> int:
                 if not any(name.endswith("\\" + empty_scenario_fixture_name) for name in scenarios):
                     raise RuntimeError(f"Native scenario catalog omitted valid empty fixture {empty_scenario_fixture_name}: {scenarios}")
                 scenario_file_path = next(name for name in scenarios if name.endswith("\\" + empty_scenario_fixture_name))
+                request_file_page(1)
+                scenario_directory = last_file_page_directory
+                check_generation = state.map_generation
+                check_signature = native_terrain_signature()
+                valid_load_check = request_file_load_check(1, scenario_file_path, scenario_directory)
+                if (not valid_load_check["valid"] or not valid_load_check["allowed"] or
+                        valid_load_check["name"] != scenario_file_path or
+                        valid_load_check["directory"] != scenario_directory):
+                    raise RuntimeError(f"OpenTTD did not approve the exact valid scenario path {scenario_file_path!r} in {scenario_directory!r}: {valid_load_check}")
+                stale_load_check = request_file_load_check(1, scenario_file_path, scenario_directory + "\\stale")
+                if stale_load_check["allowed"] or "folder changed" not in str(stale_load_check["error"]).lower():
+                    raise RuntimeError(f"OpenTTD accepted a stale/mismatched scenario directory: {stale_load_check}")
+                corrupt_scenario_path = next(name for name in scenarios if name.endswith("\\" + corrupt_scenario_fixture_name))
+                corrupt_load_check = request_file_load_check(1, corrupt_scenario_path, scenario_directory)
+                if corrupt_load_check["valid"] or corrupt_load_check["allowed"] or not corrupt_load_check["error"]:
+                    raise RuntimeError(f"OpenTTD did not block/report a corrupt scenario preflight: {corrupt_load_check}")
+                corrupt_load_result, corrupt_load_error, _, _ = request_command(
+                    18, 1, 0, 0, filename=corrupt_scenario_path, directory=scenario_directory)
+                if corrupt_load_result != 0 or corrupt_load_error != 0xFFFFFFFD:
+                    raise RuntimeError(f"Native LoadNamed bypassed corrupt-file preflight: {corrupt_load_result}/{corrupt_load_error:#x}")
+                stale_load_result, stale_load_error, _, _ = request_command(
+                    18, 1, 0, 0, filename=scenario_file_path, directory=scenario_directory + "\\stale")
+                if stale_load_result != 0 or stale_load_error != 0xFFFFFFFD:
+                    raise RuntimeError(f"Native LoadNamed accepted a mismatched checked directory: {stale_load_result}/{stale_load_error:#x}")
+
+                legacy_cases = (
+                    (0, legacy_tto_save_name, "TTO save"),
+                    (0, legacy_ttd_save_name, "TTD save"),
+                    (0, legacy_ttdp_save_name, "TTDPatch save"),
+                    (1, legacy_tto_scenario_name, "TTO scenario"),
+                    (1, legacy_ttdp_scenario_name, "TTDPatch scenario"),
+                )
+                for legacy_type, legacy_fixture_name, legacy_label in legacy_cases:
+                    legacy_names = request_savegame_list(legacy_type)
+                    legacy_name = next((name for name in legacy_names
+                        if Path(name.replace("\\", "/")).name == legacy_fixture_name), None)
+                    if legacy_name is None:
+                        raise RuntimeError(f"OpenTTD did not catalog the source-derived {legacy_label} fixture {legacy_fixture_name}: {legacy_names}")
+                    request_file_page(legacy_type)
+                    legacy_directory = last_file_page_directory
+                    legacy_check = request_file_load_check(legacy_type, legacy_name, legacy_directory)
+                    if (legacy_check["valid"] or legacy_check["checkable"] or not legacy_check["allowed"] or
+                            legacy_check["name"] != legacy_name or legacy_check["directory"] != legacy_directory or
+                            "legacy" not in str(legacy_check["error"]).lower()):
+                        raise RuntimeError(f"OpenTTD did not preserve the native legacy path for {legacy_label}: {legacy_check}")
+                print("PASS: source-derived TTO, TTD, and TTDPatch save/scenario headers are exact-path approved for OpenTTD's legacy loader without modern LoadCheck")
+                request_file_page(1)
+                scenario_directory = last_file_page_directory
+                if state.map_generation != check_generation or native_terrain_signature() != check_signature:
+                    raise RuntimeError("Native save/scenario preflight changed the current OpenTTD world")
+                print("PASS: exact-path native scenario preflight allowed a valid file, rejected stale-directory and corrupt files, and left the world unchanged")
                 preview_map_generation = state.map_generation
                 preview_map_signature = native_terrain_signature()
                 scenario_preview = request_scenario_preview(scenario_file_path)
@@ -3770,6 +3962,23 @@ def main() -> int:
                             f"{remaining_object_tiles}")
                     print(f"PASS: Scenario Editor native object demolition cleared its {object_width}x{object_height} "
                           f"footprint through OpenTTD ClearArea for {object_clear_cost}")
+                    request_file_page(1)
+                    legacy_scenario_path = next((name for name, modified_time in request_file_entries(1)
+                        if modified_time != -(1 << 63) and
+                        Path(name.replace("\\", "/")).name == legacy_tto_scenario_name), None)
+                    if legacy_scenario_path is None:
+                        raise RuntimeError(f"OpenTTD legacy TTO scenario fixture disappeared before native-load check: {legacy_tto_scenario_name}")
+                    legacy_scenario_directory = last_file_page_directory
+                    state.command_error_text = b""
+                    legacy_load_result, legacy_load_error, _, _ = request_command(
+                        18, 1, 0, 0, filename=legacy_scenario_path, directory=legacy_scenario_directory,
+                        timeout_seconds=20.0)
+                    legacy_native_error = bytes(state.command_error_text).split(b"\0", 1)[0].decode("utf-8", errors="replace")
+                    if legacy_load_result != 0 or legacy_load_error != 0xFFFFFFFD or not legacy_native_error:
+                        raise RuntimeError(
+                            f"OpenTTD did not route malformed TTO scenario through its native legacy loader: "
+                            f"result={legacy_load_result}, error={legacy_load_error:#x}, message={legacy_native_error!r}")
+                    print(f"PASS: OpenTTD accepted the exact legacy TTO scenario path, ran its native legacy loader, and reported its malformed payload: {legacy_native_error}")
                     print(
                         f"PASS: OpenTTD native catalogs returned {len(saves)} saves, {len(scenarios)} scenarios and {len(heightmaps)} heightmaps; "
                         f"BMP generated terrain with {len(heights)} sampled height levels; empty fixture loaded in Scenario Editor "
@@ -7014,7 +7223,8 @@ def main() -> int:
                 remove_named_rail, named_remove_error, _, _ = request_command(3, 0, single_rail_tile[0], single_rail_tile[1])
                 if remove_named_rail != 1:
                     raise RuntimeError(f"Could not mutate map before named load: {remove_named_rail}/{named_remove_error}")
-                named_load_result, named_load_error, _, _ = request_command(18, 0, 0, 0, filename="ttd3d_bridge_named.sav")
+                named_load_name, named_load_directory = select_fios_file(0, "ttd3d_bridge_named.sav")
+                named_load_result, named_load_error, _, _ = request_command(18, 0, 0, 0, filename=named_load_name, directory=named_load_directory)
                 if named_load_result != 1:
                     raise RuntimeError(f"Named native load was not accepted: {named_load_result}/{named_load_error}")
                 load_deadline = time.monotonic() + 15
@@ -7247,7 +7457,8 @@ def main() -> int:
                 if (save_result, save_error) != (0, NETWORK_COMMAND_NOT_SUPPORTED) or (load_result, load_error) != (0, NETWORK_COMMAND_NOT_SUPPORTED):
                     raise RuntimeError("Dedicated mode accepted local quick save/load commands")
                 names = request_savegame_list()
-                scenario_load_result, scenario_load_error, _, _ = request_command(18, 1, 0, 0, filename="not_allowed.scn")
+                request_file_page(1)
+                scenario_load_result, scenario_load_error, _, _ = request_command(18, 1, 0, 0, filename="not_allowed.scn", directory=last_file_page_directory)
                 heightmap_load_result, heightmap_load_error, _, _ = request_command(18, 2, 0, 0, filename="not_allowed.bmp")
                 if (scenario_load_result, scenario_load_error) != (0, NETWORK_COMMAND_NOT_SUPPORTED) or (heightmap_load_result, heightmap_load_error) != (0, NETWORK_COMMAND_NOT_SUPPORTED):
                     raise RuntimeError("Dedicated mode accepted a local scenario or heightmap load request")

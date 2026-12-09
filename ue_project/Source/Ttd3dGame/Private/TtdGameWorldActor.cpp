@@ -1209,10 +1209,12 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
     uint8 UpdatedFileType = 0;
     uint32 UpdatedFileOffset = 0;
     uint32 UpdatedFileTotalCount = 0;
-    if (NativeOpenTTDClient->TryConsumeSavegames(UpdatedSavegames, UpdatedFileType, UpdatedFileOffset, UpdatedFileTotalCount))
+    FString UpdatedFileDirectory;
+    if (NativeOpenTTDClient->TryConsumeSavegames(UpdatedSavegames, UpdatedFileType, UpdatedFileOffset, UpdatedFileTotalCount, UpdatedFileDirectory))
     {
         if (PendingNativeFileListType == UpdatedFileType) PendingNativeFileListType = -1;
         TArray<FTtdOpenTTDSavegame>* Destination = UpdatedFileType == 1 ? &NativeScenarios : UpdatedFileType == 2 ? &NativeHeightmaps : &NativeSavegames;
+        for (FTtdOpenTTDSavegame& Entry : UpdatedSavegames) Entry.Directory = UpdatedFileDirectory;
         *Destination = MoveTemp(UpdatedSavegames);
         if (UpdatedFileType <= 2)
         {
@@ -1221,6 +1223,35 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         }
         const TCHAR* KindName = UpdatedFileType == 1 ? TEXT("scenarios") : UpdatedFileType == 2 ? TEXT("heightmaps") : TEXT("saves");
         SetToast(FString::Printf(TEXT("OpenTTD %s list refreshed (%u entries)"), KindName, UpdatedFileTotalCount));
+    }
+
+    FTtdOpenTTDLoadCheck UpdatedLoadCheck;
+    if (NativeOpenTTDClient->TryConsumeFileLoadCheck(UpdatedLoadCheck))
+    {
+        if (bNativeFileLoadCheckPending && UpdatedLoadCheck.Name == NativeFileLoadCheckRequestedName &&
+            UpdatedLoadCheck.Directory == NativeFileLoadCheckRequestedDirectory &&
+            UpdatedLoadCheck.FileType == NativeFileLoadCheckRequestedType)
+        {
+            NativeFileLoadCheck = MoveTemp(UpdatedLoadCheck);
+        }
+        else
+        {
+            NativeFileLoadCheck = {};
+            NativeFileLoadCheck.Error = TEXT("The selected file changed while OpenTTD was checking it. Select it again.");
+        }
+        bNativeFileLoadCheckPending = false;
+    }
+    else if (bNativeFileLoadCheckPending && !NativeOpenTTDClient->HasOutstandingRequest())
+    {
+        // The bridge clears timed-out or malformed responses. Make that visible
+        // so the file row does not remain in a permanent "checking" state.
+        NativeFileLoadCheck = {};
+        NativeFileLoadCheck.Name = NativeFileLoadCheckRequestedName;
+        NativeFileLoadCheck.Directory = NativeFileLoadCheckRequestedDirectory;
+        NativeFileLoadCheck.FileType = NativeFileLoadCheckRequestedType;
+        NativeFileLoadCheck.Error = TEXT("OpenTTD did not return a file check. Select the file again to retry.");
+        NativeFileLoadCheckRequestedType = UINT8_MAX;
+        bNativeFileLoadCheckPending = false;
     }
 
     FTtdOpenTTDScenarioPreview UpdatedScenarioPreview;
@@ -6324,10 +6355,40 @@ bool ATtdGameWorldActor::LoadNativeFile(uint8 FileType, int32 Index, bool bEditS
 {
     const TArray<FTtdOpenTTDSavegame>& Files = GetNativeFiles(FileType);
     if (FileType > 2 || (bEditScenario && FileType != 1) || !bNativeOpenTTDViewActive || !NativeOpenTTDClient || !NativeOpenTTDClient->IsConnected() || !Files.IsValidIndex(Index)) return false;
+    if (FileType <= 1 && (!NativeFileLoadCheck.bAllowed || NativeFileLoadCheck.Name != Files[Index].Name ||
+        NativeFileLoadCheck.Directory != Files[Index].Directory || NativeFileLoadCheck.FileType != FileType))
+    {
+        SetToast(TEXT("OpenTTD has not approved this exact file selection yet. Select the file and wait for its check."));
+        return false;
+    }
     const FString Name = Files[Index].Name;
+    const FString Directory = Files[Index].Directory;
     const TCHAR* KindName = FileType == 1 ? (bEditScenario ? TEXT("scenario for editing") : TEXT("scenario")) : FileType == 2 ? TEXT("heightmap") : TEXT("save");
-    return SubmitOrQueueNativeAction([this, Name, FileType, bEditScenario]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestNamedSavegame(Name, true, false, FileType, bEditScenario); },
+    return SubmitOrQueueNativeAction([this, Name, Directory, FileType, bEditScenario]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestNamedSavegame(Name, true, false, FileType, bEditScenario, Directory); },
         FString::Printf(TEXT("Loading OpenTTD %s %s…"), KindName, *Name), TEXT("Could not send the load request; try again."));
+}
+
+bool ATtdGameWorldActor::RequestNativeFileLoadCheck(uint8 FileType, int32 Index)
+{
+    const TArray<FTtdOpenTTDSavegame>& Files = GetNativeFiles(FileType);
+    if (FileType > 1 || !bNativeOpenTTDViewActive || !NativeOpenTTDClient || !NativeOpenTTDClient->IsConnected() ||
+        NativeOpenTTDClient->HasOutstandingRequest() || !PendingNativeActions.IsEmpty() || !Files.IsValidIndex(Index)) return false;
+    const FTtdOpenTTDSavegame& Entry = Files[Index];
+    NativeFileLoadCheckRequestedName = Entry.Name;
+    NativeFileLoadCheckRequestedDirectory = Entry.Directory;
+    NativeFileLoadCheckRequestedType = FileType;
+    NativeFileLoadCheck = {};
+    NativeFileLoadCheck.Name = Entry.Name;
+    NativeFileLoadCheck.Directory = Entry.Directory;
+    NativeFileLoadCheck.FileType = FileType;
+    NativeFileLoadCheck.Error = TEXT("Checking file with OpenTTD…");
+    bNativeFileLoadCheckPending = NativeOpenTTDClient->RequestFileLoadCheck(FileType, Entry.Name, Entry.Directory);
+    if (!bNativeFileLoadCheckPending)
+    {
+        NativeFileLoadCheck.Error = TEXT("OpenTTD is busy. Select the file again to retry its check.");
+        NativeFileLoadCheckRequestedType = UINT8_MAX;
+    }
+    return bNativeFileLoadCheckPending;
 }
 
 bool ATtdGameWorldActor::BuildTrackLine(ttd3d::sim::TileCoord TileA, ttd3d::sim::TileCoord TileB, bool bRemoveMode)

@@ -119,6 +119,7 @@ public:
     bool bShowNativeSaveLoadWindow = false;
     bool bNativeSaveLoadDialogForSaving = true;
     uint8 NativeFileDialogKind = 0;
+    int32 NativeSelectedSavegameIndex = INDEX_NONE;
     int32 NativeSelectedScenarioIndex = INDEX_NONE;
     bool bNativeScenarioEditDialog = false;
     bool bShowOptionsWindow = false;

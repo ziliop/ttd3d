@@ -333,17 +333,19 @@ TSharedRef<SVerticalBox> STtdHudWidget::BuildNativeFileRows()
                 {
                     if (WA->GetNativeFiles(FileType)[RowIndex].ModifiedTime == Ttd3dBridge::FIOS_DIRECTORY_MTIME)
                     {
-                        if (FileType == 1) PC->NativeSelectedScenarioIndex = INDEX_NONE;
+                        PC->NativeSelectedScenarioIndex = INDEX_NONE;
+                        PC->NativeSelectedSavegameIndex = INDEX_NONE;
                         WA->BrowseNativeFileDirectory(FileType, RowIndex);
                     }
                     else if (PC->bNativeSaveLoadDialogForSaving && FileType <= 1)
                     {
                         if (NativeSaveNameBox.IsValid()) NativeSaveNameBox->SetText(FText::FromString(FPaths::GetCleanFilename(WA->GetNativeFiles(FileType)[RowIndex].Name)));
                     }
-                    else if (FileType == 1)
+                    else if (FileType <= 1)
                     {
-                        PC->NativeSelectedScenarioIndex = RowIndex;
-                        WA->RequestNativeScenarioPreview(WA->GetNativeFiles(FileType)[RowIndex].Name);
+                        if (FileType == 1) PC->NativeSelectedScenarioIndex = RowIndex;
+                        else PC->NativeSelectedSavegameIndex = RowIndex;
+                        WA->RequestNativeFileLoadCheck(FileType, RowIndex);
                     }
                     else if (WA->LoadNativeFile(FileType, RowIndex, PC && PC->bNativeScenarioEditDialog))
                     {
@@ -364,9 +366,10 @@ TSharedRef<SVerticalBox> STtdHudWidget::BuildNativeFileRows()
                     const FString ShortPath = ParentName.IsEmpty() || ParentName == TEXT(".")
                         ? FileName : FString::Printf(TEXT("%s / %s"), *ParentName, *FileName);
                     const bool bSelectedScenario = FileType == 1 && PC->NativeSelectedScenarioIndex == RowIndex;
+                    const bool bSelectedSavegame = FileType == 0 && PC->NativeSelectedSavegameIndex == RowIndex;
                     return FText::FromString(Entry.ModifiedTime == Ttd3dBridge::FIOS_DIRECTORY_MTIME
                         ? FString::Printf(TEXT("[Folder] %s"), *ShortPath)
-                        : bSelectedScenario ? FString::Printf(TEXT("[Selected] %s"), *ShortPath) : ShortPath);
+                        : (bSelectedScenario || bSelectedSavegame) ? FString::Printf(TEXT("[Selected] %s"), *ShortPath) : ShortPath);
                 }) ]
         ];
     }
@@ -397,9 +400,15 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeFileDialog()
                         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
                         [ SNew(SButton)
                             .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return PC && WA && PC->NativeFileDialogKind == 1 && !PC->bNativeSaveLoadDialogForSaving && WA->GetNativeFiles(1).IsValidIndex(PC->NativeSelectedScenarioIndex) ? EVisibility::Visible : EVisibility::Collapsed; })
-                            .IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->NativeSelectedScenarioIndex != INDEX_NONE; })
+                            .IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || !WA->GetNativeFiles(1).IsValidIndex(PC->NativeSelectedScenarioIndex)) return false; const auto& Entry = WA->GetNativeFiles(1)[PC->NativeSelectedScenarioIndex]; const auto& Check = WA->GetNativeFileLoadCheck(); return Check.FileType == 1 && Check.Name == Entry.Name && Check.Directory == Entry.Directory && Check.bAllowed; })
                             .OnClicked_Lambda([this]() -> FReply { auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr; if (PC && WA && WA->LoadNativeFile(1, PC->NativeSelectedScenarioIndex, PC->bNativeScenarioEditDialog)) PC->bShowNativeSaveLoadWindow = false; return FReply::Handled(); })
-                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Load selected scenario"))) ] ]
+                            [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(PC && PC->bNativeScenarioEditDialog ? TEXT("Edit selected scenario") : TEXT("Play selected scenario")); }) ] ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+                        [ SNew(SButton)
+                            .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return PC && WA && PC->NativeFileDialogKind == 0 && !PC->bNativeSaveLoadDialogForSaving && WA->GetNativeFiles(0).IsValidIndex(PC->NativeSelectedSavegameIndex) ? EVisibility::Visible : EVisibility::Collapsed; })
+                            .IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || !WA->GetNativeFiles(0).IsValidIndex(PC->NativeSelectedSavegameIndex)) return false; const auto& Entry = WA->GetNativeFiles(0)[PC->NativeSelectedSavegameIndex]; const auto& Check = WA->GetNativeFileLoadCheck(); return Check.FileType == 0 && Check.Name == Entry.Name && Check.Directory == Entry.Directory && Check.bAllowed; })
+                            .OnClicked_Lambda([this]() -> FReply { auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr; if (PC && WA && WA->LoadNativeFile(0, PC->NativeSelectedSavegameIndex)) PC->bShowNativeSaveLoadWindow = false; return FReply::Handled(); })
+                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Load selected save"))) ] ]
                         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
                         [ SNew(SButton).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->NativeFileDialogKind <= 1 && PC->bNativeSaveLoadDialogForSaving ? EVisibility::Visible : EVisibility::Collapsed; }).OnClicked_Lambda([this]() -> FReply { auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr; if (PC && WA && NativeSaveNameBox.IsValid()) WA->SaveNativeSavegame(NativeSaveNameBox->GetText().ToString()); return FReply::Handled(); }) [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; const FString Name = NativeSaveNameBox.IsValid() ? NativeSaveNameBox->GetText().ToString().TrimStartAndEnd() : FString(); return WA && !WA->GetPendingOverwriteSavegameName().IsEmpty() && WA->GetPendingOverwriteSavegameName().Equals(Name, ESearchCase::IgnoreCase) ? FText::FromString(TEXT("Confirm overwrite")) : FText::FromString(TEXT("Save as")); }) ] ]
                         + SHorizontalBox::Slot().FillWidth(1.0f)[ SNew(SSpacer) ]
@@ -412,14 +421,14 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeFileDialog()
                         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
                         [ SNew(SButton)
                             .IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->GetNativeFileOffset(PC->NativeFileDialogKind) > 0; })
-                            .OnClicked_Lambda([this]() -> FReply { auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr; if (PC && WA) { PC->NativeSelectedScenarioIndex = INDEX_NONE; const uint32 Offset = WA->GetNativeFileOffset(PC->NativeFileDialogKind); WA->RequestNativeFileList(PC->NativeFileDialogKind, Offset >= Ttd3dBridge::MAX_SAVEGAMES ? Offset - Ttd3dBridge::MAX_SAVEGAMES : 0); } return FReply::Handled(); })
+                            .OnClicked_Lambda([this]() -> FReply { auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr; if (PC && WA) { PC->NativeSelectedScenarioIndex = INDEX_NONE; PC->NativeSelectedSavegameIndex = INDEX_NONE; const uint32 Offset = WA->GetNativeFileOffset(PC->NativeFileDialogKind); WA->RequestNativeFileList(PC->NativeFileDialogKind, Offset >= Ttd3dBridge::MAX_SAVEGAMES ? Offset - Ttd3dBridge::MAX_SAVEGAMES : 0); } return FReply::Handled(); })
                             [ SNew(STextBlock).Text(FText::FromString(TEXT("Previous"))) ] ]
                         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
                         [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA) return FText::GetEmpty(); const uint32 Offset = WA->GetNativeFileOffset(PC->NativeFileDialogKind); const uint32 Total = WA->GetNativeFileTotalCount(PC->NativeFileDialogKind); const uint32 First = Total == 0 ? 0 : Offset + 1; const uint32 Last = Offset + static_cast<uint32>(WA->GetNativeFiles(PC->NativeFileDialogKind).Num()); return FText::FromString(FString::Printf(TEXT("%u-%u of %u"), First, Last, Total)); }) ]
                         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
                         [ SNew(SButton)
                             .IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->GetNativeFileOffset(PC->NativeFileDialogKind) + Ttd3dBridge::MAX_SAVEGAMES < WA->GetNativeFileTotalCount(PC->NativeFileDialogKind); })
-                            .OnClicked_Lambda([this]() -> FReply { auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr; if (PC && WA) { PC->NativeSelectedScenarioIndex = INDEX_NONE; WA->RequestNativeFileList(PC->NativeFileDialogKind, WA->GetNativeFileOffset(PC->NativeFileDialogKind) + Ttd3dBridge::MAX_SAVEGAMES); } return FReply::Handled(); })
+                            .OnClicked_Lambda([this]() -> FReply { auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr; if (PC && WA) { PC->NativeSelectedScenarioIndex = INDEX_NONE; PC->NativeSelectedSavegameIndex = INDEX_NONE; WA->RequestNativeFileList(PC->NativeFileDialogKind, WA->GetNativeFileOffset(PC->NativeFileDialogKind) + Ttd3dBridge::MAX_SAVEGAMES); } return FReply::Handled(); })
                             [ SNew(STextBlock).Text(FText::FromString(TEXT("Next"))) ] ]
                     ]
                     + SVerticalBox::Slot().AutoHeight().Padding(3.0f, 4.0f)
@@ -433,28 +442,32 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeFileDialog()
 TSharedRef<SWidget> STtdHudWidget::BuildNativeScenarioPreviewPanel()
 {
     return SNew(STextBlock)
-        .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->NativeFileDialogKind == 1 && !PC->bNativeSaveLoadDialogForSaving ? EVisibility::Visible : EVisibility::Collapsed; })
+        .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->NativeFileDialogKind <= 1 && !PC->bNativeSaveLoadDialogForSaving ? EVisibility::Visible : EVisibility::Collapsed; })
         .AutoWrapText(true)
         .Text_Lambda([this]()
         {
             const auto* PC = OwnerController.Get();
             const auto* WA = PC ? PC->GetWorldActor() : nullptr;
-            if (!PC || !WA || !WA->GetNativeFiles(1).IsValidIndex(PC->NativeSelectedScenarioIndex))
-                return FText::FromString(TEXT("Select a scenario to inspect its OpenTTD metadata."));
-            const FString& Path = WA->GetNativeFiles(1)[PC->NativeSelectedScenarioIndex].Name;
-            if (WA->GetNativeScenarioPreviewPath() != Path)
-                return FText::FromString(TEXT("Scenario details are queued. Select again when OpenTTD is ready."));
-            if (WA->IsNativeScenarioPreviewPending())
-                return FText::FromString(TEXT("Reading scenario details from OpenTTD..."));
-            const FTtdOpenTTDScenarioPreview& Preview = WA->GetNativeScenarioPreview();
-            if (!Preview.bValid)
-                return FText::FromString(Preview.Error.IsEmpty() ? TEXT("OpenTTD could not preview this scenario.") : Preview.Error);
+            if (!PC || !WA) return FText::GetEmpty();
+            const uint8 FileType = PC->NativeFileDialogKind;
+            const int32 SelectedIndex = FileType == 1 ? PC->NativeSelectedScenarioIndex : PC->NativeSelectedSavegameIndex;
+            if (!WA->GetNativeFiles(FileType).IsValidIndex(SelectedIndex))
+                return FText::FromString(FileType == 1 ? TEXT("Select a scenario to inspect it with OpenTTD.") : TEXT("Select a savegame to inspect it with OpenTTD."));
+            const FTtdOpenTTDSavegame& Entry = WA->GetNativeFiles(FileType)[SelectedIndex];
+            const FTtdOpenTTDLoadCheck& Check = WA->GetNativeFileLoadCheck();
+            if (Check.FileType != FileType || Check.Name != Entry.Name || Check.Directory != Entry.Directory)
+                return FText::FromString(TEXT("OpenTTD file check is pending. Load stays disabled until this exact selection is checked."));
+            if (!Check.bValid)
+                return FText::FromString(Check.Error.IsEmpty() ? TEXT("OpenTTD could not inspect this file.") : Check.Error);
             static const TCHAR* Landscapes[] = { TEXT("Temperate"), TEXT("Arctic"), TEXT("Tropical"), TEXT("Toyland") };
             static const TCHAR* Compatibility[] = { TEXT("all required NewGRFs found"), TEXT("compatible NewGRF substitutions"), TEXT("one or more NewGRFs missing") };
-            const TCHAR* Landscape = Preview.Landscape < UE_ARRAY_COUNT(Landscapes) ? Landscapes[Preview.Landscape] : TEXT("Unknown landscape");
-            const TCHAR* GrfStatus = Preview.GrfCompatibility < UE_ARRAY_COUNT(Compatibility) ? Compatibility[Preview.GrfCompatibility] : TEXT("NewGRF status unavailable");
-            return FText::FromString(FString::Printf(TEXT("%s | %ux%u | starts %d | %u NewGRFs: %s"),
-                Landscape, Preview.MapWidth, Preview.MapHeight, Preview.StartingYear, Preview.GrfCount, GrfStatus));
+            const TCHAR* Landscape = Check.Landscape < UE_ARRAY_COUNT(Landscapes) ? Landscapes[Check.Landscape] : TEXT("Unknown landscape");
+            const TCHAR* GrfStatus = Check.GrfCount == 0 ? TEXT("no NewGRFs") : Check.GrfCompatibility < UE_ARRAY_COUNT(Compatibility) ? Compatibility[Check.GrfCompatibility] : TEXT("NewGRF status unavailable");
+            FString Details = FString::Printf(TEXT("OpenTTD check: %s | %ux%u | starts %d | %u NewGRFs: %s"),
+                Landscape, Check.MapWidth, Check.MapHeight, Check.StartingYear, Check.GrfCount, GrfStatus);
+            if (!Check.bAllowed && !Check.Error.IsEmpty()) Details += TEXT(". ") + Check.Error;
+            else if (!Check.bCheckable) Details += TEXT(". This legacy file cannot be fully prechecked.");
+            return FText::FromString(Details);
         });
 }
 
