@@ -1,6 +1,6 @@
 # Remediation progress
 
-Updated: 2026-12-08
+Updated: 2026-12-09
 
 ## v230 - Paginated native object catalogs
 
@@ -1100,3 +1100,9 @@ Verification: OpenTTD 16.0-RC2 protocol-v143 Release builds and the distributabl
 Matched Local Authority affordability metadata to classic OpenTTD exactly: an action is affordable only when its native cost is strictly less than available cash, consistent with TownAuthorityWindow::DrawWidget. Regenerated the source patch from the pinned OpenTTD working diff so a clean checkout applies the same bridge source.
 
 Verification: OpenTTD Release rebuild passes; single-player and dedicated town/industry smoke pass; the bridge patch passes reverse-apply check; full C++ suite passes 61/61 (3,166,593 assertions), focused industry geometry passes 1/1 (13 assertions), Unreal Ttd3dGame Win64 Development build passes, and Python syntax check passes. The exact-cash affordability boundary is now covered by implementation comparison, but no new UI integration test was added. Overall gameplay and 3D parity remain Partial.
+
+## v277 Native vehicle orientation and ship waterline
+
+Corrected the eight-direction native vehicle heading conversion using OpenTTD 16.0-RC2 `GetNewVehiclePos()` deltas and TTD3D's direct native map `(x, y)` to Unreal `(X, Y)` mapping. Native vehicle models face local `+X`; directions `N..NW` now map to Unreal yaw steps `[5, 4, 3, 2, 1, 0, 7, 6]`. Ship instances now place the local midship waterline (`Z=58 cm` at the model's reference section) on the authoritative native vehicle surface height, including uniform instance scale. Train, road-vehicle and aircraft placement retain their existing `+45 cm` offset; lock/canal elevations remain driven by native `Vehicle.z`.
+
+Verification: four focused Catch2 cases pass (244 assertions), including all eight heading deltas, the actual `BuildShipMesh()` waterline boundary, scaled waterline placement at representative native elevations, and non-ship offset preservation. Full CTest passes 65/65. Unreal `Ttd3dGame` Win64 Development builds successfully (34/34 actions), and `git diff --check` passes. No synchronized in-scene capture was made; rendered heading and hull contact still need runtime visual review. Overall parity remains Partial.
