@@ -339,6 +339,7 @@ inline constexpr uint16_t INDUSTRY_ENTITY_FLAG_STOCKPILING = 1u << 1;
 inline constexpr uint16_t INDUSTRY_DETAIL_FLAG_WALLCLOCK_UNITS = 1u << 2;
 
 inline constexpr uint32_t MAX_TOWN_SUPPLIED_CARGOS = 16;
+inline constexpr uint32_t MAX_CARGO_HISTORY_MONTHS = 24;
 inline constexpr uint32_t MAX_TOWN_CARGO_GOALS = 8;
 inline constexpr uint32_t MAX_TOWN_COMPANY_RATINGS = 16;
 inline constexpr uint32_t MAX_TOWN_ACTIONS = 8;
@@ -367,11 +368,14 @@ struct NativeEntityRecord {
 struct TownSuppliedCargoRecord {
 	uint8_t cargo_type;
 	uint8_t pct_transported_last_month; // OpenTTD ToPercent8(history[LAST_MONTH].PctTransported()), 0..100.
-	uint16_t reserved;
+	uint8_t history_count; // Number of valid samples in the history arrays (0..MAX_CARGO_HISTORY_MONTHS).
+	uint8_t reserved;
 	uint32_t production_last_month;
 	uint32_t transported_last_month;
 	uint32_t production_this_month;
 	uint32_t transported_this_month;
+	uint32_t production_history[MAX_CARGO_HISTORY_MONTHS]; // Index 0 = oldest, higher = more recent.
+	uint32_t transported_history[MAX_CARGO_HISTORY_MONTHS];
 	char cargo_name[64];
 };
 
@@ -440,13 +444,14 @@ struct IndustryProducedCargoRecord {
 	uint8_t cargo_type;
 	uint8_t rate; // Native ProducedCargo::rate (0..255).
 	uint8_t pct_transported_last_month; // OpenTTD ToPercent8(history[LAST_MONTH].PctTransported()), 0..100.
-	uint8_t reserved;
+	uint8_t history_count; // Number of valid samples in the history arrays (0..MAX_CARGO_HISTORY_MONTHS).
 	uint16_t waiting;
 	uint16_t production_last_month;
 	uint16_t transported_last_month;
 	uint16_t production_this_month;
 	uint16_t transported_this_month;
-	uint16_t reserved2;
+	uint32_t production_history[MAX_CARGO_HISTORY_MONTHS]; // Index 0 = oldest, higher = more recent.
+	uint32_t transported_history[MAX_CARGO_HISTORY_MONTHS];
 	char cargo_name[64];
 };
 

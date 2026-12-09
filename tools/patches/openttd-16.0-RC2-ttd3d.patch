@@ -2722,6 +2722,17 @@ index 000000000000..c105b50307fb
 +				row.pct_transported_last_month = static_cast<uint8_t>(ToPercent8(it->history[LAST_MONTH].PctTransported()));
 +				row.production_this_month = it->history[THIS_MONTH].production;
 +				row.transported_this_month = it->history[THIS_MONTH].transported;
++				// Fill recent history samples (oldest first after reverse).
++				row.history_count = 0;
++				for (int i = 0; i < Ttd3dBridge::MAX_CARGO_HISTORY_MONTHS; ++i) {
++					const int idx = LAST_MONTH - i;
++					if (idx < 0) break;
++					row.production_history[row.history_count] = it->history[idx].production;
++					row.transported_history[row.history_count] = it->history[idx].transported;
++					++row.history_count;
++				}
++				std::reverse(row.production_history, row.production_history + row.history_count);
++				std::reverse(row.transported_history, row.transported_history + row.history_count);
 +			}
 +			try {
 +				CopyUtf8Text(row.cargo_name, StripOpenTTDControlCodes(GetString(cs->name)));
@@ -2895,6 +2906,17 @@ index 000000000000..c105b50307fb
 +		row.pct_transported_last_month = static_cast<uint8_t>(ToPercent8(p.history[LAST_MONTH].PctTransported()));
 +		row.production_this_month = p.history[THIS_MONTH].production;
 +		row.transported_this_month = p.history[THIS_MONTH].transported;
++		// Fill recent history samples
++		row.history_count = 0;
++		for (int i = 0; i < Ttd3dBridge::MAX_CARGO_HISTORY_MONTHS; ++i) {
++			const int idx = LAST_MONTH - i;
++			if (idx < 0) break;
++			row.production_history[row.history_count] = p.history[idx].production;
++			row.transported_history[row.history_count] = p.history[idx].transported;
++			++row.history_count;
++		}
++		std::reverse(row.production_history, row.production_history + row.history_count);
++		std::reverse(row.transported_history, row.transported_history + row.history_count);
 +		if (const CargoSpec *cs = CargoSpec::Get(p.cargo); cs != nullptr) {
 +			try {
 +				CopyUtf8Text(row.cargo_name, StripOpenTTDControlCodes(GetString(cs->name)));

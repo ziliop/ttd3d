@@ -6770,6 +6770,16 @@ FText STtdHudWidget::GetNativeTownDetailText() const
             Text += FString::Printf(TEXT("  %s: %u / %u (%u%% transported) | current: %u / %u\n"),
                 UTF8_TO_TCHAR(S.cargo_name), S.transported_last_month, S.production_last_month,
                 S.pct_transported_last_month, S.transported_this_month, S.production_this_month);
+            if (S.history_count > 0)
+            {
+                Text += TEXT("    History (oldest -> recent): ");
+                const uint32 Show = FMath::Min(S.history_count, 8u);
+                for (uint32 h = S.history_count - Show; h < S.history_count; ++h)
+                {
+                    Text += FString::Printf(TEXT("%u/%u "), S.transported_history[h], S.production_history[h]);
+                }
+                Text += TEXT("\n");
+            }
         }
     }
 
@@ -6906,6 +6916,16 @@ FText STtdHudWidget::GetNativeIndustryDetailText() const
                 UTF8_TO_TCHAR(P.cargo_name), P.production_last_month, P.transported_last_month,
                 P.pct_transported_last_month, P.transported_this_month, P.production_this_month,
                 P.rate, P.waiting);
+            if (P.history_count > 0)
+            {
+                Text += TEXT("    History (oldest -> recent): ");
+                const uint32 Show = FMath::Min(P.history_count, 8u);
+                for (uint32 h = P.history_count - Show; h < P.history_count; ++h)
+                {
+                    Text += FString::Printf(TEXT("%u/%u "), P.transported_history[h], P.production_history[h]);
+                }
+                Text += TEXT("\n");
+            }
         }
     }
     else
