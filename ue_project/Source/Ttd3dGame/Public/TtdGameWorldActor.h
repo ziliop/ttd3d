@@ -289,6 +289,7 @@ public:
     bool RequestSendNativeMultiplayerChat(uint32 DestinationType, uint32 DestinationId, const FString& Message);
     bool RequestNativeMultiplayerServerSearch(bool bInternet);
     bool RequestNativeMultiplayerServerPage(uint32 Offset);
+    bool RequestNativeMultiplayerServerRefresh(const FString& Address);
     bool IsNativeMainMenu() const { return NativeOpenTTDSnapshot.NativeGameMode == 0; }
     bool RequestNativeSavegameList();
     bool RequestNativeNewGRFCatalog(uint8 Kind);
@@ -314,6 +315,8 @@ public:
     const FTtdOpenTTDScenarioPreview& GetNativeScenarioPreview() const { return NativeScenarioPreview; }
     const FString& GetNativeScenarioPreviewPath() const { return NativeScenarioPreviewPath; }
     bool IsNativeScenarioPreviewPending() const { return bNativeScenarioPreviewPending; }
+    bool RequestNativeFileLoadCheck(uint8 FileType, int32 Index);
+    const FTtdOpenTTDLoadCheck& GetNativeFileLoadCheck() const { return NativeFileLoadCheck; }
     bool BrowseNativeFileDirectory(uint8 FileType, int32 Index);
     bool SaveNativeSavegame(const FString& Name);
     bool LoadNativeSavegame(int32 Index);
@@ -568,6 +571,11 @@ private:
     FTtdOpenTTDScenarioPreview NativeScenarioPreview{};
     FString NativeScenarioPreviewPath;
     bool bNativeScenarioPreviewPending = false;
+    FTtdOpenTTDLoadCheck NativeFileLoadCheck{};
+    FString NativeFileLoadCheckRequestedName;
+    FString NativeFileLoadCheckRequestedDirectory;
+    uint8 NativeFileLoadCheckRequestedType = UINT8_MAX;
+    bool bNativeFileLoadCheckPending = false;
     uint32 NativeFileOffsets[3]{};
     uint32 NativeFileTotalCounts[3]{};
     TArray<Ttd3dBridge::RefitOptionRecord> NativeRefitOptions;

@@ -714,7 +714,106 @@ NativeTownVisualKind TownBuildingModels::SelectNativeTownVisualKind(
     if (native_house_id == 11u || native_house_id == 12u) {
         return NativeTownVisualKind::Park;
     }
-    return NativeTownVisualKind::Building;
+    switch (native_house_id) {
+        // Tall / large / modern office towers (OpenTTD town_land.h IDs 0..109).
+        // Shorter office blocks (1, 13, 19) remain on GlazedLowRiseCommercial.
+        case 0u:
+        case 4u: case 5u:
+        case 17u:
+        case 28u:
+        case 36u:
+        case 50u: case 51u: case 52u: case 53u: case 54u: case 55u:
+        case 72u: case 73u: case 74u: case 75u: case 76u: case 77u:
+        case 87u: case 88u: case 90u:
+        case 98u: case 101u: case 106u:
+            return NativeTownVisualKind::OfficeTower;
+
+        // High-rise residential flats (pop 80..120). Lower-density flats (2, 82)
+        // remain on WalkUpApartment.
+        case 27u:
+        case 44u: case 45u:
+        case 85u: case 86u: case 89u:
+            return NativeTownVisualKind::TallFlats;
+
+        default:
+            return NativeTownVisualKind::Building;
+    }
+}
+
+uint8_t TownBuildingModels::ComputeNativeTileVariant2Bit(
+    uint32_t tile_x,
+    uint32_t tile_y) noexcept {
+    // Matches OpenTTD's TileHash2Bit(tile_x * TILE_SIZE, tile_y * TILE_SIZE)
+    // in src/tile_map.h where TILE_SIZE == 16.
+    const uint32_t hash = (tile_x ^ (tile_x >> 2u) ^ tile_y) - (tile_y >> 2u);
+    return static_cast<uint8_t>(hash & 0x03u);
+}
+
+bool TownBuildingModels::HasVisibleBuildingGeometryAtStage(
+    uint32_t native_house_id,
+    uint8_t construction_stage,
+    uint8_t tile_variant_2bit) noexcept {
+    if (native_house_id >= 110u) {
+        return true;
+    }
+    const uint8_t stage = construction_stage & 0x03u;
+    const uint8_t variant = tile_variant_2bit & 0x03u;
+
+    // Authoritative OpenTTD 16.0-RC2 _town_draw_tile_data[house_id << 4 | variant << 2 | stage]
+    // (third_party/openttd/src/table/town_land.h): stages where building.sprite == 0x0.
+    // Variant-dependent absent-sprite cases:
+    if (native_house_id == 26u) {
+        // HOUSES_1 (0x1A): variant 0 has building.sprite == 0x0 at stages 0 and 1;
+        // variants 1..3 have visible building sprites at all stages.
+        return !(variant == 0u && stage <= 1u);
+    }
+    if (native_house_id == 27u) {
+        // FLATS_1 (0x1B): variants 0 and 1 have building.sprite == 0x0 at stage 0;
+        // variants 2 and 3 have visible building sprites at all stages.
+        return !(variant <= 1u && stage == 0u);
+    }
+
+    // Variant-independent absent-sprite cases (building.sprite == 0x0 across all 4 variants):
+    if (native_house_id == 43u) {
+        // SHOPPING_MALL_1 SE continuation tile (0x2B): ground-only at all stages 0..3.
+        return false;
+    }
+    if (stage == 0u) {
+        switch (native_house_id) {
+            case 9u: case 10u: case 11u: case 12u:
+            case 20u: case 21u: case 22u: case 23u:
+            case 25u: case 29u: case 31u:
+            case 32u: case 33u: case 34u: case 35u:
+            case 36u: case 37u: case 38u: case 39u:
+            case 41u: case 42u:
+            case 58u: case 59u: case 60u: case 61u:
+            case 64u: case 65u: case 66u: case 67u: case 68u: case 69u:
+            case 81u: case 83u:
+            case 107u: case 109u:
+                return false;
+            default:
+                return true;
+        }
+    }
+    if (stage == 1u) {
+        switch (native_house_id) {
+            case 9u: case 10u:
+            case 41u: case 42u:
+                return false;
+            default:
+                return true;
+        }
+    }
+    return true;
+}
+
+bool TownBuildingModels::HasVisibleBuildingGeometryAtStage(
+    uint32_t native_house_id,
+    uint8_t construction_stage) noexcept {
+    return HasVisibleBuildingGeometryAtStage(native_house_id, construction_stage, 0u) ||
+           HasVisibleBuildingGeometryAtStage(native_house_id, construction_stage, 1u) ||
+           HasVisibleBuildingGeometryAtStage(native_house_id, construction_stage, 2u) ||
+           HasVisibleBuildingGeometryAtStage(native_house_id, construction_stage, 3u);
 }
 
 float TownBuildingModels::ComputeLeveledFoundationZ(

@@ -1,22 +1,19 @@
 diff --git a/.ottdrev b/.ottdrev
 new file mode 100644
-index 0000000..affae86
 --- /dev/null
 +++ b/.ottdrev
 @@ -0,0 +1 @@
 +16.0-RC2	20261130	0	f6c54ba09e4c1d17eaad5fbbc0242beb0773915e	1	0
 diff --git a/TTD3D_BASE_REVISION b/TTD3D_BASE_REVISION
 new file mode 100644
-index 0000000..70a5a5c
 --- /dev/null
 +++ b/TTD3D_BASE_REVISION
 @@ -0,0 +1 @@
 +f6c54ba09e4c1d17eaad5fbbc0242beb0773915e
 diff --git a/cmake/scripts/Regression.cmake b/cmake/scripts/Regression.cmake
-index ce31781..cf45761 100644
 --- a/cmake/scripts/Regression.cmake
 +++ b/cmake/scripts/Regression.cmake
-@@ -22,10 +22,11 @@ endif()
+@@ -22,10 +22,11 @@
  # subsystem to console. The copy is needed as multiple regressions can run
  # at the same time.
  if(EDITBIN_EXECUTABLE)
@@ -31,7 +28,7 @@ index ce31781..cf45761 100644
  endif()
  
  # Remove previous crash files
-@@ -44,11 +45,16 @@ execute_process(COMMAND ${OPENTTD_EXECUTABLE}
+@@ -44,10 +45,15 @@
                          -vnull:ticks=30000
                          -d script=2
                          -Q
@@ -40,19 +37,17 @@ index ce31781..cf45761 100644
                  ERROR_VARIABLE REGRESSION_RESULT
                  OUTPUT_STRIP_TRAILING_WHITESPACE
  )
- 
++
 +if(NOT REGRESSION_EXIT_CODE EQUAL 0)
 +    message(FATAL_ERROR "Regression process exited with ${REGRESSION_EXIT_CODE}: ${REGRESSION_RESULT}")
 +endif()
-+
+ 
  # Detect any crash
  file(GLOB CRASH_FILES "regression/crash*.log")
- if (CRASH_FILES)
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
-index 6005a8c..f03bb1a 100644
 --- a/src/CMakeLists.txt
 +++ b/src/CMakeLists.txt
-@@ -508,6 +508,9 @@ add_files(
+@@ -508,6 +508,9 @@
      terraform_cmd.h
      terraform_gui.cpp
      terraform_gui.h
@@ -63,7 +58,6 @@ index 6005a8c..f03bb1a 100644
      textbuf_gui.h
      textbuf_type.h
 diff --git a/src/autoreplace_cmd.h b/src/autoreplace_cmd.h
-index f0b5a78..1de213b 100644
 --- a/src/autoreplace_cmd.h
 +++ b/src/autoreplace_cmd.h
 @@ -17,6 +17,7 @@
@@ -75,10 +69,9 @@ index f0b5a78..1de213b 100644
  DEF_CMD_TRAIT(Commands::AutoreplaceVehicle, CmdAutoreplaceVehicle, {}, CommandType::VehicleManagement)
  DEF_CMD_TRAIT(Commands::SetAutoreplace, CmdSetAutoReplace, {}, CommandType::VehicleManagement)
 diff --git a/src/command_func.h b/src/command_func.h
-index 11c88aa..efb2b1b 100644
 --- a/src/command_func.h
 +++ b/src/command_func.h
-@@ -29,6 +29,10 @@ static const CommandCost CMD_ERROR = CommandCost(INVALID_STRING_ID);
+@@ -29,6 +29,10 @@
  
  void NetworkSendCommand(Commands cmd, StringID err_message, CommandCallback *callback, CompanyID company, const CommandDataBuffer &cmd_data);
  bool IsNetworkRegisteredCallback(CommandCallback *callback);
@@ -89,7 +82,7 @@ index 11c88aa..efb2b1b 100644
  
  bool IsValidCommand(Commands cmd);
  CommandFlags GetCommandFlags(Commands cmd);
-@@ -359,6 +363,8 @@ protected:
+@@ -359,6 +363,8 @@
  				}
  			}
  		}
@@ -99,7 +92,6 @@ index 11c88aa..efb2b1b 100644
  		return ExtractCommandCost(res).Succeeded();
  	}
 diff --git a/src/map.cpp b/src/map.cpp
-index 0220bb3..8c8c09a 100644
 --- a/src/map.cpp
 +++ b/src/map.cpp
 @@ -12,6 +12,7 @@
@@ -119,10 +111,9 @@ index 0220bb3..8c8c09a 100644
  	Map::log_x = FindFirstBit(size_x);
  	Map::log_y = FindFirstBit(size_y);
 diff --git a/src/network/core/http_winhttp.cpp b/src/network/core/http_winhttp.cpp
-index 8331b30..57da092 100644
 --- a/src/network/core/http_winhttp.cpp
 +++ b/src/network/core/http_winhttp.cpp
-@@ -32,6 +32,9 @@ private:
+@@ -32,6 +32,9 @@
  	HINTERNET connection = nullptr;      ///< Current connection object.
  	HINTERNET request = nullptr;         ///< Current request object.
  	std::atomic<bool> finished = false;  ///< Whether we are finished with the request.
@@ -132,7 +123,7 @@ index 8331b30..57da092 100644
  	int depth = 0;                       ///< Current redirect depth we are in.
  
  public:
-@@ -141,6 +144,13 @@ void NetworkHTTPRequest::WinHttpCallback(DWORD code, void *info, DWORD length)
+@@ -141,6 +144,13 @@
  			DWORD status_code_size = sizeof(status_code);
  			WinHttpQueryHeaders(this->request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status_code, &status_code_size, WINHTTP_NO_HEADER_INDEX);
  			Debug(Facility::Net, Severity::Notice, "HTTP request status code: {}", status_code);
@@ -146,7 +137,7 @@ index 8331b30..57da092 100644
  
  			/* If there is any error, we simply abort the request. */
  			if (status_code >= 400) {
-@@ -151,23 +161,24 @@ void NetworkHTTPRequest::WinHttpCallback(DWORD code, void *info, DWORD length)
+@@ -151,23 +161,24 @@
  				return;
  			}
  
@@ -178,7 +169,7 @@ index 8331b30..57da092 100644
  
  			this->callback.OnReceiveData(std::unique_ptr<char[]>(static_cast<char *>(info)), length);
  
-@@ -176,8 +187,17 @@ void NetworkHTTPRequest::WinHttpCallback(DWORD code, void *info, DWORD length)
+@@ -176,8 +187,17 @@
  				this->finished = true;
  				Debug(Facility::Net, Severity::Error, "HTTP request succeeded");
  			} else {
@@ -199,7 +190,6 @@ index 8331b30..57da092 100644
  
  			break;
 diff --git a/src/network/network.cpp b/src/network/network.cpp
-index 3c7fa3d..4b32944 100644
 --- a/src/network/network.cpp
 +++ b/src/network/network.cpp
 @@ -10,6 +10,8 @@
@@ -211,7 +201,7 @@ index 3c7fa3d..4b32944 100644
  #include "../string_func.h"
  #include "../strings_func.h"
  #include "../timer/timer_game_tick.h"
-@@ -770,6 +772,7 @@ public:
+@@ -770,6 +772,7 @@
  	void OnFailure() override
  	{
  		Debug(Facility::Net, Severity::Trace3, "Client::OnFailure(): connection_string={}", this->connection_string);
@@ -219,7 +209,7 @@ index 3c7fa3d..4b32944 100644
  
  		ShowNetworkError(STR_NETWORK_ERROR_NOCONNECTION);
  	}
-@@ -1030,6 +1033,7 @@ void NetworkReboot()
+@@ -1030,6 +1033,7 @@
   */
  void NetworkDisconnect(bool close_admins)
  {
@@ -228,7 +218,6 @@ index 3c7fa3d..4b32944 100644
  		for (NetworkClientSocket *cs : NetworkClientSocket::Iterate()) {
  			cs->SendShutdown();
 diff --git a/src/network/network_chat_gui.cpp b/src/network/network_chat_gui.cpp
-index e500fff..1ee3ad5 100644
 --- a/src/network/network_chat_gui.cpp
 +++ b/src/network/network_chat_gui.cpp
 @@ -24,6 +24,7 @@
@@ -239,7 +228,7 @@ index e500fff..1ee3ad5 100644
  
  #include "../widgets/network_chat_widget.h"
  
-@@ -85,6 +86,9 @@ static inline bool HaveChatMessages(bool show_all)
+@@ -85,6 +86,9 @@
   */
  void CDECL NetworkAddChatMessage(ExtendedTextColour colour, uint duration, const std::string &message)
  {
@@ -250,7 +239,6 @@ index e500fff..1ee3ad5 100644
  		_chatmsg_list.pop_back();
  	}
 diff --git a/src/network/network_client.cpp b/src/network/network_client.cpp
-index 0c45b97..35b7308 100644
 --- a/src/network/network_client.cpp
 +++ b/src/network/network_client.cpp
 @@ -10,6 +10,8 @@
@@ -271,7 +259,7 @@ index 0c45b97..35b7308 100644
  /** Read some packets, and when do use that data as initial load filter. */
  struct PacketReader : LoadFilter {
  	using Buffer = std::deque<uint8_t>; ///< The underlying buffer type that's being use.
-@@ -146,6 +150,25 @@ NetworkRecvStatus ClientNetworkGameSocketHandler::CloseConnection(NetworkRecvSta
+@@ -146,6 +150,28 @@
  void ClientNetworkGameSocketHandler::ClientError(NetworkRecvStatus res)
  {
  	if (this->IsPendingDeletion()) return;
@@ -292,12 +280,15 @@ index 0c45b97..35b7308 100644
 +			case NetworkRecvStatus::Okay:
 +			case NetworkRecvStatus::CloseQuery: return;
 +		}
-+		TTD3DBridge::NotifyMultiplayerFailure(static_cast<uint32_t>(bridge_error));
++		/* ServerNewGame schedules an automatic reconnect. Keep that session in a
++		 * reconnecting state instead of exposing the intermediate socket teardown as
++		 * a terminal failure. Any failure after the countdown reaches zero is final. */
++		if (_network_reconnect == 0) TTD3DBridge::NotifyMultiplayerFailure(static_cast<uint32_t>(bridge_error));
 +	}
  
  	/* We just want to close the connection.. */
  	if (res == NetworkRecvStatus::CloseQuery) {
-@@ -715,11 +738,32 @@ class ClientGamePasswordRequestHandler : public NetworkAuthenticationPasswordReq
+@@ -715,10 +741,31 @@
  		if (!_network_join.server_password.empty()) {
  			request->Reply(_network_join.server_password);
  		} else {
@@ -309,7 +300,7 @@ index 0c45b97..35b7308 100644
  		}
  	}
  };
- 
++
 +namespace TTD3DBridge {
 +
 +bool SubmitMultiplayerPassword(std::string_view password)
@@ -327,12 +318,18 @@ index 0c45b97..35b7308 100644
 +}
 +
 +} // namespace TTD3DBridge
-+
+ 
  NetworkRecvStatus ClientNetworkGameSocketHandler::ReceiveServerAuthenticationRequest(Packet &p)
  {
- 	if (this->status != ServerStatus::Join && this->status != ServerStatus::AuthGame) return NetworkRecvStatus::MalformedPacket;
+@@ -1132,6 +1179,7 @@
+ 		 * Client ID modulo 16 + 1 (value 0 means no reconnect).
+ 		 * This way reconnects should be spread out a bit. */
+ 		_network_reconnect = to_underlying(_network_own_client_id) % 16 + 1;
++		TTD3DBridge::NotifyMultiplayerReconnectScheduled();
+ 		ShowErrorMessage(GetEncodedString(STR_NETWORK_MESSAGE_SERVER_REBOOT), {}, WarningLevel::Critical);
+ 	}
+ 
 diff --git a/src/network/network_command.cpp b/src/network/network_command.cpp
-index f018861..1021a6e 100644
 --- a/src/network/network_command.cpp
 +++ b/src/network/network_command.cpp
 @@ -38,6 +38,7 @@
@@ -343,7 +340,7 @@ index f018861..1021a6e 100644
  #include "../string_func.h"
  #include "../story_cmd.h"
  #include "../subsidy_cmd.h"
-@@ -84,7 +85,9 @@ static constexpr auto _callback_tuple = std::make_tuple(
+@@ -84,7 +85,9 @@
  	&CcGame,
  	&CcAddVehicleNewGroup,
  	&CcMoveStationName,
@@ -355,7 +352,6 @@ index f018861..1021a6e 100644
  
  #ifdef SILENCE_GCC_FUNCTION_POINTER_CAST
 diff --git a/src/network/network_content.cpp b/src/network/network_content.cpp
-index aa84ce1..273110c 100644
 --- a/src/network/network_content.cpp
 +++ b/src/network/network_content.cpp
 @@ -26,7 +26,6 @@
@@ -366,7 +362,7 @@ index aa84ce1..273110c 100644
  #if defined(WITH_ZLIB)
  #	include <zlib.h>
  #	if defined(_WIN32)
-@@ -390,7 +389,8 @@ static bool GunzipFile(const ContentInfo &ci)
+@@ -390,7 +389,8 @@
  	bool ret = true;
  
  	/* Need to open the file with fopen() to support non-ASCII on Windows. */
@@ -376,7 +372,7 @@ index aa84ce1..273110c 100644
  	if (!ftmp.has_value()) return false;
  	/* Duplicate the handle, and close the FILE*, to avoid double-closing the handle later. */
  	int fdup = dup(fileno(*ftmp));
-@@ -439,7 +439,6 @@ static bool GunzipFile(const ContentInfo &ci)
+@@ -439,7 +439,6 @@
  		/* Failing gzdopen does not close the passed file descriptor. */
  		close(fdup);
  	}
@@ -384,7 +380,7 @@ index aa84ce1..273110c 100644
  	return ret;
  #else
  	NOT_REACHED();
-@@ -449,6 +448,11 @@ static bool GunzipFile(const ContentInfo &ci)
+@@ -449,6 +448,11 @@
  bool ClientNetworkContentSocketHandler::ReceiveServerContent(Packet &p)
  {
  	if (!this->cur_file.has_value()) {
@@ -396,13 +392,14 @@ index aa84ce1..273110c 100644
  		/* When we haven't opened a file this must be our first packet with metadata. */
  		this->cur_info = std::make_unique<ContentInfo>();
  		this->cur_info->type     = (ContentType)p.Recv_uint8();
-@@ -488,8 +492,12 @@ bool ClientNetworkContentSocketHandler::ReceiveServerContent(Packet &p)
+@@ -488,8 +492,12 @@
  		}
  
  		this->OnDownloadProgress(*this->cur_info, to_read);
-+		if (to_read > 0) this->cur_file_bytes_received += to_read;
- 
+-
 -		if (to_read == 0) this->AfterDownload();
++		if (to_read > 0) this->cur_file_bytes_received += to_read;
++
 +		if (to_read == 0 || this->cur_file_bytes_received >= this->cur_info->filesize) {
 +			this->AfterDownload();
 +			this->consume_empty_content_terminator = to_read != 0;
@@ -410,7 +407,7 @@ index aa84ce1..273110c 100644
  	}
  
  	return true;
-@@ -519,6 +527,7 @@ bool ClientNetworkContentSocketHandler::BeforeDownload()
+@@ -519,6 +527,7 @@
  			return false;
  		}
  	}
@@ -418,7 +415,7 @@ index aa84ce1..273110c 100644
  	return true;
  }
  
-@@ -616,6 +625,14 @@ void ClientNetworkContentSocketHandler::OnReceiveData(std::unique_ptr<char[]> da
+@@ -616,6 +625,14 @@
  		} else {
  			/* Just received the data. */
  			this->OnDownloadProgress(*this->cur_info, length);
@@ -434,10 +431,9 @@ index aa84ce1..273110c 100644
  
  		/* Nothing more to do now. */
 diff --git a/src/network/network_content.h b/src/network/network_content.h
-index 3978a3b..97dcf26 100644
 --- a/src/network/network_content.h
 +++ b/src/network/network_content.h
-@@ -75,6 +75,8 @@ protected:
+@@ -75,6 +75,8 @@
  
  	std::optional<FileHandle> cur_file; ///< Currently downloaded file
  	std::unique_ptr<ContentInfo> cur_info; ///< Information about the currently downloaded file
@@ -447,7 +443,6 @@ index 3978a3b..97dcf26 100644
  	bool is_cancelled = false; ///< Whether the download has been cancelled
  	std::chrono::steady_clock::time_point last_activity = std::chrono::steady_clock::now(); ///< The last time there was network activity
 diff --git a/src/network/network_coordinator.cpp b/src/network/network_coordinator.cpp
-index fc4787e..b26520d 100644
 --- a/src/network/network_coordinator.cpp
 +++ b/src/network/network_coordinator.cpp
 @@ -23,6 +23,7 @@
@@ -458,7 +453,7 @@ index fc4787e..b26520d 100644
  
  #include "../safeguards.h"
  
-@@ -110,6 +111,7 @@ public:
+@@ -110,6 +111,7 @@
  
  	void OnFailure() override
  	{
@@ -466,7 +461,7 @@ index fc4787e..b26520d 100644
  		_network_coordinator_client.connecting = false;
  		_network_coordinator_client.CloseConnection(true);
  	}
-@@ -132,10 +134,12 @@ bool ClientNetworkCoordinatorSocketHandler::ReceiveGameCoordinatorError(Packet &
+@@ -132,10 +134,12 @@
  
  	switch (error) {
  		case NetworkCoordinatorErrorType::Unknown:
@@ -479,7 +474,7 @@ index fc4787e..b26520d 100644
  			ShowErrorMessage(GetEncodedString(STR_NETWORK_ERROR_COORDINATOR_REGISTRATION_FAILED), {}, WarningLevel::Error);
  
  			/* To prevent that we constantly try to reconnect, switch to local game. */
-@@ -160,6 +164,7 @@ bool ClientNetworkCoordinatorSocketHandler::ReceiveGameCoordinatorError(Packet &
+@@ -160,6 +164,7 @@
  		}
  
  		case NetworkCoordinatorErrorType::ReuseOfInviteCode:
@@ -487,7 +482,7 @@ index fc4787e..b26520d 100644
  			ShowErrorMessage(GetEncodedString(STR_NETWORK_ERROR_COORDINATOR_REUSE_OF_INVITE_CODE), {}, WarningLevel::Error);
  
  			/* To prevent that we constantly battle for the same invite-code, switch to local game. */
-@@ -169,6 +174,7 @@ bool ClientNetworkCoordinatorSocketHandler::ReceiveGameCoordinatorError(Packet &
+@@ -169,6 +174,7 @@
  			return false;
  
  		default:
@@ -495,7 +490,7 @@ index fc4787e..b26520d 100644
  			Debug(Facility::Net, Severity::Critical, "Invalid error type {} received from Game Coordinator", error);
  			this->CloseConnection();
  			return false;
-@@ -243,6 +249,7 @@ bool ClientNetworkCoordinatorSocketHandler::ReceiveGameCoordinatorListing(Packet
+@@ -243,6 +249,7 @@
  	/* End of list; we can now remove all expired items from the list. */
  	if (servers == 0) {
  		NetworkGameListRemoveExpired();
@@ -504,7 +499,6 @@ index fc4787e..b26520d 100644
  	}
  
 diff --git a/src/network/network_udp.cpp b/src/network/network_udp.cpp
-index ef8a94f..e18f457 100644
 --- a/src/network/network_udp.cpp
 +++ b/src/network/network_udp.cpp
 @@ -16,6 +16,7 @@
@@ -515,7 +509,7 @@ index ef8a94f..e18f457 100644
  #include "network_internal.h"
  #include "network_udp.h"
  
-@@ -163,6 +164,8 @@ void NetworkBackgroundUDPLoop()
+@@ -163,6 +164,8 @@
  		_udp_server.ReceivePackets();
  	} else {
  		_udp_client.ReceivePackets();
@@ -526,7 +520,6 @@ index ef8a94f..e18f457 100644
  	}
  }
 diff --git a/src/openttd.cpp b/src/openttd.cpp
-index f392064..f991134 100644
 --- a/src/openttd.cpp
 +++ b/src/openttd.cpp
 @@ -53,6 +53,7 @@
@@ -537,7 +530,7 @@ index f392064..f991134 100644
  #include "core/backup_type.hpp"
  #include "hotkeys.h"
  #include "newgrf.h"
-@@ -1029,6 +1030,7 @@ void SwitchToMode(SwitchMode new_mode)
+@@ -1029,6 +1030,7 @@
  			} else {
  				/* This client no longer wants to be a network-server */
  				_is_network_server = false;
@@ -545,7 +538,7 @@ index f392064..f991134 100644
  			}
  		}
  	}
-@@ -1087,7 +1089,10 @@ void SwitchToMode(SwitchMode new_mode)
+@@ -1087,7 +1089,10 @@
  			ResetGRFConfig(true);
  			ResetWindowSystem();
  
@@ -557,7 +550,7 @@ index f392064..f991134 100644
  				ShowErrorMessage(GetSaveLoadErrorType(), GetSaveLoadErrorMessage(), WarningLevel::Critical);
  			} else {
  				if (_file_to_saveload.ftype.abstract == AbstractFileType::Scenario) {
-@@ -1099,6 +1104,7 @@ void SwitchToMode(SwitchMode new_mode)
+@@ -1099,6 +1104,7 @@
  			}
  
  			UpdateSocialIntegration(GameMode::Normal);
@@ -565,7 +558,7 @@ index f392064..f991134 100644
  			break;
  		}
  
-@@ -1108,6 +1114,7 @@ void SwitchToMode(SwitchMode new_mode)
+@@ -1108,6 +1114,7 @@
  			GenerateSavegameId();
  
  			UpdateSocialIntegration(GameMode::Normal);
@@ -573,7 +566,7 @@ index f392064..f991134 100644
  			break;
  
  		case SwitchMode::LoadHeightmap: // Load heightmap from scenario editor
-@@ -1123,17 +1130,21 @@ void SwitchToMode(SwitchMode new_mode)
+@@ -1123,17 +1130,21 @@
  			break;
  
  		case SwitchMode::LoadScenario: { // Load scenario from scenario editor
@@ -596,7 +589,7 @@ index f392064..f991134 100644
  			break;
  		}
  
-@@ -1327,6 +1338,9 @@ void GameLoop()
+@@ -1327,6 +1338,9 @@
  		return;
  	}
  
@@ -606,12 +599,24 @@ index f392064..f991134 100644
  	if (_request_newgrf_scan) {
  		ScanNewGRFFiles(_request_newgrf_scan_callback);
  		_request_newgrf_scan = false;
+@@ -1368,7 +1382,10 @@
+ 		if (_network_reconnect > 0 && --_network_reconnect == 0) {
+ 			/* This means that we want to reconnect to the last host
+ 			 * We do this here, because it means that the network is really closed */
+-			NetworkClientConnectGame(_settings_client.network.last_joined, COMPANY_SPECTATOR);
++			TTD3DBridge::NotifyMultiplayerReconnectStarted();
++			if (!NetworkClientConnectGame(_settings_client.network.last_joined, COMPANY_SPECTATOR)) {
++				TTD3DBridge::NotifyMultiplayerReconnectFailed();
++			}
+ 		}
+ 		/* Singleplayer */
+ 		StateGameLoop();
 diff --git a/src/ttd3d_bridge.cpp b/src/ttd3d_bridge.cpp
 new file mode 100644
-index 0000000..4906000
+index 0000000..597ffb7
 --- /dev/null
 +++ b/src/ttd3d_bridge.cpp
-@@ -0,0 +1,6144 @@
+@@ -0,0 +1,6359 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -767,6 +772,7 @@ index 0000000..4906000
 +uint32_t multiplayer_attempt_id = 0;
 +bool multiplayer_password_required = false;
 +bool multiplayer_connect_pending = false;
++bool multiplayer_reconnect_scheduled = false;
 +uint32_t multiplayer_server_search_state = static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSearchState::Idle);
 +uint32_t multiplayer_server_source = static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSource::Internet);
 +std::chrono::steady_clock::time_point multiplayer_server_next_refresh{};
@@ -1301,6 +1307,8 @@ index 0000000..4906000
 +	const AbstractFileType requested_type = static_cast<AbstractFileType>(requested_file_type + to_underlying(AbstractFileType::Savegame));
 +	FileList files;
 +	files.BuildFileList(requested_type, SaveLoadOperation::Load, true);
++	std::memset(shared_state->savegame_directory, 0, sizeof(shared_state->savegame_directory));
++	CopyUtf8Text(shared_state->savegame_directory, FiosGetCurrentPath());
 +	for (const FiosItem &item : files) {
 +		const bool is_directory = item.type.detailed == DetailedFileType::FiosParent ||
 +			item.type.detailed == DetailedFileType::FiosDirectory || item.type.detailed == DetailedFileType::FiosDrive;
@@ -1316,6 +1324,125 @@ index 0000000..4906000
 +		record.modified_time = is_directory ? Ttd3dBridge::FIOS_DIRECTORY_MTIME : item.mtime;
 +	}
 +	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::SavegamesReady);
++	std::atomic_ref<int32_t>(shared_state->response_sequence).store(sequence, std::memory_order_release);
++}
++
++void PublishFileLoadCheck(int32_t sequence) noexcept
++{
++	shared_state->load_check_valid = 0;
++	shared_state->load_check_file_type = shared_state->request_argument;
++	shared_state->load_check_checkable = 0;
++	shared_state->load_check_allowed = 0;
++	shared_state->load_check_map_width = 0;
++	shared_state->load_check_map_height = 0;
++	shared_state->load_check_starting_year = 0;
++	shared_state->load_check_landscape = 0;
++	shared_state->load_check_grf_compatibility = to_underlying(GRFListCompatibility::NotFound);
++	shared_state->load_check_grf_count = 0;
++	std::memset(shared_state->load_check_name, 0, sizeof(shared_state->load_check_name));
++	std::memset(shared_state->load_check_directory, 0, sizeof(shared_state->load_check_directory));
++	std::memset(shared_state->load_check_error, 0, sizeof(shared_state->load_check_error));
++
++	const uint32_t file_type = shared_state->request_argument;
++	const char *name_end = std::find(shared_state->request_filename,
++		shared_state->request_filename + sizeof(shared_state->request_filename), '\0');
++	const char *directory_end = std::find(shared_state->request_file_directory,
++		shared_state->request_file_directory + sizeof(shared_state->request_file_directory), '\0');
++	const size_t name_length = static_cast<size_t>(name_end - shared_state->request_filename);
++	const size_t directory_length = static_cast<size_t>(directory_end - shared_state->request_file_directory);
++	if (file_type > 1 || name_length == 0 || name_length >= sizeof(shared_state->request_filename) ||
++		directory_length == 0 || directory_length >= sizeof(shared_state->request_file_directory)) {
++		CopyUtf8Text(shared_state->load_check_error, "The selected file path is invalid. Refresh the file list and select it again.");
++		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::FileLoadCheckReady);
++		std::atomic_ref<int32_t>(shared_state->response_sequence).store(sequence, std::memory_order_release);
++		return;
++	}
++
++	const std::string_view selected_name(shared_state->request_filename, name_length);
++	const std::string_view selected_directory(shared_state->request_file_directory, directory_length);
++	shared_state->load_check_file_type = file_type;
++	CopyUtf8Text(shared_state->load_check_name, selected_name);
++	CopyUtf8Text(shared_state->load_check_directory, selected_directory);
++	const auto reject = [&](std::string_view message) {
++		CopyUtf8Text(shared_state->load_check_error, message);
++		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::FileLoadCheckReady);
++		std::atomic_ref<int32_t>(shared_state->response_sequence).store(sequence, std::memory_order_release);
++	};
++
++	const AbstractFileType requested_type = static_cast<AbstractFileType>(file_type + to_underlying(AbstractFileType::Savegame));
++	FileList files;
++	files.BuildFileList(requested_type, SaveLoadOperation::Load, false);
++	if (FiosGetCurrentPath() != selected_directory) {
++		reject("The file folder changed. Refresh the list and select the file again.");
++		return;
++	}
++	const FiosItem *item = nullptr;
++	for (const FiosItem &candidate : files) {
++		if (candidate.name == selected_name && candidate.type.abstract == requested_type &&
++			candidate.type.detailed != DetailedFileType::FiosParent &&
++			candidate.type.detailed != DetailedFileType::FiosDirectory &&
++			candidate.type.detailed != DetailedFileType::FiosDrive) {
++			item = &candidate;
++			break;
++		}
++	}
++	if (item == nullptr) {
++		reject("The selected file is no longer in this folder. Refresh the list and select it again.");
++		return;
++	}
++	if (item->type.detailed == DetailedFileType::OldGameFile) {
++		/* OpenTTD's legacy TTO/TTD/TTDPatch loader has no LoadCheck operation.
++		 * Preserve the native file-selection behavior after the exact FIOS path
++		 * has been verified; the legacy reader reports corruption on load. */
++		shared_state->load_check_valid = 0;
++		shared_state->load_check_checkable = 0;
++		shared_state->load_check_allowed = 1;
++		CopyUtf8Text(shared_state->load_check_error,
++			"This legacy file cannot be prechecked. Loading will use OpenTTD's native legacy reader, which reports errors while loading.");
++		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::FileLoadCheckReady);
++		std::atomic_ref<int32_t>(shared_state->response_sequence).store(sequence, std::memory_order_release);
++		return;
++	}
++	if (item->type.detailed != DetailedFileType::GameFile) {
++		reject("OpenTTD cannot precheck this file type. Refresh the file list and select a supported save or scenario.");
++		return;
++	}
++
++	_load_check_data.Clear();
++	try {
++		SaveOrLoad(item->name, SaveLoadOperation::Check, item->type.detailed, Subdirectory::None, false);
++	} catch (...) {
++		CopyUtf8Text(shared_state->load_check_error, "OpenTTD could not inspect this file.");
++		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::FileLoadCheckReady);
++		std::atomic_ref<int32_t>(shared_state->response_sequence).store(sequence, std::memory_order_release);
++		return;
++	}
++
++	shared_state->load_check_checkable = _load_check_data.checkable ? 1u : 0u;
++	shared_state->load_check_valid = !_load_check_data.HasErrors() ? 1u : 0u;
++	shared_state->load_check_map_width = _load_check_data.map_size_x;
++	shared_state->load_check_map_height = _load_check_data.map_size_y;
++	shared_state->load_check_starting_year = _load_check_data.starting_year.base();
++	shared_state->load_check_landscape = to_underlying(_load_check_data.landscape);
++	shared_state->load_check_grf_count = static_cast<uint16_t>(std::min<size_t>(
++		_load_check_data.grfconfig.size(), std::numeric_limits<uint16_t>::max()));
++	shared_state->load_check_grf_compatibility = to_underlying(_load_check_data.grf_compatibility);
++	const bool has_missing_grfs = _load_check_data.HasNewGrfs() &&
++		_load_check_data.grf_compatibility == GRFListCompatibility::NotFound;
++	shared_state->load_check_allowed = shared_state->load_check_valid != 0 &&
++		shared_state->load_check_checkable != 0 &&
++		!has_missing_grfs ? 1u : 0u;
++	if (shared_state->load_check_valid == 0) {
++		const std::string message = _load_check_data.error == INVALID_STRING_ID
++			? "OpenTTD could not inspect this save or scenario."
++			: StripOpenTTDControlCodes(GetString(_load_check_data.error, _load_check_data.error_msg));
++		CopyUtf8Text(shared_state->load_check_error, message);
++	} else if (shared_state->load_check_checkable == 0) {
++		CopyUtf8Text(shared_state->load_check_error, "This older file format cannot be checked by OpenTTD. Loading is blocked until it can be validated.");
++	} else if (has_missing_grfs) {
++		CopyUtf8Text(shared_state->load_check_error, "One or more required NewGRFs are missing. Configure the required NewGRFs in OpenTTD before loading.");
++	}
++	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::FileLoadCheckReady);
 +	std::atomic_ref<int32_t>(shared_state->response_sequence).store(sequence, std::memory_order_release);
 +}
 +
@@ -4590,6 +4717,7 @@ index 0000000..4906000
 +	multiplayer_error_latched = static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::None);
 +	multiplayer_password_required = false;
 +	multiplayer_connect_pending = false;
++	multiplayer_reconnect_scheduled = false;
 +}
 +
 +void PopulateMultiplayerStatus() noexcept
@@ -4602,6 +4730,11 @@ index 0000000..4906000
 +	status.bytes_total = _network_join_bytes_total;
 +	status.attempt_id = multiplayer_attempt_id;
 +
++	if (multiplayer_reconnect_scheduled) {
++		status.error = static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::None);
++		status.state = static_cast<uint32_t>(Ttd3dBridge::MultiplayerJoinState::Connecting);
++		return;
++	}
 +	if (multiplayer_error_latched != static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::None)) {
 +		status.state = static_cast<uint32_t>(Ttd3dBridge::MultiplayerJoinState::Failed);
 +		return;
@@ -5444,7 +5577,34 @@ index 0000000..4906000
 +	multiplayer_error_latched = error;
 +	multiplayer_password_required = false;
 +	multiplayer_connect_pending = false;
++	multiplayer_reconnect_scheduled = false;
 +	PopulateMultiplayerStatus();
++}
++
++void NotifyMultiplayerReconnectScheduled() noexcept
++{
++	/* Do not manufacture bridge state for a client joined through another UI. */
++	if (shared_state == nullptr || multiplayer_attempt_id == 0 || !_networking) return;
++	multiplayer_error_latched = static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::None);
++	multiplayer_password_required = false;
++	multiplayer_connect_pending = false;
++	multiplayer_reconnect_scheduled = true;
++	PopulateMultiplayerStatus();
++}
++
++void NotifyMultiplayerReconnectStarted() noexcept
++{
++	if (!multiplayer_reconnect_scheduled) return;
++	multiplayer_reconnect_scheduled = false;
++	multiplayer_error_latched = static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::None);
++	multiplayer_password_required = false;
++	multiplayer_connect_pending = true;
++	PopulateMultiplayerStatus();
++}
++
++void NotifyMultiplayerReconnectFailed() noexcept
++{
++	NotifyMultiplayerFailure(static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ConnectionFailed));
 +}
 +
 +void NotifyMultiplayerPasswordRequired() noexcept
@@ -5925,6 +6085,28 @@ index 0000000..4906000
 +			shared_state->command_error = INVALID_STRING_ID.base();
 +		}
 +		PublishCommandResponse(request_sequence);
++	} else if (kind == Ttd3dBridge::RequestKind::RefreshMultiplayerServer) {
++		const int32_t requested_offset = shared_state->request_x;
++		const uint32_t requested_limit = shared_state->request_width;
++		const char *address_end = std::find(shared_state->request_filename,
++			shared_state->request_filename + sizeof(shared_state->request_filename), '\0');
++		const size_t address_length = static_cast<size_t>(address_end - shared_state->request_filename);
++		shared_state->command_result = 0;
++		shared_state->command_cost = 0;
++		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
++		shared_state->command_extra_error = INVALID_STRING_ID.base();
++		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
++		if (!_networking && !_network_dedicated && _network_available && requested_offset >= 0 &&
++			static_cast<uint64_t>(requested_offset) <= _network_game_list.size() && requested_limit > 0 &&
++			requested_limit <= Ttd3dBridge::MAX_MULTIPLAYER_SERVER_RECORDS && address_length > 0 &&
++			address_length < Ttd3dBridge::MAX_MULTIPLAYER_SERVER_QUERY_ADDRESS_BYTES) {
++			NetworkQueryServer(std::string_view(shared_state->request_filename, address_length));
++			/* Publish refreshing=true immediately; the normal OpenTTD query callback will update it on completion. */
++			CopyMultiplayerServerPage(static_cast<uint32_t>(requested_offset), requested_limit);
++			shared_state->command_result = 1;
++			shared_state->command_error = INVALID_STRING_ID.base();
++		}
++		PublishCommandResponse(request_sequence);
 +	} else if (kind == Ttd3dBridge::RequestKind::ConnectMultiplayer) {
 +		ClearMultiplayerChatHistory();
 +		if (++multiplayer_attempt_id == 0) ++multiplayer_attempt_id;
@@ -6064,7 +6246,7 @@ index 0000000..4906000
 +		}
 +		PublishCommandResponse(request_sequence);
 +	} else if (kind == Ttd3dBridge::RequestKind::DisconnectMultiplayer) {
-+		const bool was_connected_or_pending = _networking || multiplayer_connect_pending;
++		const bool was_connected_or_pending = _networking || multiplayer_connect_pending || multiplayer_reconnect_scheduled;
 +		ClearMultiplayerChatHistory();
 +		TTD3DBridge::CancelMultiplayerPasswordRequest();
 +		ClearMultiplayerFailure();
@@ -6072,8 +6254,12 @@ index 0000000..4906000
 +		shared_state->command_error = INVALID_STRING_ID.base();
 +		shared_state->command_extra_error = INVALID_STRING_ID.base();
 +		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
-+		shared_state->command_result = _networking ? 1u : 0u;
-+		if (was_connected_or_pending) NetworkDisconnect();
++		shared_state->command_result = was_connected_or_pending ? 1u : 0u;
++		if (was_connected_or_pending) {
++			/* Cancel OpenTTD's pending server-reboot retry when Unreal requests disconnect. */
++			_network_reconnect = 0;
++			NetworkDisconnect();
++		}
 +		shared_state->multiplayer.state = static_cast<uint32_t>(Ttd3dBridge::MultiplayerJoinState::Disconnected);
 +		shared_state->multiplayer.error = static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::None);
 +		shared_state->multiplayer.waiting_clients = 0;
@@ -6360,6 +6546,8 @@ index 0000000..4906000
 +		}
 +	} else if (kind == Ttd3dBridge::RequestKind::PreviewScenario) {
 +		PublishScenarioPreview(request_sequence);
++	} else if (kind == Ttd3dBridge::RequestKind::CheckNamedLoad) {
++		PublishFileLoadCheck(request_sequence);
 +	} else if (kind == Ttd3dBridge::RequestKind::SaveNamed) {
 +		shared_state->command_result = 0;
 +		shared_state->command_cost = 0;
@@ -6425,12 +6613,41 @@ index 0000000..4906000
 +			const AbstractFileType requested_type = static_cast<AbstractFileType>(file_type_argument + to_underlying(AbstractFileType::Savegame));
 +			FileList files;
 +			files.BuildFileList(requested_type, SaveLoadOperation::Load, false);
-+			const FiosItem *found = files.FindItem(name);
-+			if (found == nullptr) {
++			const char *directory_end = std::find(shared_state->request_file_directory,
++				shared_state->request_file_directory + sizeof(shared_state->request_file_directory), '\0');
++			const size_t directory_length = static_cast<size_t>(directory_end - shared_state->request_file_directory);
++			const bool directory_matches = file_type_argument == 2 ||
++				(directory_length > 0 && directory_length < sizeof(shared_state->request_file_directory) &&
++					FiosGetCurrentPath() == std::string_view(shared_state->request_file_directory, directory_length));
++			const FiosItem *found = nullptr;
++			if (directory_matches) {
 +				for (const FiosItem &item : files) {
-+					const size_t separator = item.name.find_last_of("/\\");
-+					if (std::string_view(item.name).substr(separator == std::string::npos ? 0 : separator + 1) == name) { found = &item; break; }
++					if (item.name == name && item.type.abstract == requested_type &&
++						item.type.detailed != DetailedFileType::FiosParent &&
++						item.type.detailed != DetailedFileType::FiosDirectory &&
++						item.type.detailed != DetailedFileType::FiosDrive) {
++						found = &item;
++						break;
++					}
 +				}
++			}
++			if (found != nullptr && file_type_argument <= 1 &&
++				found->type.detailed == DetailedFileType::GameFile) {
++				_load_check_data.Clear();
++				SaveOrLoad(found->name, SaveLoadOperation::Check, found->type.detailed, Subdirectory::None, false);
++				const bool has_missing_grfs = _load_check_data.HasNewGrfs() &&
++					_load_check_data.grf_compatibility == GRFListCompatibility::NotFound;
++				const bool allowed = _load_check_data.checkable && !_load_check_data.HasErrors() && !has_missing_grfs;
++				if (!allowed) {
++					shared_state->command_error = Ttd3dBridge::SAVE_LOAD_FAILED;
++					shared_state->command_extra_error = _load_check_data.error.base();
++					if (has_missing_grfs) shared_state->command_extra_error = STR_NEWGRF_SETTINGS_NOT_FOUND.base();
++					PublishCommandResponse(request_sequence);
++					return;
++				}
++			} else if (found != nullptr && file_type_argument <= 1 &&
++				found->type.detailed != DetailedFileType::OldGameFile) {
++				found = nullptr;
 +			}
 +			if (const FiosItem *item = found; item != nullptr && item->type.abstract == requested_type) {
 +				_file_to_saveload.Set(*item);
@@ -6748,6 +6965,9 @@ index 0000000..4906000
 +void NotifyHostedServerStopped() noexcept {}
 +void CaptureMultiplayerChat(uint32_t, uint32_t, std::string_view) noexcept {}
 +void NotifyMultiplayerFailure(uint32_t) noexcept {}
++void NotifyMultiplayerReconnectScheduled() noexcept {}
++void NotifyMultiplayerReconnectStarted() noexcept {}
++void NotifyMultiplayerReconnectFailed() noexcept {}
 +void NotifyMultiplayerPasswordRequired() noexcept {}
 +void NotifyMultiplayerPasswordSubmitted() noexcept {}
 +void NotifyMultiplayerServerSearchComplete(uint32_t, bool) noexcept {}
@@ -6758,10 +6978,9 @@ index 0000000..4906000
 +#endif
 diff --git a/src/ttd3d_bridge.h b/src/ttd3d_bridge.h
 new file mode 100644
-index 0000000..9e71e84
 --- /dev/null
 +++ b/src/ttd3d_bridge.h
-@@ -0,0 +1,54 @@
+@@ -0,0 +1,63 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -6788,6 +7007,15 @@ index 0000000..9e71e84
 +
 +/** Record a native OpenTTD multiplayer connection failure for the bridge UI. */
 +void NotifyMultiplayerFailure(uint32_t error) noexcept;
++
++/** Publish OpenTTD's server-reboot reconnect schedule without creating a new join attempt. */
++void NotifyMultiplayerReconnectScheduled() noexcept;
++
++/** Transition the scheduled native reconnect into an active bridge-visible connection attempt. */
++void NotifyMultiplayerReconnectStarted() noexcept;
++
++/** Publish failure to begin OpenTTD's scheduled automatic reconnect. */
++void NotifyMultiplayerReconnectFailed() noexcept;
 +
 +/** Report a native server password challenge without opening OpenTTD's hidden GUI. */
 +void NotifyMultiplayerPasswordRequired() noexcept;
@@ -6818,10 +7046,10 @@ index 0000000..9e71e84
 +#endif // TTD3D_BRIDGE_H
 diff --git a/src/ttd3d_bridge_protocol.h b/src/ttd3d_bridge_protocol.h
 new file mode 100644
-index 0000000..d910529
+index 0000000..c9f2e09
 --- /dev/null
 +++ b/src/ttd3d_bridge_protocol.h
-@@ -0,0 +1,1217 @@
+@@ -0,0 +1,1236 @@
 +/*
 + * TTD3D/OpenTTD local snapshot protocol.
 + * This header is included by both the OpenTTD process and the Unreal client.
@@ -6837,11 +7065,11 @@ index 0000000..d910529
 +
 +namespace Ttd3dBridge {
 +
-+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v149";
-+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v149.RequestMutex";
-+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v149.ServerMutex";
++inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v151";
++inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v151.RequestMutex";
++inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v151.ServerMutex";
 +inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-+inline constexpr uint32_t VERSION = 149;
++inline constexpr uint32_t VERSION = 151;
 +/** request_argument bit used by native build requests that should only quote QueryCost. */
 +inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
 +inline constexpr uint32_t REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1u << 31;
@@ -6870,6 +7098,7 @@ index 0000000..d910529
 +inline constexpr uint32_t MAX_MULTIPLAYER_HOST_NAME_BYTES = 80;
 +inline constexpr uint32_t MAX_MULTIPLAYER_HOST_PASSWORD_BYTES = 33;
 +inline constexpr uint32_t MAX_MULTIPLAYER_SERVER_ADDRESS_BYTES = 128;
++inline constexpr uint32_t MAX_MULTIPLAYER_SERVER_QUERY_ADDRESS_BYTES = 86; // OpenTTD NETWORK_HOSTNAME_PORT_LENGTH, including NUL.
 +inline constexpr uint32_t MAX_MULTIPLAYER_SERVER_NAME_BYTES = 128;
 +inline constexpr uint32_t MAX_MULTIPLAYER_SERVER_REVISION_BYTES = 48;
 +inline constexpr uint32_t MAX_GAME_OPTION_TITLE_BYTES = 512;
@@ -6959,6 +7188,7 @@ index 0000000..d910529
 +	AutoReplaceCandidatesReady = 17,
 +	TownDetailReady = 18,
 +	IndustryDetailReady = 19,
++	FileLoadCheckReady = 20,
 +};
 +
 +enum class RequestKind : uint32_t {
@@ -7087,6 +7317,8 @@ index 0000000..d910529
 +	SendMultiplayerChat = 122,
 +	StartHostedNewGame = 123,
 +	StopHostedGame = 124,
++	RefreshMultiplayerServer = 125,
++	CheckNamedLoad = 126,
 +};
 +
 +inline constexpr uint32_t MULTIPLAYER_COMPANY_FLAG_AI = 1u << 0;
@@ -7823,9 +8055,24 @@ index 0000000..d910529
 +	uint16_t native_custom_industry_number;
 +	uint32_t native_generation_seed;
 +	char request_filename[MAX_SAVEGAME_NAME_BYTES];
++	char request_file_directory[MAX_SAVEGAME_NAME_BYTES]; // Exact FIOS directory captured with the selected file.
++	uint32_t load_check_file_type; // AbstractFileType: Savegame=0, Scenario=1.
++	uint32_t load_check_valid;
++	uint32_t load_check_checkable;
++	uint32_t load_check_allowed;
++	uint32_t load_check_map_width;
++	uint32_t load_check_map_height;
++	int32_t load_check_starting_year;
++	uint8_t load_check_landscape;
++	uint8_t load_check_grf_compatibility;
++	uint16_t load_check_grf_count;
++	char load_check_name[MAX_SAVEGAME_NAME_BYTES];
++	char load_check_directory[MAX_SAVEGAME_NAME_BYTES];
++	char load_check_error[MAX_COMMAND_ERROR_BYTES];
 +	uint32_t savegame_count;
 +	uint32_t savegame_offset;
 +	uint32_t savegame_total_count;
++	char savegame_directory[MAX_SAVEGAME_NAME_BYTES]; // FIOS directory for the current page.
 +	SavegameRecord savegames[MAX_SAVEGAMES];
 +	uint32_t entity_count;
 +	NativeEntityRecord entities[MAX_REGION_ENTITIES];
@@ -8031,10 +8278,10 @@ index 0000000..d910529
 +static_assert(std::atomic_ref<int32_t>::is_always_lock_free);
 +static_assert(offsetof(SharedState, tiles) % alignof(TileRecord) == 0);
 +static_assert(offsetof(SharedState, vehicles) % alignof(VehicleRecord) == 0);
-+static_assert(offsetof(SharedState, vehicle_details) == 3051160);
-+static_assert(offsetof(SharedState, groups) == 12881568);
-+static_assert(offsetof(SharedState, engine_count) == 18296496);
-+static_assert(sizeof(SharedState) == 29006800);
++static_assert(offsetof(SharedState, vehicle_details) == 3059896);
++static_assert(offsetof(SharedState, groups) == 12890304);
++static_assert(offsetof(SharedState, engine_count) == 18305232);
++static_assert(sizeof(SharedState) == 29015536);
 +
 +} // namespace Ttd3dBridge
 +

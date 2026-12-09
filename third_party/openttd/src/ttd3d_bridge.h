@@ -25,6 +25,15 @@ void OnLoadComplete(bool loaded, std::string_view error, std::string_view extra)
 /** Record a native OpenTTD multiplayer connection failure for the bridge UI. */
 void NotifyMultiplayerFailure(uint32_t error) noexcept;
 
+/** Publish OpenTTD's server-reboot reconnect schedule without creating a new join attempt. */
+void NotifyMultiplayerReconnectScheduled() noexcept;
+
+/** Transition the scheduled native reconnect into an active bridge-visible connection attempt. */
+void NotifyMultiplayerReconnectStarted() noexcept;
+
+/** Publish failure to begin OpenTTD's scheduled automatic reconnect. */
+void NotifyMultiplayerReconnectFailed() noexcept;
+
 /** Report a native server password challenge without opening OpenTTD's hidden GUI. */
 void NotifyMultiplayerPasswordRequired() noexcept;
 

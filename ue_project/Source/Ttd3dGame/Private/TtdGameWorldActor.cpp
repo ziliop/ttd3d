@@ -32,6 +32,7 @@
 #include "UObject/ConstructorHelpers.h"
 #include "presentation_3d/FacilityModels.hpp"
 #include "presentation_3d/ProceduralModels.hpp"
+#include "presentation_3d/NativeRoadSurface.hpp"
 #include "presentation_3d/NativeTerrainAppearance.hpp"
 #include "presentation_3d/NativeVehiclePresentation.hpp"
 #include "presentation_3d/TownBuildingModels.hpp"
@@ -1208,10 +1209,12 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
     uint8 UpdatedFileType = 0;
     uint32 UpdatedFileOffset = 0;
     uint32 UpdatedFileTotalCount = 0;
-    if (NativeOpenTTDClient->TryConsumeSavegames(UpdatedSavegames, UpdatedFileType, UpdatedFileOffset, UpdatedFileTotalCount))
+    FString UpdatedFileDirectory;
+    if (NativeOpenTTDClient->TryConsumeSavegames(UpdatedSavegames, UpdatedFileType, UpdatedFileOffset, UpdatedFileTotalCount, UpdatedFileDirectory))
     {
         if (PendingNativeFileListType == UpdatedFileType) PendingNativeFileListType = -1;
         TArray<FTtdOpenTTDSavegame>* Destination = UpdatedFileType == 1 ? &NativeScenarios : UpdatedFileType == 2 ? &NativeHeightmaps : &NativeSavegames;
+        for (FTtdOpenTTDSavegame& Entry : UpdatedSavegames) Entry.Directory = UpdatedFileDirectory;
         *Destination = MoveTemp(UpdatedSavegames);
         if (UpdatedFileType <= 2)
         {
@@ -1220,6 +1223,35 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         }
         const TCHAR* KindName = UpdatedFileType == 1 ? TEXT("scenarios") : UpdatedFileType == 2 ? TEXT("heightmaps") : TEXT("saves");
         SetToast(FString::Printf(TEXT("OpenTTD %s list refreshed (%u entries)"), KindName, UpdatedFileTotalCount));
+    }
+
+    FTtdOpenTTDLoadCheck UpdatedLoadCheck;
+    if (NativeOpenTTDClient->TryConsumeFileLoadCheck(UpdatedLoadCheck))
+    {
+        if (bNativeFileLoadCheckPending && UpdatedLoadCheck.Name == NativeFileLoadCheckRequestedName &&
+            UpdatedLoadCheck.Directory == NativeFileLoadCheckRequestedDirectory &&
+            UpdatedLoadCheck.FileType == NativeFileLoadCheckRequestedType)
+        {
+            NativeFileLoadCheck = MoveTemp(UpdatedLoadCheck);
+        }
+        else
+        {
+            NativeFileLoadCheck = {};
+            NativeFileLoadCheck.Error = TEXT("The selected file changed while OpenTTD was checking it. Select it again.");
+        }
+        bNativeFileLoadCheckPending = false;
+    }
+    else if (bNativeFileLoadCheckPending && !NativeOpenTTDClient->HasOutstandingRequest())
+    {
+        // The bridge clears timed-out or malformed responses. Make that visible
+        // so the file row does not remain in a permanent "checking" state.
+        NativeFileLoadCheck = {};
+        NativeFileLoadCheck.Name = NativeFileLoadCheckRequestedName;
+        NativeFileLoadCheck.Directory = NativeFileLoadCheckRequestedDirectory;
+        NativeFileLoadCheck.FileType = NativeFileLoadCheckRequestedType;
+        NativeFileLoadCheck.Error = TEXT("OpenTTD did not return a file check. Select the file again to retry.");
+        NativeFileLoadCheckRequestedType = UINT8_MAX;
+        bNativeFileLoadCheckPending = false;
     }
 
     FTtdOpenTTDScenarioPreview UpdatedScenarioPreview;
@@ -2145,8 +2177,15 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         }
     }
 
+    bool bVisibleServerPageRefreshing = false;
+    for (const auto& Server : NativeOpenTTDSnapshot.MultiplayerServers)
+        if ((Server.flags & Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_REFRESHING) != 0)
+        {
+            bVisibleServerPageRefreshing = true;
+            break;
+        }
     if (NativeOpenTTDSnapshot.MultiplayerServerSearchState ==
-        static_cast<uint32>(Ttd3dBridge::MultiplayerServerSearchState::Searching))
+        static_cast<uint32>(Ttd3dBridge::MultiplayerServerSearchState::Searching) || bVisibleServerPageRefreshing)
     {
         if (NativeMultiplayerServerPollSeconds < 0.0f) NativeMultiplayerServerPollSeconds = 0.5f;
         NativeMultiplayerServerPollSeconds -= DeltaTime;
@@ -4550,7 +4589,8 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
                     }
                     else
                     {
-                        AppendNativeRibbon(NativeRoadMesh, A, B, 330.0f, Asphalt, WorldUVScale);
+                        AppendNativeRibbon(NativeRoadMesh, A, B,
+                            ttd3d::presentation::kNativeRoadHalfWidthCm * 2.0f, Asphalt, WorldUVScale);
                     }
                     Previous = Next;
                     PreviousZ = NextZ;
@@ -4578,90 +4618,30 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
                 ZN, ZE, ZS, ZW, CenterZOffset, 300.0f, WorldUVScale, BallastColor);
 
         }
-        const FLinearColor AsphaltColor(0.18f, 0.19f, 0.19f, 1.0f);
-        const uint8 TramRoadBits = (Tile.feature_flags & 0x02) != 0
-            ? static_cast<uint8>(Tile.signal_reserved & 0x0F) : 0;
-        for (uint8 Bit = 0; Bit < 4; ++Bit)
+        if (Tile.road_bits != 0 || ((Tile.feature_flags & ttd3d::presentation::kNativeRoadFeatureTram) != 0 &&
+            (Tile.signal_reserved & 0x0Fu) != 0))
         {
-            if ((Tile.road_bits & (1u << Bit)) == 0) continue;
-            FVector End = Center;
-            switch (Bit)
-            {
-                case 0: End = FVector(X + TileSize * 0.5f, Y, (ZN + ZW) * 0.5f + CenterZOffset); break; // north edge
-                case 1: End = FVector(X, Y + TileSize * 0.5f, (ZN + ZE) * 0.5f + CenterZOffset); break; // west edge
-                case 2: End = FVector(X + TileSize * 0.5f, Y + TileSize, (ZW + ZS) * 0.5f + CenterZOffset); break; // south edge
-                case 3: End = FVector(X + TileSize, Y + TileSize * 0.5f, (ZE + ZS) * 0.5f + CenterZOffset); break; // east edge
-            }
-            AppendNativeRibbon(NativeRoadMesh, Center, End, 330.0f, AsphaltColor, WorldUVScale);
+            static_assert(ttd3d::presentation::kNativeSurfaceSnow == Ttd3dBridge::SurfaceSnow);
+            static_assert(ttd3d::presentation::kNativeSurfaceDesert == Ttd3dBridge::SurfaceDesert);
 
-            // Add subtle raised-edge paint along each native road arm. These
-            // strips stay within the asphalt width, so neighboring OpenTTD
-            // road bits join cleanly at tile boundaries and on slopes.
-            FVector RoadDirection = End - Center;
-            RoadDirection.Z = 0.0f;
-            RoadDirection = RoadDirection.GetSafeNormal();
-            const FVector RoadAcross(-RoadDirection.Y, RoadDirection.X, 0.0f);
-            const FLinearColor RoadEdgeColor(0.42f, 0.44f, 0.43f, 1.0f);
-            for (float Side : {-1.0f, 1.0f})
-            {
-                FVector EdgeStart = Center + RoadAcross * (Side * 151.0f);
-                FVector EdgeEnd = End + RoadAcross * (Side * 151.0f);
-                EdgeStart.Z += 5.0f;
-                EdgeEnd.Z += 5.0f;
-                AppendNativeRibbon(NativeRoadMesh, EdgeStart, EdgeEnd, 13.0f,
-                    RoadEdgeColor, WorldUVScale);
-            }
+            ttd3d::presentation::NativeRoadTileInput RoadInput{};
+            RoadInput.tile_x = static_cast<int32>(Tile.x);
+            RoadInput.tile_y = static_cast<int32>(Tile.y);
+            RoadInput.tile_size_cm = TileSize;
+            RoadInput.base_z_offset_cm = CenterZOffset;
+            RoadInput.z_north = ZN;
+            RoadInput.z_east = ZE;
+            RoadInput.z_south = ZS;
+            RoadInput.z_west = ZW;
+            RoadInput.road_bits = Tile.road_bits;
+            RoadInput.tram_bits = (Tile.feature_flags & ttd3d::presentation::kNativeRoadFeatureTram) != 0
+                ? static_cast<uint8>(Tile.signal_reserved & 0x0Fu) : 0u;
+            RoadInput.rail_track_bits = Tile.rail_track_bits;
+            RoadInput.road_type = Tile.road_type;
+            RoadInput.feature_flags = Tile.feature_flags;
+            RoadInput.is_town_owned = (Tile.parent_id & Ttd3dBridge::ROAD_PARENT_TOWN_OWNED_FLAG) != 0;
 
-            if ((TramRoadBits & (1u << Bit)) != 0)
-            {
-                FVector Across = End - Center;
-                Across.Z = 0.0f;
-                Across = FVector(-Across.Y, Across.X, 0.0f).GetSafeNormal();
-                for (float RailSide : {-58.0f, 58.0f})
-                {
-                    const FVector Offset = Across * RailSide;
-                    FVector RailStart = Center + Offset; RailStart.Z += 22.0f;
-                    FVector RailEnd = End + Offset; RailEnd.Z += 22.0f;
-                    AppendNativeRibbon(NativeTrackMesh, RailStart, RailEnd, 22.0f,
-                        FLinearColor(0.31f, 0.33f, 0.35f, 1.0f), WorldUVScale);
-                }
-            }
-        }
-
-        // Center markings are drawn only across an uninterrupted straight road.
-        // Omitting them at turns and junctions keeps the OpenTTD road topology
-        // legible and avoids stripes running through a crossing.
-        const bool bStraightNorthSouth = (Tile.road_bits & 0x05u) == 0x05u && (Tile.road_bits & 0x0Au) == 0;
-        const bool bStraightWestEast = (Tile.road_bits & 0x0Au) == 0x0Au && (Tile.road_bits & 0x05u) == 0;
-        if (TramRoadBits == 0 && (bStraightNorthSouth || bStraightWestEast))
-        {
-            FVector MarkStart;
-            FVector MarkEnd;
-            if (bStraightNorthSouth)
-            {
-                MarkStart = FVector(X + TileSize * 0.5f, Y, (ZN + ZW) * 0.5f + CenterZOffset + 9.0f);
-                MarkEnd = FVector(X + TileSize * 0.5f, Y + TileSize, (ZE + ZS) * 0.5f + CenterZOffset + 9.0f);
-            }
-            else
-            {
-                MarkStart = FVector(X, Y + TileSize * 0.5f, (ZN + ZE) * 0.5f + CenterZOffset + 9.0f);
-                MarkEnd = FVector(X + TileSize, Y + TileSize * 0.5f, (ZW + ZS) * 0.5f + CenterZOffset + 9.0f);
-            }
-            const FLinearColor CenterlineColor(0.76f, 0.77f, 0.73f, 1.0f);
-            constexpr float DashStartFraction = 0.035f;
-            constexpr float DashPeriodFraction = 0.25f;
-            constexpr float DashLengthFraction = 0.14f;
-            for (int32 Dash = 0; Dash < 4; ++Dash)
-            {
-                const float StartAlpha = DashStartFraction + DashPeriodFraction * Dash;
-                const float EndAlpha = FMath::Min(StartAlpha + DashLengthFraction, 0.97f);
-                FVector DashStart = FMath::Lerp(MarkStart, MarkEnd, StartAlpha);
-                FVector DashEnd = FMath::Lerp(MarkStart, MarkEnd, EndAlpha);
-                DashStart.Z += 2.0f;
-                DashEnd.Z += 2.0f;
-                AppendNativeRibbon(NativeRoadMesh, DashStart, DashEnd, 18.0f,
-                    CenterlineColor, WorldUVScale);
-            }
+            ttd3d::presentation::AppendNativeRoadTileSurface(RoadInput, NativeRoadMesh, &NativeTrackMesh);
         }
 
     }
@@ -4801,6 +4781,12 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
                     case ttd3d::presentation::NativeTownVisualKind::Park:
                         House = TownParkInstances.Get();
                         break;
+                    case ttd3d::presentation::NativeTownVisualKind::OfficeTower:
+                        House = OfficeTowerInstances.Get();
+                        break;
+                    case ttd3d::presentation::NativeTownVisualKind::TallFlats:
+                        House = TallFlatsInstances.Get();
+                        break;
                     case ttd3d::presentation::NativeTownVisualKind::Building:
                     default:
                     {
@@ -4811,12 +4797,20 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
                     }
                 }
                 const uint8 Stage = Tile.reserved & Ttd3dBridge::HOUSE_STAGE_MASK;
+                const uint8 TileVariant =
+                    ttd3d::presentation::TownBuildingModels::ComputeNativeTileVariant2Bit(Tile.x, Tile.y);
+                const bool bHasVisibleBuilding =
+                    ttd3d::presentation::TownBuildingModels::HasVisibleBuildingGeometryAtStage(
+                        Tile.entity_id, Stage, TileVariant);
                 const FVector HouseLocation(X + TileSize * FootprintX * 0.5f,
                     Y + TileSize * FootprintY * 0.5f, LeveledZ);
                 const ttd3d::presentation::Vec3f ComputedScale =
                     ttd3d::presentation::TownBuildingModels::ComputeInstanceScale(Footprint, Stage, TileSize);
                 const FVector HouseScale(ComputedScale.x, ComputedScale.y, ComputedScale.z);
-                if (House) House->AddInstance(FTransform(FRotator::ZeroRotator, HouseLocation, HouseScale), false);
+                if (House && bHasVisibleBuilding)
+                {
+                    House->AddInstance(FTransform(FRotator::ZeroRotator, HouseLocation, HouseScale), false);
+                }
             }
         }
         else if (Tile.tile_type == 4)
@@ -6170,6 +6164,13 @@ bool ATtdGameWorldActor::RequestNativeMultiplayerServerPage(uint32 Offset)
     return NativeOpenTTDClient->RequestQueryMultiplayerServers(Offset, Ttd3dBridge::MAX_MULTIPLAYER_SERVER_RECORDS);
 }
 
+bool ATtdGameWorldActor::RequestNativeMultiplayerServerRefresh(const FString& Address)
+{
+    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || NativeOpenTTDClient->HasOutstandingRequest() ||
+        !PendingNativeActions.IsEmpty() || Address.IsEmpty()) return false;
+    return NativeOpenTTDClient->RequestRefreshMultiplayerServer(Address, NativeOpenTTDSnapshot.MultiplayerServerOffset);
+}
+
 bool ATtdGameWorldActor::SubmitNativeMultiplayerPassword(const FString& Password)
 {
     if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || Password.IsEmpty() ||
@@ -6354,10 +6355,40 @@ bool ATtdGameWorldActor::LoadNativeFile(uint8 FileType, int32 Index, bool bEditS
 {
     const TArray<FTtdOpenTTDSavegame>& Files = GetNativeFiles(FileType);
     if (FileType > 2 || (bEditScenario && FileType != 1) || !bNativeOpenTTDViewActive || !NativeOpenTTDClient || !NativeOpenTTDClient->IsConnected() || !Files.IsValidIndex(Index)) return false;
+    if (FileType <= 1 && (!NativeFileLoadCheck.bAllowed || NativeFileLoadCheck.Name != Files[Index].Name ||
+        NativeFileLoadCheck.Directory != Files[Index].Directory || NativeFileLoadCheck.FileType != FileType))
+    {
+        SetToast(TEXT("OpenTTD has not approved this exact file selection yet. Select the file and wait for its check."));
+        return false;
+    }
     const FString Name = Files[Index].Name;
+    const FString Directory = Files[Index].Directory;
     const TCHAR* KindName = FileType == 1 ? (bEditScenario ? TEXT("scenario for editing") : TEXT("scenario")) : FileType == 2 ? TEXT("heightmap") : TEXT("save");
-    return SubmitOrQueueNativeAction([this, Name, FileType, bEditScenario]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestNamedSavegame(Name, true, false, FileType, bEditScenario); },
+    return SubmitOrQueueNativeAction([this, Name, Directory, FileType, bEditScenario]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestNamedSavegame(Name, true, false, FileType, bEditScenario, Directory); },
         FString::Printf(TEXT("Loading OpenTTD %s %s…"), KindName, *Name), TEXT("Could not send the load request; try again."));
+}
+
+bool ATtdGameWorldActor::RequestNativeFileLoadCheck(uint8 FileType, int32 Index)
+{
+    const TArray<FTtdOpenTTDSavegame>& Files = GetNativeFiles(FileType);
+    if (FileType > 1 || !bNativeOpenTTDViewActive || !NativeOpenTTDClient || !NativeOpenTTDClient->IsConnected() ||
+        NativeOpenTTDClient->HasOutstandingRequest() || !PendingNativeActions.IsEmpty() || !Files.IsValidIndex(Index)) return false;
+    const FTtdOpenTTDSavegame& Entry = Files[Index];
+    NativeFileLoadCheckRequestedName = Entry.Name;
+    NativeFileLoadCheckRequestedDirectory = Entry.Directory;
+    NativeFileLoadCheckRequestedType = FileType;
+    NativeFileLoadCheck = {};
+    NativeFileLoadCheck.Name = Entry.Name;
+    NativeFileLoadCheck.Directory = Entry.Directory;
+    NativeFileLoadCheck.FileType = FileType;
+    NativeFileLoadCheck.Error = TEXT("Checking file with OpenTTD…");
+    bNativeFileLoadCheckPending = NativeOpenTTDClient->RequestFileLoadCheck(FileType, Entry.Name, Entry.Directory);
+    if (!bNativeFileLoadCheckPending)
+    {
+        NativeFileLoadCheck.Error = TEXT("OpenTTD is busy. Select the file again to retry its check.");
+        NativeFileLoadCheckRequestedType = UINT8_MAX;
+    }
+    return bNativeFileLoadCheckPending;
 }
 
 bool ATtdGameWorldActor::BuildTrackLine(ttd3d::sim::TileCoord TileA, ttd3d::sim::TileCoord TileB, bool bRemoveMode)

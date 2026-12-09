@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+from ctypes import wintypes
 import hashlib
 import os
 import socket
@@ -22,6 +23,74 @@ REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1 << 31
 ROAD_PARENT_HAS_TOWN_FLAG = 1 << 30
 ROAD_PARENT_TOWN_OWNED_FLAG = 1 << 31
 ROAD_PARENT_TOWN_ID_MASK = 0xFFFF
+
+
+class _ConsoleChar(ctypes.Union):
+    _fields_ = [("UnicodeChar", wintypes.WCHAR), ("AsciiChar", ctypes.c_char)]
+
+
+class _ConsoleKeyEvent(ctypes.Structure):
+    _fields_ = [
+        ("bKeyDown", wintypes.BOOL), ("wRepeatCount", wintypes.WORD),
+        ("wVirtualKeyCode", wintypes.WORD), ("wVirtualScanCode", wintypes.WORD),
+        ("uChar", _ConsoleChar), ("dwControlKeyState", wintypes.DWORD),
+    ]
+
+
+class _ConsoleInputEvent(ctypes.Union):
+    _fields_ = [("KeyEvent", _ConsoleKeyEvent)]
+
+
+class _ConsoleInputRecord(ctypes.Structure):
+    _anonymous_ = ("Event",)
+    _fields_ = [("EventType", wintypes.WORD), ("Event", _ConsoleInputEvent)]
+
+
+def send_dedicated_console_command(process: subprocess.Popen, command: str) -> None:
+    """Type a command into OpenTTD's separately allocated Windows dedicated console."""
+    if os.name != "nt":
+        raise RuntimeError("The disposable dedicated-server fixture requires Win32 console input")
+    if process.poll() is not None:
+        raise RuntimeError(f"Dedicated server exited before console command: {process.returncode}")
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.FreeConsole()
+    kernel32.AttachConsole.argtypes = [wintypes.DWORD]
+    kernel32.AttachConsole.restype = wintypes.BOOL
+    if not kernel32.AttachConsole(process.pid):
+        raise ctypes.WinError(ctypes.get_last_error())
+    handle = None
+    try:
+        kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                         wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+        kernel32.CreateFileW.restype = wintypes.HANDLE
+        handle = kernel32.CreateFileW("CONIN$", 0x40000000, 0x00000003, None, 3, 0, None)
+        if handle == wintypes.HANDLE(-1).value:
+            raise ctypes.WinError(ctypes.get_last_error())
+        text = command + "\r"
+        records = (_ConsoleInputRecord * (len(text) * 2))()
+        for index, character in enumerate(text):
+            for key_down in (True, False):
+                record = records[index * 2 + (0 if key_down else 1)]
+                record.EventType = 1  # KEY_EVENT
+                record.KeyEvent.bKeyDown = key_down
+                record.KeyEvent.wRepeatCount = 1
+                record.KeyEvent.wVirtualKeyCode = 0x0D if character == "\r" else 0
+                record.KeyEvent.wVirtualScanCode = 0
+                record.KeyEvent.uChar.UnicodeChar = character
+                record.KeyEvent.dwControlKeyState = 0
+        written = wintypes.DWORD()
+        kernel32.WriteConsoleInputW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_ConsoleInputRecord),
+                                                 wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+        kernel32.WriteConsoleInputW.restype = wintypes.BOOL
+        if not kernel32.WriteConsoleInputW(handle, records, len(records), ctypes.byref(written)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        if written.value != len(records):
+            raise RuntimeError(f"Dedicated console accepted only {written.value}/{len(records)} input records")
+    finally:
+        if handle is not None and handle != wintypes.HANDLE(-1).value:
+            kernel32.CloseHandle(handle)
+        kernel32.FreeConsole()
 
 
 class TileRecord(ctypes.Structure):
@@ -571,8 +640,16 @@ class SharedState(ctypes.Structure):
         ("native_custom_terrain_type", ctypes.c_uint8), ("native_custom_sea_level", ctypes.c_uint8),
         ("native_custom_town_number", ctypes.c_uint16), ("native_custom_industry_number", ctypes.c_uint16),
         ("native_generation_seed", ctypes.c_uint32),
-        ("request_filename", ctypes.c_char * 2048), ("savegame_count", ctypes.c_uint32),
-        ("savegame_offset", ctypes.c_uint32), ("savegame_total_count", ctypes.c_uint32),
+        ("request_filename", ctypes.c_char * 2048), ("request_file_directory", ctypes.c_char * 2048),
+        ("load_check_file_type", ctypes.c_uint32), ("load_check_valid", ctypes.c_uint32),
+        ("load_check_checkable", ctypes.c_uint32), ("load_check_allowed", ctypes.c_uint32),
+        ("load_check_map_width", ctypes.c_uint32), ("load_check_map_height", ctypes.c_uint32),
+        ("load_check_starting_year", ctypes.c_int32), ("load_check_landscape", ctypes.c_uint8),
+        ("load_check_grf_compatibility", ctypes.c_uint8), ("load_check_grf_count", ctypes.c_uint16),
+        ("load_check_name", ctypes.c_char * 2048), ("load_check_directory", ctypes.c_char * 2048),
+        ("load_check_error", ctypes.c_char * 512),
+        ("savegame_count", ctypes.c_uint32), ("savegame_offset", ctypes.c_uint32),
+        ("savegame_total_count", ctypes.c_uint32), ("savegame_directory", ctypes.c_char * 2048),
         ("savegames", SavegameRecord * 128),
         ("entity_count", ctypes.c_uint32), ("entities", NativeEntityRecord * MAX_REGION_ENTITIES),
         ("station_cargo_count", ctypes.c_uint32), ("station_cargo_truncated", ctypes.c_uint32),
@@ -679,8 +756,8 @@ class SharedState(ctypes.Structure):
     ]
 
 
-if ctypes.sizeof(SharedState) != 29006800:
-    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != 29006800")
+if ctypes.sizeof(SharedState) != 29015536:
+    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != {29015536}")
 
 
 def validate_multiplayer_lobby_snapshot(state: SharedState) -> None:
@@ -722,12 +799,12 @@ def validate_multiplayer_lobby_snapshot(state: SharedState) -> None:
         previous_sequence = row.sequence
 
 
-MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v149"
-REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v149.RequestMutex"
-SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v149.ServerMutex"
+MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v151"
+REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v151.RequestMutex"
+SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v151.ServerMutex"
 FILE_MAP_ALL_ACCESS = 0xF001F
 EXPECTED_MAGIC = 0x33445454
-EXPECTED_VERSION = 149
+EXPECTED_VERSION = 151
 SURFACE_SNOW = 0x20
 SURFACE_DESERT = 0x40
 SURFACE_RAINFOREST = 0x80
@@ -767,6 +844,8 @@ def main() -> int:
     parser.add_argument("--multiplayer-lobby-actions", action="store_true", help="On a disposable server, test roster publication, native company creation/spectating, and broadcast chat after joining as spectator.")
     parser.add_argument("--multiplayer-host-fixture", action="store_true", help="Start and stop a generated-world native host through the bridge, verifying server state and listener release.")
     parser.add_argument("--multiplayer-lobby-fixture", action="store_true", help="Start a temporary local dedicated OpenTTD server after the bridge-owning client starts, then exercise lobby actions. Requires --new-game-only and --intro-startup.")
+    parser.add_argument("--multiplayer-reconnect-fixture", action="store_true", help="Restart a temporary local dedicated server and verify native automatic reconnect preserves one attempt, then verify server shutdown stays Failed.")
+    parser.add_argument("--multiplayer-reconnect-cancel-fixture", action="store_true", help="Cancel a scheduled server-reboot reconnect while the bridge reports Connecting; verify it stays Disconnected.")
     parser.add_argument("--multiplayer-password-fixture", action="store_true", help="Run the disposable lobby fixture with a password-protected server; verify wrong-password failure, retry, and correct in-place challenge response.")
     parser.add_argument("--multiplayer-discovery-only", action="store_true", help="Exercise native LAN server discovery and bounded server-list paging; requires --intro-startup.")
     parser.add_argument("--online-content-only", action="store_true", help="Exercise native BaNaNaS NewGRF listing, selection, and temporary download; requires --intro-startup.")
@@ -785,6 +864,16 @@ def main() -> int:
         if args.multiplayer_password:
             parser.error("--multiplayer-password-fixture must start with an empty client password to exercise the challenge")
         args.multiplayer_lobby_fixture = True
+    if args.multiplayer_reconnect_fixture:
+        if args.multiplayer_password_fixture or args.multiplayer_reconnect_cancel_fixture:
+            parser.error("--multiplayer-reconnect-fixture cannot be combined with password or reconnect-cancel fixtures")
+        args.multiplayer_lobby_fixture = True
+        args.multiplayer_spectator = True
+    if args.multiplayer_reconnect_cancel_fixture:
+        if args.multiplayer_password_fixture:
+            parser.error("--multiplayer-reconnect-cancel-fixture cannot be combined with --multiplayer-password-fixture")
+        args.multiplayer_lobby_fixture = True
+        args.multiplayer_spectator = True
     if args.multiplayer_lobby_fixture:
         if not args.new_game_only or not args.intro_startup or args.mode != "singleplayer" or args.multiplayer_join:
             parser.error("--multiplayer-lobby-fixture requires --new-game-only --intro-startup, singleplayer mode, and no --multiplayer-join")
@@ -887,17 +976,62 @@ def main() -> int:
         paged_heightmap_names = [f"ttd3d_page_{temp_path.name[-8:]}_{index:03}.bmp" for index in range(136)]
         empty_scenario_fixture_name = f"ttd3d_empty_{temp_path.name[-10:]}.scn"
         empty_scenario_fixture_path = temp_path / "scenario" / empty_scenario_fixture_name
+        corrupt_scenario_fixture_name = f"ttd3d_corrupt_{temp_path.name[-10:]}.scn"
+        corrupt_scenario_fixture_path = temp_path / "scenario" / corrupt_scenario_fixture_name
+        legacy_tto_save_name = f"ttd3d_legacy_tto_{temp_path.name[-8:]}.sv1"
+        legacy_ttd_save_name = f"ttd3d_legacy_ttd_{temp_path.name[-8:]}.ss1"
+        legacy_ttdp_save_name = f"ttd3d_legacy_ttdp_{temp_path.name[-8:]}.sv2"
+        legacy_tto_scenario_name = f"ttd3d_legacy_tto_{temp_path.name[-8:]}.sv0"
+        legacy_ttdp_scenario_name = f"ttd3d_legacy_ttdp_{temp_path.name[-8:]}.ss0"
+        legacy_save_dir = temp_path / "save"
+        legacy_save_paths = {
+            legacy_tto_save_name: legacy_save_dir / legacy_tto_save_name,
+            legacy_ttd_save_name: legacy_save_dir / legacy_ttd_save_name,
+            legacy_ttdp_save_name: legacy_save_dir / legacy_ttdp_save_name,
+        }
+        legacy_scenario_paths = {
+            legacy_tto_scenario_name: temp_path / "scenario" / legacy_tto_scenario_name,
+            legacy_ttdp_scenario_name: temp_path / "scenario" / legacy_ttdp_scenario_name,
+        }
         scenario_fixture_name = f"ttd3d_conformance_{temp_path.name[-10:]}.scn"
         nested_scenario_dir = temp_path / "scenario" / f"ttd3d_nested_{temp_path.name[-8:]}"
         scenario_fixture_path = nested_scenario_dir / scenario_fixture_name
         if args.file_catalogs_only:
             fixture_path.parent.mkdir(parents=True, exist_ok=True)
             empty_scenario_fixture_path.parent.mkdir(parents=True, exist_ok=True)
+            legacy_save_dir.mkdir(parents=True, exist_ok=True)
             nested_scenario_dir.mkdir(parents=True, exist_ok=True)
             scenario_fixture_source = Path(__file__).parent / "fixtures" / "openttd16rc2_empty.scn"
             if not scenario_fixture_source.is_file():
                 parser.error(f"Missing OpenTTD-generated scenario fixture: {scenario_fixture_source}")
             empty_scenario_fixture_path.write_bytes(scenario_fixture_source.read_bytes())
+            corrupt_scenario_fixture_path.write_bytes(b"TTD3D corrupt scenario fixture\0not an OpenTTD save")
+
+            def make_legacy_header(format_name: str, title: str) -> bytes:
+                header_size = 41 if format_name == "TTO" else 49
+                header = bytearray(b" " * header_size)
+                title_bytes = title.encode("ascii")[:header_size - 2]
+                header[:len(title_bytes)] = title_bytes
+                checksum = 0
+                for value in header[:-2]:
+                    checksum = (checksum + value) & 0xFFFF
+                    checksum = ((checksum << 1) | (checksum >> 15)) & 0xFFFF
+                checksum ^= 0xAAAA
+                header[-2:] = checksum.to_bytes(2, "little")
+                # The source loader reads 49 bytes while classifying a TTO header.
+                # Payload bytes are deliberately malformed so the test can verify
+                # that native loading, rather than modern LoadCheck, handles errors.
+                return bytes(header) + bytes(max(0, 49 - header_size)) + b"\x00" * 8
+
+            legacy_fixtures = (
+                ("TTO", legacy_save_paths[legacy_tto_save_name], "TTD3D TTO save fixture"),
+                ("TTD", legacy_save_paths[legacy_ttd_save_name], "TTD3D TTD save fixture"),
+                ("TTD", legacy_save_paths[legacy_ttdp_save_name], "TTD3D TTDPatch save fixture"),
+                ("TTO", legacy_scenario_paths[legacy_tto_scenario_name], "TTD3D TTO scenario fixture"),
+                ("TTD", legacy_scenario_paths[legacy_ttdp_scenario_name], "TTD3D TTDPatch scenario fixture"),
+            )
+            for legacy_format, legacy_path, legacy_title in legacy_fixtures:
+                legacy_path.write_bytes(make_legacy_header(legacy_format, legacy_title))
             width = height = 64
             row_stride = (width * 3 + 3) & ~3
             pixels = bytearray()
@@ -984,6 +1118,7 @@ def main() -> int:
                                   options: dict[str, int] | None = None, argument: int = 0,
                                   request_width: int = 0, request_height: int = 0,
                                   filename: str | None = None, setting_name: str | None = None,
+                                  file_directory: str | None = None,
                                   client_name: str | None = None, chat_message: str | None = None,
                                   host_config: tuple[int, int, int, str] | None = None, host_password: str | None = None,
                                   timeout_seconds: float = 5.0,
@@ -1000,6 +1135,7 @@ def main() -> int:
                     state.request_argument = argument
                     state.request_width = request_width
                     state.request_filename = filename.encode("utf-8") if filename else b""
+                    state.request_file_directory = file_directory.encode("utf-8") if file_directory else b""
                     state.request_game_option_name = setting_name.encode("utf-8") if setting_name else b""
                     state.request_network_client_name = client_name.encode("utf-8") if client_name else b""
                     encoded_chat = chat_message.encode("utf-8") if chat_message else b""
@@ -1031,7 +1167,7 @@ def main() -> int:
                         time.sleep(0.02)
                     if state.response_sequence != sequence:
                         raise TimeoutError(f"OpenTTD did not complete intro request kind {kind}; response={state.response_sequence}, status={state.status}, command_result={state.command_result}, error={state.command_error:#x}, mode={state.native_game_mode}, paused={state.native_paused}, game_speed={state.native_game_speed}, company_valid={state.company_valid}")
-                    if kind in (56, 61, 63, 105, 117, 118, 119, 120, 121, 122, 123, 124):
+                    if kind in (56, 61, 63, 105, 106, 117, 118, 119, 120, 121, 122, 123, 124, 125):
                         if expect_failure:
                             if state.status != 4 or state.command_result != 0 or state.command_error != INVALID_REQUEST:
                                 raise RuntimeError(
@@ -1043,6 +1179,8 @@ def main() -> int:
                                 f"OpenTTD rejected intro request kind {kind}: "
                                 f"status={state.status}, result={state.command_result}, error={state.command_error:#x}"
                             )
+                    if kind == 126 and state.status != 20:
+                        raise RuntimeError(f"OpenTTD returned invalid native load-check status {state.status}")
                     if kind == 67 and (state.status != 4 or state.command_result != 1):
                         raise RuntimeError(f"OpenTTD rejected intro setting request: result={state.command_result}, error={state.command_error:#x}")
                     if kind == 1 and state.status != 1:
@@ -1459,8 +1597,10 @@ def main() -> int:
                         multiplayer_server_stdout = (temp_path / "multiplayer-server.stdout.log").open("wb")
                         multiplayer_server_stderr = (temp_path / "multiplayer-server.stderr.log").open("wb")
                         server_config = temp_path / "multiplayer-server.cfg"
+                        server_config_settings = ['server_name = "TTD3D TCP metadata fixture"']
                         if args.multiplayer_password_fixture:
-                            server_config.write_text('[network]\nserver_password = "TTD3D-local-fixture-secret"\n', encoding="utf-8")
+                            server_config_settings.append('server_password = "TTD3D-local-fixture-secret"')
+                        server_config.write_text("[network]\n" + "\n".join(server_config_settings) + "\n", encoding="utf-8")
                         server_command = [str(exe), "-D", args.multiplayer_join, "-c", str(server_config), "-G", str(0x5A17)]
                         multiplayer_server_process = subprocess.Popen(
                             server_command, cwd=runtime, stdout=multiplayer_server_stdout,
@@ -1479,6 +1619,62 @@ def main() -> int:
                         else:
                             raise TimeoutError(f"Temporary OpenTTD server did not listen on {args.multiplayer_join}")
                     intro_request(64)
+                    intro_request(125, request_width=64, expect_failure=True)
+                    intro_request(125, x=0, request_width=64, filename=args.multiplayer_join)
+
+                    def read_server_page() -> list[MultiplayerServerRecord]:
+                        intro_request(119, x=0, request_width=64)
+                        return [MultiplayerServerRecord.from_buffer_copy(state.multiplayer_servers[index])
+                                for index in range(state.multiplayer_server_count)]
+
+                    metadata_deadline = time.monotonic() + 20
+                    metadata_row = None
+                    expected_server_name = "TTD3D TCP metadata fixture"
+                    while time.monotonic() < metadata_deadline:
+                        rows = read_server_page()
+                        metadata_row = next((row for row in rows if row.address.decode("utf-8", errors="replace") == args.multiplayer_join), None)
+                        if metadata_row is not None and not metadata_row.flags & 1:
+                            break
+                        time.sleep(0.1)
+                    if metadata_row is None or metadata_row.flags & 1:
+                        raise TimeoutError(f"OpenTTD TCP metadata refresh did not settle for {args.multiplayer_join}")
+                    if metadata_row.status != 1:
+                        raise RuntimeError(f"OpenTTD TCP metadata refresh returned status={metadata_row.status} for live server")
+                    if metadata_row.server_name.decode("utf-8", errors="replace") != expected_server_name:
+                        raise RuntimeError(f"OpenTTD TCP metadata refresh returned server name {metadata_row.server_name!r}, expected {expected_server_name!r}")
+                    if not metadata_row.revision.startswith(b"16.0") or not (0 < metadata_row.map_width <= 2048 and 0 < metadata_row.map_height <= 2048):
+                        raise RuntimeError(
+                            f"OpenTTD TCP metadata refresh returned invalid revision/map metadata: "
+                            f"revision={metadata_row.revision!r}, map={metadata_row.map_width}x{metadata_row.map_height}")
+                    if (metadata_row.calendar_date <= 0 or metadata_row.clients_max < 2 or
+                            metadata_row.companies_max < 1 or metadata_row.clients_on > metadata_row.clients_max or
+                            metadata_row.companies_on > metadata_row.companies_max or
+                            metadata_row.spectators_on > metadata_row.clients_on):
+                        raise RuntimeError(
+                            f"OpenTTD TCP metadata refresh returned invalid calendar/client/company fields: "
+                            f"date={metadata_row.calendar_date}, clients={metadata_row.clients_on}/{metadata_row.clients_max}, "
+                            f"companies={metadata_row.companies_on}/{metadata_row.companies_max}, "
+                            f"spectators={metadata_row.spectators_on}")
+
+                    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as offline_probe:
+                        offline_probe.bind(("127.0.0.1", 0))
+                        offline_port = offline_probe.getsockname()[1]
+                    offline_address = f"127.0.0.1:{offline_port}"
+                    intro_request(125, x=0, request_width=64, filename=offline_address)
+                    offline_deadline = time.monotonic() + 20
+                    offline_row = None
+                    while time.monotonic() < offline_deadline:
+                        rows = read_server_page()
+                        offline_row = next((row for row in rows if row.address.decode("utf-8", errors="replace") == offline_address), None)
+                        if offline_row is not None and offline_row.status == 0 and not offline_row.flags & 1:
+                            break
+                        time.sleep(0.1)
+                    if offline_row is None or offline_row.status != 0 or offline_row.flags & 1:
+                        raise RuntimeError(f"OpenTTD TCP metadata refresh did not mark the closed server {offline_address} Offline")
+                    print(
+                        f"PASS: native TCP server metadata refresh returned {metadata_row.server_name.decode('utf-8')!r}, "
+                        f"revision={metadata_row.revision.decode('utf-8')}, map={metadata_row.map_width}x{metadata_row.map_height}; "
+                        f"closed address transitioned to Offline")
                     previous_attempt_id = state.multiplayer.attempt_id
                     expected_attempt_id = (previous_attempt_id + 1) & 0xFFFFFFFF
                     if expected_attempt_id == 0:
@@ -1558,6 +1754,118 @@ def main() -> int:
                             local_row = local_rows[0]
                             if args.multiplayer_spectator and (local_row.company_id != 0xFF or not (local_row.flags & 2)):
                                 raise RuntimeError("Spectator join did not publish the local client as spectating")
+                            if args.multiplayer_reconnect_fixture:
+                                if multiplayer_server_process is None:
+                                    raise RuntimeError("Reconnect fixture did not retain the dedicated server process")
+                                reconnect_attempt_id = state.multiplayer.attempt_id
+                                send_dedicated_console_command(multiplayer_server_process, "restart current")
+                                reconnect_deadline = time.monotonic() + 120
+                                saw_reconnect_progress = False
+                                rejoined = False
+                                while time.monotonic() < reconnect_deadline:
+                                    intro_request(64)
+                                    if state.multiplayer.attempt_id != reconnect_attempt_id:
+                                        raise RuntimeError(
+                                            f"Automatic reconnect changed the bridge attempt ID: {reconnect_attempt_id} -> "
+                                            f"{state.multiplayer.attempt_id}")
+                                    reconnect_state = state.multiplayer.state
+                                    if reconnect_state == MULTIPLAYER_CONNECTING:
+                                        saw_reconnect_progress = True
+                                    elif reconnect_state == MULTIPLAYER_FAILED:
+                                        raise RuntimeError(
+                                            f"Server reboot was published as terminal failure: error={state.multiplayer.error}")
+                                    elif (saw_reconnect_progress and reconnect_state == MULTIPLAYER_CONNECTED and
+                                          state.native_game_mode & 0x100 and state.multiplayer_local_client_id != 0):
+                                        rejoined = True
+                                        break
+                                    time.sleep(0.1)
+                                if not saw_reconnect_progress or not rejoined:
+                                    raise TimeoutError(
+                                        f"OpenTTD did not publish reconnect progress and rejoin; "
+                                        f"progress={saw_reconnect_progress}, state={state.multiplayer.state}, "
+                                        f"mode={state.native_game_mode}, attempt={state.multiplayer.attempt_id}")
+                                rejoined_rows = [row for row in state.multiplayer_clients[:state.multiplayer_client_count]
+                                                 if row.client_id == state.multiplayer_local_client_id and row.flags & 1]
+                                if len(rejoined_rows) != 1 or rejoined_rows[0].company_id != 0xFF or not (rejoined_rows[0].flags & 2):
+                                    raise RuntimeError("Automatic reconnect did not restore the client as a spectator")
+
+                                send_dedicated_console_command(multiplayer_server_process, "quit")
+                                shutdown_deadline = time.monotonic() + 20
+                                while time.monotonic() < shutdown_deadline:
+                                    intro_request(64)
+                                    if state.multiplayer.attempt_id != reconnect_attempt_id:
+                                        raise RuntimeError("Deliberate server shutdown changed the active bridge attempt ID")
+                                    if state.multiplayer.state == MULTIPLAYER_FAILED and not (state.native_game_mode & 0x100):
+                                        break
+                                    time.sleep(0.1)
+                                else:
+                                    raise TimeoutError("Deliberate server shutdown did not become a terminal disconnected failure")
+                                terminal_error = state.multiplayer.error
+                                terminal_deadline = time.monotonic() + 3
+                                while time.monotonic() < terminal_deadline:
+                                    intro_request(64)
+                                    if state.multiplayer.state != MULTIPLAYER_FAILED or state.multiplayer.error != terminal_error:
+                                        raise RuntimeError("Deliberate server shutdown did not remain terminally Failed")
+                                    time.sleep(0.1)
+                                print(
+                                    f"PASS: server reboot reconnected attempt {reconnect_attempt_id} without a terminal failure; "
+                                    f"deliberate shutdown remained Failed (error={terminal_error})")
+                                return 0
+                            if args.multiplayer_reconnect_cancel_fixture:
+                                if multiplayer_server_process is None:
+                                    raise RuntimeError("Reconnect-cancel fixture did not retain the dedicated server process")
+                                cancel_attempt_id = state.multiplayer.attempt_id
+                                send_dedicated_console_command(multiplayer_server_process, "restart current")
+                                cancel_deadline = time.monotonic() + 15
+                                observed_reconnect_connecting = False
+                                while time.monotonic() < cancel_deadline:
+                                    if state.multiplayer.attempt_id != cancel_attempt_id:
+                                        raise RuntimeError("Server reboot changed the bridge attempt ID before cancellation")
+                                    if state.multiplayer.state == MULTIPLAYER_CONNECTING:
+                                        observed_reconnect_connecting = True
+                                        break
+                                    if state.multiplayer.state == MULTIPLAYER_FAILED:
+                                        raise RuntimeError(
+                                            f"Server reboot failed before reconnect cancellation: error={state.multiplayer.error}")
+                                    time.sleep(0.0005)
+                                if not observed_reconnect_connecting:
+                                    raise TimeoutError(
+                                        "Could not observe the scheduled reconnect's Connecting state "
+                                        f"before cancellation; state={state.multiplayer.state}, mode={state.native_game_mode}")
+
+                                # ProcessRequest runs before OpenTTD decrements _network_reconnect,
+                                # so issuing the bridge disconnect in this state cancels that native timer.
+                                intro_request(106)
+                                if state.multiplayer.attempt_id != cancel_attempt_id:
+                                    raise RuntimeError("Disconnect during reconnect changed the active attempt ID")
+                                if state.command_result != 1:
+                                    raise RuntimeError(
+                                        f"Disconnect during scheduled reconnect was not accepted: result={state.command_result}")
+                                teardown_deadline = time.monotonic() + 5
+                                while time.monotonic() < teardown_deadline:
+                                    intro_request(64)
+                                    if (state.multiplayer.state == MULTIPLAYER_DISCONNECTED and
+                                            not (state.native_game_mode & 0x100)):
+                                        break
+                                    time.sleep(0.05)
+                                else:
+                                    raise TimeoutError(
+                                        "Accepted reconnect cancellation did not settle to native Disconnected: "
+                                        f"state={state.multiplayer.state}, mode={state.native_game_mode}")
+                                cancel_stability_deadline = time.monotonic() + 3
+                                while time.monotonic() < cancel_stability_deadline:
+                                    intro_request(64)
+                                    if state.multiplayer.attempt_id != cancel_attempt_id:
+                                        raise RuntimeError("Cancelled reconnect changed the active attempt ID")
+                                    if state.multiplayer.state != MULTIPLAYER_DISCONNECTED or state.native_game_mode & 0x100:
+                                        raise RuntimeError(
+                                            "Cancelled native reboot retry reconnected unexpectedly: "
+                                            f"state={state.multiplayer.state}, mode={state.native_game_mode}")
+                                    time.sleep(0.05)
+                                print(
+                                    f"PASS: disconnect cancelled the native reboot retry while Connecting; "
+                                    f"attempt {cancel_attempt_id} stayed Disconnected")
+                                return 0
                             if args.multiplayer_lobby_actions:
                                 if not state.multiplayer_can_create_company:
                                     raise RuntimeError("Disposable lobby fixture did not allow spectator company creation")
@@ -2094,7 +2402,7 @@ def main() -> int:
             first_tile_info = (tile.x, tile.y, tile.tile_type, tile.slope)
             single_rail_tile = (build_tile.x, build_tile.y)
 
-            def request_command(kind: int, argument: int, x: int, y: int, end_x: int | None = None, end_y: int | None = None, filename: str | None = None, command_width: int | None = None, command_height: int | None = None, command_new_game_options: dict[str, int] | None = None, setting_name: str | None = None) -> tuple[int, int, int, int]:
+            def request_command(kind: int, argument: int, x: int, y: int, end_x: int | None = None, end_y: int | None = None, filename: str | None = None, command_width: int | None = None, command_height: int | None = None, command_new_game_options: dict[str, int] | None = None, setting_name: str | None = None, directory: str | None = None, timeout_seconds: float = 5.0) -> tuple[int, int, int, int]:
                 nonlocal sequence
                 mutex_result = kernel32.WaitForSingleObject(request_mutex, 0)
                 if mutex_result not in (0, 0x80):
@@ -2108,13 +2416,14 @@ def main() -> int:
                 state.request_height = (y if end_y is None else end_y) if command_height is None else command_height
                 state.request_argument = argument
                 state.request_filename = filename.encode("utf-8") if filename else b""
+                state.request_file_directory = directory.encode("utf-8") if directory else b""
                 state.request_game_option_name = setting_name.encode("utf-8") if setting_name else b""
                 for name, value in (command_new_game_options or {}).items():
                     setattr(state.new_game_settings, name, value)
                 state.request_kind = kind
                 kernel32.FlushProcessWriteBuffers()
                 state.request_sequence = sequence
-                command_deadline = time.monotonic() + 5
+                command_deadline = time.monotonic() + timeout_seconds
                 while state.response_sequence != sequence and time.monotonic() < command_deadline:
                     time.sleep(0.02)
                 response_ready = state.response_sequence == sequence
@@ -2341,7 +2650,7 @@ def main() -> int:
 
             def request_file_page(file_type: int, offset: int = 0, kind: int = 16,
                                   entry_name: str = "") -> tuple[list[tuple[str, int]], int, int]:
-                nonlocal sequence, owns_request_mutex
+                nonlocal sequence, owns_request_mutex, last_file_page_directory
                 mutex_result = kernel32.WaitForSingleObject(request_mutex, 0)
                 if mutex_result not in (0, 0x80):
                     raise TimeoutError("Another bridge client owns the shared request slot")
@@ -2351,6 +2660,7 @@ def main() -> int:
                 state.request_x = offset if kind == 16 else 0
                 state.request_argument = file_type
                 state.request_filename = entry_name.encode("utf-8")
+                state.request_file_directory = b""
                 kernel32.FlushProcessWriteBuffers()
                 state.request_sequence = sequence
                 deadline = time.monotonic() + 5
@@ -2360,6 +2670,7 @@ def main() -> int:
                 entries = [(bytes(state.savegames[i].name).split(b"\\0", 1)[0].decode("utf-8"), state.savegames[i].modified_time) for i in range(state.savegame_count)] if ready else []
                 response_offset = state.savegame_offset if ready else 0
                 total_count = state.savegame_total_count if ready else 0
+                last_file_page_directory = bytes(state.savegame_directory).split(b"\0", 1)[0].decode("utf-8") if ready else ""
                 kernel32.ReleaseMutex(request_mutex)
                 owns_request_mutex = False
                 if not ready:
@@ -2369,6 +2680,52 @@ def main() -> int:
                 if len(entries) > 128 or total_count < response_offset + len(entries):
                     raise RuntimeError(f"OpenTTD returned inconsistent paged file catalog metadata: offset={response_offset}, page={len(entries)}, total={total_count}")
                 return entries, response_offset, total_count
+
+            last_file_page_directory = ""
+
+            def request_file_load_check(file_type: int, name: str, directory: str) -> dict[str, object]:
+                nonlocal sequence, owns_request_mutex
+                mutex_result = kernel32.WaitForSingleObject(request_mutex, 0)
+                if mutex_result not in (0, 0x80):
+                    raise TimeoutError("Another bridge client owns the shared request slot")
+                owns_request_mutex = True
+                sequence += 1
+                state.request_x = 0
+                state.request_y = 0
+                state.request_width = 0
+                state.request_height = 0
+                state.request_argument = file_type
+                state.request_filename = name.encode("utf-8")
+                state.request_file_directory = directory.encode("utf-8")
+                state.request_kind = 126
+                kernel32.FlushProcessWriteBuffers()
+                state.request_sequence = sequence
+                deadline = time.monotonic() + 10
+                while state.response_sequence != sequence and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                ready = state.response_sequence == sequence and state.status == 20
+                result = {
+                    "file_type": state.load_check_file_type,
+                    "valid": bool(state.load_check_valid),
+                    "checkable": bool(state.load_check_checkable),
+                    "allowed": bool(state.load_check_allowed),
+                    "width": state.load_check_map_width,
+                    "height": state.load_check_map_height,
+                    "year": state.load_check_starting_year,
+                    "landscape": state.load_check_landscape,
+                    "grf_compatibility": state.load_check_grf_compatibility,
+                    "grf_count": state.load_check_grf_count,
+                    "name": bytes(state.load_check_name).split(b"\0", 1)[0].decode("utf-8", errors="replace"),
+                    "directory": bytes(state.load_check_directory).split(b"\0", 1)[0].decode("utf-8", errors="replace"),
+                    "error": bytes(state.load_check_error).split(b"\0", 1)[0].decode("utf-8", errors="replace"),
+                }
+                kernel32.ReleaseMutex(request_mutex)
+                owns_request_mutex = False
+                if not ready:
+                    raise TimeoutError(f"OpenTTD native file preflight did not complete (status={state.status})")
+                if result["file_type"] != file_type or result["name"] != name or result["directory"] != directory:
+                    raise RuntimeError(f"OpenTTD preflight response was not bound to the requested path: {result}")
+                return result
 
             def request_scenario_preview(filename: str) -> dict[str, object]:
                 nonlocal sequence, owns_request_mutex
@@ -2428,6 +2785,38 @@ def main() -> int:
 
             def request_browse_directory(file_type: int, entry_name: str) -> list[tuple[str, int]]:
                 return request_file_entries(file_type, 65, entry_name)
+
+            def select_fios_file(file_type: int, requested_name: str) -> tuple[str, str]:
+                entries, _, _ = request_file_page(file_type)
+                parts = requested_name.replace("/", "\\").split("\\")
+                if len(parts) > 1:
+                    for part in parts[:-1]:
+                        directory_entry = next((name for name, modified_time in entries
+                            if modified_time == -(1 << 63) and (name == part or name.endswith("\\" + part))), None)
+                        if directory_entry is None:
+                            raise RuntimeError(f"Could not find FIOS folder {part!r} while resolving {requested_name!r}: {entries}")
+                        entries = request_browse_directory(file_type, directory_entry)
+                        entries, _, _ = request_file_page(file_type)
+                target = next((name for name, modified_time in entries
+                    if modified_time != -(1 << 63) and (name == parts[-1] or name.endswith("\\" + parts[-1]))), None)
+                if target is None and len(parts) == 1:
+                    root_directory = last_file_page_directory
+                    directories = [name for name, modified_time in entries if modified_time == -(1 << 63)
+                                   and name not in ("..", ".")]
+                    for directory_entry in directories:
+                        request_browse_directory(file_type, directory_entry)
+                        entries, _, _ = request_file_page(file_type)
+                        target = next((name for name, modified_time in entries
+                            if modified_time != -(1 << 63) and (name == parts[0] or name.endswith("\\" + parts[0]))), None)
+                        if target is not None:
+                            return target, last_file_page_directory
+                        request_browse_directory(file_type, "..")
+                        entries, _, _ = request_file_page(file_type)
+                        if last_file_page_directory != root_directory:
+                            raise RuntimeError(f"FIOS folder scan failed to restore {root_directory!r}")
+                if target is None:
+                    raise RuntimeError(f"Could not resolve exact FIOS file {requested_name!r}: {entries}")
+                return target, last_file_page_directory
 
             def request_browse_directory_all(file_type: int, entry_name: str) -> list[tuple[str, int]]:
                 request_browse_directory(file_type, entry_name)
@@ -2838,7 +3227,8 @@ def main() -> int:
 
                 def restore_town_authority_state() -> None:
                     gen_before_restore = state.map_generation
-                    load_res, load_err, _, _ = request_command(18, 0, 0, 0, filename="ttd3d_town_authority_restore.sav")
+                    restore_name, restore_directory = select_fios_file(0, "ttd3d_town_authority_restore.sav")
+                    load_res, load_err, _, _ = request_command(18, 0, 0, 0, filename=restore_name, directory=restore_directory)
                     if load_res != 1:
                         raise RuntimeError(f"Could not restore pre-mutation save after Local Authority check: {load_res}/{load_err:#x}")
                     restore_deadline = time.monotonic() + 15
@@ -3042,8 +3432,9 @@ def main() -> int:
                 scenario_name: str | None = None,
             ) -> tuple[int, tuple[tuple[int, ...], ...]]:
                 request_argument = 0x101 if edit_mode else 1
+                selected_name, selected_directory = select_fios_file(1, scenario_name or scenario_fixture_name)
                 result, error, _, _ = request_command(
-                    18, request_argument, 0, 0, filename=scenario_name or scenario_fixture_name
+                    18, request_argument, 0, 0, filename=selected_name, directory=selected_directory
                 )
                 mode_name = "Edit Scenario" if edit_mode else "Play Scenario"
                 if result != 1:
@@ -3133,7 +3524,8 @@ def main() -> int:
                     if file_entry_matches(name, nested_heightmap_dir.name) and modified_time == -(1 << 63)), None)
                 if nested_heightmap_entry is None:
                     raise RuntimeError(f"Native heightmap catalog omitted nested directory {nested_heightmap_dir.name}: {heightmap_entries}")
-                missing_scenario, missing_error, _, _ = request_command(18, 1, 0, 0, filename="ttd3d_missing_fixture.scn")
+                request_file_page(1)
+                missing_scenario, missing_error, _, _ = request_command(18, 1, 0, 0, filename="ttd3d_missing_fixture.scn", directory=last_file_page_directory)
                 if missing_scenario != 0 or missing_error != 0xFFFFFFFD:
                     raise RuntimeError(f"Native scenario loader accepted a missing scenario: {missing_scenario}/{missing_error}")
                 nested_entries = request_browse_directory(2, nested_heightmap_entry)
@@ -3144,6 +3536,57 @@ def main() -> int:
                 if not any(name.endswith("\\" + empty_scenario_fixture_name) for name in scenarios):
                     raise RuntimeError(f"Native scenario catalog omitted valid empty fixture {empty_scenario_fixture_name}: {scenarios}")
                 scenario_file_path = next(name for name in scenarios if name.endswith("\\" + empty_scenario_fixture_name))
+                request_file_page(1)
+                scenario_directory = last_file_page_directory
+                check_generation = state.map_generation
+                check_signature = native_terrain_signature()
+                valid_load_check = request_file_load_check(1, scenario_file_path, scenario_directory)
+                if (not valid_load_check["valid"] or not valid_load_check["allowed"] or
+                        valid_load_check["name"] != scenario_file_path or
+                        valid_load_check["directory"] != scenario_directory):
+                    raise RuntimeError(f"OpenTTD did not approve the exact valid scenario path {scenario_file_path!r} in {scenario_directory!r}: {valid_load_check}")
+                stale_load_check = request_file_load_check(1, scenario_file_path, scenario_directory + "\\stale")
+                if stale_load_check["allowed"] or "folder changed" not in str(stale_load_check["error"]).lower():
+                    raise RuntimeError(f"OpenTTD accepted a stale/mismatched scenario directory: {stale_load_check}")
+                corrupt_scenario_path = next(name for name in scenarios if name.endswith("\\" + corrupt_scenario_fixture_name))
+                corrupt_load_check = request_file_load_check(1, corrupt_scenario_path, scenario_directory)
+                if corrupt_load_check["valid"] or corrupt_load_check["allowed"] or not corrupt_load_check["error"]:
+                    raise RuntimeError(f"OpenTTD did not block/report a corrupt scenario preflight: {corrupt_load_check}")
+                corrupt_load_result, corrupt_load_error, _, _ = request_command(
+                    18, 1, 0, 0, filename=corrupt_scenario_path, directory=scenario_directory)
+                if corrupt_load_result != 0 or corrupt_load_error != 0xFFFFFFFD:
+                    raise RuntimeError(f"Native LoadNamed bypassed corrupt-file preflight: {corrupt_load_result}/{corrupt_load_error:#x}")
+                stale_load_result, stale_load_error, _, _ = request_command(
+                    18, 1, 0, 0, filename=scenario_file_path, directory=scenario_directory + "\\stale")
+                if stale_load_result != 0 or stale_load_error != 0xFFFFFFFD:
+                    raise RuntimeError(f"Native LoadNamed accepted a mismatched checked directory: {stale_load_result}/{stale_load_error:#x}")
+
+                legacy_cases = (
+                    (0, legacy_tto_save_name, "TTO save"),
+                    (0, legacy_ttd_save_name, "TTD save"),
+                    (0, legacy_ttdp_save_name, "TTDPatch save"),
+                    (1, legacy_tto_scenario_name, "TTO scenario"),
+                    (1, legacy_ttdp_scenario_name, "TTDPatch scenario"),
+                )
+                for legacy_type, legacy_fixture_name, legacy_label in legacy_cases:
+                    legacy_names = request_savegame_list(legacy_type)
+                    legacy_name = next((name for name in legacy_names
+                        if Path(name.replace("\\", "/")).name == legacy_fixture_name), None)
+                    if legacy_name is None:
+                        raise RuntimeError(f"OpenTTD did not catalog the source-derived {legacy_label} fixture {legacy_fixture_name}: {legacy_names}")
+                    request_file_page(legacy_type)
+                    legacy_directory = last_file_page_directory
+                    legacy_check = request_file_load_check(legacy_type, legacy_name, legacy_directory)
+                    if (legacy_check["valid"] or legacy_check["checkable"] or not legacy_check["allowed"] or
+                            legacy_check["name"] != legacy_name or legacy_check["directory"] != legacy_directory or
+                            "legacy" not in str(legacy_check["error"]).lower()):
+                        raise RuntimeError(f"OpenTTD did not preserve the native legacy path for {legacy_label}: {legacy_check}")
+                print("PASS: source-derived TTO, TTD, and TTDPatch save/scenario headers are exact-path approved for OpenTTD's legacy loader without modern LoadCheck")
+                request_file_page(1)
+                scenario_directory = last_file_page_directory
+                if state.map_generation != check_generation or native_terrain_signature() != check_signature:
+                    raise RuntimeError("Native save/scenario preflight changed the current OpenTTD world")
+                print("PASS: exact-path native scenario preflight allowed a valid file, rejected stale-directory and corrupt files, and left the world unchanged")
                 preview_map_generation = state.map_generation
                 preview_map_signature = native_terrain_signature()
                 scenario_preview = request_scenario_preview(scenario_file_path)
@@ -3519,6 +3962,23 @@ def main() -> int:
                             f"{remaining_object_tiles}")
                     print(f"PASS: Scenario Editor native object demolition cleared its {object_width}x{object_height} "
                           f"footprint through OpenTTD ClearArea for {object_clear_cost}")
+                    request_file_page(1)
+                    legacy_scenario_path = next((name for name, modified_time in request_file_entries(1)
+                        if modified_time != -(1 << 63) and
+                        Path(name.replace("\\", "/")).name == legacy_tto_scenario_name), None)
+                    if legacy_scenario_path is None:
+                        raise RuntimeError(f"OpenTTD legacy TTO scenario fixture disappeared before native-load check: {legacy_tto_scenario_name}")
+                    legacy_scenario_directory = last_file_page_directory
+                    state.command_error_text = b""
+                    legacy_load_result, legacy_load_error, _, _ = request_command(
+                        18, 1, 0, 0, filename=legacy_scenario_path, directory=legacy_scenario_directory,
+                        timeout_seconds=20.0)
+                    legacy_native_error = bytes(state.command_error_text).split(b"\0", 1)[0].decode("utf-8", errors="replace")
+                    if legacy_load_result != 0 or legacy_load_error != 0xFFFFFFFD or not legacy_native_error:
+                        raise RuntimeError(
+                            f"OpenTTD did not route malformed TTO scenario through its native legacy loader: "
+                            f"result={legacy_load_result}, error={legacy_load_error:#x}, message={legacy_native_error!r}")
+                    print(f"PASS: OpenTTD accepted the exact legacy TTO scenario path, ran its native legacy loader, and reported its malformed payload: {legacy_native_error}")
                     print(
                         f"PASS: OpenTTD native catalogs returned {len(saves)} saves, {len(scenarios)} scenarios and {len(heightmaps)} heightmaps; "
                         f"BMP generated terrain with {len(heights)} sampled height levels; empty fixture loaded in Scenario Editor "
@@ -6763,7 +7223,8 @@ def main() -> int:
                 remove_named_rail, named_remove_error, _, _ = request_command(3, 0, single_rail_tile[0], single_rail_tile[1])
                 if remove_named_rail != 1:
                     raise RuntimeError(f"Could not mutate map before named load: {remove_named_rail}/{named_remove_error}")
-                named_load_result, named_load_error, _, _ = request_command(18, 0, 0, 0, filename="ttd3d_bridge_named.sav")
+                named_load_name, named_load_directory = select_fios_file(0, "ttd3d_bridge_named.sav")
+                named_load_result, named_load_error, _, _ = request_command(18, 0, 0, 0, filename=named_load_name, directory=named_load_directory)
                 if named_load_result != 1:
                     raise RuntimeError(f"Named native load was not accepted: {named_load_result}/{named_load_error}")
                 load_deadline = time.monotonic() + 15
@@ -6996,7 +7457,8 @@ def main() -> int:
                 if (save_result, save_error) != (0, NETWORK_COMMAND_NOT_SUPPORTED) or (load_result, load_error) != (0, NETWORK_COMMAND_NOT_SUPPORTED):
                     raise RuntimeError("Dedicated mode accepted local quick save/load commands")
                 names = request_savegame_list()
-                scenario_load_result, scenario_load_error, _, _ = request_command(18, 1, 0, 0, filename="not_allowed.scn")
+                request_file_page(1)
+                scenario_load_result, scenario_load_error, _, _ = request_command(18, 1, 0, 0, filename="not_allowed.scn", directory=last_file_page_directory)
                 heightmap_load_result, heightmap_load_error, _, _ = request_command(18, 2, 0, 0, filename="not_allowed.bmp")
                 if (scenario_load_result, scenario_load_error) != (0, NETWORK_COMMAND_NOT_SUPPORTED) or (heightmap_load_result, heightmap_load_error) != (0, NETWORK_COMMAND_NOT_SUPPORTED):
                     raise RuntimeError("Dedicated mode accepted a local scenario or heightmap load request")

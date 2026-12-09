@@ -167,7 +167,10 @@ void ClientNetworkGameSocketHandler::ClientError(NetworkRecvStatus res)
 			case NetworkRecvStatus::Okay:
 			case NetworkRecvStatus::CloseQuery: return;
 		}
-		TTD3DBridge::NotifyMultiplayerFailure(static_cast<uint32_t>(bridge_error));
+		/* ServerNewGame schedules an automatic reconnect. Keep that session in a
+		 * reconnecting state instead of exposing the intermediate socket teardown as
+		 * a terminal failure. Any failure after the countdown reaches zero is final. */
+		if (_network_reconnect == 0) TTD3DBridge::NotifyMultiplayerFailure(static_cast<uint32_t>(bridge_error));
 	}
 
 	/* We just want to close the connection.. */
@@ -1176,6 +1179,7 @@ NetworkRecvStatus ClientNetworkGameSocketHandler::ReceiveServerNewGame(Packet &)
 		 * Client ID modulo 16 + 1 (value 0 means no reconnect).
 		 * This way reconnects should be spread out a bit. */
 		_network_reconnect = to_underlying(_network_own_client_id) % 16 + 1;
+		TTD3DBridge::NotifyMultiplayerReconnectScheduled();
 		ShowErrorMessage(GetEncodedString(STR_NETWORK_MESSAGE_SERVER_REBOOT), {}, WarningLevel::Critical);
 	}
 

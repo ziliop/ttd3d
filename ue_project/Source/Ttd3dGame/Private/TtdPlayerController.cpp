@@ -392,6 +392,8 @@ ATtdGameWorldActor* ATtdPlayerController::GetWorldActor() const
 void ATtdPlayerController::OpenNativeSaveLoadDialog(bool bSaving)
 {
     bNativeScenarioEditDialog = false;
+	NativeSelectedSavegameIndex = INDEX_NONE;
+	NativeSelectedScenarioIndex = INDEX_NONE;
     bNativeSaveLoadDialogForSaving = bSaving;
     const ATtdGameWorldActor* WorldActor = GetWorldActor();
     NativeFileDialogKind = bSaving && WorldActor && !WorldActor->GetNativeOpenTTDSnapshot().bCompanyValid ? 1 : 0;
@@ -406,6 +408,7 @@ void ATtdPlayerController::OpenNativeFileDialog(uint8 FileType, bool bEditScenar
     if (bEditScenario && FileType != 1) return;
     NativeFileDialogKind = FileType;
     NativeSelectedScenarioIndex = INDEX_NONE;
+	NativeSelectedSavegameIndex = INDEX_NONE;
     bNativeScenarioEditDialog = bEditScenario;
     bNativeSaveLoadDialogForSaving = false;
     bShowGameMenu = false;
