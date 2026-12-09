@@ -714,7 +714,30 @@ NativeTownVisualKind TownBuildingModels::SelectNativeTownVisualKind(
     if (native_house_id == 11u || native_house_id == 12u) {
         return NativeTownVisualKind::Park;
     }
-    return NativeTownVisualKind::Building;
+    switch (native_house_id) {
+        // Tall / large / modern office towers (OpenTTD town_land.h IDs 0..109).
+        // Shorter office blocks (1, 13, 19) remain on GlazedLowRiseCommercial.
+        case 0u:
+        case 4u: case 5u:
+        case 17u:
+        case 28u:
+        case 36u:
+        case 50u: case 51u: case 52u: case 53u: case 54u: case 55u:
+        case 72u: case 73u: case 74u: case 75u: case 76u: case 77u:
+        case 87u: case 88u: case 90u:
+        case 98u: case 101u: case 106u:
+            return NativeTownVisualKind::OfficeTower;
+
+        // High-rise residential flats (pop 80..120). Lower-density flats (2, 82)
+        // remain on WalkUpApartment.
+        case 27u:
+        case 44u: case 45u:
+        case 85u: case 86u: case 89u:
+            return NativeTownVisualKind::TallFlats;
+
+        default:
+            return NativeTownVisualKind::Building;
+    }
 }
 
 float TownBuildingModels::ComputeLeveledFoundationZ(

@@ -100,6 +100,8 @@ bool FTtd3dPlayableSmokeTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Statue object mesh valid"), ProceduralModels::BuildMapObjectMesh(2).IsValid());
     TestTrue(TEXT("Town fountain mesh valid"), ProceduralModels::BuildTownFountainMesh().IsValid());
     TestTrue(TEXT("Town park mesh valid"), ProceduralModels::BuildTownParkMesh().IsValid());
+    TestTrue(TEXT("Office tower mesh valid"), ProceduralModels::BuildOfficeTowerMesh().IsValid());
+    TestTrue(TEXT("Tall flats mesh valid"), ProceduralModels::BuildTallFlatsMesh().IsValid());
     TestTrue(TEXT("NewGRF object fallback mesh valid"), ProceduralModels::BuildMapObjectMesh(UINT16_MAX).IsValid());
     TestTrue(TEXT("Depot mesh valid"), ProceduralModels::BuildDepotMesh().IsValid());
     TestTrue(TEXT("Station mesh valid"), ProceduralModels::BuildStationMesh().IsValid());

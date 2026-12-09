@@ -359,11 +359,175 @@ TEST_CASE("TownBuildingModels keeps all 19 Subarctic snow-line pairs consistent 
     CHECK(TownBuildingModels::SelectNativeTownVisualKind(10u, false, false) == NativeTownVisualKind::Fountain);
     CHECK(TownBuildingModels::SelectNativeTownVisualKind(11u, false, false) == NativeTownVisualKind::Park);
     CHECK(TownBuildingModels::SelectNativeTownVisualKind(12u, false, false) == NativeTownVisualKind::Park);
-    CHECK(TownBuildingModels::SelectNativeTownVisualKind(0u, false, false) == NativeTownVisualKind::Building);
+    CHECK(TownBuildingModels::SelectNativeTownVisualKind(0u, false, false) == NativeTownVisualKind::OfficeTower);
+    CHECK(TownBuildingModels::SelectNativeTownVisualKind(1u, false, false) == NativeTownVisualKind::Building);
+    CHECK(TownBuildingModels::SelectNativeTownVisualKind(2u, false, false) == NativeTownVisualKind::Building);
+    CHECK(TownBuildingModels::SelectNativeTownVisualKind(27u, false, false) == NativeTownVisualKind::TallFlats);
     CHECK(TownBuildingModels::SelectNativeTownVisualKind(39u, false, false) == NativeTownVisualKind::Building);
+
+    // Every Subarctic below-snow / above-snow pair also agrees on top-level visual kind.
+    for (const auto& [below_snow, above_snow] : kSubarcticSnowPairs) {
+        const bool is_church = (below_snow == 60u);
+        CHECK(TownBuildingModels::SelectNativeTownVisualKind(below_snow, false, is_church) ==
+              TownBuildingModels::SelectNativeTownVisualKind(above_snow, false, is_church));
+    }
 
     // Leveled foundation elevation matches OpenTTD GetTileMaxZ on flat and sloped tiles.
     CHECK(TownBuildingModels::ComputeLeveledFoundationZ(400.0f, 400.0f, 400.0f, 400.0f) == Approx(400.0f));
     CHECK(TownBuildingModels::ComputeLeveledFoundationZ(200.0f, 400.0f, 200.0f, 200.0f) == Approx(400.0f));
     CHECK(TownBuildingModels::ComputeLeveledFoundationZ(200.0f, 200.0f, 600.0f, 400.0f) == Approx(600.0f));
+}
+
+TEST_CASE("Every original vanilla OpenTTD HouseID 0..109 dispatches to its expected visual category",
+          "[presentation_3d][town_buildings]") {
+    using K = NativeTownVisualKind;
+    using A = TownBuildingArchetype;
+    struct ExpectedVanillaHouseDispatch {
+        uint32_t house_id;
+        bool is_stadium;
+        bool is_church;
+        NativeTownVisualKind kind;
+        TownBuildingArchetype archetype;
+    };
+
+    // Exhaustive table for _original_house_specs[0..109] (third_party/openttd/src/table/town_land.h).
+    constexpr std::array<ExpectedVanillaHouseDispatch, 110> kExpected = {{
+        {  0u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 (Temperate)
+        {  1u, false, false, K::Building,    A::GlazedLowRiseCommercial}, // OFFICE_BLOCK_1 (Temperate)
+        {  2u, false, false, K::Building,    A::WalkUpApartment},         // SMALL_BLOCK_OF_FLATS_1 (Temperate)
+        {  3u, false, true,  K::Church,      A::Manor},                   // CHURCH_1 (Temperate)
+        {  4u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // LARGE_OFFICE_BLOCK_1 (Below snow)
+        {  5u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // LARGE_OFFICE_BLOCK_1 (Above snow)
+        {  6u, false, false, K::Building,    A::Terrace},                 // TOWN_HOUSES_1
+        {  7u, false, false, K::Building,    A::Manor},                   // HOTEL_1 1x2 north
+        {  8u, false, false, K::Building,    A::Manor},                   // HOTEL_1 1x2 south
+        {  9u, false, false, K::Statue,      A::Manor},                   // STATUE_1
+        { 10u, false, false, K::Fountain,    A::Manor},                   // FOUNTAIN_1
+        { 11u, false, false, K::Park,        A::Manor},                   // PARK_1 (pond)
+        { 12u, false, false, K::Park,        A::Manor},                   // PARK_1 (alley)
+        { 13u, false, false, K::Building,    A::GlazedLowRiseCommercial}, // OFFICE_BLOCK_2
+        { 14u, false, false, K::Building,    A::Shop},                    // SHOPS_AND_OFFICES_1
+        { 15u, false, false, K::Building,    A::Shop},                    // SHOPS_AND_OFFICES_1
+        { 16u, false, false, K::Building,    A::Shop},                    // SHOPS_AND_OFFICES_1
+        { 17u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // MODERN_OFFICE_BUILDING_1
+        { 18u, false, false, K::Building,    A::Shop},                    // WAREHOUSE_1
+        { 19u, false, false, K::Building,    A::GlazedLowRiseCommercial}, // OFFICE_BLOCK_3
+        { 20u, true,  false, K::Stadium,     A::GlazedLowRiseCommercial}, // STADIUM_1 2x2 north
+        { 21u, false, false, K::Building,    A::GlazedLowRiseCommercial}, // STADIUM_1 cont
+        { 22u, false, false, K::Building,    A::GlazedLowRiseCommercial}, // STADIUM_1 cont
+        { 23u, false, false, K::Building,    A::GlazedLowRiseCommercial}, // STADIUM_1 cont
+        { 24u, false, false, K::Building,    A::Terrace},                 // OLD_HOUSES_1
+        { 25u, false, false, K::Building,    A::DetachedHome},            // COTTAGES_1
+        { 26u, false, false, K::Building,    A::DetachedHome},            // HOUSES_1
+        { 27u, false, false, K::TallFlats,   A::WalkUpApartment},         // FLATS_1 (Temperate, pop 100)
+        { 28u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_2
+        { 29u, false, false, K::Building,    A::Shop},                    // SHOPS_AND_OFFICES_2
+        { 30u, false, false, K::Building,    A::Shop},                    // SHOPS_AND_OFFICES_3
+        { 31u, false, false, K::Building,    A::Manor},                   // THEATER_1
+        { 32u, true,  false, K::Stadium,     A::GlazedLowRiseCommercial}, // STADIUM_2 2x2 north
+        { 33u, false, false, K::Building,    A::GlazedLowRiseCommercial}, // STADIUM_2 cont
+        { 34u, false, false, K::Building,    A::GlazedLowRiseCommercial}, // STADIUM_2 cont
+        { 35u, false, false, K::Building,    A::GlazedLowRiseCommercial}, // STADIUM_2 cont
+        { 36u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // OFFICES_1 (2000+, sz 100)
+        { 37u, false, false, K::Building,    A::DetachedHome},            // HOUSES_2 (Subarctic below snow)
+        { 38u, false, false, K::Building,    A::DetachedHome},            // HOUSES_2 (Subarctic above snow)
+        { 39u, false, false, K::Building,    A::Shop},                    // CINEMA_1
+        { 40u, false, false, K::Building,    A::Shop},                    // SHOPPING_MALL_1 2x2 north
+        { 41u, false, false, K::Building,    A::Shop},                    // SHOPPING_MALL_1 cont
+        { 42u, false, false, K::Building,    A::Shop},                    // SHOPPING_MALL_1 cont
+        { 43u, false, false, K::Building,    A::Shop},                    // SHOPPING_MALL_1 cont
+        { 44u, false, false, K::TallFlats,   A::WalkUpApartment},         // FLATS_1 (Subarctic below snow, pop 80)
+        { 45u, false, false, K::TallFlats,   A::WalkUpApartment},         // FLATS_1 (Subarctic above snow, pop 80)
+        { 46u, false, false, K::Building,    A::DetachedHome},            // HOUSES_2 (Subarctic below snow)
+        { 47u, false, false, K::Building,    A::DetachedHome},            // HOUSES_2 (Subarctic above snow)
+        { 48u, false, false, K::Building,    A::Terrace},                 // HOUSES_2 (Subarctic below snow)
+        { 49u, false, false, K::Building,    A::Terrace},                 // HOUSES_2 (Subarctic above snow)
+        { 50u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 (Subarctic below/Subtropic)
+        { 51u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 (Subarctic above)
+        { 52u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 (Subarctic below)
+        { 53u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 (Subarctic above)
+        { 54u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 (Subarctic below/Subtropic)
+        { 55u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 (Subarctic above)
+        { 56u, false, false, K::Building,    A::DetachedHome},            // HOUSES_2 (Subarctic below)
+        { 57u, false, false, K::Building,    A::DetachedHome},            // HOUSES_2 (Subarctic above)
+        { 58u, false, false, K::Building,    A::Shop},                    // SHOPS_AND_OFFICES_1 (Subarctic below)
+        { 59u, false, false, K::Building,    A::Shop},                    // SHOPS_AND_OFFICES_1 (Subarctic above)
+        { 60u, false, true,  K::Church,      A::Manor},                   // CHURCH_1 (Subarctic below)
+        { 61u, false, true,  K::Church,      A::Manor},                   // CHURCH_1 (Subarctic above)
+        { 62u, false, false, K::Building,    A::Terrace},                 // HOUSES_2 (Subarctic below)
+        { 63u, false, false, K::Building,    A::Terrace},                 // HOUSES_2 (Subarctic above)
+        { 64u, false, false, K::Building,    A::Shop},                    // SHOPS_AND_OFFICES_1 (Subarctic below)
+        { 65u, false, false, K::Building,    A::Shop},                    // SHOPS_AND_OFFICES_1 (Subarctic above)
+        { 66u, false, false, K::Building,    A::Manor},                   // HOTEL_1 1x2 north (Subarctic below)
+        { 67u, false, false, K::Building,    A::Manor},                   // HOTEL_1 1x2 south (Subarctic below)
+        { 68u, false, false, K::Building,    A::Manor},                   // HOTEL_1 1x2 north (Subarctic above)
+        { 69u, false, false, K::Building,    A::Manor},                   // HOTEL_1 1x2 south (Subarctic above)
+        { 70u, false, false, K::Building,    A::Shop},                    // SHOPS_AND_OFFICES_1 (Subarctic below/Subtropic)
+        { 71u, false, false, K::Building,    A::Shop},                    // SHOPS_AND_OFFICES_1 (Subarctic above)
+        { 72u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 (Subarctic below)
+        { 73u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 (Subarctic above)
+        { 74u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 2x1 north (Subarctic below)
+        { 75u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 2x1 south (Subarctic below)
+        { 76u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 2x1 north (Subarctic above)
+        { 77u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 2x1 south (Subarctic above)
+        { 78u, false, false, K::Building,    A::Terrace},                 // HOUSES_2 (Subtropic)
+        { 79u, false, false, K::Building,    A::DetachedHome},            // HOUSES_2 (Subtropic)
+        { 80u, false, false, K::Building,    A::DetachedHome},            // HOUSES_2 (Subtropic)
+        { 81u, false, false, K::Building,    A::DetachedHome},            // HOUSES_2 (Subtropic)
+        { 82u, false, false, K::Building,    A::WalkUpApartment},         // FLATS_1 (Subtropic, pop 45)
+        { 83u, false, true,  K::Church,      A::Manor},                   // CHURCH_1 (Subtropic)
+        { 84u, false, false, K::Building,    A::DetachedHome},            // HOUSES_2 (Subtropic)
+        { 85u, false, false, K::TallFlats,   A::WalkUpApartment},         // FLATS_1 (Subtropic, pop 90)
+        { 86u, false, false, K::TallFlats,   A::WalkUpApartment},         // FLATS_1 (Subtropic, pop 120)
+        { 87u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 2x1 north (Subtropic)
+        { 88u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 2x1 south (Subtropic)
+        { 89u, false, false, K::TallFlats,   A::WalkUpApartment},         // FLATS_1 (Subtropic, pop 80)
+        { 90u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 (Subtropic)
+        { 91u, false, true,  K::Church,      A::Manor},                   // CHURCH_1 (Toyland)
+        { 92u, false, false, K::Building,    A::Terrace},                 // HOUSES_2 (Toyland)
+        { 93u, false, false, K::Building,    A::DetachedHome},            // HOUSES_2 (Toyland)
+        { 94u, false, false, K::Building,    A::DetachedHome},            // HOUSES_2 (Toyland)
+        { 95u, false, false, K::Building,    A::Terrace},                 // HOUSES_2 (Toyland)
+        { 96u, false, false, K::Building,    A::DetachedHome},            // HOUSES_2 (Toyland)
+        { 97u, false, false, K::Building,    A::DetachedHome},            // HOUSES_2 (Toyland)
+        { 98u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 (Toyland)
+        { 99u, false, false, K::Building,    A::DetachedHome},            // HOUSES_2 1x2 north (Toyland)
+        {100u, false, false, K::Building,    A::DetachedHome},            // HOUSES_2 1x2 south (Toyland)
+        {101u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 (Toyland)
+        {102u, false, false, K::Building,    A::DetachedHome},            // IGLOO_1 (Toyland)
+        {103u, false, false, K::Building,    A::DetachedHome},            // TEPEES_1 (Toyland)
+        {104u, false, false, K::Building,    A::Shop},                    // SHOPS_AND_OFFICES_1 (Toyland)
+        {105u, false, false, K::Building,    A::Shop},                    // SHOPS_AND_OFFICES_1 (Toyland)
+        {106u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 (Toyland)
+        {107u, false, false, K::Statue,      A::Manor},                   // STATUE_1 (Toyland)
+        {108u, false, false, K::Building,    A::DetachedHome},            // TEAPOT_HOUSE_1 (Toyland)
+        {109u, false, false, K::Building,    A::DetachedHome},            // PIGGY_BANK_1 (Toyland)
+    }};
+
+    std::set<uint8_t> kinds_seen;
+    std::set<uint8_t> building_archetypes_seen;
+    for (uint32_t id = 0; id < 110u; ++id) {
+        const auto& exp = kExpected[id];
+        REQUIRE(exp.house_id == id);
+        const NativeTownVisualKind kind =
+            TownBuildingModels::SelectNativeTownVisualKind(id, exp.is_stadium, exp.is_church);
+        const TownBuildingArchetype arch =
+            TownBuildingModels::SelectArchetypeForNativeHouseId(id);
+        INFO("HouseID=" << id);
+        CHECK(kind == exp.kind);
+        CHECK(arch == exp.archetype);
+        kinds_seen.insert(static_cast<uint8_t>(kind));
+        if (kind == K::Building) {
+            building_archetypes_seen.insert(static_cast<uint8_t>(arch));
+        }
+    }
+
+    // All 8 top-level visual kinds and all 6 general building archetypes are reachable.
+    CHECK(kinds_seen.size() == 8u);
+    CHECK(building_archetypes_seen.size() == kTownBuildingArchetypeCount);
+
+    // Custom / NewGRF IDs (>= 110) still respect stadium/church flags and otherwise fall back to Building.
+    CHECK(TownBuildingModels::SelectNativeTownVisualKind(110u, true, false) == K::Stadium);
+    CHECK(TownBuildingModels::SelectNativeTownVisualKind(110u, false, true) == K::Church);
+    CHECK(TownBuildingModels::SelectNativeTownVisualKind(110u, false, false) == K::Building);
 }
