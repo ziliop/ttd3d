@@ -1,6 +1,7 @@
 #include "TtdGameWorldActor.h"
 #include "presentation_3d/NativeTownAuthorityZone.hpp"
 #include "presentation_3d/NativeStartupFraming.hpp"
+#include "presentation_3d/NativeHeightmapOptions.hpp"
 
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
@@ -6408,10 +6409,15 @@ bool ATtdGameWorldActor::LoadNativeSavegame(int32 Index)
     return LoadNativeFile(0, Index);
 }
 
-bool ATtdGameWorldActor::LoadNativeFile(uint8 FileType, int32 Index, bool bEditScenario)
+bool ATtdGameWorldActor::LoadNativeFile(uint8 FileType, int32 Index, bool bEditScenario, int32 HeightmapSizeXBits, int32 HeightmapSizeYBits, int32 HeightmapPeak, int32 HeightmapRotation)
 {
     const TArray<FTtdOpenTTDSavegame>& Files = GetNativeFiles(FileType);
     if (FileType > 2 || (bEditScenario && FileType != 1) || !bNativeOpenTTDViewActive || !NativeOpenTTDClient || !NativeOpenTTDClient->IsConnected() || !Files.IsValidIndex(Index)) return false;
+    if (FileType == 2 && !ttd3d::presentation::IsValidNativeHeightmapOptions(HeightmapSizeXBits, HeightmapSizeYBits, HeightmapPeak, HeightmapRotation))
+    {
+        SetToast(TEXT("Heightmap options are outside OpenTTD's supported range."));
+        return false;
+    }
     if (FileType <= 1 && (!NativeFileLoadCheck.bAllowed || NativeFileLoadCheck.Name != Files[Index].Name ||
         NativeFileLoadCheck.Directory != Files[Index].Directory || NativeFileLoadCheck.FileType != FileType))
     {
@@ -6421,7 +6427,7 @@ bool ATtdGameWorldActor::LoadNativeFile(uint8 FileType, int32 Index, bool bEditS
     const FString Name = Files[Index].Name;
     const FString Directory = Files[Index].Directory;
     const TCHAR* KindName = FileType == 1 ? (bEditScenario ? TEXT("scenario for editing") : TEXT("scenario")) : FileType == 2 ? TEXT("heightmap") : TEXT("save");
-    return SubmitOrQueueNativeAction([this, Name, Directory, FileType, bEditScenario]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestNamedSavegame(Name, true, false, FileType, bEditScenario, Directory); },
+    return SubmitOrQueueNativeAction([this, Name, Directory, FileType, bEditScenario, HeightmapSizeXBits, HeightmapSizeYBits, HeightmapPeak, HeightmapRotation]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestNamedSavegame(Name, true, false, FileType, bEditScenario, Directory, HeightmapSizeXBits, HeightmapSizeYBits, HeightmapPeak, HeightmapRotation); },
         FString::Printf(TEXT("Loading OpenTTD %s %s…"), KindName, *Name), TEXT("Could not send the load request; try again."));
 }
 
