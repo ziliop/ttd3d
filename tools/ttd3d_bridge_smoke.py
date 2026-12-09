@@ -757,6 +757,7 @@ def main() -> int:
     parser.add_argument("--multiplayer-expect-failure", action="store_true", help="Verify an unsuccessful password/server join never reaches networked map state.")
     parser.add_argument("--multiplayer-lobby-actions", action="store_true", help="On a disposable server, test roster publication, native company creation/spectating, and broadcast chat after joining as spectator.")
     parser.add_argument("--multiplayer-lobby-fixture", action="store_true", help="Start a temporary local dedicated OpenTTD server after the bridge-owning client starts, then exercise lobby actions. Requires --new-game-only and --intro-startup.")
+    parser.add_argument("--multiplayer-password-fixture", action="store_true", help="Run the disposable lobby fixture with a password-protected server; verify wrong-password failure, retry, and correct in-place challenge response.")
     parser.add_argument("--multiplayer-discovery-only", action="store_true", help="Exercise native LAN server discovery and bounded server-list paging; requires --intro-startup.")
     parser.add_argument("--online-content-only", action="store_true", help="Exercise native BaNaNaS NewGRF listing, selection, and temporary download; requires --intro-startup.")
     parser.add_argument("--online-catalog-only", action="store_true", help="Exercise native BaNaNaS listing and selection without downloading; requires --intro-startup.")
@@ -768,6 +769,10 @@ def main() -> int:
         help="Choose which native scenario transition order the fixture smoke exercises.",
     )
     args = parser.parse_args()
+    if args.multiplayer_password_fixture:
+        if args.multiplayer_password:
+            parser.error("--multiplayer-password-fixture must start with an empty client password to exercise the challenge")
+        args.multiplayer_lobby_fixture = True
     if args.multiplayer_lobby_fixture:
         if not args.new_game_only or not args.intro_startup or args.mode != "singleplayer" or args.multiplayer_join:
             parser.error("--multiplayer-lobby-fixture requires --new-game-only --intro-startup, singleplayer mode, and no --multiplayer-join")
@@ -992,7 +997,7 @@ def main() -> int:
                         time.sleep(0.02)
                     if state.response_sequence != sequence:
                         raise TimeoutError(f"OpenTTD did not complete intro request kind {kind}; response={state.response_sequence}, status={state.status}, command_result={state.command_result}, error={state.command_error:#x}, mode={state.native_game_mode}, paused={state.native_paused}, game_speed={state.native_game_speed}, company_valid={state.company_valid}")
-                    if kind in (56, 61, 63, 105, 118, 119, 120, 121, 122):
+                    if kind in (56, 61, 63, 105, 117, 118, 119, 120, 121, 122):
                         if expect_failure:
                             if state.status != 4 or state.command_result != 0 or state.command_error != INVALID_REQUEST:
                                 raise RuntimeError(
@@ -1380,6 +1385,8 @@ def main() -> int:
                         multiplayer_server_stdout = (temp_path / "multiplayer-server.stdout.log").open("wb")
                         multiplayer_server_stderr = (temp_path / "multiplayer-server.stderr.log").open("wb")
                         server_config = temp_path / "multiplayer-server.cfg"
+                        if args.multiplayer_password_fixture:
+                            server_config.write_text('[network]\nserver_password = "TTD3D-local-fixture-secret"\n', encoding="utf-8")
                         server_command = [str(exe), "-D", args.multiplayer_join, "-c", str(server_config), "-G", str(0x5A17)]
                         multiplayer_server_process = subprocess.Popen(
                             server_command, cwd=runtime, stdout=multiplayer_server_stdout,
@@ -1409,6 +1416,44 @@ def main() -> int:
                         raise RuntimeError(
                             f"Multiplayer connect did not increment attempt_id: {previous_attempt_id} -> "
                             f"{state.multiplayer.attempt_id}, expected {expected_attempt_id}")
+                    if args.multiplayer_password_fixture:
+                        def wait_for_password_challenge(attempt_id: int, timeout: float = 15.0) -> None:
+                            challenge_deadline = time.monotonic() + timeout
+                            while time.monotonic() < challenge_deadline:
+                                intro_request(64)
+                                if state.multiplayer.attempt_id != attempt_id:
+                                    raise RuntimeError("Password challenge unexpectedly changed the native connection attempt ID")
+                                if state.multiplayer.state == MULTIPLAYER_PASSWORD_REQUIRED:
+                                    return
+                                if state.multiplayer.state == MULTIPLAYER_FAILED:
+                                    raise RuntimeError(f"Password-protected fixture failed before asking for a password: error={state.multiplayer.error}")
+                                time.sleep(0.1)
+                            raise TimeoutError("Password-protected fixture did not publish PasswordRequired")
+
+                        wait_for_password_challenge(expected_attempt_id)
+                        intro_request(117, setting_name="TTD3D-wrong-fixture-password")
+                        wrong_password_deadline = time.monotonic() + 20
+                        while time.monotonic() < wrong_password_deadline:
+                            intro_request(64)
+                            if state.multiplayer.attempt_id != expected_attempt_id:
+                                raise RuntimeError("Wrong-password handling changed the connection attempt ID")
+                            failed_and_disconnected = state.multiplayer.state == MULTIPLAYER_FAILED and not (state.native_game_mode & 0x100)
+                            if failed_and_disconnected:
+                                break
+                            time.sleep(0.1)
+                        else:
+                            raise TimeoutError("Wrong challenge password did not fail and fully disconnect the native client")
+                        previous_attempt_id = state.multiplayer.attempt_id
+                        expected_attempt_id = (previous_attempt_id + 1) & 0xFFFFFFFF or 1
+                        intro_request(105, argument=1, filename=args.multiplayer_join,
+                                      client_name=args.multiplayer_client_name)
+                        if state.multiplayer.attempt_id != expected_attempt_id:
+                            raise RuntimeError("Retry after wrong challenge password did not begin a fresh native attempt")
+                        wait_for_password_challenge(expected_attempt_id)
+                        intro_request(117, setting_name="TTD3D-local-fixture-secret")
+                        if state.multiplayer.attempt_id != expected_attempt_id:
+                            raise RuntimeError("Correct in-place challenge response changed the native connection attempt ID")
+                        print("PASS: wrong server-password challenge failed disconnected; a fresh attempt accepted the correct in-place challenge response")
                     join_deadline = time.monotonic() + (20 if args.multiplayer_expect_failure else 60)
                     while time.monotonic() < join_deadline:
                         intro_request(64)
