@@ -531,3 +531,112 @@ TEST_CASE("Every original vanilla OpenTTD HouseID 0..109 dispatches to its expec
     CHECK(TownBuildingModels::SelectNativeTownVisualKind(110u, false, true) == K::Church);
     CHECK(TownBuildingModels::SelectNativeTownVisualKind(110u, false, false) == K::Building);
 }
+
+TEST_CASE("TownBuildingModels matches OpenTTD _town_draw_tile_data building visibility across all 110 HouseIDs, 4 stages, and 4 tile variants",
+          "[presentation_3d][town_buildings]") {
+    // Bit (variant * 4 + stage) is 1 iff _town_draw_tile_data[id << 4 | variant << 2 | stage].building.sprite != 0
+    // in third_party/openttd/src/table/town_land.h (OpenTTD 16.0-RC2).
+    constexpr std::array<uint16_t, 110> kExpectedVisibleMask = {
+        0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xCCCCu, //   0..  9
+        0xCCCCu, 0xEEEEu, 0xEEEEu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, //  10.. 19
+        0xEEEEu, 0xEEEEu, 0xEEEEu, 0xEEEEu, 0xFFFFu, 0xEEEEu, 0xFFFCu, 0xFFEEu, 0xFFFFu, 0xEEEEu, //  20.. 29
+        0xFFFFu, 0xEEEEu, 0xEEEEu, 0xEEEEu, 0xEEEEu, 0xEEEEu, 0xEEEEu, 0xEEEEu, 0xEEEEu, 0xEEEEu, //  30.. 39
+        0xFFFFu, 0xCCCCu, 0xCCCCu, 0x0000u, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, //  40.. 49
+        0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xEEEEu, 0xEEEEu, //  50.. 59
+        0xEEEEu, 0xEEEEu, 0xFFFFu, 0xFFFFu, 0xEEEEu, 0xEEEEu, 0xEEEEu, 0xEEEEu, 0xEEEEu, 0xEEEEu, //  60.. 69
+        0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, //  70.. 79
+        0xFFFFu, 0xEEEEu, 0xFFFFu, 0xEEEEu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, //  80.. 89
+        0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, //  90.. 99
+        0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xEEEEu, 0xFFFFu, 0xEEEEu, // 100..109
+    };
+
+    size_t stage0_always_absent = 0u;
+    size_t stage1_always_absent = 0u;
+    size_t stage2_always_absent = 0u;
+    size_t stage3_always_absent = 0u;
+
+    for (uint32_t id = 0u; id < 110u; ++id) {
+        const uint16_t mask = kExpectedVisibleMask[id];
+        for (uint8_t stage = 0u; stage < 4u; ++stage) {
+            bool any_variant_visible = false;
+            for (uint8_t variant = 0u; variant < 4u; ++variant) {
+                const bool expected = ((mask >> (variant * 4u + stage)) & 0x01u) != 0u;
+                any_variant_visible = any_variant_visible || expected;
+                INFO("HouseID=" << id << " stage=" << static_cast<int>(stage) << " variant=" << static_cast<int>(variant));
+                CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(id, stage, variant) == expected);
+            }
+            INFO("HouseID=" << id << " stage=" << static_cast<int>(stage) << " (any-variant)");
+            CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(id, stage) == any_variant_visible);
+            if (!any_variant_visible) {
+                if (stage == 0u) ++stage0_always_absent;
+                else if (stage == 1u) ++stage1_always_absent;
+                else if (stage == 2u) ++stage2_always_absent;
+                else ++stage3_always_absent;
+            }
+        }
+    }
+
+    // Verified counts of unconditionally absent building sprites across all 4 variants.
+    CHECK(stage0_always_absent == 36u);
+    CHECK(stage1_always_absent == 5u);
+    CHECK(stage2_always_absent == 1u);
+    CHECK(stage3_always_absent == 1u);
+
+    // Explicit absent-sprite regression checks for special town objects and notable buildings.
+    // Statue (9) and Fountain (10): absent at stages 0 and 1, visible at stages 2 and 3.
+    CHECK_FALSE(TownBuildingModels::HasVisibleBuildingGeometryAtStage(9u, 0u));
+    CHECK_FALSE(TownBuildingModels::HasVisibleBuildingGeometryAtStage(9u, 1u));
+    CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(9u, 2u));
+    CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(9u, 3u));
+    CHECK_FALSE(TownBuildingModels::HasVisibleBuildingGeometryAtStage(10u, 0u));
+    CHECK_FALSE(TownBuildingModels::HasVisibleBuildingGeometryAtStage(10u, 1u));
+    CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(10u, 2u));
+    CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(10u, 3u));
+
+    // Parks (11, 12), Stadiums (20, 32), Toyland Statue (107), and Subarctic/Subtropic Churches (60, 61, 83): absent at stage 0 only.
+    for (const uint32_t id : {11u, 12u, 20u, 32u, 60u, 61u, 83u, 107u}) {
+        CHECK_FALSE(TownBuildingModels::HasVisibleBuildingGeometryAtStage(id, 0u));
+        CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(id, 1u));
+        CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(id, 3u));
+    }
+    // Temperate Church (3) and Toyland Church (91) have visible sprites even at stage 0.
+    CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(3u, 0u));
+    CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(91u, 0u));
+
+    // Variant-dependent absent-sprite cases: ID 26 (HOUSES_1) and ID 27 (FLATS_1).
+    CHECK_FALSE(TownBuildingModels::HasVisibleBuildingGeometryAtStage(26u, 0u, 0u));
+    CHECK_FALSE(TownBuildingModels::HasVisibleBuildingGeometryAtStage(26u, 1u, 0u));
+    CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(26u, 2u, 0u));
+    CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(26u, 0u, 1u));
+    CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(26u, 1u, 2u));
+    CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(26u, 0u));
+
+    CHECK_FALSE(TownBuildingModels::HasVisibleBuildingGeometryAtStage(27u, 0u, 0u));
+    CHECK_FALSE(TownBuildingModels::HasVisibleBuildingGeometryAtStage(27u, 0u, 1u));
+    CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(27u, 0u, 2u));
+    CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(27u, 0u, 3u));
+    CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(27u, 1u, 0u));
+    CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(27u, 0u));
+
+    // Shopping Mall north tile (40) is visible at all stages; continuation tiles 41/42 absent at 0..1; SE tile 43 absent at 0..3.
+    CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(40u, 0u));
+    CHECK_FALSE(TownBuildingModels::HasVisibleBuildingGeometryAtStage(41u, 1u));
+    CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(41u, 2u));
+    CHECK_FALSE(TownBuildingModels::HasVisibleBuildingGeometryAtStage(43u, 3u));
+
+    // OpenTTD TileHash2Bit parity spot checks.
+    CHECK(TownBuildingModels::ComputeNativeTileVariant2Bit(0u, 0u) == 0u);
+    CHECK(TownBuildingModels::ComputeNativeTileVariant2Bit(1u, 0u) == 1u);
+    CHECK(TownBuildingModels::ComputeNativeTileVariant2Bit(4u, 0u) == 1u);
+    CHECK(TownBuildingModels::ComputeNativeTileVariant2Bit(0u, 4u) == 3u);
+
+    // Custom / NewGRF IDs (>= 110) deterministically remain visible at every stage and variant.
+    for (const uint32_t custom_id : {110u, 111u, 255u, 4095u}) {
+        for (uint8_t stage = 0u; stage < 4u; ++stage) {
+            CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(custom_id, stage));
+            for (uint8_t variant = 0u; variant < 4u; ++variant) {
+                CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(custom_id, stage, variant));
+            }
+        }
+    }
+}
