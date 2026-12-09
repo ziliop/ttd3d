@@ -377,7 +377,7 @@ new file mode 100644
 index 000000000000..c105b50307fb
 --- /dev/null
 +++ b/src/ttd3d_bridge.cpp
-@@ -0,0 +1,5587 @@
+@@ -0,0 +1,5649 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -389,6 +389,7 @@ index 000000000000..c105b50307fb
 +#include "ttd3d_bridge.h"
 +#include "ttd3d_bridge_protocol.h"
 +#include "pbs.h"
++#include "misc/history_func.hpp"
 +
 +#if defined(_WIN32)
 +
@@ -521,6 +522,47 @@ index 000000000000..c105b50307fb
 +bool newgrf_content_callback_registered = false;
 +std::chrono::steady_clock::time_point newgrf_content_request_time{};
 +std::chrono::steady_clock::time_point newgrf_content_last_row_time{};
++
++template <typename T, typename TOutput>
++void CopyCargoHistoryRange(
++		const HistoryData<T> &native_history,
++		ValidHistoryMask valid_history,
++		const HistoryRange &range,
++		uint8_t &history_count,
++		uint32_t &valid_mask,
++		uint32_t (&production)[Ttd3dBridge::MAX_CARGO_HISTORY_MONTHS],
++		uint32_t (&transported)[Ttd3dBridge::MAX_CARGO_HISTORY_MONTHS],
++		TOutput &latest_production,
++		TOutput &latest_transported)
++{
++	history_count = 0;
++	valid_mask = 0;
++	std::fill(std::begin(production), std::end(production), 0u);
++	std::fill(std::begin(transported), std::end(transported), 0u);
++	T latest{};
++	if (GetHistory(native_history, valid_history, range, 0, latest)) {
++		latest_production = latest.production;
++		latest_transported = latest.transported;
++	}
++	/* Match FillFromHistory<24>: preserve chronological slots and invalid gaps. */
++	for (uint output_index = 0; output_index < Ttd3dBridge::MAX_CARGO_HISTORY_MONTHS; ++output_index) {
++		const uint age = range.periods - output_index - 1;
++		T sample{};
++		if (!GetHistory(native_history, valid_history, range, age, sample)) continue;
++		SetBit(valid_mask, output_index);
++		history_count++;
++		production[output_index] = sample.production;
++		transported[output_index] = sample.transported;
++
++
++void CopyCargoLegendColour(const CargoSpec &cargo, uint8_t &red, uint8_t &green, uint8_t &blue, uint8_t &alpha)
++{
++	const auto &colour = _cur_palette.palette[cargo.legend_colour.p];
++	red = colour.r;
++	green = colour.g;
++	blue = colour.b;
++	alpha = colour.a;
++}
 +
 +class Ttd3dNewGRFContentCallback final : public ContentCallback {
 +public:
@@ -2715,6 +2757,7 @@ index 000000000000..c105b50307fb
 +			const CargoType cargo_type = cs->Index();
 +			auto &row = out.supplied[out.supplied_count++];
 +			row.cargo_type = cargo_type;
++			CopyCargoLegendColour(*cs, row.legend_r, row.legend_g, row.legend_b, row.legend_a);
 +			auto it = town->GetCargoSupplied(cargo_type);
 +			if (it != std::end(town->supplied)) {
 +				row.production_last_month = it->history[LAST_MONTH].production;
@@ -2722,6 +2765,15 @@ index 000000000000..c105b50307fb
 +				row.pct_transported_last_month = static_cast<uint8_t>(ToPercent8(it->history[LAST_MONTH].PctTransported()));
 +				row.production_this_month = it->history[THIS_MONTH].production;
 +				row.transported_this_month = it->history[THIS_MONTH].transported;
++				CopyCargoHistoryRange(it->history, town->valid_history, HISTORY_MONTH,
++						row.history_count, row.history_month_valid_mask, row.production_history, row.transported_history,
++						row.production_last_month, row.transported_last_month);
++				CopyCargoHistoryRange(it->history, town->valid_history, HISTORY_QUARTER,
++						row.history_quarter_count, row.history_quarter_valid_mask, row.production_quarter_history, row.transported_quarter_history,
++						row.production_last_quarter, row.transported_last_quarter);
++				CopyCargoHistoryRange(it->history, town->valid_history, HISTORY_YEAR,
++						row.history_year_count, row.history_year_valid_mask, row.production_year_history, row.transported_year_history,
++						row.production_last_year, row.transported_last_year);
 +			}
 +			try {
 +				CopyUtf8Text(row.cargo_name, StripOpenTTDControlCodes(GetString(cs->name)));
@@ -2895,7 +2947,17 @@ index 000000000000..c105b50307fb
 +		row.pct_transported_last_month = static_cast<uint8_t>(ToPercent8(p.history[LAST_MONTH].PctTransported()));
 +		row.production_this_month = p.history[THIS_MONTH].production;
 +		row.transported_this_month = p.history[THIS_MONTH].transported;
++		CopyCargoHistoryRange(p.history, industry->valid_history, HISTORY_MONTH,
++				row.history_count, row.history_month_valid_mask, row.production_history, row.transported_history,
++				row.production_last_month, row.transported_last_month);
++		CopyCargoHistoryRange(p.history, industry->valid_history, HISTORY_QUARTER,
++				row.history_quarter_count, row.history_quarter_valid_mask, row.production_quarter_history, row.transported_quarter_history,
++				row.production_last_quarter, row.transported_last_quarter);
++		CopyCargoHistoryRange(p.history, industry->valid_history, HISTORY_YEAR,
++				row.history_year_count, row.history_year_valid_mask, row.production_year_history, row.transported_year_history,
++				row.production_last_year, row.transported_last_year);
 +		if (const CargoSpec *cs = CargoSpec::Get(p.cargo); cs != nullptr) {
++			CopyCargoLegendColour(*cs, row.legend_r, row.legend_g, row.legend_b, row.legend_a);
 +			try {
 +				CopyUtf8Text(row.cargo_name, StripOpenTTDControlCodes(GetString(cs->name)));
 +			} catch (...) {
@@ -6004,7 +6066,7 @@ new file mode 100644
 index 000000000000..905d9d22bd5b
 --- /dev/null
 +++ b/src/ttd3d_bridge_protocol.h
-@@ -0,0 +1,1002 @@
+@@ -0,0 +1,1041 @@
 +/*
 + * TTD3D/OpenTTD local snapshot protocol.
 + * This header is included by both the OpenTTD process and the Unreal client.
@@ -6020,11 +6082,11 @@ index 000000000000..905d9d22bd5b
 +
 +namespace Ttd3dBridge {
 +
-+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v143";
-+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v143.RequestMutex";
-+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v143.ServerMutex";
++inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v145";
++inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v145.RequestMutex";
++inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v145.ServerMutex";
 +inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-+inline constexpr uint32_t VERSION = 143;
++inline constexpr uint32_t VERSION = 145;
 +/** request_argument bit used by native build requests that should only quote QueryCost. */
 +inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
 +inline constexpr uint32_t REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1u << 31;
@@ -6346,6 +6408,7 @@ index 000000000000..905d9d22bd5b
 +inline constexpr uint16_t INDUSTRY_DETAIL_FLAG_WALLCLOCK_UNITS = 1u << 2;
 +
 +inline constexpr uint32_t MAX_TOWN_SUPPLIED_CARGOS = 16;
++inline constexpr uint32_t MAX_CARGO_HISTORY_MONTHS = 24;
 +inline constexpr uint32_t MAX_TOWN_CARGO_GOALS = 8;
 +inline constexpr uint32_t MAX_TOWN_COMPANY_RATINGS = 16;
 +inline constexpr uint32_t MAX_TOWN_ACTIONS = 8;
@@ -6374,11 +6437,31 @@ index 000000000000..905d9d22bd5b
 +struct TownSuppliedCargoRecord {
 +	uint8_t cargo_type;
 +	uint8_t pct_transported_last_month; // OpenTTD ToPercent8(history[LAST_MONTH].PctTransported()), 0..100.
-+	uint16_t reserved;
++	uint8_t history_count; // Number of valid monthly samples.
++	uint8_t history_quarter_count; // Number of valid quarterly graph samples.
++	uint8_t history_year_count; // Number of valid yearly graph samples.
++	uint8_t reserved;
++	uint8_t legend_r;
++	uint8_t legend_g;
++	uint8_t legend_b;
++	uint8_t legend_a;
++	uint32_t history_month_valid_mask;
++	uint32_t history_quarter_valid_mask;
++	uint32_t history_year_valid_mask;
 +	uint32_t production_last_month;
 +	uint32_t transported_last_month;
 +	uint32_t production_this_month;
 +	uint32_t transported_this_month;
++	uint32_t production_last_quarter; // Latest native HISTORY_QUARTER graph point.
++	uint32_t transported_last_quarter;
++	uint32_t production_last_year; // Latest native HISTORY_YEAR graph point.
++	uint32_t transported_last_year;
++	uint32_t production_history[MAX_CARGO_HISTORY_MONTHS]; // Index 0 = oldest, higher = more recent.
++	uint32_t transported_history[MAX_CARGO_HISTORY_MONTHS];
++	uint32_t production_quarter_history[MAX_CARGO_HISTORY_MONTHS];
++	uint32_t transported_quarter_history[MAX_CARGO_HISTORY_MONTHS];
++	uint32_t production_year_history[MAX_CARGO_HISTORY_MONTHS];
++	uint32_t transported_year_history[MAX_CARGO_HISTORY_MONTHS];
 +	char cargo_name[64];
 +};
 +
@@ -6447,13 +6530,31 @@ index 000000000000..905d9d22bd5b
 +	uint8_t cargo_type;
 +	uint8_t rate; // Native ProducedCargo::rate (0..255).
 +	uint8_t pct_transported_last_month; // OpenTTD ToPercent8(history[LAST_MONTH].PctTransported()), 0..100.
-+	uint8_t reserved;
++	uint8_t history_count; // Number of valid monthly samples.
++	uint8_t history_quarter_count; // Number of valid quarterly graph samples.
++	uint8_t history_year_count; // Number of valid yearly graph samples.
++	uint8_t legend_r;
++	uint8_t legend_g;
++	uint8_t legend_b;
++	uint8_t legend_a;
++	uint32_t history_month_valid_mask;
++	uint32_t history_quarter_valid_mask;
++	uint32_t history_year_valid_mask;
 +	uint16_t waiting;
 +	uint16_t production_last_month;
 +	uint16_t transported_last_month;
 +	uint16_t production_this_month;
 +	uint16_t transported_this_month;
-+	uint16_t reserved2;
++	uint32_t production_last_quarter; // Latest native HISTORY_QUARTER graph point.
++	uint32_t transported_last_quarter;
++	uint32_t production_last_year; // Latest native HISTORY_YEAR graph point.
++	uint32_t transported_last_year;
++	uint32_t production_history[MAX_CARGO_HISTORY_MONTHS]; // Index 0 = oldest, higher = more recent.
++	uint32_t transported_history[MAX_CARGO_HISTORY_MONTHS];
++	uint32_t production_quarter_history[MAX_CARGO_HISTORY_MONTHS];
++	uint32_t transported_quarter_history[MAX_CARGO_HISTORY_MONTHS];
++	uint32_t production_year_history[MAX_CARGO_HISTORY_MONTHS];
++	uint32_t transported_year_history[MAX_CARGO_HISTORY_MONTHS];
 +	char cargo_name[64];
 +};
 +
@@ -6982,14 +7083,14 @@ index 000000000000..905d9d22bd5b
 +static_assert(sizeof(NewGRFParameterRecord) == 408);
 +static_assert(sizeof(NewGRFContentRecord) == 740);
 +static_assert(sizeof(SharedState::GameOptionRecord) == 5756);
-+static_assert(sizeof(TownSuppliedCargoRecord) == 84);
++static_assert(sizeof(TownSuppliedCargoRecord) == 696);
 +static_assert(sizeof(TownCargoGoalRecord) == 76);
 +static_assert(sizeof(TownCompanyRatingRecord) == 132);
 +static_assert(sizeof(TownActionRecord) == 368);
-+static_assert(sizeof(TownDetailRecord) == 7232);
-+static_assert(sizeof(IndustryProducedCargoRecord) == 80);
++static_assert(sizeof(TownDetailRecord) == 17024);
++static_assert(sizeof(IndustryProducedCargoRecord) == 692);
 +static_assert(sizeof(IndustryAcceptedCargoRecord) == 72);
-+static_assert(sizeof(IndustryDetailRecord) == 2808);
++static_assert(sizeof(IndustryDetailRecord) == 12600);
 +static_assert(std::is_standard_layout_v<TileRecord>);
 +static_assert(std::is_standard_layout_v<VehicleRecord>);
 +static_assert(std::is_standard_layout_v<TownDetailRecord>);
@@ -7002,7 +7103,7 @@ index 000000000000..905d9d22bd5b
 +static_assert(offsetof(SharedState, vehicle_details) == 3051160);
 +static_assert(offsetof(SharedState, groups) == 12881568);
 +static_assert(offsetof(SharedState, engine_count) == 18296496);
-+static_assert(sizeof(SharedState) == 28892520);
++static_assert(sizeof(SharedState) == 28912104);
 +
 +} // namespace Ttd3dBridge
 +

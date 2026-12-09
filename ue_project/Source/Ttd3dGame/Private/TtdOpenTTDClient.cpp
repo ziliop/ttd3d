@@ -2163,6 +2163,11 @@ bool FTtdOpenTTDClient::TryConsumeTownDetail(Ttd3dBridge::TownDetailRecord& OutD
 		SharedState->town_detail.action_count > Ttd3dBridge::MAX_TOWN_ACTIONS) {
 		OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None; ReleaseRequestMutex(); return false;
 	}
+	for (uint32 CargoIndex = 0; CargoIndex < SharedState->town_detail.supplied_count; ++CargoIndex) {
+		if (SharedState->town_detail.supplied[CargoIndex].history_count > Ttd3dBridge::MAX_CARGO_HISTORY_MONTHS) {
+			OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None; ReleaseRequestMutex(); return false;
+		}
+	}
 	FMemory::Memcpy(&OutDetail, &SharedState->town_detail, sizeof(Ttd3dBridge::TownDetailRecord));
 	OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None; ReleaseRequestMutex();
 	return true;
@@ -2188,6 +2193,11 @@ bool FTtdOpenTTDClient::TryConsumeIndustryDetail(Ttd3dBridge::IndustryDetailReco
 		SharedState->industry_detail.produced_count > Ttd3dBridge::MAX_INDUSTRY_PRODUCED_CARGOS ||
 		SharedState->industry_detail.accepted_count > Ttd3dBridge::MAX_INDUSTRY_ACCEPTED_CARGOS) {
 		OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None; ReleaseRequestMutex(); return false;
+	}
+	for (uint32 CargoIndex = 0; CargoIndex < SharedState->industry_detail.produced_count; ++CargoIndex) {
+		if (SharedState->industry_detail.produced[CargoIndex].history_count > Ttd3dBridge::MAX_CARGO_HISTORY_MONTHS) {
+			OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None; ReleaseRequestMutex(); return false;
+		}
 	}
 	FMemory::Memcpy(&OutDetail, &SharedState->industry_detail, sizeof(Ttd3dBridge::IndustryDetailRecord));
 	OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None; ReleaseRequestMutex();

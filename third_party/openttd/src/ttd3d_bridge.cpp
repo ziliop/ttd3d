@@ -9,6 +9,7 @@
 #include "ttd3d_bridge.h"
 #include "ttd3d_bridge_protocol.h"
 #include "pbs.h"
+#include "misc/history_func.hpp"
 
 #if defined(_WIN32)
 
@@ -141,6 +142,49 @@ uint32_t newgrf_content_received_rows = 0;
 bool newgrf_content_callback_registered = false;
 std::chrono::steady_clock::time_point newgrf_content_request_time{};
 std::chrono::steady_clock::time_point newgrf_content_last_row_time{};
+
+template <typename T, typename TOutput>
+void CopyCargoHistoryRange(
+		const HistoryData<T> &native_history,
+		ValidHistoryMask valid_history,
+		const HistoryRange &range,
+		uint8_t &history_count,
+		uint32_t &valid_mask,
+		uint32_t (&production)[Ttd3dBridge::MAX_CARGO_HISTORY_MONTHS],
+		uint32_t (&transported)[Ttd3dBridge::MAX_CARGO_HISTORY_MONTHS],
+		TOutput &latest_production,
+		TOutput &latest_transported)
+{
+	history_count = 0;
+	valid_mask = 0;
+	std::fill(std::begin(production), std::end(production), 0u);
+	std::fill(std::begin(transported), std::end(transported), 0u);
+	T latest{};
+	if (GetHistory(native_history, valid_history, range, 0, latest)) {
+		latest_production = latest.production;
+		latest_transported = latest.transported;
+	}
+
+	/* Match FillFromHistory<24>: keep each chronological slot, including invalid gaps. */
+	for (uint output_index = 0; output_index < Ttd3dBridge::MAX_CARGO_HISTORY_MONTHS; ++output_index) {
+		const uint age = range.periods - output_index - 1;
+		T sample{};
+		if (!GetHistory(native_history, valid_history, range, age, sample)) continue;
+		SetBit(valid_mask, output_index);
+		history_count++;
+		production[output_index] = sample.production;
+		transported[output_index] = sample.transported;
+	}
+}
+
+void CopyCargoLegendColour(const CargoSpec &cargo, uint8_t &red, uint8_t &green, uint8_t &blue, uint8_t &alpha)
+{
+	const auto &colour = _cur_palette.palette[cargo.legend_colour.p];
+	red = colour.r;
+	green = colour.g;
+	blue = colour.b;
+	alpha = colour.a;
+}
 
 class Ttd3dNewGRFContentCallback final : public ContentCallback {
 public:
@@ -2335,6 +2379,7 @@ void ProcessQueryTownDetail(int32_t sequence) noexcept
 			const CargoType cargo_type = cs->Index();
 			auto &row = out.supplied[out.supplied_count++];
 			row.cargo_type = cargo_type;
+			CopyCargoLegendColour(*cs, row.legend_r, row.legend_g, row.legend_b, row.legend_a);
 			auto it = town->GetCargoSupplied(cargo_type);
 			if (it != std::end(town->supplied)) {
 				row.production_last_month = it->history[LAST_MONTH].production;
@@ -2342,6 +2387,15 @@ void ProcessQueryTownDetail(int32_t sequence) noexcept
 				row.pct_transported_last_month = static_cast<uint8_t>(ToPercent8(it->history[LAST_MONTH].PctTransported()));
 				row.production_this_month = it->history[THIS_MONTH].production;
 				row.transported_this_month = it->history[THIS_MONTH].transported;
+				CopyCargoHistoryRange(it->history, town->valid_history, HISTORY_MONTH,
+						row.history_count, row.history_month_valid_mask, row.production_history, row.transported_history,
+						row.production_last_month, row.transported_last_month);
+				CopyCargoHistoryRange(it->history, town->valid_history, HISTORY_QUARTER,
+						row.history_quarter_count, row.history_quarter_valid_mask, row.production_quarter_history, row.transported_quarter_history,
+						row.production_last_quarter, row.transported_last_quarter);
+				CopyCargoHistoryRange(it->history, town->valid_history, HISTORY_YEAR,
+						row.history_year_count, row.history_year_valid_mask, row.production_year_history, row.transported_year_history,
+						row.production_last_year, row.transported_last_year);
 			}
 			try {
 				CopyUtf8Text(row.cargo_name, StripOpenTTDControlCodes(GetString(cs->name)));
@@ -2515,7 +2569,17 @@ void ProcessQueryIndustryDetail(int32_t sequence) noexcept
 		row.pct_transported_last_month = static_cast<uint8_t>(ToPercent8(p.history[LAST_MONTH].PctTransported()));
 		row.production_this_month = p.history[THIS_MONTH].production;
 		row.transported_this_month = p.history[THIS_MONTH].transported;
+		CopyCargoHistoryRange(p.history, industry->valid_history, HISTORY_MONTH,
+				row.history_count, row.history_month_valid_mask, row.production_history, row.transported_history,
+				row.production_last_month, row.transported_last_month);
+		CopyCargoHistoryRange(p.history, industry->valid_history, HISTORY_QUARTER,
+				row.history_quarter_count, row.history_quarter_valid_mask, row.production_quarter_history, row.transported_quarter_history,
+				row.production_last_quarter, row.transported_last_quarter);
+		CopyCargoHistoryRange(p.history, industry->valid_history, HISTORY_YEAR,
+				row.history_year_count, row.history_year_valid_mask, row.production_year_history, row.transported_year_history,
+				row.production_last_year, row.transported_last_year);
 		if (const CargoSpec *cs = CargoSpec::Get(p.cargo); cs != nullptr) {
+			CopyCargoLegendColour(*cs, row.legend_r, row.legend_g, row.legend_b, row.legend_a);
 			try {
 				CopyUtf8Text(row.cargo_name, StripOpenTTDControlCodes(GetString(cs->name)));
 			} catch (...) {
