@@ -37,6 +37,7 @@ public:
 
     void CenterOnWorldLocation(const FVector& WorldPos);
     void SetNativeViewTarget(const FVector& WorldPos, float ArmLength);
+    void FrameNativeWorldBounds(const FVector& MinBounds, const FVector& MaxBounds);
     void SetMapBounds(float WidthCm, float HeightCm);
     void AdjustZoom(float WheelDelta);
 

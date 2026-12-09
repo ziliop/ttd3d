@@ -1,9 +1,13 @@
 #include "TtdCameraPawn.h"
 
 #include "Camera/CameraComponent.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
+#include "Engine/LocalPlayer.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "InputCoreTypes.h"
+#include "presentation_3d/NativeStartupFraming.hpp"
 
 ATtdCameraPawn::ATtdCameraPawn()
 {
@@ -133,6 +137,53 @@ void ATtdCameraPawn::SetNativeViewTarget(const FVector& WorldPos, float ArmLengt
 {
     SetActorLocation(WorldPos);
     SpringArm->TargetArmLength = FMath::Clamp(ArmLength, MinZoom, MaxZoom);
+}
+
+void ATtdCameraPawn::FrameNativeWorldBounds(const FVector& MinBounds, const FVector& MaxBounds)
+{
+    const FVector Center = (MinBounds + MaxBounds) * 0.5f;
+    float AspectRatio = 16.0f / 9.0f;
+    if (GEngine != nullptr && GEngine->GameViewport != nullptr)
+    {
+        FVector2D ViewportSize = FVector2D::ZeroVector;
+        GEngine->GameViewport->GetViewportSize(ViewportSize);
+        if (ViewportSize.X > 0.0 && ViewportSize.Y > 0.0)
+        {
+            AspectRatio = static_cast<float>(ViewportSize.X / ViewportSize.Y);
+        }
+    }
+
+    if (Camera->bConstrainAspectRatio && Camera->AspectRatio > 0.0f)
+    {
+        AspectRatio = Camera->AspectRatio;
+    }
+
+    float FitHorizontalFov = Camera->FieldOfView;
+    const APlayerController* PlayerController = Cast<APlayerController>(GetController());
+    const ULocalPlayer* LocalPlayer = PlayerController != nullptr ? PlayerController->GetLocalPlayer() : nullptr;
+    const EAspectRatioAxisConstraint AxisConstraint = LocalPlayer != nullptr
+        ? LocalPlayer->AspectRatioAxisConstraint.GetValue()
+        : AspectRatio_MaintainYFOV;
+    const bool bMaintainHorizontalFov = AxisConstraint == AspectRatio_MaintainXFOV ||
+        (AxisConstraint == AspectRatio_MajorAxisFOV && AspectRatio > 1.0f);
+    if (!bMaintainHorizontalFov && Camera->AspectRatio > 0.0f)
+    {
+        // Unreal's default MaintainY constraint preserves the vertical field
+        // of view and changes horizontal coverage with the viewport shape.
+        const double HalfHorizontalFov = FMath::DegreesToRadians(Camera->FieldOfView * 0.5);
+        const double HalfVerticalFov = FMath::Atan(FMath::Tan(HalfHorizontalFov) / Camera->AspectRatio);
+        FitHorizontalFov = FMath::RadiansToDegrees(2.0 * FMath::Atan(
+            FMath::Tan(HalfVerticalFov) * AspectRatio));
+    }
+
+    const FRotator ArmRotation = SpringArm->GetRelativeRotation();
+    const ttd3d::presentation::WorldBounds3d Bounds{
+        MinBounds.X, MinBounds.Y, MinBounds.Z,
+        MaxBounds.X, MaxBounds.Y, MaxBounds.Z};
+    const double ArmLength = ttd3d::presentation::ComputeStartupArmLength(
+        Bounds, ArmRotation.Yaw, ArmRotation.Pitch, FitHorizontalFov, AspectRatio,
+        MinZoom, MaxZoom, 0.82);
+    SetNativeViewTarget(Center, static_cast<float>(ArmLength));
 }
 
 void ATtdCameraPawn::SetMapBounds(float WidthCm, float HeightCm)

@@ -1,0 +1,199 @@
+#pragma once
+
+#include "ttd3d_bridge_protocol.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <span>
+
+namespace ttd3d::presentation {
+
+inline constexpr uint32_t kStartupRoadHasTownFlag = 1u << 30;
+inline constexpr uint32_t kStartupRoadTownIdMask = 0xFFFFu;
+
+struct StartupBounds {
+	double min_x = std::numeric_limits<double>::infinity();
+	double min_y = std::numeric_limits<double>::infinity();
+	double min_z_quarters = std::numeric_limits<double>::infinity();
+	double max_x = -std::numeric_limits<double>::infinity();
+	double max_y = -std::numeric_limits<double>::infinity();
+	double max_z_quarters = -std::numeric_limits<double>::infinity();
+	bool has_elevation = false;
+
+	bool IsValid() const noexcept { return min_x <= max_x && min_y <= max_y; }
+	void IncludeXY(double x, double y) noexcept
+	{
+		min_x = std::min(min_x, x);
+		min_y = std::min(min_y, y);
+		max_x = std::max(max_x, x);
+		max_y = std::max(max_y, y);
+	}
+	void Include(double x, double y, double z_quarters) noexcept
+	{
+		IncludeXY(x, y);
+		if (!has_elevation) {
+			min_z_quarters = max_z_quarters = z_quarters;
+			has_elevation = true;
+		} else {
+			min_z_quarters = std::min(min_z_quarters, z_quarters);
+			max_z_quarters = std::max(max_z_quarters, z_quarters);
+		}
+	}
+	void IncludeTile(const Ttd3dBridge::TileRecord &tile) noexcept
+	{
+		const double min_z = std::min({tile.corner_north_height, tile.corner_east_height,
+			tile.corner_south_height, tile.corner_west_height});
+		const double max_z = std::max({tile.corner_north_height, tile.corner_east_height,
+			tile.corner_south_height, tile.corner_west_height});
+		Include(tile.x, tile.y, min_z * 4.0);
+		Include(static_cast<double>(tile.x) + 1.0, static_cast<double>(tile.y) + 1.0, max_z * 4.0);
+	}
+};
+
+struct NativeStartupFrame {
+	bool valid = false;
+	uint32_t town_id = UINT32_MAX;
+	uint64_t town_score = 0;
+	double focus_x = 0.0;
+	double focus_y = 0.0;
+	StartupBounds bounds;
+};
+
+inline NativeStartupFrame SelectNativeStartupFrame(
+	std::span<const Ttd3dBridge::NativeEntityRecord> entities,
+	std::span<const Ttd3dBridge::TileRecord> tiles,
+	uint32_t map_width, uint32_t map_height) noexcept
+{
+	if (map_width == 0 || map_height == 0) return {};
+	const Ttd3dBridge::NativeEntityRecord *best_town = nullptr;
+	uint64_t best_score = 0;
+	double best_center_distance = std::numeric_limits<double>::infinity();
+	const double map_center_x = static_cast<double>(map_width) * 0.5;
+	const double map_center_y = static_cast<double>(map_height) * 0.5;
+	for (const Ttd3dBridge::NativeEntityRecord &entity : entities) {
+		if (entity.kind != static_cast<uint8_t>(Ttd3dBridge::EntityKind::Town) ||
+			entity.tile_x < 0 || entity.tile_y < 0 ||
+			entity.tile_x >= static_cast<int32_t>(map_width) || entity.tile_y >= static_cast<int32_t>(map_height) ||
+			(entity.metric_a == 0 && entity.metric_b == 0)) continue;
+		const uint64_t score = static_cast<uint64_t>(entity.metric_a) + static_cast<uint64_t>(entity.metric_b) * 250u;
+		const double center_distance = std::pow(static_cast<double>(entity.tile_x) - map_center_x, 2.0) +
+			std::pow(static_cast<double>(entity.tile_y) - map_center_y, 2.0);
+		if (best_town == nullptr || score > best_score ||
+			(score == best_score && center_distance < best_center_distance) ||
+			(score == best_score && center_distance == best_center_distance && entity.id < best_town->id)) {
+			best_town = &entity;
+			best_score = score;
+			best_center_distance = center_distance;
+		}
+	}
+	if (best_town == nullptr) return {};
+
+	const double center_x = static_cast<double>(best_town->tile_x) + 0.5;
+	const double center_y = static_cast<double>(best_town->tile_y) + 0.5;
+	const double estimated_radius = std::max(3.0, std::sqrt(static_cast<double>(std::max(best_town->metric_b, 1u))) * 0.85 + 2.0);
+	StartupBounds bounds;
+	bounds.min_x = center_x - estimated_radius;
+	bounds.min_y = center_y - estimated_radius;
+	bounds.max_x = center_x + estimated_radius;
+	bounds.max_y = center_y + estimated_radius;
+
+	for (const Ttd3dBridge::TileRecord &tile : tiles) {
+		if (tile.x >= map_width || tile.y >= map_height) continue;
+		bool belongs_to_town = tile.tile_type == 3 && tile.parent_id == best_town->id;
+		if (tile.tile_type == 2 && (tile.feature_flags & 0x10u) == 0 &&
+			(tile.parent_id & kStartupRoadHasTownFlag) != 0 &&
+			(tile.parent_id & kStartupRoadTownIdMask) == best_town->id) {
+			belongs_to_town = true;
+		}
+		if (belongs_to_town) bounds.IncludeTile(tile);
+	}
+
+	// Include stations and industries whose native parent is this town, while
+	// excluding distant facilities that merely use the same town as a label.
+	const double nearby_radius = estimated_radius * 3.0;
+	for (const Ttd3dBridge::NativeEntityRecord &entity : entities) {
+		if ((entity.kind != static_cast<uint8_t>(Ttd3dBridge::EntityKind::Station) &&
+			entity.kind != static_cast<uint8_t>(Ttd3dBridge::EntityKind::Industry)) ||
+			entity.parent_id != best_town->id || entity.tile_x < 0 || entity.tile_y < 0 ||
+			entity.tile_x >= static_cast<int32_t>(map_width) || entity.tile_y >= static_cast<int32_t>(map_height)) continue;
+		const double dx = static_cast<double>(entity.tile_x) + 0.5 - center_x;
+		const double dy = static_cast<double>(entity.tile_y) + 0.5 - center_y;
+		if (std::abs(dx) > nearby_radius || std::abs(dy) > nearby_radius) continue;
+		bounds.IncludeXY(entity.tile_x, entity.tile_y);
+		bounds.IncludeXY(static_cast<double>(entity.tile_x) + 1.0, static_cast<double>(entity.tile_y) + 1.0);
+	}
+
+	constexpr double margin_tiles = 2.0;
+	bounds.min_x = std::max(0.0, bounds.min_x - margin_tiles);
+	bounds.min_y = std::max(0.0, bounds.min_y - margin_tiles);
+	bounds.max_x = std::min(static_cast<double>(map_width), bounds.max_x + margin_tiles);
+	bounds.max_y = std::min(static_cast<double>(map_height), bounds.max_y + margin_tiles);
+	return {true, best_town->id, best_score,
+		(bounds.min_x + bounds.max_x) * 0.5, (bounds.min_y + bounds.max_y) * 0.5, bounds};
+}
+
+struct WorldBounds3d {
+	double min_x = 0.0;
+	double min_y = 0.0;
+	double min_z = 0.0;
+	double max_x = 0.0;
+	double max_y = 0.0;
+	double max_z = 0.0;
+};
+
+/** Fit a perspective camera whose arm rotates around the target and looks at its center. */
+inline double ComputeStartupArmLength(const WorldBounds3d &bounds,
+	double yaw_degrees, double pitch_degrees, double horizontal_fov_degrees,
+	double aspect_ratio, double min_arm, double max_arm, double fill_fraction = 0.84) noexcept
+{
+	if (!(bounds.min_x <= bounds.max_x && bounds.min_y <= bounds.max_y && bounds.min_z <= bounds.max_z) ||
+		!(min_arm > 0.0) || !(max_arm >= min_arm)) return min_arm;
+	const double aspect = std::max(aspect_ratio, 0.2);
+	const double hfov = std::clamp(horizontal_fov_degrees, 10.0, 150.0) * (3.14159265358979323846 / 180.0);
+	const double vfov = 2.0 * std::atan(std::tan(hfov * 0.5) / aspect);
+	const double half_h = std::tan(hfov * 0.5) * std::clamp(fill_fraction, 0.2, 0.98);
+	const double half_v = std::tan(vfov * 0.5) * std::clamp(fill_fraction, 0.2, 0.98);
+	const double yaw = yaw_degrees * (3.14159265358979323846 / 180.0);
+	const double pitch = pitch_degrees * (3.14159265358979323846 / 180.0);
+	const std::array<double, 3> forward = {std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), std::sin(pitch)};
+	const std::array<double, 3> right = {-std::sin(yaw), std::cos(yaw), 0.0};
+	const std::array<double, 3> up = {-std::sin(pitch) * std::cos(yaw), -std::sin(pitch) * std::sin(yaw), std::cos(pitch)};
+	const double center_x = (bounds.min_x + bounds.max_x) * 0.5;
+	const double center_y = (bounds.min_y + bounds.max_y) * 0.5;
+	const double center_z = (bounds.min_z + bounds.max_z) * 0.5;
+	const std::array<double, 3> center = {center_x, center_y, center_z};
+	const std::array<std::array<double, 3>, 8> corners = {{
+		{{bounds.min_x, bounds.min_y, bounds.min_z}}, {{bounds.min_x, bounds.min_y, bounds.max_z}},
+		{{bounds.min_x, bounds.max_y, bounds.min_z}}, {{bounds.min_x, bounds.max_y, bounds.max_z}},
+		{{bounds.max_x, bounds.min_y, bounds.min_z}}, {{bounds.max_x, bounds.min_y, bounds.max_z}},
+		{{bounds.max_x, bounds.max_y, bounds.min_z}}, {{bounds.max_x, bounds.max_y, bounds.max_z}},
+	}};
+	const auto fits = [&](double arm) noexcept {
+		const std::array<double, 3> camera = {center[0] - forward[0] * arm,
+			center[1] - forward[1] * arm, center[2] - forward[2] * arm};
+		for (const auto &corner : corners) {
+			const std::array<double, 3> relative = {corner[0] - camera[0], corner[1] - camera[1], corner[2] - camera[2]};
+			const double depth = relative[0] * forward[0] + relative[1] * forward[1] + relative[2] * forward[2];
+			if (depth <= 1.0) return false;
+			const double screen_x = std::abs(relative[0] * right[0] + relative[1] * right[1] + relative[2] * right[2]) / depth;
+			const double screen_y = std::abs(relative[0] * up[0] + relative[1] * up[1] + relative[2] * up[2]) / depth;
+			if (screen_x > half_h || screen_y > half_v) return false;
+		}
+		return true;
+	};
+	if (fits(min_arm)) return min_arm;
+	if (!fits(max_arm)) return max_arm;
+	double low = min_arm;
+	double high = max_arm;
+	for (int iteration = 0; iteration < 48; ++iteration) {
+		const double middle = (low + high) * 0.5;
+		if (fits(middle)) high = middle;
+		else low = middle;
+	}
+	return high;
+}
+
+} // namespace ttd3d::presentation
