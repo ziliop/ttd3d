@@ -704,7 +704,7 @@ diff --git a/src/ttd3d_bridge.cpp b/src/ttd3d_bridge.cpp
 new file mode 100644
 --- /dev/null
 +++ b/src/ttd3d_bridge.cpp
-@@ -0,0 +1,6443 @@
+@@ -0,0 +1,6445 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -6454,6 +6454,8 @@ new file mode 100644
 +			shared_state->request_y < MIN_MAP_SIZE_BITS || shared_state->request_y > MAX_MAP_SIZE_BITS ||
 +			shared_state->new_game_settings.landscape > to_underlying(LandscapeType::Toyland) ||
 +			shared_state->new_game_settings.starting_year < 0 || shared_state->new_game_settings.starting_year > CalendarTime::MAX_YEAR.base() ||
++			/* request_width is unsigned in the shared ABI; reject a signed-negative wire encoding before narrowing. */
++			(shared_state->request_width & 0x80000000u) != 0 ||
 +			shared_state->request_width > (_settings_newgame.construction.map_height_limit == 0
 +				? MAX_MAP_HEIGHT_LIMIT : _settings_newgame.construction.map_height_limit) || shared_state->request_argument > 1) {
 +			shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;

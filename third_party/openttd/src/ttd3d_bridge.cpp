@@ -5747,6 +5747,8 @@ void ProcessRequest() noexcept
 			shared_state->request_y < MIN_MAP_SIZE_BITS || shared_state->request_y > MAX_MAP_SIZE_BITS ||
 			shared_state->new_game_settings.landscape > to_underlying(LandscapeType::Toyland) ||
 			shared_state->new_game_settings.starting_year < 0 || shared_state->new_game_settings.starting_year > CalendarTime::MAX_YEAR.base() ||
+			/* request_width is unsigned in the shared ABI; reject a signed-negative wire encoding before narrowing. */
+			(shared_state->request_width & 0x80000000u) != 0 ||
 			shared_state->request_width > (_settings_newgame.construction.map_height_limit == 0
 				? MAX_MAP_HEIGHT_LIMIT : _settings_newgame.construction.map_height_limit) || shared_state->request_argument > 1) {
 			shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;

@@ -4711,6 +4711,17 @@ def main() -> int:
                 )
                 new_game_generation = state.map_generation
                 previous_editor_generation = state.map_generation
+                negative_flat_height_result, negative_flat_height_error, _, _ = request_command(
+                    61, 0, 7, 6, command_width=0xFFFFFFFF,
+                    command_new_game_options={"landscape": 1, "starting_year": 1961})
+                if (negative_flat_height_result != 0 or negative_flat_height_error != INVALID_REQUEST or
+                        state.map_generation != previous_editor_generation):
+                    raise RuntimeError(
+                        "Scenario Editor accepted a negative flat-world height encoding or changed the active world: "
+                        f"result={negative_flat_height_result}/{negative_flat_height_error:#x}, "
+                        f"generation={previous_editor_generation}->{state.map_generation}"
+                    )
+                print("PASS: Scenario Editor rejected negative flat height (-1 on the uint32 wire) without changing the world")
                 editor_result, editor_error, _, _ = request_command(
                     61, 0, 7, 6, command_width=3,
                     command_new_game_options={"landscape": 1, "starting_year": 1961})
