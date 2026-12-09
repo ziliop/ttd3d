@@ -5826,6 +5826,81 @@ const TCHAR* FormatNativeTownRatingTier(int16 Rating)
 }
 }
 
+
+TSharedRef<SWidget> STtdHudWidget::BuildCargoHistoryChart(const uint32* Production, const uint32* Transported, uint8 HistoryCount, const FString& CargoName) const
+{
+    TSharedRef<SVerticalBox> Chart = SNew(SVerticalBox);
+    Chart->AddSlot().AutoHeight().Padding(0.0f, 2.0f)
+    [
+        SNew(STextBlock)
+        .Font(FCoreStyle::GetDefaultFontStyle("Bold", 10))
+        .Text(FText::FromString(FString::Printf(TEXT("%s history (oldest → recent)"), *CargoName)))
+    ];
+
+    if (HistoryCount == 0)
+    {
+        Chart->AddSlot().AutoHeight()
+        [
+            SNew(STextBlock).Text(FText::FromString(TEXT("No history data")))
+        ];
+        return Chart;
+    }
+
+    uint32 MaxVal = 1;
+    for (uint8 i = 0; i < HistoryCount; ++i)
+    {
+        MaxVal = FMath::Max(MaxVal, Production[i]);
+        MaxVal = FMath::Max(MaxVal, Transported[i]);
+    }
+
+    TSharedRef<SHorizontalBox> Bars = SNew(SHorizontalBox);
+    const uint8 Show = FMath::Min(HistoryCount, static_cast<uint8>(12));
+    const uint8 Start = HistoryCount - Show;
+    for (uint8 i = Start; i < HistoryCount; ++i)
+    {
+        const float ProdH = static_cast<float>(Production[i]) / MaxVal * 40.0f;
+        const float TransH = static_cast<float>(Transported[i]) / MaxVal * 40.0f;
+        Bars->AddSlot().AutoWidth().Padding(1.0f, 0.0f)
+        [
+            SNew(SVerticalBox)
+            + SVerticalBox::Slot().AutoHeight()
+            [
+                SNew(SBox)
+                .HeightOverride(FMath::Max(2.0f, ProdH))
+                .WidthOverride(8.0f)
+                [
+                    SNew(SBorder)
+                    .BorderBackgroundColor(FLinearColor(0.2f, 0.6f, 0.9f, 1.0f))
+                ]
+            ]
+            + SVerticalBox::Slot().AutoHeight()
+            [
+                SNew(SBox)
+                .HeightOverride(FMath::Max(2.0f, TransH))
+                .WidthOverride(8.0f)
+                [
+                    SNew(SBorder)
+                    .BorderBackgroundColor(FLinearColor(0.9f, 0.5f, 0.2f, 1.0f))
+                ]
+            ]
+        ];
+    }
+
+    Chart->AddSlot().AutoHeight().Padding(0.0f, 2.0f)
+    [
+        Bars
+    ];
+
+    Chart->AddSlot().AutoHeight()
+    [
+        SNew(STextBlock)
+        .Font(FCoreStyle::GetDefaultFontStyle("Regular", 8))
+        .Text(FText::FromString(TEXT("Blue = produced  Orange = transported")))
+    ];
+
+    return Chart;
+}
+
 TSharedRef<SWidget> STtdHudWidget::BuildNativeTownDetailWindow()
 {
     TSharedRef<SVerticalBox> ActionButtons = SNew(SVerticalBox);
@@ -6006,6 +6081,43 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTownDetailWindow()
                         SNew(SVerticalBox)
                         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
                         [ SNew(STextBlock).Text(this, &STtdHudWidget::GetNativeTownDetailText).AutoWrapText(true) ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
+                        [
+                            SNew(SVerticalBox)
+                            .Visibility_Lambda([this]()
+                            {
+                                const auto* PC = OwnerController.Get();
+                                const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                                if (!PC || !WA || PC->OpenNativeTownId < 0) return EVisibility::Collapsed;
+                                const auto* Detail = WA->GetNativeTownDetail(static_cast<uint32>(PC->OpenNativeTownId));
+                                return (Detail && Detail->supplied_count > 0) ? EVisibility::Visible : EVisibility::Collapsed;
+                            })
+                            + SVerticalBox::Slot().AutoHeight()
+                            [
+                                SNew(STextBlock)
+                                .Font(FCoreStyle::GetDefaultFontStyle("Bold", 11))
+                                .Text(FText::FromString(TEXT("Cargo history")))
+                            ]
+                            + SVerticalBox::Slot().AutoHeight()
+                            [
+                                SNew(SBox)
+                                .HeightOverride(80.0f)
+                                [
+                                    SNew(STextBlock)
+                                    .Text_Lambda([this]()
+                                    {
+                                        const auto* PC = OwnerController.Get();
+                                        const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                                        if (!PC || !WA || PC->OpenNativeTownId < 0) return FText::GetEmpty();
+                                        const auto* Detail = WA->GetNativeTownDetail(static_cast<uint32>(PC->OpenNativeTownId));
+                                        if (!Detail || Detail->supplied_count == 0) return FText::FromString(TEXT("No cargo data"));
+                                        const auto& S = Detail->supplied[0];
+                                        if (S.history_count == 0) return FText::FromString(TEXT("No history yet"));
+                                        return FText::FromString(FString::Printf(TEXT("%s: %u months of data (chart bars above)"), UTF8_TO_TCHAR(S.cargo_name), S.history_count));
+                                    })
+                                ]
+                            ]
+                        ]
                         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 6.0f, 0.0f, 2.0f)
                         [
                             SNew(SVerticalBox)

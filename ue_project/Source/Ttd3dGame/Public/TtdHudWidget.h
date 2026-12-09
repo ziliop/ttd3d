@@ -24,6 +24,7 @@ private:
     TSharedRef<SWidget> BuildNativeCompanyIdentityEditor();
     TSharedRef<SWidget> BuildNativeMapLegend();
     TSharedRef<SWidget> BuildStationWindow(bool bNative);
+    TSharedRef<SWidget> BuildCargoHistoryChart(const uint32* Production, const uint32* Transported, uint8 HistoryCount, const FString& CargoName) const;
     TSharedRef<SWidget> BuildNativeTownDetailWindow();
     TSharedRef<SWidget> BuildNativeIndustryDetailWindow();
     uint16 GetNativeAutoReplaceGroupId() const;

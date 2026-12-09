@@ -308,9 +308,11 @@ if ctypes.sizeof(NewGRFContentRecord) != 740:
 class TownSuppliedCargoRecord(ctypes.Structure):
     _fields_ = [
         ("cargo_type", ctypes.c_uint8), ("pct_transported_last_month", ctypes.c_uint8),
-        ("reserved", ctypes.c_uint16),
+        ("history_count", ctypes.c_uint8), ("reserved", ctypes.c_uint8),
         ("production_last_month", ctypes.c_uint32), ("transported_last_month", ctypes.c_uint32),
         ("production_this_month", ctypes.c_uint32), ("transported_this_month", ctypes.c_uint32),
+        ("production_history", ctypes.c_uint32 * 24),
+        ("transported_history", ctypes.c_uint32 * 24),
         ("cargo_name", ctypes.c_char * 64),
     ]
 
@@ -364,11 +366,13 @@ class TownDetailRecord(ctypes.Structure):
 class IndustryProducedCargoRecord(ctypes.Structure):
     _fields_ = [
         ("cargo_type", ctypes.c_uint8), ("rate", ctypes.c_uint8),
-        ("pct_transported_last_month", ctypes.c_uint8), ("reserved", ctypes.c_uint8),
+        ("pct_transported_last_month", ctypes.c_uint8), ("history_count", ctypes.c_uint8),
         ("waiting", ctypes.c_uint16),
         ("production_last_month", ctypes.c_uint16), ("transported_last_month", ctypes.c_uint16),
         ("production_this_month", ctypes.c_uint16), ("transported_this_month", ctypes.c_uint16),
-        ("reserved2", ctypes.c_uint16), ("cargo_name", ctypes.c_char * 64),
+        ("production_history", ctypes.c_uint32 * 24),
+        ("transported_history", ctypes.c_uint32 * 24),
+        ("cargo_name", ctypes.c_char * 64),
     ]
 
 
@@ -400,12 +404,12 @@ class IndustryDetailRecord(ctypes.Structure):
 
 
 for _cls, _expected in (
-    (TownSuppliedCargoRecord, 84),
+    (TownSuppliedCargoRecord, 276),
     (TownCargoGoalRecord, 76),
     (TownCompanyRatingRecord, 132),
     (TownActionRecord, 368),
     (TownDetailRecord, 7232),
-    (IndustryProducedCargoRecord, 80),
+    (IndustryProducedCargoRecord, 272),
     (IndustryAcceptedCargoRecord, 72),
     (IndustryDetailRecord, 2808),
 ):
