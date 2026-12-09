@@ -212,9 +212,12 @@ bool FTtdOpenTTDClient::RequestFleetSnapshot()
 #endif
 }
 
-bool FTtdOpenTTDClient::RequestMapOverview()
+bool FTtdOpenTTDClient::RequestMapOverview(uint32 AuthorityTownId)
 {
-	return RequestSimpleCommand(Ttd3dBridge::RequestKind::MapOverview);
+	if (AuthorityTownId != UINT32_MAX && AuthorityTownId > UINT16_MAX) return false;
+	const uint32 Argument = AuthorityTownId == UINT32_MAX ? 0u :
+		(Ttd3dBridge::REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW | AuthorityTownId);
+	return RequestSimpleCommand(Ttd3dBridge::RequestKind::MapOverview, Argument);
 }
 
 bool FTtdOpenTTDClient::RequestRuntimeState()
