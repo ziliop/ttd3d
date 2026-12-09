@@ -32,6 +32,7 @@
 #include "UObject/ConstructorHelpers.h"
 #include "presentation_3d/FacilityModels.hpp"
 #include "presentation_3d/ProceduralModels.hpp"
+#include "presentation_3d/NativeRoadSurface.hpp"
 #include "presentation_3d/NativeTerrainAppearance.hpp"
 #include "presentation_3d/NativeVehiclePresentation.hpp"
 #include "presentation_3d/TownBuildingModels.hpp"
@@ -4557,7 +4558,8 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
                     }
                     else
                     {
-                        AppendNativeRibbon(NativeRoadMesh, A, B, 330.0f, Asphalt, WorldUVScale);
+                        AppendNativeRibbon(NativeRoadMesh, A, B,
+                            ttd3d::presentation::kNativeRoadHalfWidthCm * 2.0f, Asphalt, WorldUVScale);
                     }
                     Previous = Next;
                     PreviousZ = NextZ;
@@ -4585,90 +4587,30 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
                 ZN, ZE, ZS, ZW, CenterZOffset, 300.0f, WorldUVScale, BallastColor);
 
         }
-        const FLinearColor AsphaltColor(0.18f, 0.19f, 0.19f, 1.0f);
-        const uint8 TramRoadBits = (Tile.feature_flags & 0x02) != 0
-            ? static_cast<uint8>(Tile.signal_reserved & 0x0F) : 0;
-        for (uint8 Bit = 0; Bit < 4; ++Bit)
+        if (Tile.road_bits != 0 || ((Tile.feature_flags & ttd3d::presentation::kNativeRoadFeatureTram) != 0 &&
+            (Tile.signal_reserved & 0x0Fu) != 0))
         {
-            if ((Tile.road_bits & (1u << Bit)) == 0) continue;
-            FVector End = Center;
-            switch (Bit)
-            {
-                case 0: End = FVector(X + TileSize * 0.5f, Y, (ZN + ZW) * 0.5f + CenterZOffset); break; // north edge
-                case 1: End = FVector(X, Y + TileSize * 0.5f, (ZN + ZE) * 0.5f + CenterZOffset); break; // west edge
-                case 2: End = FVector(X + TileSize * 0.5f, Y + TileSize, (ZW + ZS) * 0.5f + CenterZOffset); break; // south edge
-                case 3: End = FVector(X + TileSize, Y + TileSize * 0.5f, (ZE + ZS) * 0.5f + CenterZOffset); break; // east edge
-            }
-            AppendNativeRibbon(NativeRoadMesh, Center, End, 330.0f, AsphaltColor, WorldUVScale);
+            static_assert(ttd3d::presentation::kNativeSurfaceSnow == Ttd3dBridge::SurfaceSnow);
+            static_assert(ttd3d::presentation::kNativeSurfaceDesert == Ttd3dBridge::SurfaceDesert);
 
-            // Add subtle raised-edge paint along each native road arm. These
-            // strips stay within the asphalt width, so neighboring OpenTTD
-            // road bits join cleanly at tile boundaries and on slopes.
-            FVector RoadDirection = End - Center;
-            RoadDirection.Z = 0.0f;
-            RoadDirection = RoadDirection.GetSafeNormal();
-            const FVector RoadAcross(-RoadDirection.Y, RoadDirection.X, 0.0f);
-            const FLinearColor RoadEdgeColor(0.42f, 0.44f, 0.43f, 1.0f);
-            for (float Side : {-1.0f, 1.0f})
-            {
-                FVector EdgeStart = Center + RoadAcross * (Side * 151.0f);
-                FVector EdgeEnd = End + RoadAcross * (Side * 151.0f);
-                EdgeStart.Z += 5.0f;
-                EdgeEnd.Z += 5.0f;
-                AppendNativeRibbon(NativeRoadMesh, EdgeStart, EdgeEnd, 13.0f,
-                    RoadEdgeColor, WorldUVScale);
-            }
+            ttd3d::presentation::NativeRoadTileInput RoadInput{};
+            RoadInput.tile_x = static_cast<int32>(Tile.x);
+            RoadInput.tile_y = static_cast<int32>(Tile.y);
+            RoadInput.tile_size_cm = TileSize;
+            RoadInput.base_z_offset_cm = CenterZOffset;
+            RoadInput.z_north = ZN;
+            RoadInput.z_east = ZE;
+            RoadInput.z_south = ZS;
+            RoadInput.z_west = ZW;
+            RoadInput.road_bits = Tile.road_bits;
+            RoadInput.tram_bits = (Tile.feature_flags & ttd3d::presentation::kNativeRoadFeatureTram) != 0
+                ? static_cast<uint8>(Tile.signal_reserved & 0x0Fu) : 0u;
+            RoadInput.rail_track_bits = Tile.rail_track_bits;
+            RoadInput.road_type = Tile.road_type;
+            RoadInput.feature_flags = Tile.feature_flags;
+            RoadInput.is_town_owned = (Tile.parent_id & Ttd3dBridge::ROAD_PARENT_TOWN_OWNED_FLAG) != 0;
 
-            if ((TramRoadBits & (1u << Bit)) != 0)
-            {
-                FVector Across = End - Center;
-                Across.Z = 0.0f;
-                Across = FVector(-Across.Y, Across.X, 0.0f).GetSafeNormal();
-                for (float RailSide : {-58.0f, 58.0f})
-                {
-                    const FVector Offset = Across * RailSide;
-                    FVector RailStart = Center + Offset; RailStart.Z += 22.0f;
-                    FVector RailEnd = End + Offset; RailEnd.Z += 22.0f;
-                    AppendNativeRibbon(NativeTrackMesh, RailStart, RailEnd, 22.0f,
-                        FLinearColor(0.31f, 0.33f, 0.35f, 1.0f), WorldUVScale);
-                }
-            }
-        }
-
-        // Center markings are drawn only across an uninterrupted straight road.
-        // Omitting them at turns and junctions keeps the OpenTTD road topology
-        // legible and avoids stripes running through a crossing.
-        const bool bStraightNorthSouth = (Tile.road_bits & 0x05u) == 0x05u && (Tile.road_bits & 0x0Au) == 0;
-        const bool bStraightWestEast = (Tile.road_bits & 0x0Au) == 0x0Au && (Tile.road_bits & 0x05u) == 0;
-        if (TramRoadBits == 0 && (bStraightNorthSouth || bStraightWestEast))
-        {
-            FVector MarkStart;
-            FVector MarkEnd;
-            if (bStraightNorthSouth)
-            {
-                MarkStart = FVector(X + TileSize * 0.5f, Y, (ZN + ZW) * 0.5f + CenterZOffset + 9.0f);
-                MarkEnd = FVector(X + TileSize * 0.5f, Y + TileSize, (ZE + ZS) * 0.5f + CenterZOffset + 9.0f);
-            }
-            else
-            {
-                MarkStart = FVector(X, Y + TileSize * 0.5f, (ZN + ZE) * 0.5f + CenterZOffset + 9.0f);
-                MarkEnd = FVector(X + TileSize, Y + TileSize * 0.5f, (ZW + ZS) * 0.5f + CenterZOffset + 9.0f);
-            }
-            const FLinearColor CenterlineColor(0.76f, 0.77f, 0.73f, 1.0f);
-            constexpr float DashStartFraction = 0.035f;
-            constexpr float DashPeriodFraction = 0.25f;
-            constexpr float DashLengthFraction = 0.14f;
-            for (int32 Dash = 0; Dash < 4; ++Dash)
-            {
-                const float StartAlpha = DashStartFraction + DashPeriodFraction * Dash;
-                const float EndAlpha = FMath::Min(StartAlpha + DashLengthFraction, 0.97f);
-                FVector DashStart = FMath::Lerp(MarkStart, MarkEnd, StartAlpha);
-                FVector DashEnd = FMath::Lerp(MarkStart, MarkEnd, EndAlpha);
-                DashStart.Z += 2.0f;
-                DashEnd.Z += 2.0f;
-                AppendNativeRibbon(NativeRoadMesh, DashStart, DashEnd, 18.0f,
-                    CenterlineColor, WorldUVScale);
-            }
+            ttd3d::presentation::AppendNativeRoadTileSurface(RoadInput, NativeRoadMesh, &NativeTrackMesh);
         }
 
     }
