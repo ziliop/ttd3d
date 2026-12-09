@@ -4711,7 +4711,9 @@ def main() -> int:
                 )
                 new_game_generation = state.map_generation
                 previous_editor_generation = state.map_generation
-                editor_result, editor_error, _, _ = request_command(61, 0, 0, 0)  # StartScenarioEditor
+                editor_result, editor_error, _, _ = request_command(
+                    61, 0, 7, 6, command_width=3,
+                    command_new_game_options={"landscape": 1, "starting_year": 1961})
                 if editor_result != 1 or editor_error not in (0, 0xFFFF):
                     raise RuntimeError(f"Native Scenario Editor transition failed: {editor_result}/{editor_error:#x}")
                 editor_deadline = time.monotonic() + 60
@@ -4727,6 +4729,42 @@ def main() -> int:
                         f"generation={previous_editor_generation}->{state.map_generation}, tiles={state.tile_count}, "
                         f"company_valid={state.company_valid}, status={state.status}"
                     )
+                if (state.map_width, state.map_height, state.native_landscape, state.calendar_year) != (128, 64, 1, 1961):
+                    raise RuntimeError(
+                        "Configured flat Scenario Editor world did not preserve map size, climate, and date: "
+                        f"map={state.map_width}x{state.map_height}, climate={state.native_landscape}, year={state.calendar_year}"
+                    )
+                request_snapshot(1, 1)
+                flat_tile = next((tile for tile in state.tiles[:state.tile_count] if (tile.x, tile.y) == (1, 1)), None)
+                if flat_tile is None or any(height != 3 for height in (
+                        flat_tile.corner_north_height, flat_tile.corner_east_height,
+                        flat_tile.corner_south_height, flat_tile.corner_west_height)):
+                    raise RuntimeError(f"Configured flat Scenario Editor height was not applied: {flat_tile}")
+                print("PASS: Scenario Editor generated a 128x64 arctic flat world at year 1961 and native height 3")
+                random_generation = state.map_generation
+                random_result, random_error, _, _ = request_command(
+                    61, 1, 6, 7, command_width=0,
+                    command_new_game_options={"landscape": 2, "starting_year": 1972})
+                if random_result != 1 or random_error not in (0, 0xFFFF):
+                    raise RuntimeError(f"Configured random Scenario Editor generation was rejected: {random_result}/{random_error:#x}")
+                random_deadline = time.monotonic() + 60
+                while state.map_generation == random_generation and time.monotonic() < random_deadline:
+                    time.sleep(0.2)
+                    try:
+                        request_snapshot(0, 0)
+                    except TimeoutError:
+                        continue
+                if state.map_generation == random_generation or (state.map_width, state.map_height, state.native_landscape, state.calendar_year) != (64, 128, 2, 1972):
+                    raise TimeoutError(
+                        "Configured random Scenario Editor world did not preserve its options: "
+                        f"generation={random_generation}->{state.map_generation}, map={state.map_width}x{state.map_height}, "
+                        f"climate={state.native_landscape}, year={state.calendar_year}"
+                    )
+                request_snapshot(0, 0)
+                random_signature = native_terrain_signature()
+                if not any(max(corners[1:]) > 0 for corners in random_signature):
+                    raise RuntimeError("Random Scenario Editor generation produced only zero-height flat terrain")
+                print("PASS: Scenario Editor generated 64x128 random tropical terrain at year 1972")
                 editor_hq_result, editor_hq_error, _, _ = request_command(54, 0, 1, 1)
                 editor_borrow_result, editor_borrow_error, _, _ = request_command(20, 0, 0, 0)
                 editor_repay_result, editor_repay_error, _, _ = request_command(21, 0, 0, 0)
@@ -7659,7 +7697,9 @@ def main() -> int:
                     67, 4, company_setting.value, 0, setting_name="company.engine_renew")
                 if company_option_result != 0 or company_option_error != NETWORK_COMMAND_NOT_SUPPORTED:
                     raise RuntimeError("Dedicated mode accepted a company setting without a local company")
-                editor_result, editor_error, _, _ = request_command(61, 0, 0, 0)  # StartScenarioEditor
+                editor_result, editor_error, _, _ = request_command(
+                    61, 0, 8, 8, command_width=1,
+                    command_new_game_options={"landscape": 0, "starting_year": 1950})  # StartScenarioEditor
                 if editor_result != 0 or editor_error != NETWORK_COMMAND_NOT_SUPPORTED:
                     raise RuntimeError("Dedicated mode accepted a local Scenario Editor request")
                 autoreplace_result, autoreplace_error, _, _ = request_command(76, 0, 0, 0, command_width=1)

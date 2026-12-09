@@ -12,6 +12,7 @@
 #include "misc/history_func.hpp"
 
 extern void MakeNewgameSettingsLive();
+extern void TTD3DSetScenarioEditorRandomLand(bool random_land);
 
 #if defined(_WIN32)
 
@@ -5742,8 +5743,22 @@ void ProcessRequest() noexcept
 		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
 		if (_networking) {
 			shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+		} else if (shared_state->request_x < MIN_MAP_SIZE_BITS || shared_state->request_x > MAX_MAP_SIZE_BITS ||
+			shared_state->request_y < MIN_MAP_SIZE_BITS || shared_state->request_y > MAX_MAP_SIZE_BITS ||
+			shared_state->new_game_settings.landscape > to_underlying(LandscapeType::Toyland) ||
+			shared_state->new_game_settings.starting_year < 0 || shared_state->new_game_settings.starting_year > CalendarTime::MAX_YEAR.base() ||
+			shared_state->request_width > (_settings_newgame.construction.map_height_limit == 0
+				? MAX_MAP_HEIGHT_LIMIT : _settings_newgame.construction.map_height_limit) || shared_state->request_argument > 1) {
+			shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
 		} else {
-			/* Let OpenTTD perform its normal mode transition and editor-world setup. */
+			_settings_newgame.game_creation.map_x = static_cast<uint8_t>(shared_state->request_x);
+			_settings_newgame.game_creation.map_y = static_cast<uint8_t>(shared_state->request_y);
+			_settings_newgame.game_creation.landscape = static_cast<LandscapeType>(shared_state->new_game_settings.landscape);
+			_settings_newgame.game_creation.starting_year = TimerGameCalendar::Year(shared_state->new_game_settings.starting_year);
+			_settings_newgame.game_creation.se_flat_world_height = static_cast<uint8_t>(shared_state->request_width);
+			/* Scenario editor creation uses OpenTTD's own settings handoff before allocation. */
+			MakeNewgameSettingsLive();
+			TTD3DSetScenarioEditorRandomLand(shared_state->request_argument == 1);
 			_switch_mode = SwitchMode::Editor;
 			shared_state->command_result = 1;
 		}

@@ -116,6 +116,8 @@ private:
     mutable bool bNativeNewGameFreeformEdges = true;
     mutable bool bNativeNewGameWorldOptionsInitialized = false;
     mutable bool bNativeNewGameSettingsInitialized = false;
+    mutable bool bNativeScenarioRandomTerrain = false;
+    mutable uint8 NativeScenarioFlatHeight = 1;
     FText GetNativeStatusText() const;
     FText GetNativeFinancesText() const;
     EVisibility GetGameMenuVisibility() const;
@@ -179,6 +181,7 @@ private:
     TSharedRef<SVerticalBox> BuildNativeFileRows();
     TSharedRef<SWidget> BuildNativeFileDialog();
     TSharedRef<SWidget> BuildNativeScenarioPreviewPanel();
+    TSharedRef<SWidget> BuildNativeScenarioSetupWidget();
     TSharedRef<SWidget> BuildNativeScenarioHeightmapButtons();
     TSharedRef<SWidget> BuildNativeVehicleBreakdownsOption();
     TSharedRef<SWidget> BuildNativeEconomyInflationOption();
