@@ -2001,6 +2001,119 @@ def main() -> int:
                     raise RuntimeError("OpenTTD rename probe did not restore the original visible company identity")
                 print("PASS: native company and president rename/reset commands round-trip and restore the original display names")
 
+            def request_map_overview(authority_town_id: int | None = None) -> list[int]:
+                nonlocal sequence, owns_request_mutex
+                mutex_result = kernel32.WaitForSingleObject(request_mutex, 0)
+                if mutex_result not in (0, 0x80):
+                    raise TimeoutError("Another bridge client owns the shared request slot")
+                owns_request_mutex = True
+                sequence += 1
+                state.request_x = state.request_y = 0
+                state.request_width = state.request_height = 0
+                state.request_argument = (REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW | authority_town_id
+                                          if authority_town_id is not None else 0)
+                state.request_kind = 39
+                kernel32.FlushProcessWriteBuffers()
+                state.request_sequence = sequence
+                deadline = time.monotonic() + 5
+                while state.response_sequence != sequence and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                ready = state.response_sequence == sequence and state.status == 7
+                kernel32.ReleaseMutex(request_mutex)
+                owns_request_mutex = False
+                if not ready or state.map_overview_count != MAP_OVERVIEW_CELLS:
+                    raise TimeoutError(f"Native map overview incomplete: ready={ready} response={state.response_sequence}/{sequence} status={state.status} count={state.map_overview_count}")
+                invalid_overview = [(index, cell.feature_flags, cell.elevation_quarters, cell.tile_type, cell.slope, cell.owner, cell.reserved)
+                    for index, cell in enumerate(state.map_overview)
+                    if cell.tile_type > 10 or cell.slope > 31 or cell.feature_flags & ~0x07FF or
+                       cell.elevation_quarters > 4 * 255 or not (cell.feature_flags & (1 << cell.tile_type)) or
+                       (authority_town_id is None and cell.reserved != 0) or
+                       max(cell.corner_north_height, cell.corner_east_height, cell.corner_south_height, cell.corner_west_height) > 255 or
+                       cell.elevation_quarters != cell.corner_north_height + cell.corner_east_height + cell.corner_south_height + cell.corner_west_height]
+                if invalid_overview:
+                    raise RuntimeError(f"Native map overview contains invalid records: {invalid_overview[:8]}")
+                if state.map_width > 0 and state.map_height > 0 and state.tile_count == state.map_width * state.map_height:
+                    native_tile_records = {(tile.x, tile.y): tile for tile in state.tiles[:state.tile_count]}
+                    native_tiles = {key: tile.tile_type for key, tile in native_tile_records.items()}
+                    if len(native_tiles) != state.map_width * state.map_height:
+                        raise RuntimeError("Complete native map snapshot has duplicate or missing tile coordinates")
+                    side = MAP_OVERVIEW_SIDE
+                    for cell_y in range(side):
+                        y0 = cell_y * state.map_height // side
+                        y1 = max(y0 + 1, (cell_y + 1) * state.map_height // side)
+                        for cell_x in range(side):
+                            x0 = cell_x * state.map_width // side
+                            x1 = max(x0 + 1, (cell_x + 1) * state.map_width // side)
+                            expected_types = 0
+                            for tile_y in range(y0, y1):
+                                for tile_x in range(x0, x1):
+                                    tile_type = native_tiles[(tile_x, tile_y)]
+                                    if tile_type < 16:
+                                        expected_types |= 1 << tile_type
+                            cell = state.map_overview[cell_y * side + cell_x]
+                            if cell.feature_flags != expected_types:
+                                raise RuntimeError(
+                                    f"Native map overview cell ({cell_x},{cell_y}) has feature mask "
+                                    f"{cell.feature_flags:#06x}; complete tile coverage requires {expected_types:#06x}"
+                                )
+                        center_x = min(state.map_width - 1, ((2 * cell_x + 1) * state.map_width) // (2 * side))
+                        center_y = min(state.map_height - 1, ((2 * cell_y + 1) * state.map_height) // (2 * side))
+                        center_tile = native_tile_records.get((center_x, center_y))
+                        if center_tile is None:
+                            raise RuntimeError(f"Complete native map snapshot lacks overview center tile ({center_x},{center_y})")
+                        if (cell.tile_type, cell.slope, cell.corner_north_height, cell.corner_east_height,
+                            cell.corner_south_height, cell.corner_west_height) != (
+                                center_tile.tile_type, center_tile.slope, center_tile.corner_north_height,
+                                center_tile.corner_east_height, center_tile.corner_south_height,
+                                center_tile.corner_west_height):
+                            raise RuntimeError(f"Native overview terrain sample ({cell_x},{cell_y}) disagrees with its authoritative center tile")
+                    print(f"PASS: all {side * side} native overview cells exactly aggregate every tile type in their covered map area")
+                sample_x = min(state.map_width - 1, state.map_width // (2 * MAP_OVERVIEW_SIDE))
+                sample_y = min(state.map_height - 1, state.map_height // (2 * MAP_OVERVIEW_SIDE))
+                if sample_x < 128 and sample_y < 128:
+                    region_sample = next((tile for tile in state.tiles[:state.tile_count]
+                                          if tile.x == sample_x and tile.y == sample_y), None)
+                    if region_sample is not None:
+                        overview_sample = state.map_overview[0]
+                        if (overview_sample.tile_type, overview_sample.slope) != (region_sample.tile_type, region_sample.slope):
+                            raise RuntimeError("Native map overview sample disagrees with its corresponding authoritative region tile")
+                        region_elevation_quarters = (region_sample.corner_north_height + region_sample.corner_east_height +
+                                                     region_sample.corner_south_height + region_sample.corner_west_height)
+                        if overview_sample.elevation_quarters != region_elevation_quarters or (
+                            overview_sample.corner_north_height, overview_sample.corner_east_height,
+                            overview_sample.corner_south_height, overview_sample.corner_west_height) != (
+                                region_sample.corner_north_height, region_sample.corner_east_height,
+                                region_sample.corner_south_height, region_sample.corner_west_height):
+                            raise RuntimeError("Native map overview elevation disagrees with its corresponding authoritative region tile")
+                return [cell.feature_flags for cell in state.map_overview]
+
+            def verify_native_authority_overview() -> None:
+                _, towns = request_entity_directory(3)
+                if not towns:
+                    raise RuntimeError("Authority overview conformance requires a populated town directory")
+                town = towns[0]
+                detail = request_town_detail(town.id)
+                if not detail.valid or detail.reserved <= 0 or state.map_width <= 0 or state.map_height <= 0:
+                    raise RuntimeError(f"Town {town.id} has no valid native Local Authority distance or map dimensions")
+
+                request_map_overview(town.id)
+                coverage = [cell.reserved for cell in state.map_overview]
+                center_x = min(MAP_OVERVIEW_SIDE - 1,
+                    ((2 * detail.tile_x + 1) * MAP_OVERVIEW_SIDE) // (2 * state.map_width))
+                center_y = min(MAP_OVERVIEW_SIDE - 1,
+                    ((2 * detail.tile_y + 1) * MAP_OVERVIEW_SIDE) // (2 * state.map_height))
+                center_coverage = coverage[center_y * MAP_OVERVIEW_SIDE + center_x]
+                if center_coverage == 0 or not any(value == 0 for value in coverage):
+                    raise RuntimeError("Native authority overview must cover the town center and leave outside cells clear")
+
+                request_map_overview(0xFFFF)
+                if any(cell.reserved for cell in state.map_overview):
+                    raise RuntimeError("Invalid town ID produced Local Authority overview coverage")
+                request_map_overview()
+                if any(cell.reserved for cell in state.map_overview):
+                    raise RuntimeError("Unselected native map overview retained town-zone coverage")
+                print(f"PASS: native authority overview covers town {town.id} center, leaves outside cells clear, rejects invalid town IDs, and clears when disabled")
+
             def verify_town_and_industry_management() -> None:
                 town_total, town_rows = request_entity_directory(3, 0, MAX_REGION_ENTITIES)
                 ind_total, ind_rows = request_entity_directory(2, 0, MAX_REGION_ENTITIES)
@@ -2231,6 +2344,8 @@ def main() -> int:
             if not args.intro_startup and not args.file_catalogs_only and not args.canal_only and not args.lock_only and (not args.new_game_only or args.town_industry_only):
                 verify_town_and_industry_management()
             if args.town_industry_only:
+                if args.mode == "singleplayer":
+                    verify_native_authority_overview()
                 return 0
 
             def verify_native_quote(kind: int, argument: int, x: int, y: int,
@@ -2904,92 +3019,6 @@ def main() -> int:
                     time.sleep(0.05)
                 raise TimeoutError(f"Vehicle {vehicle_id} remained in OpenTTD fleet snapshots after sale")
 
-            def request_map_overview(authority_town_id: int | None = None) -> list[int]:
-                nonlocal sequence, owns_request_mutex
-                mutex_result = kernel32.WaitForSingleObject(request_mutex, 0)
-                if mutex_result not in (0, 0x80):
-                    raise TimeoutError("Another bridge client owns the shared request slot")
-                owns_request_mutex = True
-                sequence += 1
-                state.request_x = state.request_y = 0
-                state.request_width = state.request_height = 0
-                state.request_argument = (REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW | authority_town_id
-                                          if authority_town_id is not None else 0)
-                state.request_kind = 39
-                kernel32.FlushProcessWriteBuffers()
-                state.request_sequence = sequence
-                deadline = time.monotonic() + 5
-                while state.response_sequence != sequence and time.monotonic() < deadline:
-                    time.sleep(0.02)
-                ready = state.response_sequence == sequence and state.status == 7
-                kernel32.ReleaseMutex(request_mutex)
-                owns_request_mutex = False
-                if not ready or state.map_overview_count != MAP_OVERVIEW_CELLS:
-                    raise TimeoutError(f"Native map overview incomplete: ready={ready} response={state.response_sequence}/{sequence} status={state.status} count={state.map_overview_count}")
-                invalid_overview = [(index, cell.feature_flags, cell.elevation_quarters, cell.tile_type, cell.slope, cell.owner, cell.reserved)
-                    for index, cell in enumerate(state.map_overview)
-                    if cell.tile_type > 10 or cell.slope > 31 or cell.feature_flags & ~0x07FF or
-                       cell.elevation_quarters > 4 * 255 or not (cell.feature_flags & (1 << cell.tile_type)) or
-                       (authority_town_id is None and cell.reserved != 0) or
-                       max(cell.corner_north_height, cell.corner_east_height, cell.corner_south_height, cell.corner_west_height) > 255 or
-                       cell.elevation_quarters != cell.corner_north_height + cell.corner_east_height + cell.corner_south_height + cell.corner_west_height]
-                if invalid_overview:
-                    raise RuntimeError(f"Native map overview contains invalid records: {invalid_overview[:8]}")
-                if state.map_width > 0 and state.map_height > 0 and state.tile_count == state.map_width * state.map_height:
-                    native_tile_records = {(tile.x, tile.y): tile for tile in state.tiles[:state.tile_count]}
-                    native_tiles = {key: tile.tile_type for key, tile in native_tile_records.items()}
-                    if len(native_tiles) != state.map_width * state.map_height:
-                        raise RuntimeError("Complete native map snapshot has duplicate or missing tile coordinates")
-                    side = MAP_OVERVIEW_SIDE
-                    for cell_y in range(side):
-                        y0 = cell_y * state.map_height // side
-                        y1 = max(y0 + 1, (cell_y + 1) * state.map_height // side)
-                        for cell_x in range(side):
-                            x0 = cell_x * state.map_width // side
-                            x1 = max(x0 + 1, (cell_x + 1) * state.map_width // side)
-                            expected_types = 0
-                            for tile_y in range(y0, y1):
-                                for tile_x in range(x0, x1):
-                                    tile_type = native_tiles[(tile_x, tile_y)]
-                                    if tile_type < 16:
-                                        expected_types |= 1 << tile_type
-                            cell = state.map_overview[cell_y * side + cell_x]
-                            if cell.feature_flags != expected_types:
-                                raise RuntimeError(
-                                    f"Native map overview cell ({cell_x},{cell_y}) has feature mask "
-                                    f"{cell.feature_flags:#06x}; complete tile coverage requires {expected_types:#06x}"
-                                )
-                        center_x = min(state.map_width - 1, ((2 * cell_x + 1) * state.map_width) // (2 * side))
-                        center_y = min(state.map_height - 1, ((2 * cell_y + 1) * state.map_height) // (2 * side))
-                        center_tile = native_tile_records.get((center_x, center_y))
-                        if center_tile is None:
-                            raise RuntimeError(f"Complete native map snapshot lacks overview center tile ({center_x},{center_y})")
-                        if (cell.tile_type, cell.slope, cell.corner_north_height, cell.corner_east_height,
-                            cell.corner_south_height, cell.corner_west_height) != (
-                                center_tile.tile_type, center_tile.slope, center_tile.corner_north_height,
-                                center_tile.corner_east_height, center_tile.corner_south_height,
-                                center_tile.corner_west_height):
-                            raise RuntimeError(f"Native overview terrain sample ({cell_x},{cell_y}) disagrees with its authoritative center tile")
-                    print(f"PASS: all {side * side} native overview cells exactly aggregate every tile type in their covered map area")
-                sample_x = min(state.map_width - 1, state.map_width // (2 * MAP_OVERVIEW_SIDE))
-                sample_y = min(state.map_height - 1, state.map_height // (2 * MAP_OVERVIEW_SIDE))
-                if sample_x < 128 and sample_y < 128:
-                    region_sample = next((tile for tile in state.tiles[:state.tile_count]
-                                          if tile.x == sample_x and tile.y == sample_y), None)
-                    if region_sample is not None:
-                        overview_sample = state.map_overview[0]
-                        if (overview_sample.tile_type, overview_sample.slope) != (region_sample.tile_type, region_sample.slope):
-                            raise RuntimeError("Native map overview sample disagrees with its corresponding authoritative region tile")
-                        region_elevation_quarters = (region_sample.corner_north_height + region_sample.corner_east_height +
-                                                     region_sample.corner_south_height + region_sample.corner_west_height)
-                        if overview_sample.elevation_quarters != region_elevation_quarters or (
-                            overview_sample.corner_north_height, overview_sample.corner_east_height,
-                            overview_sample.corner_south_height, overview_sample.corner_west_height) != (
-                                region_sample.corner_north_height, region_sample.corner_east_height,
-                                region_sample.corner_south_height, region_sample.corner_west_height):
-                            raise RuntimeError("Native map overview elevation disagrees with its corresponding authoritative region tile")
-                return [cell.feature_flags for cell in state.map_overview]
-
             def verify_native_lock() -> tuple[tuple[int, int], int, int]:
                 if not state.company_valid:
                     raise RuntimeError("Lock conformance requires a valid local OpenTTD company")
@@ -3067,24 +3096,7 @@ def main() -> int:
             request_map_overview()
 
             if args.mode == "singleplayer":
-                _, town_rows_for_zone = request_entity_directory(3)
-                if town_rows_for_zone:
-                    zone_town = town_rows_for_zone[0]
-                    zone_detail = request_town_detail(zone_town.id)
-                    if zone_detail.valid and zone_detail.reserved > 0:
-                        request_map_overview(zone_town.id)
-                        coverage_cells = [cell.reserved for cell in state.map_overview]
-                        center_cell_x = min(MAP_OVERVIEW_SIDE - 1,
-                            ((2 * zone_detail.tile_x + 1) * MAP_OVERVIEW_SIDE) // (2 * state.map_width))
-                        center_cell_y = min(MAP_OVERVIEW_SIDE - 1,
-                            ((2 * zone_detail.tile_y + 1) * MAP_OVERVIEW_SIDE) // (2 * state.map_height))
-                        center_coverage = coverage_cells[center_cell_y * MAP_OVERVIEW_SIDE + center_cell_x]
-                        if center_coverage == 0 or not any(coverage_cells):
-                            raise RuntimeError("Native authority-zone overview omitted the selected town center")
-                        request_map_overview()
-                        if any(cell.reserved for cell in state.map_overview):
-                            raise RuntimeError("Unselected native map overview retained town-zone coverage")
-                        print(f"PASS: native overview authority-zone coverage highlights town {zone_town.id} center cell ({center_cell_x},{center_cell_y}) with native distance {zone_detail.reserved}, then clears when disabled")
+                verify_native_authority_overview()
 
             if args.lock_only:
                 verify_native_lock()

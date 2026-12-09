@@ -4588,8 +4588,8 @@ void PublishMapOverview(int32_t sequence) noexcept
 				}
 			}
 			if (authority_zone_tile_count > 0 && cell_tile_count > 0) {
-			record.reserved = static_cast<uint8_t>(std::max<uint32_t>(1u,
-				static_cast<uint32_t>(RoundDivSU(authority_zone_tile_count * 255u, cell_tile_count))));
+				record.reserved = static_cast<uint8_t>(std::max<uint32_t>(1u,
+					static_cast<uint32_t>(RoundDivSU(static_cast<int>(authority_zone_tile_count * 255u), cell_tile_count))));
 			}
 			record.tile_type = static_cast<uint8_t>(GetTileType(tile));
 			/* Keep the representative tile explicit if display and map dimensions differ. */

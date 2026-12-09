@@ -1388,6 +1388,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             }
             else if (CommandResult.Kind == Ttd3dBridge::RequestKind::ReturnToMenu)
             {
+                ResetNativeTownIndustryDetailCache();
                 NativeMapWidth = 0;
                 NativeMapHeight = 0;
                 NativeMapGeneration = 0;
@@ -1728,9 +1729,22 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         }
         else if (NewSnapshot.Status == Ttd3dBridge::Status::MapOverviewReady)
         {
-            if (NewSnapshot.MapOverview.Num() == Ttd3dBridge::MAP_OVERVIEW_CELLS)
+            const bool bOverviewMatchesSelection = bNativeMapOverviewRequestTracked &&
+                NativeMapOverviewRequestedTownId == NativeTownAuthorityZoneTownId &&
+                (NativeMapOverviewRequestedGeneration == 0 ||
+                    NativeMapOverviewRequestedGeneration == NewSnapshot.MapGeneration) &&
+                (NativeMapOverviewRequestedWidth == 0 || NativeMapOverviewRequestedWidth == NewSnapshot.MapWidth) &&
+                (NativeMapOverviewRequestedHeight == 0 || NativeMapOverviewRequestedHeight == NewSnapshot.MapHeight);
+            bNativeMapOverviewRequestTracked = false;
+            NativeMapOverviewRequestedTownId = UINT32_MAX;
+            NativeMapOverviewRequestedGeneration = 0;
+            NativeMapOverviewRequestedWidth = 0;
+            NativeMapOverviewRequestedHeight = 0;
+            if (bOverviewMatchesSelection && NewSnapshot.MapOverview.Num() == Ttd3dBridge::MAP_OVERVIEW_CELLS)
             {
                 NativeOpenTTDSnapshot.MapOverview = MoveTemp(NewSnapshot.MapOverview);
+                NativeMapOverviewAuthorityTownId = NativeTownAuthorityZoneTownId;
+                bNativeAuthorityOverviewRefreshPending = false;
                 UE_LOG(LogTemp, Display, TEXT("TTD3D received native map overview (%d cells)."),
                     NativeOpenTTDSnapshot.MapOverview.Num());
                 RebuildNativeOverviewTerrain();
@@ -1750,6 +1764,11 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                         bPendingNativeMapReframe = true;
                     }
                 }
+            }
+            else
+            {
+                bNativeAuthorityOverviewRefreshPending = true;
+                RebuildNativeOverviewTerrain();
             }
         }
         else if (NewSnapshot.Status == Ttd3dBridge::Status::FleetReady)
@@ -2055,10 +2074,32 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         }
         NativeRequestIntervalSeconds = 0.0f;
     }
+    else if (bNativeMapOverviewRequestTracked && !NativeOpenTTDClient->HasOutstandingRequest())
+    {
+        // TryConsume clears timed-out and invalid responses without a snapshot.
+        // Keep the requested-town marker until here so failed overview reads retry.
+        bNativeMapOverviewRequestTracked = false;
+        NativeMapOverviewRequestedTownId = UINT32_MAX;
+        NativeMapOverviewRequestedGeneration = 0;
+        NativeMapOverviewRequestedWidth = 0;
+        NativeMapOverviewRequestedHeight = 0;
+        bNativeAuthorityOverviewRefreshPending = true;
+    }
 
     if (DispatchPendingNativeAction(DeltaTime)) return;
 
     NativeRequestIntervalSeconds += DeltaTime;
+
+    if (bNativeAuthorityOverviewRefreshPending && bNativeOpenTTDViewActive && NativeMapWidth > 0 && NativeMapHeight > 0 &&
+        NativeRequestIntervalSeconds >= 0.1f && !NativeOpenTTDClient->HasOutstandingRequest())
+    {
+        if (RequestNativeMapOverview())
+        {
+            NativeRequestIntervalSeconds = 0.0f;
+            return;
+        }
+    }
+
     if (NativeRequestIntervalSeconds < 1.0f) return;
 
     if (PendingNativeFileListType >= 0)
@@ -2069,17 +2110,6 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             SetToast(TEXT("Waiting for OpenTTD to finish the current request before refreshing files."));
         NativeRequestIntervalSeconds = 0.0f;
         return;
-    }
-
-    if (bNativeAuthorityOverviewRefreshPending && bNativeOpenTTDViewActive &&
-        !NativeOpenTTDClient->HasOutstandingRequest())
-    {
-        if (RequestNativeMapOverview())
-        {
-            bNativeAuthorityOverviewRefreshPending = false;
-            NativeRequestIntervalSeconds = 0.0f;
-            return;
-        }
     }
 
     if (const ATtdPlayerController* PC = Cast<ATtdPlayerController>(GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr);
@@ -2281,7 +2311,13 @@ bool ATtdGameWorldActor::RequestNativeOpenTTDRegion(int32 X, int32 Y, uint32 Wid
 bool ATtdGameWorldActor::RequestNativeMapOverview()
 {
     if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || !NativeOpenTTDClient->IsConnected()) return false;
-    return NativeOpenTTDClient->RequestMapOverview(NativeTownAuthorityZoneTownId);
+    if (!NativeOpenTTDClient->RequestMapOverview(NativeTownAuthorityZoneTownId)) return false;
+    bNativeMapOverviewRequestTracked = true;
+    NativeMapOverviewRequestedTownId = NativeTownAuthorityZoneTownId;
+    NativeMapOverviewRequestedGeneration = NativeMapGeneration;
+    NativeMapOverviewRequestedWidth = NativeMapWidth;
+    NativeMapOverviewRequestedHeight = NativeMapHeight;
+    return true;
 }
 
 bool ATtdGameWorldActor::RequestNativeEntityDirectory()
@@ -3207,7 +3243,13 @@ bool ATtdGameWorldActor::RequestNativeAutoReplaceCandidates(uint16 FromEngineId)
 void ATtdGameWorldActor::ResetNativeTownIndustryDetailCache()
 {
     NativeTownAuthorityZoneTownId = UINT32_MAX;
+    NativeMapOverviewAuthorityTownId = UINT32_MAX;
     bNativeAuthorityOverviewRefreshPending = false;
+    bNativeMapOverviewRequestTracked = false;
+    NativeMapOverviewRequestedTownId = UINT32_MAX;
+    NativeMapOverviewRequestedGeneration = 0;
+    NativeMapOverviewRequestedWidth = 0;
+    NativeMapOverviewRequestedHeight = 0;
     NativeTownDetail = Ttd3dBridge::TownDetailRecord{};
     NativeTownDetailId = UINT32_MAX;
     NativeTownDetailRequestedId = UINT32_MAX;
@@ -3228,8 +3270,11 @@ void ATtdGameWorldActor::ResetNativeTownIndustryDetailCache()
 
 void ATtdGameWorldActor::SetNativeTownAuthorityZone(uint32 TownId, bool bVisible)
 {
+    if (TownId >= UINT16_MAX) return;
+
     if (bVisible)
     {
+        if (NativeTownAuthorityZoneTownId == TownId) return;
         NativeTownAuthorityZoneTownId = TownId;
         RequestNativeEntityDirectory();
         RequestNativeTownDetail(TownId, false);
@@ -3238,8 +3283,12 @@ void ATtdGameWorldActor::SetNativeTownAuthorityZone(uint32 TownId, bool bVisible
     {
         NativeTownAuthorityZoneTownId = UINT32_MAX;
     }
+    else
+    {
+        return;
+    }
     bNativeAuthorityOverviewRefreshPending = true;
-    if (RequestNativeMapOverview()) bNativeAuthorityOverviewRefreshPending = false;
+    RequestNativeMapOverview();
     if (NativeOpenTTDSnapshot.Tiles.Num() > 0) RebuildNativeOpenTTDWorld();
 }
 
@@ -5011,7 +5060,8 @@ void ATtdGameWorldActor::RebuildNativeOverviewTerrain()
             ColorSource.feature_flags = Overview.feature_flags;
             ColorSource.slope = Overview.slope;
             FLinearColor Color = NativeTileColor(ColorSource);
-            if (Overview.reserved > 0)
+            if (NativeTownAuthorityZoneTownId != UINT32_MAX &&
+                NativeMapOverviewAuthorityTownId == NativeTownAuthorityZoneTownId && Overview.reserved > 0)
             {
                 const float ZoneCoverage = static_cast<float>(Overview.reserved) / 255.0f;
                 Color = FLinearColor::LerpUsingHSV(Color,

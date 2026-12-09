@@ -570,9 +570,15 @@ private:
     float NativeEntityDirectoryPendingSeconds = 0.0f;
     bool bNativeEntityDirectoryLoaded = false;
     bool bNativeAuthorityOverviewRefreshPending = false;
+    bool bNativeMapOverviewRequestTracked = false;
     uint32 NativeEntityDirectoryRevision = 0;
     Ttd3dBridge::TownDetailRecord NativeTownDetail{};
     uint32 NativeTownAuthorityZoneTownId = UINT32_MAX;
+    uint32 NativeMapOverviewAuthorityTownId = UINT32_MAX;
+    uint32 NativeMapOverviewRequestedTownId = UINT32_MAX;
+    uint32 NativeMapOverviewRequestedGeneration = 0;
+    uint32 NativeMapOverviewRequestedWidth = 0;
+    uint32 NativeMapOverviewRequestedHeight = 0;
     uint32 NativeTownDetailId = UINT32_MAX;
     uint32 NativeTownDetailRequestedId = UINT32_MAX;
     bool bNativeTownDetailPending = false;
