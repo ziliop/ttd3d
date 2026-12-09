@@ -153,6 +153,7 @@ uint32_t multiplayer_error_latched = static_cast<uint32_t>(Ttd3dBridge::Multipla
 uint32_t multiplayer_attempt_id = 0;
 bool multiplayer_password_required = false;
 bool multiplayer_connect_pending = false;
+bool multiplayer_reconnect_scheduled = false;
 uint32_t multiplayer_server_search_state = static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSearchState::Idle);
 uint32_t multiplayer_server_source = static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSource::Internet);
 std::chrono::steady_clock::time_point multiplayer_server_next_refresh{};
@@ -3976,6 +3977,7 @@ void ClearMultiplayerFailure() noexcept
 	multiplayer_error_latched = static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::None);
 	multiplayer_password_required = false;
 	multiplayer_connect_pending = false;
+	multiplayer_reconnect_scheduled = false;
 }
 
 void PopulateMultiplayerStatus() noexcept
@@ -3988,6 +3990,11 @@ void PopulateMultiplayerStatus() noexcept
 	status.bytes_total = _network_join_bytes_total;
 	status.attempt_id = multiplayer_attempt_id;
 
+	if (multiplayer_reconnect_scheduled) {
+		status.error = static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::None);
+		status.state = static_cast<uint32_t>(Ttd3dBridge::MultiplayerJoinState::Connecting);
+		return;
+	}
 	if (multiplayer_error_latched != static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::None)) {
 		status.state = static_cast<uint32_t>(Ttd3dBridge::MultiplayerJoinState::Failed);
 		return;
@@ -4830,7 +4837,34 @@ void NotifyMultiplayerFailure(uint32_t error) noexcept
 	multiplayer_error_latched = error;
 	multiplayer_password_required = false;
 	multiplayer_connect_pending = false;
+	multiplayer_reconnect_scheduled = false;
 	PopulateMultiplayerStatus();
+}
+
+void NotifyMultiplayerReconnectScheduled() noexcept
+{
+	/* Do not manufacture bridge state for a client joined through another UI. */
+	if (shared_state == nullptr || multiplayer_attempt_id == 0 || !_networking) return;
+	multiplayer_error_latched = static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::None);
+	multiplayer_password_required = false;
+	multiplayer_connect_pending = false;
+	multiplayer_reconnect_scheduled = true;
+	PopulateMultiplayerStatus();
+}
+
+void NotifyMultiplayerReconnectStarted() noexcept
+{
+	if (!multiplayer_reconnect_scheduled) return;
+	multiplayer_reconnect_scheduled = false;
+	multiplayer_error_latched = static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::None);
+	multiplayer_password_required = false;
+	multiplayer_connect_pending = true;
+	PopulateMultiplayerStatus();
+}
+
+void NotifyMultiplayerReconnectFailed() noexcept
+{
+	NotifyMultiplayerFailure(static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ConnectionFailed));
 }
 
 void NotifyMultiplayerPasswordRequired() noexcept
@@ -5472,7 +5506,7 @@ void ProcessRequest() noexcept
 		}
 		PublishCommandResponse(request_sequence);
 	} else if (kind == Ttd3dBridge::RequestKind::DisconnectMultiplayer) {
-		const bool was_connected_or_pending = _networking || multiplayer_connect_pending;
+		const bool was_connected_or_pending = _networking || multiplayer_connect_pending || multiplayer_reconnect_scheduled;
 		ClearMultiplayerChatHistory();
 		TTD3DBridge::CancelMultiplayerPasswordRequest();
 		ClearMultiplayerFailure();
@@ -5480,8 +5514,12 @@ void ProcessRequest() noexcept
 		shared_state->command_error = INVALID_STRING_ID.base();
 		shared_state->command_extra_error = INVALID_STRING_ID.base();
 		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
-		shared_state->command_result = _networking ? 1u : 0u;
-		if (was_connected_or_pending) NetworkDisconnect();
+		shared_state->command_result = was_connected_or_pending ? 1u : 0u;
+		if (was_connected_or_pending) {
+			/* Cancel OpenTTD's pending server-reboot retry when Unreal requests disconnect. */
+			_network_reconnect = 0;
+			NetworkDisconnect();
+		}
 		shared_state->multiplayer.state = static_cast<uint32_t>(Ttd3dBridge::MultiplayerJoinState::Disconnected);
 		shared_state->multiplayer.error = static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::None);
 		shared_state->multiplayer.waiting_clients = 0;
@@ -6156,6 +6194,9 @@ void NotifyMapReplaced() noexcept {}
 void NotifyHostedServerStopped() noexcept {}
 void CaptureMultiplayerChat(uint32_t, uint32_t, std::string_view) noexcept {}
 void NotifyMultiplayerFailure(uint32_t) noexcept {}
+void NotifyMultiplayerReconnectScheduled() noexcept {}
+void NotifyMultiplayerReconnectStarted() noexcept {}
+void NotifyMultiplayerReconnectFailed() noexcept {}
 void NotifyMultiplayerPasswordRequired() noexcept {}
 void NotifyMultiplayerPasswordSubmitted() noexcept {}
 void NotifyMultiplayerServerSearchComplete(uint32_t, bool) noexcept {}

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+from ctypes import wintypes
 import hashlib
 import os
 import socket
@@ -22,6 +23,74 @@ REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1 << 31
 ROAD_PARENT_HAS_TOWN_FLAG = 1 << 30
 ROAD_PARENT_TOWN_OWNED_FLAG = 1 << 31
 ROAD_PARENT_TOWN_ID_MASK = 0xFFFF
+
+
+class _ConsoleChar(ctypes.Union):
+    _fields_ = [("UnicodeChar", wintypes.WCHAR), ("AsciiChar", ctypes.c_char)]
+
+
+class _ConsoleKeyEvent(ctypes.Structure):
+    _fields_ = [
+        ("bKeyDown", wintypes.BOOL), ("wRepeatCount", wintypes.WORD),
+        ("wVirtualKeyCode", wintypes.WORD), ("wVirtualScanCode", wintypes.WORD),
+        ("uChar", _ConsoleChar), ("dwControlKeyState", wintypes.DWORD),
+    ]
+
+
+class _ConsoleInputEvent(ctypes.Union):
+    _fields_ = [("KeyEvent", _ConsoleKeyEvent)]
+
+
+class _ConsoleInputRecord(ctypes.Structure):
+    _anonymous_ = ("Event",)
+    _fields_ = [("EventType", wintypes.WORD), ("Event", _ConsoleInputEvent)]
+
+
+def send_dedicated_console_command(process: subprocess.Popen, command: str) -> None:
+    """Type a command into OpenTTD's separately allocated Windows dedicated console."""
+    if os.name != "nt":
+        raise RuntimeError("The disposable dedicated-server fixture requires Win32 console input")
+    if process.poll() is not None:
+        raise RuntimeError(f"Dedicated server exited before console command: {process.returncode}")
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.FreeConsole()
+    kernel32.AttachConsole.argtypes = [wintypes.DWORD]
+    kernel32.AttachConsole.restype = wintypes.BOOL
+    if not kernel32.AttachConsole(process.pid):
+        raise ctypes.WinError(ctypes.get_last_error())
+    handle = None
+    try:
+        kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                         wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+        kernel32.CreateFileW.restype = wintypes.HANDLE
+        handle = kernel32.CreateFileW("CONIN$", 0x40000000, 0x00000003, None, 3, 0, None)
+        if handle == wintypes.HANDLE(-1).value:
+            raise ctypes.WinError(ctypes.get_last_error())
+        text = command + "\r"
+        records = (_ConsoleInputRecord * (len(text) * 2))()
+        for index, character in enumerate(text):
+            for key_down in (True, False):
+                record = records[index * 2 + (0 if key_down else 1)]
+                record.EventType = 1  # KEY_EVENT
+                record.KeyEvent.bKeyDown = key_down
+                record.KeyEvent.wRepeatCount = 1
+                record.KeyEvent.wVirtualKeyCode = 0x0D if character == "\r" else 0
+                record.KeyEvent.wVirtualScanCode = 0
+                record.KeyEvent.uChar.UnicodeChar = character
+                record.KeyEvent.dwControlKeyState = 0
+        written = wintypes.DWORD()
+        kernel32.WriteConsoleInputW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_ConsoleInputRecord),
+                                                 wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+        kernel32.WriteConsoleInputW.restype = wintypes.BOOL
+        if not kernel32.WriteConsoleInputW(handle, records, len(records), ctypes.byref(written)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        if written.value != len(records):
+            raise RuntimeError(f"Dedicated console accepted only {written.value}/{len(records)} input records")
+    finally:
+        if handle is not None and handle != wintypes.HANDLE(-1).value:
+            kernel32.CloseHandle(handle)
+        kernel32.FreeConsole()
 
 
 class TileRecord(ctypes.Structure):
@@ -767,6 +836,8 @@ def main() -> int:
     parser.add_argument("--multiplayer-lobby-actions", action="store_true", help="On a disposable server, test roster publication, native company creation/spectating, and broadcast chat after joining as spectator.")
     parser.add_argument("--multiplayer-host-fixture", action="store_true", help="Start and stop a generated-world native host through the bridge, verifying server state and listener release.")
     parser.add_argument("--multiplayer-lobby-fixture", action="store_true", help="Start a temporary local dedicated OpenTTD server after the bridge-owning client starts, then exercise lobby actions. Requires --new-game-only and --intro-startup.")
+    parser.add_argument("--multiplayer-reconnect-fixture", action="store_true", help="Restart a temporary local dedicated server and verify native automatic reconnect preserves one attempt, then verify server shutdown stays Failed.")
+    parser.add_argument("--multiplayer-reconnect-cancel-fixture", action="store_true", help="Cancel a scheduled server-reboot reconnect while the bridge reports Connecting; verify it stays Disconnected.")
     parser.add_argument("--multiplayer-password-fixture", action="store_true", help="Run the disposable lobby fixture with a password-protected server; verify wrong-password failure, retry, and correct in-place challenge response.")
     parser.add_argument("--multiplayer-discovery-only", action="store_true", help="Exercise native LAN server discovery and bounded server-list paging; requires --intro-startup.")
     parser.add_argument("--online-content-only", action="store_true", help="Exercise native BaNaNaS NewGRF listing, selection, and temporary download; requires --intro-startup.")
@@ -785,6 +856,16 @@ def main() -> int:
         if args.multiplayer_password:
             parser.error("--multiplayer-password-fixture must start with an empty client password to exercise the challenge")
         args.multiplayer_lobby_fixture = True
+    if args.multiplayer_reconnect_fixture:
+        if args.multiplayer_password_fixture or args.multiplayer_reconnect_cancel_fixture:
+            parser.error("--multiplayer-reconnect-fixture cannot be combined with password or reconnect-cancel fixtures")
+        args.multiplayer_lobby_fixture = True
+        args.multiplayer_spectator = True
+    if args.multiplayer_reconnect_cancel_fixture:
+        if args.multiplayer_password_fixture:
+            parser.error("--multiplayer-reconnect-cancel-fixture cannot be combined with --multiplayer-password-fixture")
+        args.multiplayer_lobby_fixture = True
+        args.multiplayer_spectator = True
     if args.multiplayer_lobby_fixture:
         if not args.new_game_only or not args.intro_startup or args.mode != "singleplayer" or args.multiplayer_join:
             parser.error("--multiplayer-lobby-fixture requires --new-game-only --intro-startup, singleplayer mode, and no --multiplayer-join")
@@ -1031,7 +1112,7 @@ def main() -> int:
                         time.sleep(0.02)
                     if state.response_sequence != sequence:
                         raise TimeoutError(f"OpenTTD did not complete intro request kind {kind}; response={state.response_sequence}, status={state.status}, command_result={state.command_result}, error={state.command_error:#x}, mode={state.native_game_mode}, paused={state.native_paused}, game_speed={state.native_game_speed}, company_valid={state.company_valid}")
-                    if kind in (56, 61, 63, 105, 117, 118, 119, 120, 121, 122, 123, 124, 125):
+                    if kind in (56, 61, 63, 105, 106, 117, 118, 119, 120, 121, 122, 123, 124, 125):
                         if expect_failure:
                             if state.status != 4 or state.command_result != 0 or state.command_error != INVALID_REQUEST:
                                 raise RuntimeError(
@@ -1616,6 +1697,118 @@ def main() -> int:
                             local_row = local_rows[0]
                             if args.multiplayer_spectator and (local_row.company_id != 0xFF or not (local_row.flags & 2)):
                                 raise RuntimeError("Spectator join did not publish the local client as spectating")
+                            if args.multiplayer_reconnect_fixture:
+                                if multiplayer_server_process is None:
+                                    raise RuntimeError("Reconnect fixture did not retain the dedicated server process")
+                                reconnect_attempt_id = state.multiplayer.attempt_id
+                                send_dedicated_console_command(multiplayer_server_process, "restart current")
+                                reconnect_deadline = time.monotonic() + 120
+                                saw_reconnect_progress = False
+                                rejoined = False
+                                while time.monotonic() < reconnect_deadline:
+                                    intro_request(64)
+                                    if state.multiplayer.attempt_id != reconnect_attempt_id:
+                                        raise RuntimeError(
+                                            f"Automatic reconnect changed the bridge attempt ID: {reconnect_attempt_id} -> "
+                                            f"{state.multiplayer.attempt_id}")
+                                    reconnect_state = state.multiplayer.state
+                                    if reconnect_state == MULTIPLAYER_CONNECTING:
+                                        saw_reconnect_progress = True
+                                    elif reconnect_state == MULTIPLAYER_FAILED:
+                                        raise RuntimeError(
+                                            f"Server reboot was published as terminal failure: error={state.multiplayer.error}")
+                                    elif (saw_reconnect_progress and reconnect_state == MULTIPLAYER_CONNECTED and
+                                          state.native_game_mode & 0x100 and state.multiplayer_local_client_id != 0):
+                                        rejoined = True
+                                        break
+                                    time.sleep(0.1)
+                                if not saw_reconnect_progress or not rejoined:
+                                    raise TimeoutError(
+                                        f"OpenTTD did not publish reconnect progress and rejoin; "
+                                        f"progress={saw_reconnect_progress}, state={state.multiplayer.state}, "
+                                        f"mode={state.native_game_mode}, attempt={state.multiplayer.attempt_id}")
+                                rejoined_rows = [row for row in state.multiplayer_clients[:state.multiplayer_client_count]
+                                                 if row.client_id == state.multiplayer_local_client_id and row.flags & 1]
+                                if len(rejoined_rows) != 1 or rejoined_rows[0].company_id != 0xFF or not (rejoined_rows[0].flags & 2):
+                                    raise RuntimeError("Automatic reconnect did not restore the client as a spectator")
+
+                                send_dedicated_console_command(multiplayer_server_process, "quit")
+                                shutdown_deadline = time.monotonic() + 20
+                                while time.monotonic() < shutdown_deadline:
+                                    intro_request(64)
+                                    if state.multiplayer.attempt_id != reconnect_attempt_id:
+                                        raise RuntimeError("Deliberate server shutdown changed the active bridge attempt ID")
+                                    if state.multiplayer.state == MULTIPLAYER_FAILED and not (state.native_game_mode & 0x100):
+                                        break
+                                    time.sleep(0.1)
+                                else:
+                                    raise TimeoutError("Deliberate server shutdown did not become a terminal disconnected failure")
+                                terminal_error = state.multiplayer.error
+                                terminal_deadline = time.monotonic() + 3
+                                while time.monotonic() < terminal_deadline:
+                                    intro_request(64)
+                                    if state.multiplayer.state != MULTIPLAYER_FAILED or state.multiplayer.error != terminal_error:
+                                        raise RuntimeError("Deliberate server shutdown did not remain terminally Failed")
+                                    time.sleep(0.1)
+                                print(
+                                    f"PASS: server reboot reconnected attempt {reconnect_attempt_id} without a terminal failure; "
+                                    f"deliberate shutdown remained Failed (error={terminal_error})")
+                                return 0
+                            if args.multiplayer_reconnect_cancel_fixture:
+                                if multiplayer_server_process is None:
+                                    raise RuntimeError("Reconnect-cancel fixture did not retain the dedicated server process")
+                                cancel_attempt_id = state.multiplayer.attempt_id
+                                send_dedicated_console_command(multiplayer_server_process, "restart current")
+                                cancel_deadline = time.monotonic() + 15
+                                observed_reconnect_connecting = False
+                                while time.monotonic() < cancel_deadline:
+                                    if state.multiplayer.attempt_id != cancel_attempt_id:
+                                        raise RuntimeError("Server reboot changed the bridge attempt ID before cancellation")
+                                    if state.multiplayer.state == MULTIPLAYER_CONNECTING:
+                                        observed_reconnect_connecting = True
+                                        break
+                                    if state.multiplayer.state == MULTIPLAYER_FAILED:
+                                        raise RuntimeError(
+                                            f"Server reboot failed before reconnect cancellation: error={state.multiplayer.error}")
+                                    time.sleep(0.0005)
+                                if not observed_reconnect_connecting:
+                                    raise TimeoutError(
+                                        "Could not observe the scheduled reconnect's Connecting state "
+                                        f"before cancellation; state={state.multiplayer.state}, mode={state.native_game_mode}")
+
+                                # ProcessRequest runs before OpenTTD decrements _network_reconnect,
+                                # so issuing the bridge disconnect in this state cancels that native timer.
+                                intro_request(106)
+                                if state.multiplayer.attempt_id != cancel_attempt_id:
+                                    raise RuntimeError("Disconnect during reconnect changed the active attempt ID")
+                                if state.command_result != 1:
+                                    raise RuntimeError(
+                                        f"Disconnect during scheduled reconnect was not accepted: result={state.command_result}")
+                                teardown_deadline = time.monotonic() + 5
+                                while time.monotonic() < teardown_deadline:
+                                    intro_request(64)
+                                    if (state.multiplayer.state == MULTIPLAYER_DISCONNECTED and
+                                            not (state.native_game_mode & 0x100)):
+                                        break
+                                    time.sleep(0.05)
+                                else:
+                                    raise TimeoutError(
+                                        "Accepted reconnect cancellation did not settle to native Disconnected: "
+                                        f"state={state.multiplayer.state}, mode={state.native_game_mode}")
+                                cancel_stability_deadline = time.monotonic() + 3
+                                while time.monotonic() < cancel_stability_deadline:
+                                    intro_request(64)
+                                    if state.multiplayer.attempt_id != cancel_attempt_id:
+                                        raise RuntimeError("Cancelled reconnect changed the active attempt ID")
+                                    if state.multiplayer.state != MULTIPLAYER_DISCONNECTED or state.native_game_mode & 0x100:
+                                        raise RuntimeError(
+                                            "Cancelled native reboot retry reconnected unexpectedly: "
+                                            f"state={state.multiplayer.state}, mode={state.native_game_mode}")
+                                    time.sleep(0.05)
+                                print(
+                                    f"PASS: disconnect cancelled the native reboot retry while Connecting; "
+                                    f"attempt {cancel_attempt_id} stayed Disconnected")
+                                return 0
                             if args.multiplayer_lobby_actions:
                                 if not state.multiplayer_can_create_company:
                                     raise RuntimeError("Disposable lobby fixture did not allow spectator company creation")

@@ -1382,7 +1382,10 @@ void GameLoop()
 		if (_network_reconnect > 0 && --_network_reconnect == 0) {
 			/* This means that we want to reconnect to the last host
 			 * We do this here, because it means that the network is really closed */
-			NetworkClientConnectGame(_settings_client.network.last_joined, COMPANY_SPECTATOR);
+			TTD3DBridge::NotifyMultiplayerReconnectStarted();
+			if (!NetworkClientConnectGame(_settings_client.network.last_joined, COMPANY_SPECTATOR)) {
+				TTD3DBridge::NotifyMultiplayerReconnectFailed();
+			}
 		}
 		/* Singleplayer */
 		StateGameLoop();
