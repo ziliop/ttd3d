@@ -1141,6 +1141,104 @@ TEST_CASE("All native tree families and within-family variants have valid windin
             CHECK_FALSE(meshes_identical(v0, v2));
         }
     }
+
+    SECTION("Production native tree family and variant selectors match OpenTTD routing and distribute all 21 registrations") {
+        // Growth stage overrides (OpenTTD TreeGrowthStage::Dying1=4, Dying2=5, Dead=6).
+        for (uint32_t tree_type : {0x00u, 0x01u, 0x02u, 0x0Cu, 0x14u, 0x1Bu, 0x1Cu}) {
+            CHECK(ProceduralModels::SelectNativeTreeFamily(tree_type, 4u, false, false) == NativeTreeFamily::Dying);
+            CHECK(ProceduralModels::SelectNativeTreeFamily(tree_type, 5u, true, false) == NativeTreeFamily::Dying);
+            CHECK(ProceduralModels::SelectNativeTreeFamily(tree_type, 6u, false, true) == NativeTreeFamily::Dead);
+        }
+
+        // Desert & cactus (TREE_CACTUS = 0x1B).
+        CHECK(ProceduralModels::SelectNativeTreeFamily(0x1Bu, 3u, false, false) == NativeTreeFamily::Cactus);
+        CHECK(ProceduralModels::SelectNativeTreeFamily(0x02u, 3u, true, false) == NativeTreeFamily::Cactus);
+
+        // Rainforest (0x14..0x1A) & sub-tropical non-desert (0x1C..0x1F) -> Palm.
+        for (uint32_t t = 0x14u; t <= 0x1Au; ++t) {
+            CHECK(ProceduralModels::SelectNativeTreeFamily(t, 3u, false, false) == NativeTreeFamily::Palm);
+        }
+        for (uint32_t t = 0x1Cu; t <= 0x1Fu; ++t) {
+            CHECK(ProceduralModels::SelectNativeTreeFamily(t, 3u, false, false) == NativeTreeFamily::Palm);
+        }
+        CHECK(ProceduralModels::SelectNativeTreeFamily(0x02u, 3u, false, true) == NativeTreeFamily::Palm);
+
+        // Sub-Arctic (0x0C..0x13) & temperate multiples of 3 -> Conifer.
+        for (uint32_t t = 0x0Cu; t <= 0x13u; ++t) {
+            CHECK(ProceduralModels::SelectNativeTreeFamily(t, 3u, false, false) == NativeTreeFamily::Conifer);
+        }
+        for (uint32_t t : {0x00u, 0x03u, 0x06u, 0x09u}) {
+            CHECK(ProceduralModels::SelectNativeTreeFamily(t, 3u, false, false) == NativeTreeFamily::Conifer);
+        }
+
+        // Remaining odd temperate -> Broadleaf; remaining even temperate -> TemperateDeciduous.
+        for (uint32_t t : {0x01u, 0x05u, 0x07u, 0x0Bu}) {
+            CHECK(ProceduralModels::SelectNativeTreeFamily(t, 3u, false, false) == NativeTreeFamily::Broadleaf);
+        }
+        for (uint32_t t : {0x02u, 0x04u, 0x08u, 0x0Au}) {
+            CHECK(ProceduralModels::SelectNativeTreeFamily(t, 3u, false, false) == NativeTreeFamily::TemperateDeciduous);
+        }
+
+        // Deterministic variant selection with balanced distribution across tiles & tree indices.
+        std::array<uint32_t, ProceduralModels::kTreeVariantCount> cactus_counts{};
+        uint32_t multi_tree_varied_tiles = 0u;
+        for (int32_t y = 0; y < 32; ++y) {
+            for (int32_t x = 0; x < 32; ++x) {
+                const uint32_t v0 = ProceduralModels::SelectNativeTreeVariant(0x1Bu, x, y, 0u);
+                const uint32_t v0_repeat = ProceduralModels::SelectNativeTreeVariant(0x1Bu, x, y, 0u);
+                REQUIRE(v0 < ProceduralModels::kTreeVariantCount);
+                CHECK(v0 == v0_repeat);
+                ++cactus_counts[v0];
+
+                const uint32_t t0 = ProceduralModels::SelectNativeTreeVariant(0x01u, x, y, 0u);
+                const uint32_t t1 = ProceduralModels::SelectNativeTreeVariant(0x01u, x, y, 1u);
+                const uint32_t t2 = ProceduralModels::SelectNativeTreeVariant(0x01u, x, y, 2u);
+                const uint32_t t3 = ProceduralModels::SelectNativeTreeVariant(0x01u, x, y, 3u);
+                if (t0 != t1 || t1 != t2 || t2 != t3) {
+                    ++multi_tree_varied_tiles;
+                }
+            }
+        }
+        for (uint32_t count : cactus_counts) {
+            CHECK(count > 260u);  // > 25% of 1024 tiles per variant
+        }
+        CHECK(multi_tree_varied_tiles > 950u);
+
+        // Verify all 7 families x 3 variants = 21 registrations via BuildNativeTreeMesh.
+        for (uint32_t f = 0u; f < ProceduralModels::kNativeTreeFamilyCount; ++f) {
+            const auto family = static_cast<NativeTreeFamily>(f);
+            const MeshData m0 = ProceduralModels::BuildNativeTreeMesh(family, 0u);
+            const MeshData m1 = ProceduralModels::BuildNativeTreeMesh(family, 1u);
+            const MeshData m2 = ProceduralModels::BuildNativeTreeMesh(family, 2u);
+            verify_mesh_and_winding(m0);
+            verify_mesh_and_winding(m1);
+            verify_mesh_and_winding(m2);
+            CHECK_FALSE(meshes_identical(m0, m1));
+            CHECK_FALSE(meshes_identical(m1, m2));
+            CHECK_FALSE(meshes_identical(m0, m2));
+        }
+        CHECK(meshes_identical(
+            ProceduralModels::BuildNativeTreeMesh(NativeTreeFamily::TemperateDeciduous, 1u),
+            ProceduralModels::BuildTreeMesh(1u)));
+        CHECK(meshes_identical(
+            ProceduralModels::BuildNativeTreeMesh(NativeTreeFamily::Broadleaf, 2u),
+            ProceduralModels::BuildBroadleafTreeMesh(2u)));
+        CHECK(meshes_identical(
+            ProceduralModels::BuildNativeTreeMesh(NativeTreeFamily::Conifer, 1u),
+            ProceduralModels::BuildConiferTreeMesh(1u)));
+        CHECK(meshes_identical(
+            ProceduralModels::BuildNativeTreeMesh(NativeTreeFamily::Dying, 2u),
+            ProceduralModels::BuildDyingTreeMesh(2u)));
+        CHECK(meshes_identical(
+            ProceduralModels::BuildNativeTreeMesh(NativeTreeFamily::Dead, 1u),
+            ProceduralModels::BuildDeadTreeMesh(1u)));
+        CHECK(meshes_identical(
+            ProceduralModels::BuildNativeTreeMesh(NativeTreeFamily::Palm, 2u),
+            ProceduralModels::BuildPalmTreeMesh(2u)));
+        CHECK(meshes_identical(
+            ProceduralModels::BuildNativeTreeMesh(NativeTreeFamily::Cactus, 1u),
+            ProceduralModels::BuildCactusTreeMesh(1u)));
+    }
 }
 
 TEST_CASE("Town fountain procedural model is paved, deterministic, grounded, and distinct from town park",

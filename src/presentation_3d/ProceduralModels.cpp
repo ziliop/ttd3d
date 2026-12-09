@@ -3684,6 +3684,75 @@ MeshData ProceduralModels::BuildCactusTreeMesh(uint32_t variant) {
     return m;
 }
 
+NativeTreeFamily ProceduralModels::SelectNativeTreeFamily(
+    uint32_t tree_type,
+    uint32_t growth_stage,
+    bool is_desert_surface,
+    bool is_rainforest_surface) noexcept {
+    if (growth_stage >= 6u) {
+        return NativeTreeFamily::Dead;
+    }
+    if (growth_stage >= 4u) {
+        return NativeTreeFamily::Dying;
+    }
+    if (is_desert_surface || tree_type == 0x1Bu) {
+        return NativeTreeFamily::Cactus;
+    }
+    if (is_rainforest_surface ||
+        (tree_type >= 0x14u && tree_type <= 0x1Au) ||
+        (tree_type >= 0x1Cu && tree_type <= 0x1Fu)) {
+        return NativeTreeFamily::Palm;
+    }
+    if ((tree_type >= 0x0Cu && tree_type < 0x14u) || (tree_type % 3u) == 0u) {
+        return NativeTreeFamily::Conifer;
+    }
+    if ((tree_type & 1u) != 0u) {
+        return NativeTreeFamily::Broadleaf;
+    }
+    return NativeTreeFamily::TemperateDeciduous;
+}
+
+uint32_t ProceduralModels::SelectNativeTreeVariant(
+    uint32_t tree_type,
+    int32_t tile_x,
+    int32_t tile_y,
+    uint32_t tree_index) noexcept {
+    // Deterministic Murmur/SplitMix-style avalanche seeded strictly from
+    // authoritative OpenTTD tile/tree identity so refreshes and chunk reloads
+    // select the exact same within-family silhouette across all climates.
+    uint32_t h = tree_type * 747796405u +
+                 static_cast<uint32_t>(tile_x) * 2891336453u +
+                 static_cast<uint32_t>(tile_y) * 277803737u +
+                 tree_index * 1013904223u +
+                 0x9E3779B9u;
+    h ^= (h >> 16u);
+    h *= 2246822519u;
+    h ^= (h >> 13u);
+    h *= 3266489917u;
+    h ^= (h >> 16u);
+    return h % kTreeVariantCount;
+}
+
+MeshData ProceduralModels::BuildNativeTreeMesh(NativeTreeFamily family, uint32_t variant) {
+    switch (family) {
+        case NativeTreeFamily::Broadleaf:
+            return BuildBroadleafTreeMesh(variant);
+        case NativeTreeFamily::Dying:
+            return BuildDyingTreeMesh(variant);
+        case NativeTreeFamily::Dead:
+            return BuildDeadTreeMesh(variant);
+        case NativeTreeFamily::Conifer:
+            return BuildConiferTreeMesh(variant);
+        case NativeTreeFamily::Palm:
+            return BuildPalmTreeMesh(variant);
+        case NativeTreeFamily::Cactus:
+            return BuildCactusTreeMesh(variant);
+        case NativeTreeFamily::TemperateDeciduous:
+        default:
+            return BuildTreeMesh(variant);
+    }
+}
+
 MeshData ProceduralModels::BuildBusStopMesh() {
     MeshData m;
     const Vec3f pad_col{0.72f, 0.73f, 0.70f};

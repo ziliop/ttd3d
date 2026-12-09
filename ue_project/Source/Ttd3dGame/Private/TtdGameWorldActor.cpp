@@ -730,6 +730,53 @@ ATtdGameWorldActor::ATtdGameWorldActor()
     ConiferTreeInstances = make_ism(TEXT("ConiferTreeInstances"));
     PalmTreeInstances = make_ism(TEXT("PalmTreeInstances"));
     CactusInstances = make_ism(TEXT("CactusInstances"));
+
+    const TArray<TPair<const TCHAR*, UInstancedStaticMeshComponent*>> BaseTreeFamilies = {
+        {TEXT("Tree"), TreeInstances.Get()},
+        {TEXT("BroadleafTree"), BroadleafTreeInstances.Get()},
+        {TEXT("DyingTree"), DyingTreeInstances.Get()},
+        {TEXT("DeadTree"), DeadTreeInstances.Get()},
+        {TEXT("ConiferTree"), ConiferTreeInstances.Get()},
+        {TEXT("PalmTree"), PalmTreeInstances.Get()},
+        {TEXT("Cactus"), CactusInstances.Get()},
+    };
+    check(BaseTreeFamilies.Num() == static_cast<int32>(ttd3d::presentation::ProceduralModels::kNativeTreeFamilyCount));
+    NativeTreeVariantInstances.Reserve(
+        static_cast<int32>(ttd3d::presentation::ProceduralModels::kNativeTreeFamilyCount *
+                           ttd3d::presentation::ProceduralModels::kTreeVariantCount));
+    for (int32 FamilyIdx = 0; FamilyIdx < BaseTreeFamilies.Num(); ++FamilyIdx)
+    {
+        NativeTreeVariantInstances.Add(BaseTreeFamilies[FamilyIdx].Value);
+        for (uint32 Variant = 1u; Variant < ttd3d::presentation::ProceduralModels::kTreeVariantCount; ++Variant)
+        {
+            const FName SubobjectName(*FString::Printf(TEXT("%sVariant%uInstances"),
+                BaseTreeFamilies[FamilyIdx].Key, Variant));
+            NativeTreeVariantInstances.Add(make_ism(SubobjectName));
+        }
+    }
+}
+
+UInstancedStaticMeshComponent* ATtdGameWorldActor::GetNativeTreeInstances(
+    ttd3d::presentation::NativeTreeFamily Family,
+    uint32_t Variant) const
+{
+    const uint32_t FamilyIdx = static_cast<uint32_t>(Family);
+    if (FamilyIdx >= ttd3d::presentation::ProceduralModels::kNativeTreeFamilyCount)
+    {
+        return TreeInstances.Get();
+    }
+    const uint32_t VariantIdx = Variant % ttd3d::presentation::ProceduralModels::kTreeVariantCount;
+    const int32 Slot = static_cast<int32>(
+        FamilyIdx * ttd3d::presentation::ProceduralModels::kTreeVariantCount + VariantIdx);
+    if (NativeTreeVariantInstances.IsValidIndex(Slot) && NativeTreeVariantInstances[Slot])
+    {
+        return NativeTreeVariantInstances[Slot].Get();
+    }
+    const int32 BaseSlot = static_cast<int32>(
+        FamilyIdx * ttd3d::presentation::ProceduralModels::kTreeVariantCount);
+    return NativeTreeVariantInstances.IsValidIndex(BaseSlot)
+        ? NativeTreeVariantInstances[BaseSlot].Get()
+        : TreeInstances.Get();
 }
 
 void ATtdGameWorldActor::BeginPlay()
@@ -4133,13 +4180,17 @@ void ATtdGameWorldActor::SetupProceduralVisuals()
     bind_proc(IndustryFactoryInstances, ttd3d::presentation::ProceduralModels::BuildIndustryMesh(5));
     bind_proc(IndustrySteelInstances, ttd3d::presentation::ProceduralModels::BuildIndustryMesh(9));
     bind_proc(IndustryPowerInstances, ttd3d::presentation::ProceduralModels::BuildIndustryMesh(2));
-    bind_proc(TreeInstances, ttd3d::presentation::ProceduralModels::BuildTreeMesh(), FoliageMat);
-    bind_proc(BroadleafTreeInstances, ttd3d::presentation::ProceduralModels::BuildBroadleafTreeMesh(), FoliageMat);
-    bind_proc(DyingTreeInstances, ttd3d::presentation::ProceduralModels::BuildDyingTreeMesh(), FoliageMat);
-    bind_proc(DeadTreeInstances, ttd3d::presentation::ProceduralModels::BuildDeadTreeMesh(), FoliageMat);
-    bind_proc(ConiferTreeInstances, ttd3d::presentation::ProceduralModels::BuildConiferTreeMesh(), FoliageMat);
-    bind_proc(PalmTreeInstances, ttd3d::presentation::ProceduralModels::BuildPalmTreeMesh(), FoliageMat);
-    bind_proc(CactusInstances, ttd3d::presentation::ProceduralModels::BuildCactusTreeMesh(), FoliageMat);
+    for (uint32 FamilyIdx = 0u; FamilyIdx < ttd3d::presentation::ProceduralModels::kNativeTreeFamilyCount; ++FamilyIdx)
+    {
+        const auto Family = static_cast<ttd3d::presentation::NativeTreeFamily>(FamilyIdx);
+        for (uint32 Variant = 0u; Variant < ttd3d::presentation::ProceduralModels::kTreeVariantCount; ++Variant)
+        {
+            bind_proc(
+                GetNativeTreeInstances(Family, Variant),
+                ttd3d::presentation::ProceduralModels::BuildNativeTreeMesh(Family, Variant),
+                FoliageMat);
+        }
+    }
 
     if (StationPropInstances && CubeMesh)
     {
@@ -4694,9 +4745,15 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
         TownHouse0Instances, TownHouse1Instances, TownHouse2Instances, TownHouse3Instances, TownHouse4Instances,
         TownHouse5Instances, StadiumInstances, OfficeTowerInstances, ChurchInstances,
         ShedPlotInstances, TownFountainInstances, TownParkInstances, TallFlatsInstances, IndustryCoalInstances, IndustryWoodInstances,
-        IndustryFarmInstances, IndustryFactoryInstances, IndustrySteelInstances, IndustryPowerInstances, TreeInstances, BroadleafTreeInstances,
-        ConiferTreeInstances, PalmTreeInstances, CactusInstances, DyingTreeInstances, DeadTreeInstances
+        IndustryFarmInstances, IndustryFactoryInstances, IndustrySteelInstances, IndustryPowerInstances
     };
+    for (UInstancedStaticMeshComponent* TreeVariantComponent : NativeTreeVariantInstances)
+    {
+        if (TreeVariantComponent)
+        {
+            NativeInstances.Add(TreeVariantComponent);
+        }
+    }
     // Replace prototype instances with fallback 3D assets mapped from native tile IDs.
     for (UInstancedStaticMeshComponent* Component : NativeInstances)
     {
@@ -4815,64 +4872,54 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
         }
         else if (Tile.tile_type == 4)
         {
-            // Retain OpenTTD's climate-specific tree family instead of collapsing
-            // native tree IDs to a two-way parity check.
+            // Retain OpenTTD's climate-specific tree family and growth stage,
+            // and deterministically select among the family's procedural
+            // species variants from authoritative TileRecord identity.
             const uint32 GrowthStage = Tile.parent_id & 0x7u;
             const uint32 TreeCount = ((Tile.parent_id >> 3) & 0x3u) + 1u;
             const uint32 TreeType = Tile.entity_id;
-            UInstancedStaticMeshComponent* Tree = TreeInstances;
-            if ((Tile.feature_flags & Ttd3dBridge::SurfaceDesert) != 0 || TreeType == 0x1Bu)
+            const bool bIsDesert = (Tile.feature_flags & Ttd3dBridge::SurfaceDesert) != 0;
+            const bool bIsRainforest = (Tile.feature_flags & Ttd3dBridge::SurfaceRainforest) != 0;
+            const ttd3d::presentation::NativeTreeFamily Family =
+                ttd3d::presentation::ProceduralModels::SelectNativeTreeFamily(
+                    TreeType, GrowthStage, bIsDesert, bIsRainforest);
+            static const FVector2D TreeOffsets[4] = {
+                FVector2D(0.0f, 0.0f), FVector2D(-0.20f, -0.20f),
+                FVector2D(0.20f, 0.20f), FVector2D(-0.20f, 0.20f)
+            };
+            static constexpr float GrowthScales[7] = {0.45f, 0.63f, 0.82f, 1.0f, 0.96f, 0.92f, 0.88f};
+            const float GrowthScale = GrowthScales[FMath::Min<uint32>(GrowthStage, UE_ARRAY_COUNT(GrowthScales) - 1)];
+            const float TreeScale = 1.25f * GrowthScale;
+            const float TreeYaw = static_cast<float>((Tile.entity_id * 37u + Tile.x * 17u + Tile.y * 29u) % 360u);
+            for (uint32 TreeIndex = 0; TreeIndex < TreeCount; ++TreeIndex)
             {
-                Tree = CactusInstances;
-            }
-            else if ((Tile.feature_flags & Ttd3dBridge::SurfaceRainforest) != 0 ||
-                (TreeType >= 0x14u && TreeType <= 0x1Au) || (TreeType >= 0x1Cu && TreeType <= 0x1Fu))
-            {
-                Tree = PalmTreeInstances;
-            }
-            else if ((TreeType >= 0x0Cu && TreeType < 0x14u) || TreeType % 3u == 0u)
-            {
-                Tree = ConiferTreeInstances;
-            }
-            else if ((TreeType & 1u) != 0u)
-            {
-                Tree = BroadleafTreeInstances;
-            }
-            if (Tree)
-            {
-                static const FVector2D TreeOffsets[4] = {
-                    FVector2D(0.0f, 0.0f), FVector2D(-0.20f, -0.20f),
-                    FVector2D(0.20f, 0.20f), FVector2D(-0.20f, 0.20f)
-                };
-                static constexpr float GrowthScales[7] = {0.45f, 0.63f, 0.82f, 1.0f, 0.96f, 0.92f, 0.88f};
-                const float GrowthScale = GrowthScales[FMath::Min<uint32>(GrowthStage, UE_ARRAY_COUNT(GrowthScales) - 1)];
-                const float TreeScale = 1.25f * GrowthScale;
-                const float TreeYaw = static_cast<float>((Tile.entity_id * 37u + Tile.x * 17u + Tile.y * 29u) % 360u);
-                UInstancedStaticMeshComponent* GrowthTree = GrowthStage >= 6 ? DeadTreeInstances.Get()
-                    : (GrowthStage >= 4 ? DyingTreeInstances.Get() : Tree);
-                for (uint32 TreeIndex = 0; TreeIndex < TreeCount; ++TreeIndex)
+                const uint32 Variant = ttd3d::presentation::ProceduralModels::SelectNativeTreeVariant(
+                    TreeType, Tile.x, Tile.y, TreeIndex);
+                UInstancedStaticMeshComponent* VariantTree = GetNativeTreeInstances(Family, Variant);
+                if (!VariantTree)
                 {
-                    const FVector Location(
-                        X + TileSize * (0.5f + TreeOffsets[TreeIndex].X),
-                        Y + TileSize * (0.5f + TreeOffsets[TreeIndex].Y),
-                        Z);
-                    const float InstanceYaw = TreeYaw + static_cast<float>(TreeIndex) * 83.0f;
-                    // Keep native tree count, family and growth state exact,
-                    // while breaking the repeated-clone look of uniform
-                    // procedural fallback instances. Seed from authoritative
-                    // tile identity so refreshes produce the same grove.
-                    uint32 InstanceSeed = Tile.entity_id * 747796405u +
-                        static_cast<uint32>(Tile.x) * 2891336453u +
-                        static_cast<uint32>(Tile.y) * 277803737u +
-                        TreeIndex * 1013904223u;
-                    InstanceSeed = InstanceSeed * 747796405u + 2891336453u;
-                    const float CrownScale = FMath::Lerp(0.92f, 1.08f,
-                        static_cast<float>((InstanceSeed >> 8) & 0xFFu) / 255.0f);
-                    const float HeightScale = FMath::Lerp(0.94f, 1.10f,
-                        static_cast<float>((InstanceSeed >> 16) & 0xFFu) / 255.0f);
-                    GrowthTree->AddInstance(FTransform(FRotator(0.0f, InstanceYaw, 0.0f), Location,
-                        FVector(TreeScale * CrownScale, TreeScale * CrownScale, TreeScale * HeightScale)), false);
+                    continue;
                 }
+                const FVector Location(
+                    X + TileSize * (0.5f + TreeOffsets[TreeIndex].X),
+                    Y + TileSize * (0.5f + TreeOffsets[TreeIndex].Y),
+                    Z);
+                const float InstanceYaw = TreeYaw + static_cast<float>(TreeIndex) * 83.0f;
+                // Keep native tree count, family and growth state exact,
+                // while breaking the repeated-clone look of uniform
+                // procedural fallback instances. Seed from authoritative
+                // tile identity so refreshes produce the same grove.
+                uint32 InstanceSeed = Tile.entity_id * 747796405u +
+                    static_cast<uint32>(Tile.x) * 2891336453u +
+                    static_cast<uint32>(Tile.y) * 277803737u +
+                    TreeIndex * 1013904223u;
+                InstanceSeed = InstanceSeed * 747796405u + 2891336453u;
+                const float CrownScale = FMath::Lerp(0.92f, 1.08f,
+                    static_cast<float>((InstanceSeed >> 8) & 0xFFu) / 255.0f);
+                const float HeightScale = FMath::Lerp(0.94f, 1.10f,
+                    static_cast<float>((InstanceSeed >> 16) & 0xFFu) / 255.0f);
+                VariantTree->AddInstance(FTransform(FRotator(0.0f, InstanceYaw, 0.0f), Location,
+                    FVector(TreeScale * CrownScale, TreeScale * CrownScale, TreeScale * HeightScale)), false);
             }
         }
         else if (Tile.tile_type == 10 && Tile.raw_type == 4 && HqInstances && !SeenHeadquarters.Contains(Tile.owner))
@@ -5614,11 +5661,13 @@ void ATtdGameWorldActor::RebuildStaticWorldMarkers()
     IndustrySteelInstances->MarkRenderStateDirty();
     IndustryPowerInstances->MarkRenderStateDirty();
 
-    TreeInstances->ClearInstances();
-    BroadleafTreeInstances->ClearInstances();
-    ConiferTreeInstances->ClearInstances();
-    PalmTreeInstances->ClearInstances();
-    CactusInstances->ClearInstances();
+    for (UInstancedStaticMeshComponent* TreeVariantComponent : NativeTreeVariantInstances)
+    {
+        if (TreeVariantComponent)
+        {
+            TreeVariantComponent->ClearInstances();
+        }
+    }
     for (int32 y = 0; y < Map.Height(); ++y)
     {
         for (int32 x = 0; x < Map.Width(); ++x)
@@ -5636,22 +5685,25 @@ void ATtdGameWorldActor::RebuildStaticWorldMarkers()
                 const float Oy = ((k == 0) ? -240.0f : (k == 1 ? 260.0f : -320.0f));
                 const float Scale = 0.85f + 0.12f * static_cast<float>((x + y + k) % 3);
                 const FTransform TreeXf(FRotator(0.0f, Angle, 0.0f), Center + FVector(Ox, Oy, 0.0f), FVector(Scale));
-                if (((x + y + k) & 1) == 0)
+                const ttd3d::presentation::NativeTreeFamily Family = (((x + y + k) & 1) == 0)
+                    ? ttd3d::presentation::NativeTreeFamily::TemperateDeciduous
+                    : ttd3d::presentation::NativeTreeFamily::Broadleaf;
+                const uint32 Variant = ttd3d::presentation::ProceduralModels::SelectNativeTreeVariant(
+                    static_cast<uint32>((x + y + k) & 1), x, y, static_cast<uint32>(k));
+                if (UInstancedStaticMeshComponent* VariantTree = GetNativeTreeInstances(Family, Variant))
                 {
-                    TreeInstances->AddInstance(TreeXf, false);
-                }
-                else
-                {
-                    BroadleafTreeInstances->AddInstance(TreeXf, false);
+                    VariantTree->AddInstance(TreeXf, false);
                 }
             }
         }
     }
-    TreeInstances->MarkRenderStateDirty();
-    BroadleafTreeInstances->MarkRenderStateDirty();
-    ConiferTreeInstances->MarkRenderStateDirty();
-    PalmTreeInstances->MarkRenderStateDirty();
-    CactusInstances->MarkRenderStateDirty();
+    for (UInstancedStaticMeshComponent* TreeVariantComponent : NativeTreeVariantInstances)
+    {
+        if (TreeVariantComponent)
+        {
+            TreeVariantComponent->MarkRenderStateDirty();
+        }
+    }
 }
 
 void ATtdGameWorldActor::RebuildTrackMeshIfNeeded()

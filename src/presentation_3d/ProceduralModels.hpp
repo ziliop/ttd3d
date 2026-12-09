@@ -6,8 +6,35 @@
 
 namespace ttd3d::presentation {
 
+enum class NativeTreeFamily : uint8_t {
+    TemperateDeciduous = 0,
+    Broadleaf = 1,
+    Dying = 2,
+    Dead = 3,
+    Conifer = 4,
+    Palm = 5,
+    Cactus = 6,
+};
+
 class ProceduralModels {
 public:
+    static constexpr uint32_t kNativeTreeFamilyCount = 7u;
+    static constexpr uint32_t kTreeVariantCount = 3u;
+
+    [[nodiscard]] static NativeTreeFamily SelectNativeTreeFamily(
+        uint32_t tree_type,
+        uint32_t growth_stage,
+        bool is_desert_surface,
+        bool is_rainforest_surface) noexcept;
+    [[nodiscard]] static uint32_t SelectNativeTreeVariant(
+        uint32_t tree_type,
+        int32_t tile_x,
+        int32_t tile_y,
+        uint32_t tree_index) noexcept;
+    [[nodiscard]] static MeshData BuildNativeTreeMesh(
+        NativeTreeFamily family,
+        uint32_t variant = 0);
+
     [[nodiscard]] static MeshData BuildLocomotiveMesh(uint8_t model_id = 0);
     [[nodiscard]] static MeshData BuildWagonMesh(uint8_t cargo_slot = 1);
     [[nodiscard]] static MeshData BuildDepotMesh();
