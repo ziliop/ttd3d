@@ -1,6 +1,6 @@
 # Remediation progress
 
-Updated: 2026-12-08
+Updated: 2026-12-09
 
 ## v230 - Paginated native object catalogs
 
@@ -1193,3 +1193,9 @@ Verification: OpenTTD 16.0-RC2 Win64 Release build passes; Unreal `Ttd3dGame` an
 Protocol v150 adds a bounded server-refresh request and reuses OpenTTD 16.0-RC2's asynchronous `NetworkQueryServer()` flow. The Unreal browser can refresh a selected server, shows its native `refreshing` state, and polls the current server page until OpenTTD returns TCP metadata or marks the address Offline. This uses native connection/status/version/content compatibility handling; no custom TCP packet parser was added. Additional per-NewGRF/GameScript server detail records remain unimplemented.
 
 Verification: OpenTTD Win64 Release and Unreal `Ttd3dGame` / `Ttd3dGameEditor` Win64 Development builds pass. The local dedicated-server fixture verifies a rejected empty address, a live refresh returning the configured server name, `16.0-RC2` revision, 256x256 map and consistent client/company data, and a closed local port transitioning to Offline. The existing spectator lobby and broadcast/team/direct chat checks pass in the same run. Unreal now uses the same 86-byte NUL-inclusive address bound as native code and reports a rejected refresh as Failed while retaining the last server page. The v150 ABI assertion, pinned integration-patch reverse check and command inventory validation pass (125 request kinds, 69 direct command references). The helper was staged and smoke-tested at the existing firewall-approved `D:\Projects\ttd3d\build\openttd-runtime\Release\openttd.exe` path (SHA-256 `6C6A39097D8C52DB8D3B286E3FF6A2B14EF389AE8544599997C224DB867408DE`); the separate `openttd-windowed` process remained untouched. Live Unreal browser interaction, public server coordinator metadata, detailed NewGRF/GameScript inspection, and server-reboot reconnect remain open. Overall gameplay and realistic-3D parity remain Partial.
+
+## v289 Native vanilla town-building skyline dispatch
+
+The town visual classifier now routes the vanilla `TALL_OFFICE_BLOCK_1` and related tall-office HouseIDs to the existing office-tower instance mesh, and high-rise flat HouseIDs to the tall-flats mesh. The mapping is source-linked to OpenTTD 16.0-RC2 `_original_house_specs[0..109]`, including multi-tile continuation IDs and Toyland tall-office IDs. Short office blocks and low-density flats keep their existing archetypes. Stadium, church, statue, fountain, and park dispatch priorities are unchanged. The Unreal path continues to use the native footprint, stage, orientation and leveled foundation data.
+
+Verification: full C++ suite passes 83/83; focused town model tests pass 6/6 cases with 1,873,745 assertions; Unreal `Ttd3dGame Win64 Development` completes all 35 UBT actions, including generated-header validation. The tests exhaustively check expected visual categories and archetypes for every vanilla HouseID 0..109, Subarctic snow-pair consistency, custom-ID fallback, and office-tower/tall-flats mesh validity. The tall/flat silhouettes remain procedural approximations; bare-land construction stages, climate-specific buildings, multi-tile mesh proportions, road-facing orientation and live scene appearance remain incomplete. NewGRF replacement art stays out of scope. Overall gameplay and realistic-3D parity remain Partial.
