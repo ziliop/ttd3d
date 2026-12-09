@@ -418,7 +418,7 @@ struct TownDetailRecord {
 	uint8_t local_unwanted_months;
 	uint8_t layout; // Native TownLayout.
 	int16_t local_rating; // Raw rating when local company has a rating, else 0.
-	uint16_t reserved;
+	uint16_t reserved; // Native economy.dist_local_authority distance in tiles.
 	char name[MAX_ENTITY_NAME_BYTES];
 	char local_rating_label[64];
 	uint32_t supplied_count;

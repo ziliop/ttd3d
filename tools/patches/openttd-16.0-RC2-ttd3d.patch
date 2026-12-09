@@ -374,10 +374,10 @@ index f392064387..24b2816030 100644
  		_request_newgrf_scan = false;
 diff --git a/src/ttd3d_bridge.cpp b/src/ttd3d_bridge.cpp
 new file mode 100644
-index 0000000000..690e06b9d1
+index 0000000000..d7189a957a
 --- /dev/null
 +++ b/src/ttd3d_bridge.cpp
-@@ -0,0 +1,5560 @@
+@@ -0,0 +1,5561 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -2688,6 +2688,7 @@ index 0000000000..690e06b9d1
 +	out.exclusive_company = town->exclusivity != CompanyID::Invalid() ? town->exclusivity.base() : 0xFFu;
 +	out.exclusive_counter = town->exclusive_counter;
 +	out.layout = to_underlying(town->layout);
++	out.reserved = static_cast<uint16_t>(_settings_game.economy.dist_local_authority);
 +	CopyUtf8Text(out.name, town->GetCachedName());
 +
 +	const bool has_local_company = Company::IsValidID(_local_company);
@@ -5974,7 +5975,7 @@ index 0000000000..0d8bfd899d
 +#endif // TTD3D_BRIDGE_H
 diff --git a/src/ttd3d_bridge_protocol.h b/src/ttd3d_bridge_protocol.h
 new file mode 100644
-index 0000000000..fe0d04cce8
+index 0000000000..5fc994984e
 --- /dev/null
 +++ b/src/ttd3d_bridge_protocol.h
 @@ -0,0 +1,997 @@
@@ -6398,7 +6399,7 @@ index 0000000000..fe0d04cce8
 +	uint8_t local_unwanted_months;
 +	uint8_t layout; // Native TownLayout.
 +	int16_t local_rating; // Raw rating when local company has a rating, else 0.
-+	uint16_t reserved;
++	uint16_t reserved; // Native economy.dist_local_authority distance in tiles.
 +	char name[MAX_ENTITY_NAME_BYTES];
 +	char local_rating_label[64];
 +	uint32_t supplied_count;

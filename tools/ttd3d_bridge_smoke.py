@@ -2016,6 +2016,8 @@ def main() -> int:
                 detail_town_name = bytes(town_detail.name).split(b"\0", 1)[0].decode("utf-8")
                 if detail_town_name != sample_town_name or town_detail.population != sample_town.metric_a or town_detail.num_houses != sample_town.metric_b:
                     raise RuntimeError("QueryTownDetail summary disagrees with NativeEntityRecord")
+                if town_detail.reserved <= 0 or town_detail.reserved > 64:
+                    raise RuntimeError(f"QueryTownDetail returned invalid native authority distance {town_detail.reserved}")
                 if (sample_town.metric_c & 0xFFFF) != town_detail.growth_rate or ((sample_town.metric_c >> 16) & 0xFFFF) != town_detail.grow_counter:
                     raise RuntimeError("NativeEntityRecord town growth_rate/grow_counter disagrees with QueryTownDetail")
                 if ((sample_town.metric_d >> 16) & 0xFFFF) != min(town_detail.growth_days, 0xFFFF):

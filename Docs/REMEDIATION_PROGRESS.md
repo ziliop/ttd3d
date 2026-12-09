@@ -1094,6 +1094,14 @@ Deferred workflows / source blockers recorded rather than approximated:
 
 Verification: OpenTTD 16.0-RC2 protocol-v143 Release builds and the distributable bridge patch passes `git apply --reverse --check`. Single-player and dedicated town/industry smoke pass; single-player confirms native detail reads and Local Authority quote/action/state-restoration round trips, while dedicated mode rejects the action. Scenario Editor no-company and full single-player bridge smoke were also completed for the tranche. Unreal `Ttd3dGame` Win64 Development compiles and links; command inventory contains 146 traits, 116 request kinds, and 68 direct command references. The focused industry model case passes (13 assertions), and the complete C++ suite passes all 61 cases / 3,166,593 assertions. `git diff --check` passes. Overall gameplay and 3D parity remain Partial.
 
+## v276 native Local Authority zone presentation
+
+The Town Detail panel adds a Show/Hide Zone control. Town detail responses now carry the native `economy.dist_local_authority` distance in the existing reserved ABI field. Unreal computes the zone over loaded native tiles using classic OpenTTD rules: house tiles always follow their owning town; other tiles use strict Manhattan distance and the nearest town, with equal-distance ties resolved by lower town ID. Selected tiles receive a restrained red tint that preserves native terrain color and relief.
+
+The overlay currently applies to loaded detailed tile chunks; far overview cells lack house ownership metadata and therefore are not tinted. Live Slate interaction and the tint's readability at different camera distances remain unverified.
+
+Verification: OpenTTD Release and Unreal Ttd3dGame Win64 Development builds pass. Single-player and dedicated town/industry bridge smoke pass, including validation of the authority distance. The focused authority-zone test passes 10 assertions; the full C++ suite passes 62 cases / 3,166,603 assertions. Python syntax, patch reverse-apply, and `git diff --check` pass. Overall parity remains Partial.
+
 
 ## v275 Local Authority affordability and verification follow-up
 
