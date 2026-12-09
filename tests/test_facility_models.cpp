@@ -193,61 +193,136 @@ TEST_CASE("FacilityModels heliport archetypes have no runway geometry and fit na
     CHECK(hs_bounds.Size().y <= 2.0f * FacilityModels::kReferenceTileSizeCm);
 }
 
-TEST_CASE("FacilityModels AT_OILRIG maps to distinct offshore OilRig archetype and geometry separate from Heliport",
+TEST_CASE("FacilityModels AT_OILRIG builds a 2x3 offshore rig with 1x1 helipad on (0,0) at delta_z=54 and deduplicates chunk-clipped station/industry paths",
           "[presentation_3d][facilities][airport][oilrig]") {
     constexpr float kTile = FacilityModels::kReferenceTileSizeCm;
+    constexpr float kHeightStep = FacilityModels::kReferenceHeightStepCm;
+    constexpr int32_t kAnchorX = 30;
+    constexpr int32_t kAnchorY = 45;
 
-    // AT_OILRIG (9) must map to OilRig while AT_HELIPORT (2) stays Heliport, both 1x1 without a runway.
+    // 1. Explicitly distinguish 1x1 AirportSpec (AT_OILRIG) from 2x3 industry structure (IT_OIL_RIG).
+    const TileSpan2D native_oilrig_airport_span =
+        FacilityModels::VanillaAirportUnrotatedTiles(FacilityModels::kOpenTtdAirportTypeOilRig);
+    CHECK(native_oilrig_airport_span.size_x == 1u);
+    CHECK(native_oilrig_airport_span.size_y == 1u);
     CHECK(FacilityModels::SelectAirportArchetype(FacilityModels::kOpenTtdAirportTypeOilRig, {1u, 1u}) ==
           AirportArchetype::OilRig);
     CHECK(FacilityModels::SelectAirportArchetype(2u, {1u, 1u}) == AirportArchetype::Heliport);
-    CHECK_FALSE(FacilityModels::GetAirportArchetypeSpec(AirportArchetype::OilRig).has_runway);
-    CHECK(FacilityModels::GetAirportArchetypeSpec(AirportArchetype::OilRig).ref_size_x == 1u);
-    CHECK(FacilityModels::GetAirportArchetypeSpec(AirportArchetype::OilRig).ref_size_y == 1u);
 
-    AirportPlacementInput rig_in{};
-    rig_in.native_airport_type = FacilityModels::kOpenTtdAirportTypeOilRig;
-    rig_in.native_rotation = 0u;
-    rig_in.catalog_size_x = 1u;
-    rig_in.catalog_size_y = 1u;
-    rig_in.observed = {30, 45, 30, 45, 0.0f};
-    rig_in.tile_size_cm = kTile;
+    const AirportArchetypeSpec rig_spec = FacilityModels::GetAirportArchetypeSpec(AirportArchetype::OilRig);
+    CHECK_FALSE(rig_spec.has_runway);
+    CHECK(rig_spec.ref_size_x == 2u);
+    CHECK(rig_spec.ref_size_y == 3u);
 
-    const AirportPlacement rig_place = FacilityModels::ComputeAirportPlacement(rig_in);
-    CHECK(rig_place.archetype == AirportArchetype::OilRig);
-    CHECK(rig_place.anchor_tile_x == 30);
-    CHECK(rig_place.anchor_tile_y == 45);
-    CHECK(rig_place.placed_tiles.size_x == 1u);
-    CHECK(rig_place.placed_tiles.size_y == 1u);
-    CHECK(rig_place.world_center.x == Approx(30.5f * kTile));
-    CHECK(rig_place.world_center.y == Approx(45.5f * kTile));
-    CHECK(rig_place.world_center.z == Approx(0.0f));
-    CHECK(rig_place.scale.x == Approx(1.0f));
-    CHECK(rig_place.scale.y == Approx(1.0f));
-    CHECK(rig_place.scale.z == Approx(1.0f));
+    // Direct ComputeAirportPlacement for AT_OILRIG retains 1x1 placed airport tiles while centering
+    // the 2x3 offshore structure at native 1:1 world scale so (0,0) aligns on the anchor tile.
+    AirportPlacementInput rig_ap_in{};
+    rig_ap_in.native_airport_type = FacilityModels::kOpenTtdAirportTypeOilRig;
+    rig_ap_in.native_rotation = 0u;
+    rig_ap_in.catalog_size_x = 1u;
+    rig_ap_in.catalog_size_y = 1u;
+    rig_ap_in.observed = {kAnchorX, kAnchorY, kAnchorX, kAnchorY, 0.0f};
+    rig_ap_in.tile_size_cm = kTile;
 
-    // Verify OilRig mesh is genuinely an offshore rig structure distinct from the urban Heliport mesh.
+    const AirportPlacement rig_ap = FacilityModels::ComputeAirportPlacement(rig_ap_in);
+    CHECK(rig_ap.archetype == AirportArchetype::OilRig);
+    CHECK(rig_ap.unrotated_tiles.size_x == 1u);
+    CHECK(rig_ap.unrotated_tiles.size_y == 1u);
+    CHECK(rig_ap.placed_tiles.size_x == 1u);
+    CHECK(rig_ap.placed_tiles.size_y == 1u);
+    CHECK(rig_ap.world_center.x == Approx((static_cast<float>(kAnchorX) + 1.0f) * kTile));
+    CHECK(rig_ap.world_center.y == Approx((static_cast<float>(kAnchorY) + 1.5f) * kTile));
+    CHECK(rig_ap.scale.x == Approx(1.0f));
+    CHECK(rig_ap.scale.y == Approx(1.0f));
+    CHECK(rig_ap.scale.z == Approx(1.0f));
+
+    // 2. Verify 2x3 offshore OilRig geometry, world bounds, derrick height, and (0,0) delta_z=54 helipad alignment.
+    const OilRigPlacement rig_place =
+        FacilityModels::BuildOilRigPlacementFromAnchor(kAnchorX, kAnchorY, 0.0f, kTile, kHeightStep);
+    CHECK(rig_place.anchor_tile_x == kAnchorX);
+    CHECK(rig_place.anchor_tile_y == kAnchorY);
+    CHECK(rig_place.helipad_tiles.size_x == 1u);
+    CHECK(rig_place.helipad_tiles.size_y == 1u);
+    CHECK(rig_place.structure_tiles.size_x == 2u);
+    CHECK(rig_place.structure_tiles.size_y == 3u);
+    CHECK(rig_place.world_center.x == Approx((static_cast<float>(kAnchorX) + 1.0f) * kTile));
+    CHECK(rig_place.world_center.y == Approx((static_cast<float>(kAnchorY) + 1.5f) * kTile));
+    CHECK(rig_place.helipad_world_center.x == Approx((static_cast<float>(kAnchorX) + 0.5f) * kTile));
+    CHECK(rig_place.helipad_world_center.y == Approx((static_cast<float>(kAnchorY) + 0.5f) * kTile));
+    CHECK(rig_place.helipad_world_center.z == Approx(1350.0f)); // OpenTTD delta_z = 54 * (200 / 8)
+
     const MeshData rig_mesh = FacilityModels::BuildAirportMesh(AirportArchetype::OilRig);
     const MeshData heli_mesh = FacilityModels::BuildAirportMesh(AirportArchetype::Heliport);
     const FacilityBounds rig_bounds = FacilityModels::ComputeBounds(rig_mesh);
     const FacilityBounds heli_bounds = FacilityModels::ComputeBounds(heli_mesh);
 
-    CHECK_FALSE(HasAsphaltRunwayBand(rig_mesh, -800.0f, 800.0f, 800.0f));
+    CHECK_FALSE(HasAsphaltRunwayBand(rig_mesh, -2400.0f, 2400.0f, 2000.0f));
     CHECK(rig_bounds.min_point.z == Approx(0.0f).margin(1e-3f));
-    CHECK(rig_bounds.Size().x <= kTile);
-    CHECK(rig_bounds.Size().y <= kTile);
-
-    // Tall drilling derrick towers clearly above the urban Heliport rooftop pad.
-    CHECK(rig_bounds.max_point.z >= 1840.0f);
-    CHECK(rig_bounds.max_point.z > heli_bounds.max_point.z + 250.0f);
+    CHECK(rig_bounds.Size().x >= 2.0f * kTile * 0.94f);
+    CHECK(rig_bounds.Size().x <= 2.0f * kTile);
+    CHECK(rig_bounds.Size().y >= 3.0f * kTile * 0.94f);
+    CHECK(rig_bounds.Size().y <= 3.0f * kTile);
+    CHECK(rig_bounds.max_point.z >= 2200.0f);
+    CHECK(rig_bounds.max_point.z > heli_bounds.max_point.z + 600.0f);
     CHECK(rig_mesh.positions.size() != heli_mesh.positions.size());
 
-    // Offshore rig features an elevated deck above open jacket legs: no solid street podium at z <= 50
-    // spanning the outer corners (+/-700), unlike the grounded Heliport podium.
+    // Verify transformed 2x3 world bounds fit strictly inside [kAnchorX, kAnchorX+2] x [kAnchorY, kAnchorY+3].
+    float world_min_x = 1e9f, world_max_x = -1e9f, world_min_y = 1e9f, world_max_y = -1e9f;
+    float pad_sum_x = 0.0f, pad_sum_y = 0.0f;
+    float pad_min_x = 1e9f, pad_max_x = -1e9f, pad_min_y = 1e9f, pad_max_y = -1e9f;
+    float pad_deck_z = 0.0f;
+    int32_t pad_marking_count = 0;
+    for (size_t i = 0; i < rig_mesh.positions.size(); ++i) {
+        const Vec3f& p = rig_mesh.positions[i];
+        const Vec2f wp = TransformPointXY(p, rig_place.world_center, rig_place.yaw_deg, rig_place.scale);
+        world_min_x = std::min(world_min_x, wp.x);
+        world_max_x = std::max(world_max_x, wp.x);
+        world_min_y = std::min(world_min_y, wp.y);
+        world_max_y = std::max(world_max_y, wp.y);
+
+        // Identify the painted yellow/white H & ring helipad markings at z = 1350..1362 cm.
+        const Vec3f& c = rig_mesh.colors[i];
+        const bool is_helipad_marking = (c.x > 0.85f && c.y > 0.70f && p.z >= 1348.0f && p.z <= 1365.0f);
+        if (is_helipad_marking) {
+            pad_sum_x += wp.x;
+            pad_sum_y += wp.y;
+            pad_min_x = std::min(pad_min_x, wp.x);
+            pad_max_x = std::max(pad_max_x, wp.x);
+            pad_min_y = std::min(pad_min_y, wp.y);
+            pad_max_y = std::max(pad_max_y, wp.y);
+            if (pad_deck_z == 0.0f || p.z < pad_deck_z) {
+                pad_deck_z = p.z;
+            }
+            ++pad_marking_count;
+        }
+    }
+    CHECK(world_min_x >= static_cast<float>(kAnchorX) * kTile - 1e-2f);
+    CHECK(world_max_x <= static_cast<float>(kAnchorX + 2) * kTile + 1e-2f);
+    CHECK(world_min_y >= static_cast<float>(kAnchorY) * kTile - 1e-2f);
+    CHECK(world_max_y <= static_cast<float>(kAnchorY + 3) * kTile + 1e-2f);
+    CHECK(world_max_x - world_min_x >= 2.0f * kTile * 0.94f);
+    CHECK(world_max_y - world_min_y >= 3.0f * kTile * 0.94f);
+
+    // Helipad markings must be centered on the 1x1 (0,0) anchor tile at exact delta_z = 54 (1350 cm),
+    // NOT centered on the overall 2x3 rig model.
+    REQUIRE(pad_marking_count >= 24);
+    const float pad_center_x = pad_sum_x / static_cast<float>(pad_marking_count);
+    const float pad_center_y = pad_sum_y / static_cast<float>(pad_marking_count);
+    CHECK(pad_center_x == Approx(rig_place.helipad_world_center.x).margin(5.0f));
+    CHECK(pad_center_y == Approx(rig_place.helipad_world_center.y).margin(5.0f));
+    CHECK(std::abs(pad_center_x - rig_place.world_center.x) > 700.0f);
+    CHECK(std::abs(pad_center_y - rig_place.world_center.y) > 1500.0f);
+    CHECK(pad_min_x >= static_cast<float>(kAnchorX) * kTile);
+    CHECK(pad_max_x <= static_cast<float>(kAnchorX + 1) * kTile);
+    CHECK(pad_min_y >= static_cast<float>(kAnchorY) * kTile);
+    CHECK(pad_max_y <= static_cast<float>(kAnchorY + 1) * kTile);
+    CHECK(pad_deck_z == Approx(1350.0f).margin(1e-2f));
+
+    // Offshore rig sits on open steel jacket legs above water (no solid full-footprint street podium at z <= 50).
     bool rig_has_wide_ground_podium = false;
     bool heli_has_wide_ground_podium = false;
     for (const Vec3f& p : rig_mesh.positions) {
-        if (p.z <= 50.0f && std::abs(p.x) > 650.0f && std::abs(p.y) > 650.0f) {
+        if (p.z <= 50.0f && std::abs(p.x) > 1450.0f && std::abs(p.y) > 2250.0f) {
             rig_has_wide_ground_podium = true;
         }
     }
@@ -259,18 +334,106 @@ TEST_CASE("FacilityModels AT_OILRIG maps to distinct offshore OilRig archetype a
     CHECK_FALSE(rig_has_wide_ground_podium);
     CHECK(heli_has_wide_ground_podium);
 
-    // Oil rig includes a legible offset helipad feature near OpenTTD delta_z = 54 (1350 cm) in +X/+Y.
-    bool rig_has_offset_helipad_marking = false;
-    for (size_t i = 0; i < rig_mesh.positions.size(); ++i) {
-        const Vec3f& p = rig_mesh.positions[i];
-        const Vec3f& c = rig_mesh.colors[i];
-        const bool is_yellow_or_white = (c.x > 0.88f && c.y > 0.72f);
-        if (is_yellow_or_white && p.x > 100.0f && p.y > 100.0f && p.z >= 1345.0f && p.z <= 1375.0f) {
-            rig_has_offset_helipad_marking = true;
-            break;
-        }
+    // 3. Verify station/industry deduplication and chunk clipping across all four edges.
+    // Case A: Full rig (StationType::Oilrig at (0,0) + five IT_OIL_RIG tiles + IndustryEntity anchor).
+    {
+        OilRigIndustryInput ind{};
+        ind.industry_id = 7u;
+        ind.observed = {kAnchorX, kAnchorY, kAnchorX + 1, kAnchorY + 2, 0.0f};
+        ind.has_industry_entity_anchor = true;
+        ind.industry_entity_tile_x = kAnchorX;
+        ind.industry_entity_tile_y = kAnchorY;
+        OilRigStationInput st{12u, kAnchorX, kAnchorY, 0.0f, kTile, kHeightStep};
+
+        const auto placements = FacilityModels::CollectOilRigPlacements({ind}, {st});
+        REQUIRE(placements.size() == 1u);
+        CHECK(placements[0].anchor_tile_x == kAnchorX);
+        CHECK(placements[0].anchor_tile_y == kAnchorY);
     }
-    CHECK(rig_has_offset_helipad_marking);
+
+    // Case B: North-edge clip (row y = kAnchorY including StationType::Oilrig clipped out).
+    {
+        OilRigIndustryInput ind{};
+        ind.industry_id = 7u;
+        ind.observed = {kAnchorX, kAnchorY + 1, kAnchorX + 1, kAnchorY + 2, 0.0f};
+        ind.has_industry_entity_anchor = true;
+        ind.industry_entity_tile_x = kAnchorX;
+        ind.industry_entity_tile_y = kAnchorY;
+
+        const auto placements = FacilityModels::CollectOilRigPlacements({ind}, {});
+        REQUIRE(placements.size() == 1u);
+        CHECK(placements[0].anchor_tile_x == kAnchorX);
+        CHECK(placements[0].anchor_tile_y == kAnchorY);
+    }
+
+    // Case C: West-edge clip (column x = kAnchorX including StationType::Oilrig clipped out).
+    {
+        OilRigIndustryInput ind{};
+        ind.industry_id = 7u;
+        ind.observed = {kAnchorX + 1, kAnchorY, kAnchorX + 1, kAnchorY + 2, 0.0f};
+        ind.has_industry_entity_anchor = true;
+        ind.industry_entity_tile_x = kAnchorX;
+        ind.industry_entity_tile_y = kAnchorY;
+
+        const auto placements = FacilityModels::CollectOilRigPlacements({ind}, {});
+        REQUIRE(placements.size() == 1u);
+        CHECK(placements[0].anchor_tile_x == kAnchorX);
+        CHECK(placements[0].anchor_tile_y == kAnchorY);
+    }
+
+    // Case D: North-west corner clip (only single far-corner industry tile (1,2) visible).
+    {
+        OilRigIndustryInput ind{};
+        ind.industry_id = 7u;
+        ind.observed = {kAnchorX + 1, kAnchorY + 2, kAnchorX + 1, kAnchorY + 2, 0.0f};
+        ind.has_industry_entity_anchor = true;
+        ind.industry_entity_tile_x = kAnchorX;
+        ind.industry_entity_tile_y = kAnchorY;
+
+        const auto placements = FacilityModels::CollectOilRigPlacements({ind}, {});
+        REQUIRE(placements.size() == 1u);
+        CHECK(placements[0].anchor_tile_x == kAnchorX);
+        CHECK(placements[0].anchor_tile_y == kAnchorY);
+    }
+
+    // Case E: East/South clip (only StationType::Oilrig tile (0,0) visible; all 5 industry tiles clipped out).
+    {
+        OilRigStationInput st{12u, kAnchorX, kAnchorY, 0.0f, kTile, kHeightStep};
+
+        const auto placements = FacilityModels::CollectOilRigPlacements({}, {st});
+        REQUIRE(placements.size() == 1u);
+        CHECK(placements[0].anchor_tile_x == kAnchorX);
+        CHECK(placements[0].anchor_tile_y == kAnchorY);
+        CHECK(placements[0].world_center.x == Approx((static_cast<float>(kAnchorX) + 1.0f) * kTile));
+        CHECK(placements[0].world_center.y == Approx((static_cast<float>(kAnchorY) + 1.5f) * kTile));
+    }
+
+    // Case F: Missing IndustryEntity anchor fallback recovers (0,0) from enclosing StationType::Oilrig and deduplicates.
+    {
+        OilRigIndustryInput ind{};
+        ind.industry_id = 7u;
+        ind.observed = {kAnchorX + 1, kAnchorY + 1, kAnchorX + 1, kAnchorY + 2, 0.0f};
+        ind.has_industry_entity_anchor = false;
+        OilRigStationInput st{12u, kAnchorX, kAnchorY, 0.0f, kTile, kHeightStep};
+
+        const auto placements = FacilityModels::CollectOilRigPlacements({ind}, {st});
+        REQUIRE(placements.size() == 1u);
+        CHECK(placements[0].anchor_tile_x == kAnchorX);
+        CHECK(placements[0].anchor_tile_y == kAnchorY);
+    }
+
+    // Case G: Two separate offshore rigs remain distinct.
+    {
+        OilRigIndustryInput rig_a{7u, {10, 10, 11, 12, 0.0f}, true, 10, 10, kTile, kHeightStep};
+        OilRigStationInput st_a{12u, 10, 10, 0.0f, kTile, kHeightStep};
+        OilRigIndustryInput rig_b{8u, {40, 20, 41, 22, 0.0f}, true, 40, 20, kTile, kHeightStep};
+        OilRigStationInput st_b{13u, 40, 20, 0.0f, kTile, kHeightStep};
+
+        const auto placements = FacilityModels::CollectOilRigPlacements({rig_a, rig_b}, {st_a, st_b});
+        REQUIRE(placements.size() == 2u);
+        CHECK(placements[0].anchor_tile_x == 10);
+        CHECK(placements[1].anchor_tile_x == 40);
+    }
 }
 
 TEST_CASE("FacilityModels runway-bearing airport archetypes match OpenTTD Direction::N runway placement",

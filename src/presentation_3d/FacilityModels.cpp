@@ -718,45 +718,94 @@ MeshData BuildOilRigMesh() {
     const Vec3f tank_steel{0.60f, 0.62f, 0.64f};
     const Vec3f crane_yellow{0.86f, 0.62f, 0.14f};
     const Vec3f flare_tip{0.96f, 0.54f, 0.12f};
+    const Vec3f pipe_steel{0.50f, 0.53f, 0.56f};
 
-    // 1x1 offshore oil rig platform (1600x1600 cm) anchored at sea level Z = 0,
-    // matching OpenTTD AT_OILRIG (1x1 station tile, helipad delta_z = 54 => 1350 cm).
+    // Native 2x3 offshore oil rig structure (3200x4800 cm -> local [-1600,+1600] x [-2400,+2400])
+    // matching OpenTTD _tile_table_oil_rig_0:
+    //   (0,0) [-1600..0, -2400..-800]: 1x1 AT_OILRIG / StationType::Oilrig helipad at delta_z=54 (1350 cm)
+    //   (0,1) [-1600..0,  -800..+800]: processing separators & pipe bridge
+    //   (0,2) [-1600..0,  +800..+2400]: crew quarters & marine bridge
+    //   (1,0) [0..+1600, -2400..-800]: crude storage tanks & offshore crane
+    //   (1,1) [0..+1600,  -800..+800]: main drilling floor & tall lattice derrick
+    //   (1,2) [0..+1600,  +800..+2400]: turbine/compressor hall & gas flare tower
 
-    // 1. Open offshore steel jacket legs + splash-zone collars + cross-bracing (z = 0..380 cm).
-    for (float lx : {-520.0f, 520.0f}) {
-        for (float ly : {-520.0f, 520.0f}) {
-            AppendCylinderZ(m, {lx, ly, 0.0f}, 72.0f, 66.0f, 110.0f, 10, splash_yellow);
-            AppendCylinderZ(m, {lx, ly, 110.0f}, 62.0f, 58.0f, 290.0f, 10, jacket_steel);
+    // 1. Open six-leg offshore steel jacket descending to sea level Z = 0 with splash-zone collars.
+    for (float lx : {-1320.0f, 1320.0f}) {
+        for (float ly : {-2120.0f, 0.0f, 2120.0f}) {
+            AppendCylinderZ(m, {lx, ly, 0.0f}, 84.0f, 76.0f, 115.0f, 10, splash_yellow);
+            AppendCylinderZ(m, {lx, ly, 115.0f}, 72.0f, 66.0f, 285.0f, 10, jacket_steel);
         }
     }
-    // Horizontal jacket bracing beams above water (leaving open clearance beneath deck)
-    for (float bz : {180.0f, 340.0f}) {
-        AppendBoxMinMax(m, {-520.0f, -545.0f, bz}, {520.0f, -495.0f, bz + 44.0f}, jacket_steel);
-        AppendBoxMinMax(m, {-520.0f, 495.0f, bz}, {520.0f, 545.0f, bz + 44.0f}, jacket_steel);
-        AppendBoxMinMax(m, {-545.0f, -520.0f, bz}, {-495.0f, 520.0f, bz + 44.0f}, jacket_steel);
-        AppendBoxMinMax(m, {495.0f, -520.0f, bz}, {545.0f, 520.0f, bz + 44.0f}, jacket_steel);
+    // Perimeter and transverse jacket bracing beams above water (open sea clearance beneath deck)
+    for (float bz : {170.0f, 330.0f}) {
+        AppendBoxMinMax(m, {-1320.0f, -2148.0f, bz}, {1320.0f, -2092.0f, bz + 46.0f}, jacket_steel);
+        AppendBoxMinMax(m, {-1320.0f, -28.0f, bz}, {1320.0f, 28.0f, bz + 46.0f}, jacket_steel);
+        AppendBoxMinMax(m, {-1320.0f, 2092.0f, bz}, {1320.0f, 2148.0f, bz + 46.0f}, jacket_steel);
+        AppendBoxMinMax(m, {-1348.0f, -2120.0f, bz}, {-1292.0f, 2120.0f, bz + 46.0f}, jacket_steel);
+        AppendBoxMinMax(m, {1292.0f, -2120.0f, bz}, {1348.0f, 2120.0f, bz + 46.0f}, jacket_steel);
     }
-    // Central wellhead conductor riser pipes descending to waterline
-    AppendCylinderZ(m, {-190.0f, -180.0f, 0.0f}, 34.0f, 34.0f, 390.0f, 8, jacket_steel);
-    AppendCylinderZ(m, {-90.0f, -180.0f, 0.0f}, 34.0f, 34.0f, 390.0f, 8, jacket_steel);
+    // Wellhead conductor riser pipes under the (1,1) drilling bay
+    AppendCylinderZ(m, {760.0f, -40.0f, 0.0f}, 42.0f, 42.0f, 395.0f, 8, jacket_steel);
+    AppendCylinderZ(m, {900.0f, -40.0f, 0.0f}, 42.0f, 42.0f, 395.0f, 8, jacket_steel);
+    // Boat-landing bumper along the (0,0) ship-docking side
+    AppendBoxMinMax(m, {-1520.0f, -2020.0f, 65.0f}, {-1380.0f, -1180.0f, 380.0f}, jacket_steel);
 
-    // 2. Elevated industrial main platform deck (z = 380..450 cm) and perimeter safety curbs.
-    AppendBoxMinMax(m, {-720.0f, -720.0f, 380.0f}, {720.0f, 720.0f, 450.0f}, deck_steel);
-    AppendBoxMinMax(m, {-720.0f, -720.0f, 450.0f}, {720.0f, -688.0f, 514.0f}, rail_yellow);
-    AppendBoxMinMax(m, {-720.0f, 688.0f, 450.0f}, {720.0f, 720.0f, 514.0f}, rail_yellow);
-    AppendBoxMinMax(m, {-720.0f, -688.0f, 450.0f}, {-688.0f, 688.0f, 514.0f}, rail_yellow);
-    AppendBoxMinMax(m, {688.0f, -688.0f, 450.0f}, {720.0f, 688.0f, 514.0f}, rail_yellow);
+    // 2. Elevated industrial main platform deck spanning the full 2x3 rig footprint (z = 380..455 cm).
+    AppendBoxMinMax(m, {-1540.0f, -2340.0f, 380.0f}, {1540.0f, 2340.0f, 455.0f}, deck_steel);
+    // High-visibility perimeter safety curbs
+    AppendBoxMinMax(m, {-1540.0f, -2340.0f, 455.0f}, {1540.0f, -2300.0f, 525.0f}, rail_yellow);
+    AppendBoxMinMax(m, {-1540.0f, 2300.0f, 455.0f}, {1540.0f, 2340.0f, 525.0f}, rail_yellow);
+    AppendBoxMinMax(m, {-1540.0f, -2300.0f, 455.0f}, {-1500.0f, 2300.0f, 525.0f}, rail_yellow);
+    AppendBoxMinMax(m, {1500.0f, -2300.0f, 455.0f}, {1540.0f, 2300.0f, 525.0f}, rail_yellow);
 
-    // 3. Tall tapered steel lattice drilling derrick tower (z = 450..1890 cm).
-    constexpr float dx = -140.0f;
-    constexpr float dy = -160.0f;
-    AppendBoxMinMax(m, {dx - 260.0f, dy - 260.0f, 450.0f}, {dx + 260.0f, dy + 260.0f, 630.0f}, jacket_steel);
-    constexpr int32_t kDerrickTiers = 4;
+    // 3. Tile (0,0) helipad structure centered at (-800, -1600) with landing deck surface at
+    //    exact z = 1350.0 cm (OpenTTD oilrig delta_z = 54 * 25 cm/px).
+    constexpr float hx = FacilityModels::kOilRigHelipadLocalOffsetCm.x; // -800.0f
+    constexpr float hy = FacilityModels::kOilRigHelipadLocalOffsetCm.y; // -1600.0f
+    for (float sx : {-1.0f, 1.0f}) {
+        for (float sy : {-1.0f, 1.0f}) {
+            AppendCylinderZ(m, {hx + sx * 360.0f, hy + sy * 360.0f, 455.0f}, 44.0f, 38.0f, 825.0f, 8, jacket_steel);
+        }
+    }
+    // Elevated helipad support truss & deck slab (top surface of pad marking slab sits at z = 1350.0 cm)
+    AppendBoxMinMax(m, {hx - 400.0f, hy - 400.0f, 860.0f}, {hx + 400.0f, hy + 400.0f, 920.0f}, jacket_steel);
+    AppendBoxMinMax(m, {hx - 620.0f, hy - 620.0f, 1280.0f}, {hx + 620.0f, hy + 620.0f, 1338.0f}, deck_steel);
+    AppendHelipadMarking(m, hx, hy, 1338.0f, 510.0f);
+
+    // 4. Tile (0,1) central processing separators and pipe bridge.
+    AppendBoxMinMax(m, {-1340.0f, -620.0f, 455.0f}, {-240.0f, 560.0f, 610.0f}, jacket_steel);
+    AppendCylinderZ(m, {-1040.0f, -240.0f, 610.0f}, 175.0f, 175.0f, 360.0f, 12, tank_steel);
+    AppendCylinderZ(m, {-560.0f, 220.0f, 610.0f}, 165.0f, 165.0f, 330.0f, 12, ShadeColor(tank_steel, 0.92f));
+    AppendBoxMinMax(m, {-240.0f, -140.0f, 640.0f}, {340.0f, 140.0f, 725.0f}, pipe_steel);
+
+    // 5. Tile (0,2) three-story marine crew quarters & operations bridge.
+    AppendBoxMinMax(m, {-1420.0f, 960.0f, 455.0f}, {-160.0f, 2180.0f, 1110.0f}, quarters_wall);
+    AppendBoxMinMax(m, {-1440.0f, 940.0f, 1110.0f}, {-140.0f, 2200.0f, 1165.0f}, quarters_roof);
+    AppendBoxMinMax(m, {-1432.0f, 948.0f, 700.0f}, {-148.0f, 2192.0f, 765.0f}, crown_orange);
+    AppendBoxMinMax(m, {-1320.0f, 944.0f, 840.0f}, {-260.0f, 2196.0f, 995.0f}, glass);
+    // Comms mast and orange enclosed lifeboats on davits
+    AppendCylinderZ(m, {-780.0f, 1580.0f, 1165.0f}, 24.0f, 10.0f, 360.0f, 8, pipe_steel);
+    AppendBoxMinMax(m, {-1510.0f, 1120.0f, 520.0f}, {-1420.0f, 1480.0f, 660.0f}, crown_orange);
+    AppendBoxMinMax(m, {-1510.0f, 1660.0f, 520.0f}, {-1420.0f, 2020.0f, 660.0f}, crown_orange);
+
+    // 6. Tile (1,0) crude oil storage tank farm & yellow offshore pedestal crane.
+    AppendCylinderZ(m, {480.0f, -1880.0f, 455.0f}, 270.0f, 270.0f, 480.0f, 14, tank_steel);
+    AppendCylinderZ(m, {1080.0f, -1320.0f, 455.0f}, 250.0f, 250.0f, 440.0f, 14, ShadeColor(tank_steel, 0.93f));
+    AppendBoxMinMax(m, {320.0f, -1580.0f, 560.0f}, {1080.0f, -1480.0f, 620.0f}, pipe_steel);
+    AppendCylinderZ(m, {1240.0f, -2060.0f, 455.0f}, 72.0f, 60.0f, 290.0f, 10, crane_yellow);
+    AppendBoxMinMax(m, {1140.0f, -2160.0f, 720.0f}, {1340.0f, -1960.0f, 860.0f}, crane_yellow);
+    AppendBoxMinMax(m, {820.0f, -2100.0f, 860.0f}, {1320.0f, -2020.0f, 925.0f}, crane_yellow);
+
+    // 7. Tile (1,1) main drilling substructure and tall 5-tier tapered steel lattice derrick (z = 455..2265 cm).
+    constexpr float dx = 820.0f;
+    constexpr float dy = 40.0f;
+    AppendBoxMinMax(m, {dx - 460.0f, dy - 460.0f, 455.0f}, {dx + 460.0f, dy + 460.0f, 690.0f}, jacket_steel);
+    constexpr int32_t kDerrickTiers = 5;
     for (int32_t tier = 0; tier < kDerrickTiers; ++tier) {
-        const float z0 = 630.0f + static_cast<float>(tier) * 285.0f;
-        const float z1 = z0 + 285.0f;
-        const float half_span = 215.0f - static_cast<float>(tier) * 38.0f;
-        const float col_half = 24.0f - static_cast<float>(tier) * 2.0f;
+        const float z0 = 690.0f + static_cast<float>(tier) * 286.0f;
+        const float z1 = z0 + 286.0f;
+        const float half_span = 330.0f - static_cast<float>(tier) * 48.0f;
+        const float col_half = 30.0f - static_cast<float>(tier) * 2.5f;
         for (float sx : {-1.0f, 1.0f}) {
             for (float sy : {-1.0f, 1.0f}) {
                 AppendBoxMinMax(
@@ -766,46 +815,22 @@ MeshData BuildOilRigMesh() {
                     derrick_steel);
             }
         }
-        // Horizontal truss girts at top of each derrick tier
-        AppendBoxMinMax(m, {dx - half_span, dy - half_span - 14.0f, z1 - 30.0f}, {dx + half_span, dy - half_span + 14.0f, z1}, derrick_steel);
-        AppendBoxMinMax(m, {dx - half_span, dy + half_span - 14.0f, z1 - 30.0f}, {dx + half_span, dy + half_span + 14.0f, z1}, derrick_steel);
-        AppendBoxMinMax(m, {dx - half_span - 14.0f, dy - half_span, z1 - 30.0f}, {dx - half_span + 14.0f, dy + half_span, z1}, derrick_steel);
-        AppendBoxMinMax(m, {dx + half_span - 14.0f, dy - half_span, z1 - 30.0f}, {dx + half_span + 14.0f, dy + half_span, z1}, derrick_steel);
+        AppendBoxMinMax(m, {dx - half_span, dy - half_span - 18.0f, z1 - 36.0f}, {dx + half_span, dy - half_span + 18.0f, z1}, derrick_steel);
+        AppendBoxMinMax(m, {dx - half_span, dy + half_span - 18.0f, z1 - 36.0f}, {dx + half_span, dy + half_span + 18.0f, z1}, derrick_steel);
+        AppendBoxMinMax(m, {dx - half_span - 18.0f, dy - half_span, z1 - 36.0f}, {dx - half_span + 18.0f, dy + half_span, z1}, derrick_steel);
+        AppendBoxMinMax(m, {dx + half_span - 18.0f, dy - half_span, z1 - 36.0f}, {dx + half_span + 18.0f, dy + half_span, z1}, derrick_steel);
     }
-    // Crown block and high-visibility beacon atop the derrick (z = 1770..1890 cm)
-    AppendBoxMinMax(m, {dx - 110.0f, dy - 110.0f, 1770.0f}, {dx + 110.0f, dy + 110.0f, 1845.0f}, crown_orange);
-    AppendCylinderZ(m, {dx, dy, 1845.0f}, 24.0f, 18.0f, 48.0f, 8, flare_tip);
+    // Crown block and aviation warning beacon atop the derrick (z = 2120..2265 cm)
+    AppendBoxMinMax(m, {dx - 135.0f, dy - 135.0f, 2120.0f}, {dx + 135.0f, dy + 135.0f, 2205.0f}, crown_orange);
+    AppendCylinderZ(m, {dx, dy, 2205.0f}, 28.0f, 20.0f, 60.0f, 8, flare_tip);
 
-    // 4. Two-story marine living quarters & control module on +Y / -X deck quadrant.
-    AppendBoxMinMax(m, {-640.0f, 220.0f, 450.0f}, {40.0f, 640.0f, 920.0f}, quarters_wall);
-    AppendBoxMinMax(m, {-654.0f, 208.0f, 920.0f}, {54.0f, 654.0f, 964.0f}, quarters_roof);
-    AppendBoxMinMax(m, {-648.0f, 212.0f, 650.0f}, {48.0f, 648.0f, 704.0f}, crown_orange);
-    AppendBoxMinMax(m, {-560.0f, 210.0f, 740.0f}, {-40.0f, 650.0f, 855.0f}, glass);
-
-    // 5. Cylindrical crude oil storage & separator tanks on +X / -Y deck quadrant.
-    AppendCylinderZ(m, {360.0f, -430.0f, 450.0f}, 145.0f, 145.0f, 340.0f, 12, tank_steel);
-    AppendCylinderZ(m, {360.0f, -120.0f, 450.0f}, 135.0f, 135.0f, 310.0f, 12, ShadeColor(tank_steel, 0.92f));
-    AppendBoxMinMax(m, {120.0f, -440.0f, 520.0f}, {360.0f, -120.0f, 565.0f}, jacket_steel);
-
-    // 6. Offshore deck crane on -X / -Y corner and gas flare stack on +X / -Y corner.
-    AppendCylinderZ(m, {-560.0f, -540.0f, 450.0f}, 54.0f, 46.0f, 230.0f, 8, crane_yellow);
-    AppendBoxMinMax(m, {-600.0f, -580.0f, 650.0f}, {-460.0f, -480.0f, 745.0f}, crane_yellow);
-    AppendBoxMinMax(m, {-560.0f, -565.0f, 745.0f}, {-240.0f, -515.0f, 790.0f}, crane_yellow);
-
-    AppendCylinderZ(m, {590.0f, -590.0f, 450.0f}, 36.0f, 20.0f, 680.0f, 8, jacket_steel);
-    AppendCylinderZ(m, {590.0f, -590.0f, 1130.0f}, 38.0f, 8.0f, 95.0f, 8, flare_tip);
-
-    // 7. Integrated elevated offshore helipad on the +X / +Y quadrant as a feature of the rig
-    //    (surface at z = 1340..1362 cm, matching OpenTTD oilrig delta_z = 54 => 1350 cm).
-    constexpr float hx = 340.0f;
-    constexpr float hy = 340.0f;
-    for (float sx : {-1.0f, 1.0f}) {
-        for (float sy : {-1.0f, 1.0f}) {
-            AppendCylinderZ(m, {hx + sx * 190.0f, hy + sy * 190.0f, 450.0f}, 28.0f, 24.0f, 850.0f, 8, jacket_steel);
-        }
-    }
-    AppendBoxMinMax(m, {hx - 350.0f, hy - 350.0f, 1280.0f}, {hx + 350.0f, hy + 350.0f, 1340.0f}, deck_steel);
-    AppendHelipadMarking(m, hx, hy, 1340.0f, 310.0f);
+    // 8. Tile (1,2) turbine/compressor house and tall offshore gas flare stack.
+    AppendBoxMinMax(m, {200.0f, 980.0f, 455.0f}, {1140.0f, 1880.0f, 840.0f}, tank_steel);
+    AppendBoxMinMax(m, {180.0f, 960.0f, 840.0f}, {1160.0f, 1900.0f, 885.0f}, quarters_roof);
+    AppendCylinderZ(m, {440.0f, 1420.0f, 885.0f}, 42.0f, 36.0f, 240.0f, 8, jacket_steel);
+    AppendCylinderZ(m, {820.0f, 1420.0f, 885.0f}, 42.0f, 36.0f, 240.0f, 8, jacket_steel);
+    AppendCylinderZ(m, {1340.0f, 2120.0f, 455.0f}, 48.0f, 24.0f, 1080.0f, 8, jacket_steel);
+    AppendCylinderZ(m, {1340.0f, 2120.0f, 1535.0f}, 54.0f, 10.0f, 125.0f, 8, flare_tip);
     return m;
 }
 
@@ -820,7 +845,7 @@ AirportArchetypeSpec FacilityModels::GetAirportArchetypeSpec(AirportArchetype ar
         case AirportArchetype::Heliport:            return {archetype, 1u, 1u, false};
         case AirportArchetype::Helidepot:           return {archetype, 2u, 2u, false};
         case AirportArchetype::Helistation:         return {archetype, 4u, 2u, false};
-        case AirportArchetype::OilRig:              return {archetype, 1u, 1u, false};
+        case AirportArchetype::OilRig:              return {archetype, 2u, 3u, false};
         default:                                    return {AirportArchetype::SmallAirfield, 4u, 3u, true};
     }
 }
@@ -957,10 +982,17 @@ Vec3f FacilityModels::ComputeAirportInstanceScale(
     AirportArchetype archetype,
     TileSpan2D unrotated_tiles,
     float tile_size_cm) noexcept {
-    const AirportArchetypeSpec spec = GetAirportArchetypeSpec(archetype);
     const float safe_tile = tile_size_cm > 1.0f ? tile_size_cm : kReferenceTileSizeCm;
     const float tile_ratio = safe_tile / kReferenceTileSizeCm;
 
+    // OpenTTD AT_OILRIG has a 1x1 AirportSpec helipad tile, while the authored
+    // offshore oil-rig industry structure spans 2x3 tiles. Keep native world scale
+    // rather than shrinking the 2x3 rig structure down to 1x1.
+    if (archetype == AirportArchetype::OilRig) {
+        return {tile_ratio, tile_ratio, tile_ratio};
+    }
+
+    const AirportArchetypeSpec spec = GetAirportArchetypeSpec(archetype);
     const float target_x = static_cast<float>(std::max<uint8_t>(unrotated_tiles.size_x, 1u));
     const float target_y = static_cast<float>(std::max<uint8_t>(unrotated_tiles.size_y, 1u));
     const float fit_x = target_x / static_cast<float>(spec.ref_size_x);
@@ -1013,12 +1045,127 @@ AirportPlacement FacilityModels::ComputeAirportPlacement(const AirportPlacementI
     const float safe_tile = input.tile_size_cm > 1.0f ? input.tile_size_cm : kReferenceTileSizeCm;
     out.anchor_tile_x = anchor_x;
     out.anchor_tile_y = anchor_y;
-    out.world_center = {
-        (static_cast<float>(anchor_x) + static_cast<float>(out.placed_tiles.size_x) * 0.5f) * safe_tile,
-        (static_cast<float>(anchor_y) + static_cast<float>(out.placed_tiles.size_y) * 0.5f) * safe_tile,
-        input.observed.ground_z_cm,
-    };
+    if (out.archetype == AirportArchetype::OilRig) {
+        // Keep placed_tiles = {1, 1} to honestly reflect AirportSpec (AT_OILRIG),
+        // while centering the 2x3 offshore rig mesh so its (0,0) helipad aligns
+        // directly over anchor_tile (anchor_x, anchor_y).
+        out.yaw_deg = 0.0f;
+        out.world_center = {
+            (static_cast<float>(anchor_x) + static_cast<float>(kOilRigIndustryTiles.size_x) * 0.5f) * safe_tile,
+            (static_cast<float>(anchor_y) + static_cast<float>(kOilRigIndustryTiles.size_y) * 0.5f) * safe_tile,
+            input.observed.ground_z_cm,
+        };
+    } else {
+        out.world_center = {
+            (static_cast<float>(anchor_x) + static_cast<float>(out.placed_tiles.size_x) * 0.5f) * safe_tile,
+            (static_cast<float>(anchor_y) + static_cast<float>(out.placed_tiles.size_y) * 0.5f) * safe_tile,
+            input.observed.ground_z_cm,
+        };
+    }
     return out;
+}
+
+OilRigPlacement FacilityModels::BuildOilRigPlacementFromAnchor(
+    int32_t anchor_tile_x,
+    int32_t anchor_tile_y,
+    float ground_z_cm,
+    float tile_size_cm,
+    float height_step_cm) noexcept {
+    const float safe_tile = tile_size_cm > 1.0f ? tile_size_cm : kReferenceTileSizeCm;
+    const float safe_height = height_step_cm > 1.0f ? height_step_cm : kReferenceHeightStepCm;
+    const float tile_ratio = safe_tile / kReferenceTileSizeCm;
+    const float height_ratio = safe_height / kReferenceHeightStepCm;
+    const float helipad_delta_z_cm =
+        (safe_height / kOpenTtdPixelsPerHeightStep) * static_cast<float>(kOpenTtdOilRigDeltaZPixels);
+
+    OilRigPlacement out{};
+    out.anchor_tile_x = anchor_tile_x;
+    out.anchor_tile_y = anchor_tile_y;
+    out.helipad_tiles = kOilRigHelipadTiles;
+    out.structure_tiles = kOilRigIndustryTiles;
+    out.world_center = {
+        (static_cast<float>(anchor_tile_x) + static_cast<float>(kOilRigIndustryTiles.size_x) * 0.5f) * safe_tile,
+        (static_cast<float>(anchor_tile_y) + static_cast<float>(kOilRigIndustryTiles.size_y) * 0.5f) * safe_tile,
+        ground_z_cm,
+    };
+    out.helipad_world_center = {
+        (static_cast<float>(anchor_tile_x) + 0.5f) * safe_tile,
+        (static_cast<float>(anchor_tile_y) + 0.5f) * safe_tile,
+        ground_z_cm + helipad_delta_z_cm,
+    };
+    out.yaw_deg = 0.0f;
+    out.scale = {tile_ratio, tile_ratio, height_ratio};
+    return out;
+}
+
+std::vector<OilRigPlacement> FacilityModels::CollectOilRigPlacements(
+    const std::vector<OilRigIndustryInput>& industries,
+    const std::vector<OilRigStationInput>& stations) {
+    std::vector<OilRigPlacement> results;
+    results.reserve(industries.size() + stations.size());
+
+    auto has_anchor = [&](int32_t ax, int32_t ay) noexcept {
+        for (const OilRigPlacement& existing : results) {
+            if (existing.anchor_tile_x == ax && existing.anchor_tile_y == ay) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    auto encloses_oilrig_footprint = [](int32_t ax, int32_t ay, int32_t min_x, int32_t max_x, int32_t min_y, int32_t max_y) noexcept {
+        return ax <= min_x && max_x < ax + static_cast<int32_t>(kOilRigIndustryTiles.size_x) &&
+               ay <= min_y && max_y < ay + static_cast<int32_t>(kOilRigIndustryTiles.size_y);
+    };
+
+    // 1. Resolve every observed IT_OIL_RIG industry to its true (0,0) anchor tile,
+    //    preferring the authoritative industry->location.tile entity anchor (even when
+    //    chunk clipping hides tile (0,0) or other rows/columns), then any enclosing
+    //    StationType::Oilrig tile, and finally observed tile min bounds.
+    for (const OilRigIndustryInput& ind : industries) {
+        const int32_t min_x = std::min(ind.observed.min_tile_x, ind.observed.max_tile_x);
+        const int32_t max_x = std::max(ind.observed.min_tile_x, ind.observed.max_tile_x);
+        const int32_t min_y = std::min(ind.observed.min_tile_y, ind.observed.max_tile_y);
+        const int32_t max_y = std::max(ind.observed.min_tile_y, ind.observed.max_tile_y);
+
+        int32_t anchor_x = min_x;
+        int32_t anchor_y = min_y;
+        bool resolved = false;
+
+        if (ind.has_industry_entity_anchor &&
+            encloses_oilrig_footprint(ind.industry_entity_tile_x, ind.industry_entity_tile_y, min_x, max_x, min_y, max_y)) {
+            anchor_x = ind.industry_entity_tile_x;
+            anchor_y = ind.industry_entity_tile_y;
+            resolved = true;
+        }
+        if (!resolved) {
+            for (const OilRigStationInput& st : stations) {
+                if (encloses_oilrig_footprint(st.tile_x, st.tile_y, min_x, max_x, min_y, max_y)) {
+                    anchor_x = st.tile_x;
+                    anchor_y = st.tile_y;
+                    resolved = true;
+                    break;
+                }
+            }
+        }
+
+        if (!has_anchor(anchor_x, anchor_y)) {
+            results.push_back(BuildOilRigPlacementFromAnchor(
+                anchor_x, anchor_y, ind.observed.ground_z_cm, ind.tile_size_cm, ind.height_step_cm));
+        }
+    }
+
+    // 2. Emit any StationType::Oilrig / AT_OILRIG whose five surrounding IT_OIL_RIG
+    //    industry tiles were clipped out of the loaded chunk snapshot, deduplicating
+    //    against already-placed industry anchors.
+    for (const OilRigStationInput& st : stations) {
+        if (!has_anchor(st.tile_x, st.tile_y)) {
+            results.push_back(BuildOilRigPlacementFromAnchor(
+                st.tile_x, st.tile_y, st.ground_z_cm, st.tile_size_cm, st.height_step_cm));
+        }
+    }
+
+    return results;
 }
 
 bool FacilityModels::IsDockLandTileSlope(uint8_t slope) noexcept {

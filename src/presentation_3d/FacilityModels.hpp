@@ -20,7 +20,7 @@ enum class AirportArchetype : uint8_t {
     Heliport = 4,            // Ref 1x1 (AT_HELIPORT=2; no runway)
     Helidepot = 5,           // Ref 2x2 (AT_HELIDEPOT=6; no runway)
     Helistation = 6,         // Ref 4x2 (AT_HELISTATION=8; no runway)
-    OilRig = 7,              // Ref 1x1 (AT_OILRIG=9 / StationType::Oilrig; offshore rig with derrick & helipad, no runway)
+    OilRig = 7,              // Ref 2x3 industry structure (IT_OIL_RIG=5) with 1x1 AT_OILRIG=9 helipad at anchor (0,0)
 };
 
 inline constexpr size_t kAirportArchetypeCount = 8u;
@@ -116,10 +116,47 @@ struct DockPlacement {
     Vec3f scale{1.0f, 1.0f, 1.0f};
 };
 
+struct OilRigIndustryInput {
+    uint32_t industry_id = 0;
+    AirportObservedBounds observed{};   // Bounding box of observed IT_OIL_RIG (tile_type=8, reserved=5) tiles
+    bool has_industry_entity_anchor = false;
+    int32_t industry_entity_tile_x = 0; // NativeEntityRecord::tile_x (industry->location.tile)
+    int32_t industry_entity_tile_y = 0; // NativeEntityRecord::tile_y (industry->location.tile)
+    float tile_size_cm = 1600.0f;
+    float height_step_cm = 200.0f;
+};
+
+struct OilRigStationInput {
+    uint32_t station_id = 0;
+    int32_t tile_x = 0;                 // StationType::Oilrig / AT_OILRIG tile (0,0)
+    int32_t tile_y = 0;
+    float ground_z_cm = 0.0f;
+    float tile_size_cm = 1600.0f;
+    float height_step_cm = 200.0f;
+};
+
+struct OilRigPlacement {
+    int32_t anchor_tile_x = 0;          // Native anchor tile (0,0) == industry->location.tile == Airport::tile
+    int32_t anchor_tile_y = 0;
+    TileSpan2D helipad_tiles{1u, 1u};   // Native AirportSpec / AT_OILRIG 1x1 helipad tile at (0,0)
+    TileSpan2D structure_tiles{2u, 3u}; // Native IT_OIL_RIG 2x3 industry structure footprint
+    Vec3f world_center{};               // World center of the 2x3 offshore rig structure
+    Vec3f helipad_world_center{};       // World center of the 1x1 helipad at (0,0) & delta_z=54
+    float yaw_deg = 0.0f;               // OpenTTD oil rigs always use Direction::N (0 deg)
+    Vec3f scale{1.0f, 1.0f, 1.0f};      // World scale preserving native 2x3 footprint and delta_z height
+};
+
 class FacilityModels {
 public:
     static constexpr float kReferenceTileSizeCm = 1600.0f;
     static constexpr float kReferenceHeightStepCm = 200.0f;
+    static constexpr float kOpenTtdPixelsPerHeightStep = 8.0f;
+    static constexpr uint8_t kOpenTtdOilRigDeltaZPixels = 54u;   // OpenTTD HELIPORT(oilrig, 1, 54)
+    static constexpr float kOilRigHelipadHeightCm =
+        (kReferenceHeightStepCm / kOpenTtdPixelsPerHeightStep) * static_cast<float>(kOpenTtdOilRigDeltaZPixels); // 1350 cm
+    static constexpr TileSpan2D kOilRigHelipadTiles{1u, 1u};     // OpenTTD AirportSpec AT_OILRIG size_x=1, size_y=1
+    static constexpr TileSpan2D kOilRigIndustryTiles{2u, 3u};    // OpenTTD _tile_table_oil_rig_0 (2x3)
+    static constexpr Vec2f kOilRigHelipadLocalOffsetCm{-800.0f, -1600.0f}; // Offset of (0,0) tile center from 2x3 center
     static constexpr uint8_t kOpenTtdAirportTypeOilRig = 9u;     // OpenTTD AT_OILRIG
     static constexpr uint8_t kOpenTtdStationTypeAirport = 1u;    // OpenTTD StationType::Airport
     static constexpr uint8_t kOpenTtdStationTypeOilRig = 4u;     // OpenTTD StationType::Oilrig
@@ -164,6 +201,21 @@ public:
 
     /// Computes complete airport anchor, placed footprint, world center, yaw, archetype, and scale.
     [[nodiscard]] static AirportPlacement ComputeAirportPlacement(const AirportPlacementInput& input) noexcept;
+
+    /// Computes a 2x3 offshore OilRig placement anchored at (anchor_x, anchor_y) with its
+    /// 1x1 helipad positioned on anchor tile (0,0) at OpenTTD delta_z = 54 (1350 cm at default height step).
+    [[nodiscard]] static OilRigPlacement BuildOilRigPlacementFromAnchor(
+        int32_t anchor_tile_x,
+        int32_t anchor_tile_y,
+        float ground_z_cm,
+        float tile_size_cm = kReferenceTileSizeCm,
+        float height_step_cm = kReferenceHeightStepCm) noexcept;
+
+    /// Collects deduplicated 2x3 OilRig placements from observed IT_OIL_RIG industry tiles/anchors
+    /// and StationType::Oilrig / AT_OILRIG tiles, handling partial chunk clipping on any edge.
+    [[nodiscard]] static std::vector<OilRigPlacement> CollectOilRigPlacements(
+        const std::vector<OilRigIndustryInput>& industries,
+        const std::vector<OilRigStationInput>& stations);
 
     /// Returns true iff OpenTTD TileRecord::slope is one of the four inclined coastal slopes
     /// accepted by CmdBuildDock (SLOPE_SW=0x03, SLOPE_SE=0x06, SLOPE_NW=0x09, SLOPE_NE=0x0C).
