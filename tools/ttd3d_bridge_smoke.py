@@ -549,6 +549,21 @@ class MultiplayerHostConfigRecord(ctypes.Structure):
                 ("max_companies", ctypes.c_uint32), ("server_name", ctypes.c_char * 80)]
 
 
+class ScriptRecord(ctypes.Structure):
+    _fields_ = [
+        ("version", ctypes.c_int32), ("selected", ctypes.c_uint8), ("reserved", ctypes.c_uint8 * 3),
+        ("name", ctypes.c_char * 128), ("author", ctypes.c_char * 128), ("description", ctypes.c_char * 256),
+    ]
+
+
+class ScriptSettingRecord(ctypes.Structure):
+    _fields_ = [
+        ("value", ctypes.c_int32), ("default_value", ctypes.c_int32), ("minimum", ctypes.c_int32),
+        ("maximum", ctypes.c_int32), ("step", ctypes.c_int32), ("flags", ctypes.c_uint8),
+        ("reserved", ctypes.c_uint8 * 3), ("name", ctypes.c_char * 128), ("description", ctypes.c_char * 256),
+    ]
+
+
 assert ctypes.sizeof(MultiplayerCompanyRecord) == 232
 assert ctypes.sizeof(MultiplayerClientRecord) == 40
 assert ctypes.sizeof(MultiplayerChatRecord) == 912
@@ -612,6 +627,12 @@ class SharedState(ctypes.Structure):
         ("magic", ctypes.c_uint32), ("version", ctypes.c_uint32),
         ("request_sequence", ctypes.c_int32), ("response_sequence", ctypes.c_int32),
         ("status", ctypes.c_uint32), ("request_kind", ctypes.c_uint32),
+        ("script_count", ctypes.c_uint32), ("script_offset", ctypes.c_uint32),
+        ("script_total_count", ctypes.c_uint32), ("script_settings_count", ctypes.c_uint32),
+        ("script_settings_offset", ctypes.c_uint32), ("script_settings_total_count", ctypes.c_uint32),
+        ("script_selected_version", ctypes.c_uint32), ("script_kind", ctypes.c_uint8),
+        ("script_slot", ctypes.c_uint8), ("script_reserved", ctypes.c_uint16),
+        ("scripts", ScriptRecord * 64), ("script_settings", ScriptSettingRecord * 64),
         ("command_result", ctypes.c_uint32), ("command_cost", ctypes.c_int64),
         ("command_error", ctypes.c_uint32), ("command_extra_error", ctypes.c_uint32),
         ("map_width", ctypes.c_uint32), ("map_height", ctypes.c_uint32),
@@ -758,8 +779,8 @@ class SharedState(ctypes.Structure):
     ]
 
 
-if ctypes.sizeof(SharedState) != 29015728:
-    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != {29015728}")
+if ctypes.sizeof(SharedState) != 29075152:
+    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != {29075152}")
 
 
 def validate_multiplayer_lobby_snapshot(state: SharedState) -> None:
@@ -802,12 +823,12 @@ def validate_multiplayer_lobby_snapshot(state: SharedState) -> None:
         previous_sequence = row.sequence
 
 
-MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v152"
-REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v152.RequestMutex"
-SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v152.ServerMutex"
+MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v153"
+REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v153.RequestMutex"
+SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v153.ServerMutex"
 FILE_MAP_ALL_ACCESS = 0xF001F
 EXPECTED_MAGIC = 0x33445454
-EXPECTED_VERSION = 152
+EXPECTED_VERSION = 153
 SURFACE_SNOW = 0x20
 SURFACE_DESERT = 0x40
 SURFACE_RAINFOREST = 0x80
@@ -913,8 +934,8 @@ def main() -> int:
 
     if ctypes.sizeof(TileRecord) != 48 or ctypes.sizeof(VehicleRecord) != 40 or ctypes.sizeof(GroupRecord) != 136 or ctypes.sizeof(AutoReplaceRuleRecord) != 264 or ctypes.sizeof(NativeEntityRecord) != 152 or ctypes.sizeof(StationCargoRecord) != 12 or ctypes.sizeof(VehicleDetailRecord) != 600 or ctypes.sizeof(VehicleOrderRecord) != 32 or ctypes.sizeof(CompanyFinanceYearRecord) != 112 or ctypes.sizeof(MapOverviewRecord) != 12 or ctypes.sizeof(EngineRecord) != 176 or ctypes.sizeof(CargoRecord) != 132 or ctypes.sizeof(AirportRecord) != 136 or ctypes.sizeof(RailTypeRecord) != 132 or ctypes.sizeof(RefitOptionRecord) != 160:
         raise RuntimeError("Python ABI layout does not match the bridge record sizes")
-    if SharedState.tiles.offset != 224:
-        raise RuntimeError(f"Python SharedState tile offset is {SharedState.tiles.offset}, expected 192")
+    if SharedState.tiles.offset != 59648:
+        raise RuntimeError(f"Python SharedState tile offset is {SharedState.tiles.offset}, expected 59648")
 
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.OpenFileMappingW.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_wchar_p]
@@ -958,6 +979,44 @@ def main() -> int:
                 if not source.is_file():
                     parser.error(f"Missing NewGRF parameter conformance fixture: {source}")
                 (fixture_dir / filename).write_bytes(source.read_bytes())
+            ai_fixture_dir = temp_path / "ai" / "ttd3d_smoke_ai"
+            gs_fixture_dir = temp_path / "game" / "ttd3d_smoke_gamescript"
+            ai_fixture_dir.mkdir(parents=True, exist_ok=True)
+            gs_fixture_dir.mkdir(parents=True, exist_ok=True)
+            (ai_fixture_dir / "info.nut").write_text('''class Ttd3dSmokeAI extends AIInfo {
+    function GetAuthor() { return "TTD3D smoke"; }
+    function GetName() { return "TTD3D Smoke AI"; }
+    function GetDescription() { return "Temporary native AI setup fixture"; }
+    function GetVersion() { return 1; }
+    function GetDate() { return "2026-12-09"; }
+    function GetShortName() { return "T3DA"; }
+    function CreateInstance() { return "Ttd3dSmokeAI"; }
+    function GetAPIVersion() { return "16"; }
+    function UseAsRandomAI() { return false; }
+    function GetSettings() {
+        AddSetting({name = "smoke_value", description = "Smoke setting", min_value = 0,
+            max_value = 4, default_value = 2, step_size = 2, flags = 0});
+    }
+}
+RegisterAI(Ttd3dSmokeAI());
+''', encoding="ascii")
+            (gs_fixture_dir / "info.nut").write_text('''class Ttd3dSmokeGS extends GSInfo {
+    function GetAuthor() { return "TTD3D smoke"; }
+    function GetName() { return "TTD3D Smoke GameScript"; }
+    function GetDescription() { return "Temporary native GameScript setup fixture"; }
+    function GetVersion() { return 1; }
+    function GetDate() { return "2026-12-09"; }
+    function GetShortName() { return "T3DG"; }
+    function CreateInstance() { return "Ttd3dSmokeGS"; }
+    function GetAPIVersion() { return "16"; }
+    function UseAsRandomAI() { return false; }
+    function GetSettings() {
+        AddSetting({name = "smoke_value", description = "Smoke setting", min_value = 0,
+            max_value = 4, default_value = 2, step_size = 2, flags = 0});
+    }
+}
+RegisterGS(Ttd3dSmokeGS());
+''', encoding="ascii")
         mode_index = {"days": 0, "seconds": 1, "ticks": 2}.get(args.timetable_mode)
         # A private config must select base media explicitly. Otherwise
         # OpenTTD can stop in first-run setup before the game loop publishes
@@ -1070,6 +1129,10 @@ def main() -> int:
         # actual SafeLoad happens later on the game loop and may fall back to a
         # generated map after reporting a loader error.
         command = [str(exe), "-d", "3", "-x", "-c", str(config), "-G", str(0x1234ABCD)]
+        if args.intro_startup:
+            # Put the temporary AI/GameScript fixtures in the user content root
+            # that OpenTTD scans, without installing them in the operator's profile.
+            command[1:1] = ["-u", str(temp_path)]
         if not args.intro_startup:
             command.insert(3, "-g")
         if args.mode == "dedicated":
@@ -1180,7 +1243,7 @@ def main() -> int:
                         time.sleep(0.02)
                     if state.response_sequence != sequence:
                         raise TimeoutError(f"OpenTTD did not complete intro request kind {kind}; response={state.response_sequence}, status={state.status}, command_result={state.command_result}, error={state.command_error:#x}, mode={state.native_game_mode}, paused={state.native_paused}, game_speed={state.native_game_speed}, company_valid={state.company_valid}")
-                    if kind in (56, 61, 63, 105, 106, 117, 118, 119, 120, 121, 122, 123, 124, 125):
+                    if kind in (56, 61, 63, 105, 106, 117, 118, 119, 120, 121, 122, 123, 124, 125, 128, 130):
                         if expect_failure:
                             if state.status != 4 or state.command_result != 0 or state.command_error != INVALID_REQUEST:
                                 raise RuntimeError(
@@ -1194,6 +1257,10 @@ def main() -> int:
                             )
                     if kind == 126 and state.status != 20:
                         raise RuntimeError(f"OpenTTD returned invalid native load-check status {state.status}")
+                    if kind == 127 and state.status != 21:
+                        raise RuntimeError(f"OpenTTD returned invalid AI/GameScript catalog status {state.status}")
+                    if kind == 129 and state.status != 22:
+                        raise RuntimeError(f"OpenTTD returned invalid AI/GameScript settings status {state.status}")
                     if kind == 67 and (state.status != 4 or state.command_result != 1):
                         raise RuntimeError(f"OpenTTD rejected intro setting request: result={state.command_result}, error={state.command_error:#x}")
                     if kind == 1 and state.status != 1:
@@ -1215,6 +1282,48 @@ def main() -> int:
                     if kind == 98 and (state.status != 4 or state.command_result != 1):
                         raise RuntimeError(f"OpenTTD rejected NewGRF staging operation: result={state.command_result}, error={state.command_error:#x}")
                     kernel32.ReleaseMutex(request_mutex)
+
+                def script_setup_smoke() -> None:
+                    for script_kind, company_slot, script_name in (
+                        (0, 1, "TTD3D Smoke AI"), (1, 0, "TTD3D Smoke GameScript"),
+                    ):
+                        intro_request(127, x=company_slot, argument=script_kind, request_width=0,
+                                      request_height=64)
+                        if state.script_kind != script_kind or state.script_slot != company_slot or state.script_total_count < 1 or state.script_count < 1:
+                            raise RuntimeError(f"OpenTTD did not find the temporary script fixture (kind={script_kind}, count={state.script_count}, total={state.script_total_count})")
+                        matching = [state.scripts[index] for index in range(state.script_count)
+                                    if bytes(state.scripts[index].name).split(b"\0", 1)[0].decode("utf-8") == script_name]
+                        if len(matching) != 1 or matching[0].selected:
+                            raise RuntimeError(f"OpenTTD script catalog did not expose one unselected {script_name}")
+                        intro_request(128, x=company_slot, y=1, argument=script_kind, filename=script_name)
+                        if state.status != 4 or state.command_result != 1:
+                            raise RuntimeError(f"OpenTTD rejected the installed script selection {script_name}")
+                        intro_request(127, x=company_slot, argument=script_kind, request_width=0,
+                                      request_height=64)
+                        if not any(state.scripts[index].selected for index in range(state.script_count)
+                                   if bytes(state.scripts[index].name).split(b"\0", 1)[0].decode("utf-8") == script_name):
+                            raise RuntimeError(f"OpenTTD did not retain the selected script {script_name}")
+                        intro_request(129, x=company_slot, argument=script_kind, request_width=0,
+                                      request_height=64)
+                        if state.script_settings_count != 1 or state.script_settings_total_count != 1:
+                            raise RuntimeError(f"OpenTTD did not publish the fixture settings for {script_name}")
+                        setting = state.script_settings[0]
+                        if (setting.value, setting.default_value, setting.minimum, setting.maximum, setting.step) != (2, 2, 0, 4, 2):
+                            raise RuntimeError(f"OpenTTD published incorrect native fixture setting bounds for {script_name}")
+                        intro_request(130, x=company_slot, y=4, argument=script_kind, filename="smoke_value")
+                        if state.status != 4 or state.command_result != 1:
+                            raise RuntimeError(f"OpenTTD rejected a valid setup setting for {script_name}")
+                        intro_request(129, x=company_slot, argument=script_kind, request_width=0,
+                                      request_height=64)
+                        if state.script_settings_count != 1 or state.script_settings[0].value != 4:
+                            raise RuntimeError(f"OpenTTD did not retain the configured setting for {script_name}")
+                        intro_request(130, x=company_slot, y=5, argument=script_kind,
+                                      filename="smoke_value", expect_failure=True)
+                        intro_request(128, x=company_slot, y=1, argument=script_kind,
+                                      filename="TTD3D Uninstalled Script", expect_failure=True)
+                    print("PASS: native installed AI and GameScript selection, settings, bounds and rejection")
+
+                script_setup_smoke()
 
                 def wait_for_mode(mode: int, timeout: float = 90.0) -> None:
                     deadline = time.monotonic() + timeout

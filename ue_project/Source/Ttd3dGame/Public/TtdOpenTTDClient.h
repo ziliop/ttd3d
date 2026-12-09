@@ -179,6 +179,8 @@ struct FTtdOpenTTDCommandResult
 	uint32 VehicleId = UINT32_MAX;
 	uint32 TargetEntityId = UINT32_MAX;
 	uint8 ActionIndex = UINT8_MAX;
+	uint8 ScriptKind = 0;
+	uint8 ScriptSlot = 0;
 	int64 Cost = 0;
 	uint32 ErrorStringId = 0xFFFFFFFFu;
 	uint32 ExtraErrorStringId = 0xFFFFFFFFu;
@@ -222,6 +224,24 @@ struct FTtdOpenTTDLoadCheck
 	uint8 Landscape = 0;
 	uint8 GrfCompatibility = 2;
 	uint16 GrfCount = 0;
+};
+
+struct FTtdOpenTTDScriptCatalog
+{
+	TArray<Ttd3dBridge::ScriptRecord> Records;
+	uint32 TotalCount = 0;
+	uint32 Offset = 0;
+	uint8 Kind = 0;
+	uint8 CompanySlot = 0;
+};
+
+struct FTtdOpenTTDScriptSettings
+{
+	TArray<Ttd3dBridge::ScriptSettingRecord> Records;
+	uint32 TotalCount = 0;
+	uint32 Offset = 0;
+	uint8 Kind = 0;
+	uint8 CompanySlot = 0;
 };
 
 /** Local read/request client for the OpenTTD game-thread snapshot bridge. */
@@ -334,6 +354,10 @@ public:
 	bool RequestNewGRFParameters(uint32 ActiveGRFIndex, uint32 Offset = 0, uint32 Limit = Ttd3dBridge::MAX_NEWGRF_PARAMETERS);
 	bool RequestRefreshNewGRFContent();
 	bool RequestNewGRFContentCatalog(uint32 Offset = 0, uint32 Limit = Ttd3dBridge::MAX_NEWGRF_CONTENT_RECORDS);
+	bool RequestScriptCatalog(bool bGameScript, uint8 CompanySlot = 1, uint32 Offset = 0);
+	bool RequestScriptSettings(bool bGameScript, uint8 CompanySlot = 1, uint32 Offset = 0, uint32 Limit = 16);
+	bool RequestSelectScript(bool bGameScript, uint8 CompanySlot, const FString& Name, int32 Version);
+	bool RequestSetScriptSetting(bool bGameScript, uint8 CompanySlot, const FString& Name, int32 Value);
 	bool RequestSelectNewGRFContent(uint32 ContentId, bool bSelected);
 	bool RequestDownloadNewGRFContent();
 	bool RequestCancelNewGRFContentDownload();
@@ -376,6 +400,8 @@ public:
 		uint32& OutOffset, uint32& OutTotalCount, FString& OutDirectory);
 	bool TryConsumeFileLoadCheck(FTtdOpenTTDLoadCheck& OutCheck);
 	bool TryConsumeScenarioPreview(FTtdOpenTTDScenarioPreview& OutPreview);
+	bool TryConsumeScriptCatalog(FTtdOpenTTDScriptCatalog& OutCatalog);
+	bool TryConsumeScriptSettings(FTtdOpenTTDScriptSettings& OutSettings);
 	bool TryConsumeRefitOptions(uint32& OutVehicleId, TArray<Ttd3dBridge::RefitOptionRecord>& OutOptions);
 	bool TryConsumeAutoReplaceCandidates(uint32& OutFromEngineId, FString& OutFromEngineName,
 		TArray<uint16>& OutCandidates, bool& bOutTruncated);
@@ -407,6 +433,7 @@ private:
 	bool RequestTransportConversion(Ttd3dBridge::RequestKind Kind, int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 Type, bool bDiagonal);
 	bool RequestSimpleCommand(Ttd3dBridge::RequestKind Kind, uint32 Argument = 0);
 	bool RequestCoordinateCommand(Ttd3dBridge::RequestKind Kind, int32 X, int32 Y, uint32 Argument);
+	bool RequestScriptMutation(bool bGameScript, uint8 CompanySlot, const FString& Name, int32 Value, Ttd3dBridge::RequestKind Kind);
 
 	void* MappingHandle = nullptr;
 	void* RequestMutexHandle = nullptr;

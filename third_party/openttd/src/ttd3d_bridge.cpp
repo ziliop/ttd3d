@@ -90,6 +90,13 @@ extern void TTD3DSetScenarioEditorRandomLand(bool random_land);
 #include "openttd.h"
 #include "genworld.h"
 #include "heightmap.h"
+#include "ai/ai.hpp"
+#include "ai/ai_config.hpp"
+#include "ai/ai_info.hpp"
+#include "game/game.hpp"
+#include "game/game_config.hpp"
+#include "game/game_info.hpp"
+#include "script/script_config.hpp"
 #include "saveload/saveload_func.h"
 #include "tile_map.h"
 #include "town.h"
@@ -5126,6 +5133,69 @@ void PublishMapOverview(int32_t sequence) noexcept
 	PublishCommandResponse(sequence);
 }
 
+void PublishScriptCatalog(int32_t sequence, bool game_script)
+{
+	const ScriptInfoList *infos = game_script ? Game::GetUniqueInfoList() : AI::GetUniqueInfoList();
+	ScriptConfig *selected = game_script
+		? static_cast<ScriptConfig *>(GameConfig::GetConfig(GameConfig::ScriptSettingSource::ForceNewGame))
+		: static_cast<ScriptConfig *>(AIConfig::GetConfig(static_cast<CompanyID>(std::min<uint32_t>(shared_state->request_x, MAX_COMPANIES - 1)), AIConfig::ScriptSettingSource::ForceNewGame));
+	const uint32_t offset = shared_state->request_width;
+	const uint32_t limit = std::min<uint32_t>(shared_state->request_height == 0 ? Ttd3dBridge::MAX_SCRIPT_RECORDS : shared_state->request_height, Ttd3dBridge::MAX_SCRIPT_RECORDS);
+	shared_state->script_count = 0;
+	shared_state->script_offset = offset;
+	shared_state->script_total_count = infos == nullptr ? 0 : static_cast<uint32_t>(infos->size());
+	shared_state->script_kind = game_script ? 1 : 0;
+	shared_state->script_slot = game_script ? 0 : static_cast<uint8_t>(std::min<uint32_t>(shared_state->request_x, MAX_COMPANIES - 1));
+	shared_state->script_selected_version = selected->GetInfo() == nullptr ? 0 : static_cast<uint32_t>(selected->GetInfo()->GetVersion());
+	uint32_t index = 0;
+	if (infos != nullptr) for (const auto &[key, info] : *infos) {
+		(void)key;
+		if (index++ < offset) continue;
+		if (shared_state->script_count >= limit) break;
+		auto &record = shared_state->scripts[shared_state->script_count++];
+		std::memset(&record, 0, sizeof(record));
+		record.version = info->GetVersion();
+		record.selected = selected->GetInfo() == info ? 1 : 0;
+		CopyUtf8Text(record.name, info->GetName());
+		CopyUtf8Text(record.author, info->GetAuthor());
+		CopyUtf8Text(record.description, info->GetDescription());
+	}
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::ScriptCatalogReady);
+	PublishCommandResponse(sequence);
+}
+
+void PublishScriptSettings(int32_t sequence, bool game_script)
+{
+	ScriptConfig *config = game_script
+		? static_cast<ScriptConfig *>(GameConfig::GetConfig(GameConfig::ScriptSettingSource::ForceNewGame))
+		: static_cast<ScriptConfig *>(AIConfig::GetConfig(static_cast<CompanyID>(std::min<uint32_t>(shared_state->request_x, MAX_COMPANIES - 1)), AIConfig::ScriptSettingSource::ForceNewGame));
+	const ScriptConfigItemList *items = config->GetConfigList();
+	const uint32_t offset = shared_state->request_width;
+	const uint32_t limit = std::min<uint32_t>(shared_state->request_height == 0 ? Ttd3dBridge::MAX_SCRIPT_SETTINGS : shared_state->request_height, Ttd3dBridge::MAX_SCRIPT_SETTINGS);
+	shared_state->script_settings_count = 0;
+	shared_state->script_settings_offset = offset;
+	shared_state->script_settings_total_count = static_cast<uint32_t>(items->size());
+	shared_state->script_kind = game_script ? 1 : 0;
+	shared_state->script_slot = game_script ? 0 : static_cast<uint8_t>(std::min<uint32_t>(shared_state->request_x, MAX_COMPANIES - 1));
+	for (uint32_t index = offset; index < items->size() && shared_state->script_settings_count < limit; ++index) {
+		const ScriptConfigItem &item = (*items)[index];
+		auto &record = shared_state->script_settings[shared_state->script_settings_count++];
+		std::memset(&record, 0, sizeof(record));
+		record.value = config->GetSetting(item.name);
+		record.default_value = item.default_value;
+		record.minimum = item.min_value;
+		record.maximum = item.max_value;
+		record.step = std::max(1, item.step_size);
+		if (item.flags.Test(ScriptConfigFlag::Boolean)) record.flags |= 1;
+		if (item.flags.Test(ScriptConfigFlag::InGame)) record.flags |= 2;
+		if (item.flags.Test(ScriptConfigFlag::Developer)) record.flags |= 4;
+		CopyUtf8Text(record.name, item.name);
+		CopyUtf8Text(record.description, item.description);
+	}
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::ScriptSettingsReady);
+	PublishCommandResponse(sequence);
+}
+
 void ProcessRequest() noexcept
 {
 	if (!EnsureMapping()) return;
@@ -5138,7 +5208,72 @@ void ProcessRequest() noexcept
 	shared_state->map_generation = map_generation;
 	if (request_sequence == 0 || request_sequence == response_sequence) return;
 	const auto kind = static_cast<Ttd3dBridge::RequestKind>(shared_state->request_kind);
-	if (kind == Ttd3dBridge::RequestKind::QueryRuntimeState) {
+	if (kind == Ttd3dBridge::RequestKind::ListScriptCatalog) {
+		const bool game_script = shared_state->request_argument == 1;
+		if (shared_state->request_argument > 1 || (!game_script && (shared_state->request_x < 1 || shared_state->request_x >= MAX_COMPANIES))) {
+			shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::InvalidRequest);
+			PublishCommandResponse(request_sequence);
+		} else {
+			PublishScriptCatalog(request_sequence, game_script);
+		}
+	} else if (kind == Ttd3dBridge::RequestKind::ListScriptSettings) {
+		const bool game_script = shared_state->request_argument == 1;
+		if (shared_state->request_argument > 1 || (!game_script && (shared_state->request_x < 1 || shared_state->request_x >= MAX_COMPANIES))) {
+			shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::InvalidRequest);
+			PublishCommandResponse(request_sequence);
+		} else {
+			PublishScriptSettings(request_sequence, game_script);
+		}
+	} else if (kind == Ttd3dBridge::RequestKind::SelectScript || kind == Ttd3dBridge::RequestKind::SetScriptSetting) {
+		shared_state->command_result = 0;
+		shared_state->command_cost = 0;
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		shared_state->command_extra_error = INVALID_STRING_ID.base();
+		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+		const bool game_script = shared_state->request_argument == 1;
+		const char *name_end = std::find(shared_state->request_filename, shared_state->request_filename + sizeof(shared_state->request_filename), '\0');
+		const size_t name_length = static_cast<size_t>(name_end - shared_state->request_filename);
+		if (shared_state->request_argument > 1 || name_length == sizeof(shared_state->request_filename) ||
+			(!game_script && (shared_state->request_x < 1 || shared_state->request_x >= MAX_COMPANIES)) ||
+			_game_mode != GameMode::Menu || _networking) {
+			if (_networking) shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+		} else if (kind == Ttd3dBridge::RequestKind::SelectScript) {
+			const std::string_view name(shared_state->request_filename, name_length);
+			if (name.empty()) {
+				if (game_script) GameConfig::GetConfig(GameConfig::ScriptSettingSource::ForceNewGame)->Change(std::nullopt);
+				else AIConfig::GetConfig(static_cast<CompanyID>(shared_state->request_x), AIConfig::ScriptSettingSource::ForceNewGame)->Change(std::nullopt);
+				shared_state->command_result = 1;
+			} else if (game_script) {
+				GameInfo *info = Game::FindInfo(std::string(name), shared_state->request_y, false);
+				if (info != nullptr) {
+					GameConfig::GetConfig(GameConfig::ScriptSettingSource::ForceNewGame)->Change(name, shared_state->request_y, false);
+					shared_state->command_result = 1;
+				}
+			} else {
+				AIInfo *info = AI::FindInfo(std::string(name), shared_state->request_y, false);
+				if (info != nullptr) {
+					AIConfig::GetConfig(static_cast<CompanyID>(shared_state->request_x), AIConfig::ScriptSettingSource::ForceNewGame)->Change(name, shared_state->request_y, false);
+					shared_state->command_result = 1;
+				}
+			}
+		} else {
+			const std::string_view setting_name(shared_state->request_filename, name_length);
+			ScriptConfig *config = game_script
+				? static_cast<ScriptConfig *>(GameConfig::GetConfig(GameConfig::ScriptSettingSource::ForceNewGame))
+				: static_cast<ScriptConfig *>(AIConfig::GetConfig(static_cast<CompanyID>(shared_state->request_x), AIConfig::ScriptSettingSource::ForceNewGame));
+			const ScriptConfigItemList *items = config->GetConfigList();
+			const auto item = std::find_if(items->begin(), items->end(), [&](const ScriptConfigItem &candidate) { return candidate.name == setting_name; });
+			const int32_t value = shared_state->request_y;
+			if (config->HasScript() && item != items->end() && !item->flags.Test(ScriptConfigFlag::Developer) &&
+				value >= item->min_value && value <= item->max_value &&
+				(static_cast<int64_t>(value) - static_cast<int64_t>(item->min_value)) % std::max(1, item->step_size) == 0) {
+				config->SetSetting(setting_name, value);
+				shared_state->command_result = 1;
+			}
+		}
+		if (shared_state->command_result != 0) shared_state->command_error = INVALID_STRING_ID.base();
+		PublishCommandResponse(request_sequence);
+	} else if (kind == Ttd3dBridge::RequestKind::QueryRuntimeState) {
 		shared_state->tile_count = 0;
 		shared_state->vehicle_count = 0;
 		shared_state->vehicles_truncated = 0;

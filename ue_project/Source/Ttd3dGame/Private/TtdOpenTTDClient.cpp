@@ -1017,6 +1017,89 @@ bool FTtdOpenTTDClient::RequestNewGRFContentCatalog(uint32 Offset, uint32 Limit)
 		static_cast<int32>(Offset), 0, Limit);
 }
 
+bool FTtdOpenTTDClient::RequestScriptCatalog(bool bGameScript, uint8 CompanySlot, uint32 Offset)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || Offset > INT32_MAX ||
+		(!bGameScript && (CompanySlot == 0 || CompanySlot >= 15)) || !AcquireRequestMutex()) return false;
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = bGameScript ? 0 : CompanySlot;
+	SharedState->request_y = 0;
+	SharedState->request_width = Offset;
+	SharedState->request_height = Ttd3dBridge::MAX_SCRIPT_RECORDS;
+	SharedState->request_argument = bGameScript ? 1u : 0u;
+	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::ListScriptCatalog);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Ttd3dBridge::RequestKind::ListScriptCatalog;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::RequestScriptSettings(bool bGameScript, uint8 CompanySlot, uint32 Offset, uint32 Limit)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || Offset > INT32_MAX || Limit == 0 || Limit > Ttd3dBridge::MAX_SCRIPT_SETTINGS ||
+		(!bGameScript && (CompanySlot == 0 || CompanySlot >= 15)) || !AcquireRequestMutex()) return false;
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = bGameScript ? 0 : CompanySlot;
+	SharedState->request_y = 0;
+	SharedState->request_width = Offset;
+	SharedState->request_height = Limit;
+	SharedState->request_argument = bGameScript ? 1u : 0u;
+	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::ListScriptSettings);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Ttd3dBridge::RequestKind::ListScriptSettings;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::RequestScriptMutation(bool bGameScript, uint8 CompanySlot, const FString& Name, int32 Value,
+	Ttd3dBridge::RequestKind Kind)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || (!bGameScript && (CompanySlot == 0 || CompanySlot >= 15)) || !AcquireRequestMutex()) return false;
+	FTCHARToUTF8 Utf8(*Name);
+	const int32 MaxNameBytes = Kind == Ttd3dBridge::RequestKind::SelectScript
+		? static_cast<int32>(Ttd3dBridge::MAX_SCRIPT_NAME_BYTES)
+		: static_cast<int32>(Ttd3dBridge::MAX_SCRIPT_SETTING_NAME_BYTES);
+	if (Utf8.Length() >= MaxNameBytes) { ReleaseRequestMutex(); return false; }
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = bGameScript ? 0 : CompanySlot;
+	SharedState->request_y = Value;
+	SharedState->request_width = 0;
+	SharedState->request_height = 0;
+	SharedState->request_argument = bGameScript ? 1u : 0u;
+	FMemory::Memzero(SharedState->request_filename, sizeof(SharedState->request_filename));
+	if (Utf8.Length() > 0) FMemory::Memcpy(SharedState->request_filename, Utf8.Get(), Utf8.Length());
+	SharedState->request_kind = static_cast<uint32>(Kind);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Kind;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::RequestSelectScript(bool bGameScript, uint8 CompanySlot, const FString& Name, int32 Version)
+{
+	return RequestScriptMutation(bGameScript, CompanySlot, Name, Version, Ttd3dBridge::RequestKind::SelectScript);
+}
+
+bool FTtdOpenTTDClient::RequestSetScriptSetting(bool bGameScript, uint8 CompanySlot, const FString& Name, int32 Value)
+{
+	return RequestScriptMutation(bGameScript, CompanySlot, Name, Value, Ttd3dBridge::RequestKind::SetScriptSetting);
+}
+
 bool FTtdOpenTTDClient::RequestSearchMultiplayerServers(bool bInternet)
 {
 	return RequestSimpleCommand(Ttd3dBridge::RequestKind::SearchMultiplayerServers, bInternet ? 0u : 1u);
@@ -2410,6 +2493,94 @@ bool FTtdOpenTTDClient::TryConsumeScenarioPreview(FTtdOpenTTDScenarioPreview& Ou
 #endif
 }
 
+bool FTtdOpenTTDClient::TryConsumeScriptCatalog(FTtdOpenTTDScriptCatalog& OutCatalog)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence == 0 || OutstandingKind != Ttd3dBridge::RequestKind::ListScriptCatalog) return false;
+	if (!IsConnected()) { Disconnect(); return false; }
+	const int32 ResponseSequence = std::atomic_ref<int32>(SharedState->response_sequence).load(std::memory_order_acquire);
+	if (ResponseSequence != OutstandingSequence) {
+		if (FPlatformTime::Seconds() - OutstandingSinceSeconds > 5.0) { OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None; OutstandingSinceSeconds = 0.0; ReleaseRequestMutex(); }
+		return false;
+	}
+	if (SharedState->status != static_cast<uint32>(Ttd3dBridge::Status::ScriptCatalogReady) ||
+		SharedState->script_count > Ttd3dBridge::MAX_SCRIPT_RECORDS || SharedState->script_kind > 1 ||
+		SharedState->script_offset != SharedState->request_width ||
+		SharedState->script_kind != SharedState->request_argument ||
+		SharedState->script_slot != (SharedState->script_kind == 1 ? 0 : SharedState->request_x)) {
+		OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None; OutstandingSinceSeconds = 0.0; ReleaseRequestMutex();
+		return false;
+	}
+	for (uint32 Index = 0; Index < SharedState->script_count; ++Index) {
+		const auto& Record = SharedState->scripts[Index];
+		if (std::memchr(Record.name, '\0', sizeof(Record.name)) == nullptr ||
+			std::memchr(Record.author, '\0', sizeof(Record.author)) == nullptr ||
+			std::memchr(Record.description, '\0', sizeof(Record.description)) == nullptr || Record.selected > 1) {
+			OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None; OutstandingSinceSeconds = 0.0; ReleaseRequestMutex();
+			return false;
+		}
+	}
+	OutCatalog.Records.SetNumUninitialized(SharedState->script_count);
+	if (SharedState->script_count > 0) FMemory::Memcpy(OutCatalog.Records.GetData(), SharedState->scripts, SharedState->script_count * sizeof(Ttd3dBridge::ScriptRecord));
+	OutCatalog.TotalCount = SharedState->script_total_count;
+	OutCatalog.Offset = SharedState->script_offset;
+	OutCatalog.Kind = static_cast<uint8>(SharedState->script_kind);
+	OutCatalog.CompanySlot = SharedState->script_slot;
+	if (std::atomic_ref<int32>(SharedState->response_sequence).load(std::memory_order_acquire) != ResponseSequence) {
+		OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None; OutstandingSinceSeconds = 0.0; ReleaseRequestMutex();
+		return false;
+	}
+	OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None; OutstandingSinceSeconds = 0.0; ReleaseRequestMutex();
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::TryConsumeScriptSettings(FTtdOpenTTDScriptSettings& OutSettings)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence == 0 || OutstandingKind != Ttd3dBridge::RequestKind::ListScriptSettings) return false;
+	if (!IsConnected()) { Disconnect(); return false; }
+	const int32 ResponseSequence = std::atomic_ref<int32>(SharedState->response_sequence).load(std::memory_order_acquire);
+	if (ResponseSequence != OutstandingSequence) {
+		if (FPlatformTime::Seconds() - OutstandingSinceSeconds > 5.0) { OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None; OutstandingSinceSeconds = 0.0; ReleaseRequestMutex(); }
+		return false;
+	}
+	if (SharedState->status != static_cast<uint32>(Ttd3dBridge::Status::ScriptSettingsReady) ||
+		SharedState->script_settings_count > Ttd3dBridge::MAX_SCRIPT_SETTINGS || SharedState->script_kind > 1 ||
+		SharedState->script_settings_offset != SharedState->request_width ||
+		SharedState->script_kind != SharedState->request_argument ||
+		SharedState->script_slot != (SharedState->script_kind == 1 ? 0 : SharedState->request_x)) {
+		OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None; OutstandingSinceSeconds = 0.0; ReleaseRequestMutex();
+		return false;
+	}
+	for (uint32 Index = 0; Index < SharedState->script_settings_count; ++Index) {
+		const auto& Record = SharedState->script_settings[Index];
+		if (std::memchr(Record.name, '\0', sizeof(Record.name)) == nullptr ||
+			std::memchr(Record.description, '\0', sizeof(Record.description)) == nullptr || Record.minimum > Record.maximum || Record.flags > 7) {
+			OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None; OutstandingSinceSeconds = 0.0; ReleaseRequestMutex();
+			return false;
+		}
+	}
+	OutSettings.Records.SetNumUninitialized(SharedState->script_settings_count);
+	if (SharedState->script_settings_count > 0) FMemory::Memcpy(OutSettings.Records.GetData(), SharedState->script_settings,
+		SharedState->script_settings_count * sizeof(Ttd3dBridge::ScriptSettingRecord));
+	OutSettings.TotalCount = SharedState->script_settings_total_count;
+	OutSettings.Offset = SharedState->script_settings_offset;
+	OutSettings.Kind = static_cast<uint8>(SharedState->script_kind);
+	OutSettings.CompanySlot = SharedState->script_slot;
+	if (std::atomic_ref<int32>(SharedState->response_sequence).load(std::memory_order_acquire) != ResponseSequence) {
+		OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None; OutstandingSinceSeconds = 0.0; ReleaseRequestMutex();
+		return false;
+	}
+	OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None; OutstandingSinceSeconds = 0.0; ReleaseRequestMutex();
+	return true;
+#endif
+}
+
 bool FTtdOpenTTDClient::TryConsumeCommand(FTtdOpenTTDCommandResult& OutResult)
 {
 #if !PLATFORM_WINDOWS
@@ -2433,6 +2604,10 @@ bool FTtdOpenTTDClient::TryConsumeCommand(FTtdOpenTTDCommandResult& OutResult)
 
 	OutResult.bSucceeded = SharedState->command_result != 0;
 	OutResult.Kind = OutstandingKind;
+	if (OutstandingKind == Ttd3dBridge::RequestKind::SelectScript || OutstandingKind == Ttd3dBridge::RequestKind::SetScriptSetting) {
+		OutResult.ScriptKind = static_cast<uint8>(SharedState->request_argument & 1u);
+		OutResult.ScriptSlot = static_cast<uint8>(SharedState->request_x);
+	}
 	if (OutstandingKind == Ttd3dBridge::RequestKind::ReplaceVehicle ||
 		OutstandingKind == Ttd3dBridge::RequestKind::ReplaceDepotVehicles)
 		OutResult.VehicleId = SharedState->request_x >= 0 ? static_cast<uint32>(SharedState->request_x) : UINT32_MAX;

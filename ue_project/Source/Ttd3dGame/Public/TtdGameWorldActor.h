@@ -276,6 +276,12 @@ public:
     bool QuickSave();
     bool QuickLoad();
     bool StartNativeNewGame(const FTtdOpenTTDNewGameOptions& Options);
+    bool RequestNativeScriptCatalog(bool bGameScript, uint8 CompanySlot = 1);
+    bool RequestNativeScriptSettings(bool bGameScript, uint8 CompanySlot = 1, uint32 Offset = 0, uint32 Limit = 16);
+    bool SelectNativeScript(bool bGameScript, uint8 CompanySlot, const FString& Name, int32 Version);
+    bool SetNativeScriptSetting(bool bGameScript, uint8 CompanySlot, const FString& Name, int32 Value);
+    const FTtdOpenTTDScriptCatalog& GetNativeScriptCatalog(bool bGameScript) const { return NativeScriptCatalogs[bGameScript ? 1 : 0]; }
+    const FTtdOpenTTDScriptSettings& GetNativeScriptSettings(bool bGameScript) const { return NativeScriptSettings[bGameScript ? 1 : 0]; }
     bool StartNativeMultiplayerHost(const FTtdOpenTTDNewGameOptions& Options,
         const Ttd3dBridge::MultiplayerHostConfigRecord& HostConfig, const FString& Password);
     bool StopNativeMultiplayerHost();
@@ -597,6 +603,8 @@ private:
     TArray<Ttd3dBridge::NewGRFRecord> NativeActiveNewGRFs;
     TArray<Ttd3dBridge::NewGRFRecord> NativeInstalledNewGRFs;
     TArray<Ttd3dBridge::NewGRFParameterRecord> NativeNewGRFParameters;
+    FTtdOpenTTDScriptCatalog NativeScriptCatalogs[2];
+    FTtdOpenTTDScriptSettings NativeScriptSettings[2];
     TArray<Ttd3dBridge::NewGRFContentRecord> NativeNewGRFOnlineContent;
     uint32 NativeNewGRFParameterTotal = 0;
     uint32 NativeNewGRFParameterFlags = 0;
