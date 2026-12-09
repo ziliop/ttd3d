@@ -1,5 +1,6 @@
 #include "TtdGameWorldActor.h"
 #include "presentation_3d/NativeTownAuthorityZone.hpp"
+#include "presentation_3d/NativeStartupFraming.hpp"
 
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
@@ -17,6 +18,7 @@
 #include "HAL/PlatformMisc.h"
 
 #include <cstring>
+#include <span>
 #include "Misc/Crc.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
@@ -337,7 +339,10 @@ FLinearColor NativeTileColor(const Ttd3dBridge::TileRecord& Tile)
         // building, unlike OpenTTD's ground/building composition. Keep the
         // underlying terrain continuous and let the building footprint carry
         // the visual distinction.
-        case 3: return FLinearColor(0.22f + Variation, 0.42f + Variation, 0.17f + Variation, 1.0f); // Match surrounding grass; the house mesh carries the distinction.
+        case 3:
+            if ((Tile.feature_flags & Ttd3dBridge::SurfaceRainforest) != 0)
+                return FLinearColor(0.12f + Variation, 0.32f + Variation, 0.16f + Variation, 1.0f);
+            return FLinearColor(0.22f + Variation, 0.42f + Variation, 0.17f + Variation, 1.0f); // Match surrounding grass; the house mesh carries the distinction.
         case 4: return FLinearColor(0.12f, 0.31f, 0.12f, 1.0f); // Trees
         case 5: return FLinearColor(0.40f, 0.39f, 0.35f, 1.0f); // Station
         case 6:
@@ -708,6 +713,7 @@ ATtdGameWorldActor::ATtdGameWorldActor()
     OfficeTowerInstances = make_ism(TEXT("OfficeTowerInstances"));
     ChurchInstances = make_ism(TEXT("ChurchInstances"));
     ShedPlotInstances = make_ism(TEXT("ShedPlotInstances"));
+    TownFountainInstances = make_ism(TEXT("TownFountainInstances"));
     TownParkInstances = make_ism(TEXT("TownParkInstances"));
     TallFlatsInstances = make_ism(TEXT("TallFlatsInstances"));
     IndustryCoalInstances = make_ism(TEXT("IndustryCoalInstances"));
@@ -2351,56 +2357,42 @@ void ATtdGameWorldActor::ReframeNativeOpenTTDCamera()
         ? GetWorld()->GetFirstPlayerController()->GetPawn() : nullptr))
     {
         Cam->SetMapBounds(NativeMapWidth * TileSize, NativeMapHeight * TileSize);
-        const Ttd3dBridge::NativeEntityRecord* BestTown = nullptr;
-        uint64 BestTownScore = 0;
-        double BestTownCenterDistance = TNumericLimits<double>::Max();
-        const double MapCenterX = static_cast<double>(NativeMapWidth) * 0.5;
-        const double MapCenterY = static_cast<double>(NativeMapHeight) * 0.5;
-        for (const Ttd3dBridge::NativeEntityRecord& Entity : NativeOpenTTDSnapshot.Entities)
+        const std::span<const Ttd3dBridge::NativeEntityRecord> Entities(
+            NativeOpenTTDSnapshot.Entities.GetData(), static_cast<size_t>(NativeOpenTTDSnapshot.Entities.Num()));
+        const std::span<const Ttd3dBridge::TileRecord> Tiles(
+            NativeOpenTTDSnapshot.Tiles.GetData(), static_cast<size_t>(NativeOpenTTDSnapshot.Tiles.Num()));
+        const ttd3d::presentation::NativeStartupFrame StartupFrame =
+            ttd3d::presentation::SelectNativeStartupFrame(Entities, Tiles, NativeMapWidth, NativeMapHeight);
+        if (StartupFrame.valid)
         {
-            if (Entity.kind != static_cast<uint8>(Ttd3dBridge::EntityKind::Town) ||
-                Entity.tile_x < 0 || Entity.tile_y < 0 || Entity.metric_a == 0) continue;
-            // Population and house count provide a stable proxy for a useful
-            // startup composition. Resolve ties toward the map center so the
-            // first view does not depend on directory iteration order.
-            const uint64 TownScore = static_cast<uint64>(Entity.metric_a) +
-                static_cast<uint64>(Entity.metric_b) * 250;
-            const double CenterDistance = FMath::Square(static_cast<double>(Entity.tile_x) - MapCenterX) +
-                FMath::Square(static_cast<double>(Entity.tile_y) - MapCenterY);
-            if (TownScore > BestTownScore ||
-                (TownScore == BestTownScore && CenterDistance < BestTownCenterDistance) ||
-                (TownScore == BestTownScore && CenterDistance == BestTownCenterDistance && BestTown != nullptr && Entity.id < BestTown->id))
-            {
-                BestTown = &Entity;
-                BestTownScore = TownScore;
-                BestTownCenterDistance = CenterDistance;
-            }
-        }
-        if (BestTown != nullptr)
-        {
-            const float TargetX = static_cast<float>(BestTown->tile_x) + 0.5f;
-            const float TargetY = static_cast<float>(BestTown->tile_y) + 0.5f;
-            float TargetZ = 0.0f;
+            const float HeightStep = TrainController.Config().height_step_cm;
+            float OverviewZ = 0.0f;
             if (NativeOpenTTDSnapshot.MapOverview.Num() == Ttd3dBridge::MAP_OVERVIEW_CELLS)
             {
-                const int32 OverviewX = FMath::Clamp(FMath::FloorToInt(TargetX * Ttd3dBridge::MAP_OVERVIEW_SIDE / NativeMapWidth),
+                const int32 OverviewX = FMath::Clamp(FMath::FloorToInt(StartupFrame.focus_x * Ttd3dBridge::MAP_OVERVIEW_SIDE / NativeMapWidth),
                     0, static_cast<int32>(Ttd3dBridge::MAP_OVERVIEW_SIDE - 1));
-                const int32 OverviewY = FMath::Clamp(FMath::FloorToInt(TargetY * Ttd3dBridge::MAP_OVERVIEW_SIDE / NativeMapHeight),
+                const int32 OverviewY = FMath::Clamp(FMath::FloorToInt(StartupFrame.focus_y * Ttd3dBridge::MAP_OVERVIEW_SIDE / NativeMapHeight),
                     0, static_cast<int32>(Ttd3dBridge::MAP_OVERVIEW_SIDE - 1));
                 const auto& Overview = NativeOpenTTDSnapshot.MapOverview[
                     OverviewY * static_cast<int32>(Ttd3dBridge::MAP_OVERVIEW_SIDE) + OverviewX];
-                TargetZ = Overview.elevation_quarters * 0.25f * TrainController.Config().height_step_cm;
+                OverviewZ = Overview.elevation_quarters * 0.25f * HeightStep;
             }
+            const double MinZ = StartupFrame.bounds.has_elevation
+                ? StartupFrame.bounds.min_z_quarters * 0.25 * HeightStep : OverviewZ;
+            const double MaxTerrainZ = StartupFrame.bounds.has_elevation
+                ? StartupFrame.bounds.max_z_quarters * 0.25 * HeightStep : OverviewZ;
+            const double MinWorldZ = FMath::Min(MinZ, static_cast<double>(OverviewZ));
+            const double MaxWorldZ = FMath::Max(MaxTerrainZ, static_cast<double>(OverviewZ)) + 1200.0;
+            const FVector MinBounds(StartupFrame.bounds.min_x * TileSize,
+                StartupFrame.bounds.min_y * TileSize, MinWorldZ);
+            const FVector MaxBounds(StartupFrame.bounds.max_x * TileSize,
+                StartupFrame.bounds.max_y * TileSize, MaxWorldZ);
             UE_LOG(LogTemp, Display,
-                TEXT("TTD3D native startup focus: town=%s id=%u population=%u houses=%u tile=(%d,%d) score=%llu"),
-                UTF8_TO_TCHAR(BestTown->name), BestTown->id, BestTown->metric_a, BestTown->metric_b,
-                BestTown->tile_x, BestTown->tile_y, BestTownScore);
-            // Scale the initial view with settlement size. sqrt keeps the
-            // framing responsive for small towns without making large towns
-            // consume arm length linearly with every additional house.
-            const float SettlementRadiusTiles = FMath::Sqrt(static_cast<float>(FMath::Max(BestTown->metric_b, 1u)));
-            const float StartupArmLength = FMath::Max(8500.0f, SettlementRadiusTiles * TileSize * 2.0f);
-            Cam->SetNativeViewTarget(FVector(TargetX * TileSize, TargetY * TileSize, TargetZ), StartupArmLength);
+                TEXT("TTD3D native startup frame: town=%u score=%llu tile=(%.1f,%.1f) tiles=(%.1f,%.1f)-(%.1f,%.1f)"),
+                StartupFrame.town_id, StartupFrame.town_score, StartupFrame.focus_x, StartupFrame.focus_y,
+                StartupFrame.bounds.min_x, StartupFrame.bounds.min_y,
+                StartupFrame.bounds.max_x, StartupFrame.bounds.max_y);
+            Cam->FrameNativeWorldBounds(MinBounds, MaxBounds);
             return;
         }
         if (NativeOpenTTDSnapshot.MapOverview.Num() == Ttd3dBridge::MAP_OVERVIEW_CELLS)
@@ -2450,10 +2442,18 @@ void ATtdGameWorldActor::ReframeNativeOpenTTDCamera()
                 const float TargetY = (static_cast<float>(CellY) + 0.5f) * NativeMapHeight /
                     Ttd3dBridge::MAP_OVERVIEW_SIDE;
                 const float TargetZ = Overview.elevation_quarters * 0.25f * TrainController.Config().height_step_cm;
+                const float CellWidth = static_cast<float>(NativeMapWidth) / Ttd3dBridge::MAP_OVERVIEW_SIDE;
+                const float CellHeight = static_cast<float>(NativeMapHeight) / Ttd3dBridge::MAP_OVERVIEW_SIDE;
+                const FVector MinBounds(
+                    FMath::Max(0.0f, (CellX * CellWidth - CellWidth * 0.5f) * TileSize),
+                    FMath::Max(0.0f, (CellY * CellHeight - CellHeight * 0.5f) * TileSize), TargetZ - 100.0f);
+                const FVector MaxBounds(
+                    FMath::Min(static_cast<float>(NativeMapWidth), (CellX + 1.5f) * CellWidth) * TileSize,
+                    FMath::Min(static_cast<float>(NativeMapHeight), (CellY + 1.5f) * CellHeight) * TileSize, TargetZ + 1200.0f);
                 UE_LOG(LogTemp, Display,
                     TEXT("TTD3D native overview start focus: cell=(%d,%d) features=0x%04x tile=(%.1f,%.1f) score=%d"),
                     CellX, CellY, Overview.feature_flags, TargetX, TargetY, BestScore);
-                Cam->SetNativeViewTarget(FVector(TargetX * TileSize, TargetY * TileSize, TargetZ), 8500.0f);
+                Cam->FrameNativeWorldBounds(MinBounds, MaxBounds);
                 return;
             }
 
@@ -2469,40 +2469,55 @@ void ATtdGameWorldActor::ReframeNativeOpenTTDCamera()
             const float TargetY = (static_cast<float>(Ttd3dBridge::MAP_OVERVIEW_SIDE / 2) + 0.5f) * NativeMapHeight /
                 Ttd3dBridge::MAP_OVERVIEW_SIDE;
             const float TargetZ = Overview.elevation_quarters * 0.25f * TrainController.Config().height_step_cm;
+            const float CellWidth = static_cast<float>(NativeMapWidth) / Ttd3dBridge::MAP_OVERVIEW_SIDE;
+            const float CellHeight = static_cast<float>(NativeMapHeight) / Ttd3dBridge::MAP_OVERVIEW_SIDE;
+            const FVector MinBounds(
+                FMath::Max(0.0f, (Ttd3dBridge::MAP_OVERVIEW_SIDE / 2.0f - 0.5f) * CellWidth * TileSize),
+                FMath::Max(0.0f, (Ttd3dBridge::MAP_OVERVIEW_SIDE / 2.0f - 0.5f) * CellHeight * TileSize), TargetZ - 100.0f);
+            const FVector MaxBounds(
+                FMath::Min(static_cast<float>(NativeMapWidth), (Ttd3dBridge::MAP_OVERVIEW_SIDE / 2.0f + 1.5f) * CellWidth) * TileSize,
+                FMath::Min(static_cast<float>(NativeMapHeight), (Ttd3dBridge::MAP_OVERVIEW_SIDE / 2.0f + 1.5f) * CellHeight) * TileSize,
+                TargetZ + 1200.0f);
             UE_LOG(LogTemp, Warning,
                 TEXT("TTD3D native overview contains no scored features; framing center cell (%d,%d)."),
                 Ttd3dBridge::MAP_OVERVIEW_SIDE / 2, Ttd3dBridge::MAP_OVERVIEW_SIDE / 2);
-            Cam->SetNativeViewTarget(FVector(TargetX * TileSize, TargetY * TileSize, TargetZ), 8500.0f);
+            Cam->FrameNativeWorldBounds(MinBounds, MaxBounds);
             return;
         }
 
-        const float RegionCenterX = static_cast<float>(NativeRegionX) + NativeRegionWidth * 0.5f;
-        const float RegionCenterY = static_cast<float>(NativeRegionY) + NativeRegionHeight * 0.5f;
-        const Ttd3dBridge::TileRecord* FocusTile = nullptr;
-        double BestScore = TNumericLimits<double>::Max();
+        const float RegionCenterX = NativeRegionWidth > 0
+            ? static_cast<float>(NativeRegionX) + NativeRegionWidth * 0.5f : NativeMapWidth * 0.5f;
+        const float RegionCenterY = NativeRegionHeight > 0
+            ? static_cast<float>(NativeRegionY) + NativeRegionHeight * 0.5f : NativeMapHeight * 0.5f;
+        double MinX = FMath::Max(0.0f, RegionCenterX - 24.0f);
+        double MinY = FMath::Max(0.0f, RegionCenterY - 24.0f);
+        double MaxX = FMath::Min(static_cast<double>(NativeMapWidth), RegionCenterX + 24.0f);
+        double MaxY = FMath::Min(static_cast<double>(NativeMapHeight), RegionCenterY + 24.0f);
+        double MinZ = TNumericLimits<double>::Max();
+        double MaxZ = TNumericLimits<double>::Lowest();
+        bool bHasTerrain = false;
         for (const Ttd3dBridge::TileRecord& Tile : NativeOpenTTDSnapshot.Tiles)
         {
-            // OpenTTD TileType 6 is water. Prefer a town or industry tile when
-            // one is nearby, then use the closest land tile as a safe fallback.
-            if (Tile.tile_type == 6 || Tile.tile_type == 7) continue;
-            const double Distance = FMath::Square(static_cast<double>(Tile.x) - RegionCenterX) +
-                FMath::Square(static_cast<double>(Tile.y) - RegionCenterY);
-            const double ContentBias = (Tile.tile_type == 3 || Tile.tile_type == 8) ? 0.0 : 400.0;
-            const double Score = Distance + ContentBias;
-            if (Score < BestScore)
-            {
-                BestScore = Score;
-                FocusTile = &Tile;
-            }
+            if (Tile.x >= NativeMapWidth || Tile.y >= NativeMapHeight) continue;
+            MinX = FMath::Min(MinX, static_cast<double>(Tile.x));
+            MinY = FMath::Min(MinY, static_cast<double>(Tile.y));
+            MaxX = FMath::Max(MaxX, static_cast<double>(Tile.x) + 1.0);
+            MaxY = FMath::Max(MaxY, static_cast<double>(Tile.y) + 1.0);
+            MinZ = FMath::Min(MinZ, static_cast<double>(FMath::Min(FMath::Min(Tile.corner_north_height,
+                Tile.corner_east_height), FMath::Min(Tile.corner_south_height, Tile.corner_west_height))) *
+                TrainController.Config().height_step_cm);
+            MaxZ = FMath::Max(MaxZ, static_cast<double>(FMath::Max(FMath::Max(Tile.corner_north_height,
+                Tile.corner_east_height), FMath::Max(Tile.corner_south_height, Tile.corner_west_height))) *
+                TrainController.Config().height_step_cm);
+            bHasTerrain = true;
         }
-        const float FocusX = FocusTile ? FocusTile->x + 0.5f : RegionCenterX;
-        const float FocusY = FocusTile ? FocusTile->y + 0.5f : RegionCenterY;
-        const float FocusZ = FocusTile
-            ? (FocusTile->corner_north_height + FocusTile->corner_east_height +
-                FocusTile->corner_south_height + FocusTile->corner_west_height) * 0.25f *
-                TrainController.Config().height_step_cm
-            : 0.0f;
-        Cam->SetNativeViewTarget(FVector(FocusX * TileSize, FocusY * TileSize, FocusZ), 5200.0f);
+        if (!bHasTerrain)
+        {
+            MinZ = 0.0;
+            MaxZ = 0.0;
+        }
+        Cam->FrameNativeWorldBounds(FVector(MinX * TileSize, MinY * TileSize, MinZ),
+            FVector(MaxX * TileSize, MaxY * TileSize, MaxZ + 1200.0));
     }
 }
 
@@ -4013,6 +4028,7 @@ void ATtdGameWorldActor::SetupProceduralVisuals()
     bind_proc(OfficeTowerInstances, ttd3d::presentation::ProceduralModels::BuildOfficeTowerMesh());
     bind_proc(ChurchInstances, ttd3d::presentation::ProceduralModels::BuildChurchMesh());
     bind_proc(ShedPlotInstances, ttd3d::presentation::ProceduralModels::BuildShedPlotMesh());
+    bind_proc(TownFountainInstances, ttd3d::presentation::ProceduralModels::BuildTownFountainMesh());
     bind_proc(TownParkInstances, ttd3d::presentation::ProceduralModels::BuildTownParkMesh());
     bind_proc(TallFlatsInstances, ttd3d::presentation::ProceduralModels::BuildTallFlatsMesh());
     bind_proc(IndustryCoalInstances, ttd3d::presentation::ProceduralModels::BuildIndustryMesh(1));
@@ -4640,7 +4656,7 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
         TransmitterInstances, LighthouseInstances, StatueInstances, NativeObjectProxyInstances,
         TownHouse0Instances, TownHouse1Instances, TownHouse2Instances, TownHouse3Instances, TownHouse4Instances,
         TownHouse5Instances, StadiumInstances, OfficeTowerInstances, ChurchInstances,
-        ShedPlotInstances, TownParkInstances, TallFlatsInstances, IndustryCoalInstances, IndustryWoodInstances,
+        ShedPlotInstances, TownFountainInstances, TownParkInstances, TallFlatsInstances, IndustryCoalInstances, IndustryWoodInstances,
         IndustryFarmInstances, IndustryFactoryInstances, IndustrySteelInstances, IndustryPowerInstances, TreeInstances, BroadleafTreeInstances,
         ConiferTreeInstances, PalmTreeInstances, CactusInstances, DyingTreeInstances, DeadTreeInstances
     };
@@ -4683,6 +4699,20 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
         const FTransform Transform(FRotator::ZeroRotator, FVector(X + TileSize * 0.5f, Y + TileSize * 0.5f, Z), FVector::OneVector);
         if (Tile.tile_type == 3)
         {
+            const float ZN = HeightZ(Tile.corner_north_height);
+            const float ZE = HeightZ(Tile.corner_east_height);
+            const float ZS = HeightZ(Tile.corner_south_height);
+            const float ZW = HeightZ(Tile.corner_west_height);
+            const float MinCornerZ = FMath::Min(FMath::Min(ZN, ZE), FMath::Min(ZS, ZW));
+            const float LeveledZ = ttd3d::presentation::TownBuildingModels::ComputeLeveledFoundationZ(ZN, ZE, ZS, ZW);
+            if (LeveledZ > MinCornerZ + 1.0f)
+            {
+                const float FoundationHeight = (LeveledZ - MinCornerZ) + 20.0f;
+                const FVector FoundationCenter(X + TileSize * 0.5f, Y + TileSize * 0.5f, LeveledZ - FoundationHeight * 0.5f);
+                const FVector FoundationSize(TileSize, TileSize, FoundationHeight);
+                AppendNativeBox(NativeStructureMesh, FoundationCenter, FoundationSize,
+                    FLinearColor(0.56f, 0.54f, 0.49f, 1.0f), 1.0f / TileSize);
+            }
             if ((Tile.reserved & Ttd3dBridge::HOUSE_NORTH_TILE) != 0)
             {
                 const uint8 Footprint = (Tile.reserved & Ttd3dBridge::HOUSE_FOOTPRINT_MASK) >> Ttd3dBridge::HOUSE_FOOTPRINT_SHIFT;
@@ -4690,30 +4720,45 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
                 const float FootprintY = (Footprint & 0x02) != 0 ? 2.0f : 1.0f;
                 const bool bStadium = (Tile.reserved & Ttd3dBridge::HOUSE_STADIUM) != 0;
                 const bool bChurch = (Tile.reserved & Ttd3dBridge::HOUSE_CHURCH) != 0;
-                const bool bNativeStatue = Tile.entity_id == 9u || Tile.entity_id == 107u;
-                const bool bNativePark = Tile.entity_id == 10u || Tile.entity_id == 11u || Tile.entity_id == 12u;
                 UInstancedStaticMeshComponent* const TownHouseComponents[6] = {
                     TownHouse0Instances, TownHouse1Instances, TownHouse2Instances,
                     TownHouse3Instances, TownHouse4Instances, TownHouse5Instances
                 };
-                const ttd3d::presentation::TownBuildingArchetype Archetype =
-                    ttd3d::presentation::TownBuildingModels::SelectArchetypeForNativeHouseId(Tile.entity_id);
-                UInstancedStaticMeshComponent* House = bStadium ? StadiumInstances.Get()
-                    : (bChurch ? ChurchInstances.Get()
-                    : (bNativeStatue ? StatueInstances.Get()
-                    : (bNativePark ? TownParkInstances.Get() : TownHouseComponents[static_cast<size_t>(Archetype)])));
-                const uint8 Stage = Tile.reserved & Ttd3dBridge::HOUSE_STAGE_MASK;
-                const float StageScales[4] = { 0.38f, 0.58f, 0.80f, 1.0f };
-                const float StageScale = StageScales[Stage];
-                const FVector HouseLocation(X + TileSize * FootprintX * 0.5f,
-                    Y + TileSize * FootprintY * 0.5f, Z);
-                FVector HouseScale(FootprintX * StageScale, FootprintY * StageScale, StageScale);
-                if (!bStadium && !bChurch)
+                const ttd3d::presentation::NativeTownVisualKind VisualKind =
+                    ttd3d::presentation::TownBuildingModels::SelectNativeTownVisualKind(Tile.entity_id, bStadium, bChurch);
+                UInstancedStaticMeshComponent* House = nullptr;
+                switch (VisualKind)
                 {
-                    const ttd3d::presentation::Vec3f ComputedScale =
-                        ttd3d::presentation::TownBuildingModels::ComputeInstanceScale(Footprint, Stage, TileSize);
-                    HouseScale = FVector(ComputedScale.x, ComputedScale.y, ComputedScale.z);
+                    case ttd3d::presentation::NativeTownVisualKind::Stadium:
+                        House = StadiumInstances.Get();
+                        break;
+                    case ttd3d::presentation::NativeTownVisualKind::Church:
+                        House = ChurchInstances.Get();
+                        break;
+                    case ttd3d::presentation::NativeTownVisualKind::Statue:
+                        House = StatueInstances.Get();
+                        break;
+                    case ttd3d::presentation::NativeTownVisualKind::Fountain:
+                        House = TownFountainInstances.Get();
+                        break;
+                    case ttd3d::presentation::NativeTownVisualKind::Park:
+                        House = TownParkInstances.Get();
+                        break;
+                    case ttd3d::presentation::NativeTownVisualKind::Building:
+                    default:
+                    {
+                        const ttd3d::presentation::TownBuildingArchetype Archetype =
+                            ttd3d::presentation::TownBuildingModels::SelectArchetypeForNativeHouseId(Tile.entity_id);
+                        House = TownHouseComponents[static_cast<size_t>(Archetype)];
+                        break;
+                    }
                 }
+                const uint8 Stage = Tile.reserved & Ttd3dBridge::HOUSE_STAGE_MASK;
+                const FVector HouseLocation(X + TileSize * FootprintX * 0.5f,
+                    Y + TileSize * FootprintY * 0.5f, LeveledZ);
+                const ttd3d::presentation::Vec3f ComputedScale =
+                    ttd3d::presentation::TownBuildingModels::ComputeInstanceScale(Footprint, Stage, TileSize);
+                const FVector HouseScale(ComputedScale.x, ComputedScale.y, ComputedScale.z);
                 if (House) House->AddInstance(FTransform(FRotator::ZeroRotator, HouseLocation, HouseScale), false);
             }
         }
@@ -5431,6 +5476,7 @@ void ATtdGameWorldActor::RebuildStaticWorldMarkers()
     OfficeTowerInstances->ClearInstances();
     ChurchInstances->ClearInstances();
     ShedPlotInstances->ClearInstances();
+    TownFountainInstances->ClearInstances();
     TownParkInstances->ClearInstances();
     TallFlatsInstances->ClearInstances();
     OccupiedTownBuildingTiles.Reset();
@@ -5473,6 +5519,7 @@ void ATtdGameWorldActor::RebuildStaticWorldMarkers()
     OfficeTowerInstances->MarkRenderStateDirty();
     ChurchInstances->MarkRenderStateDirty();
     ShedPlotInstances->MarkRenderStateDirty();
+    TownFountainInstances->MarkRenderStateDirty();
     TownParkInstances->MarkRenderStateDirty();
     TallFlatsInstances->MarkRenderStateDirty();
 

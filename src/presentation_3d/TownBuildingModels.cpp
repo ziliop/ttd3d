@@ -646,7 +646,7 @@ TownBuildingArchetype TownBuildingModels::SelectArchetypeForNativeHouseId(uint32
     // Church and stadium flags are dispatched separately by the world actor before calling this.
     switch (native_house_id) {
         // Detached homes / cottages / small residential houses
-        case 25u: case 26u: case 37u:
+        case 25u: case 26u: case 37u: case 38u:
         case 46u: case 47u: case 56u: case 57u: case 84u:
         case 79u: case 80u: case 81u:
         case 93u: case 94u: case 96u: case 97u: case 99u: case 100u:
@@ -654,7 +654,7 @@ TownBuildingArchetype TownBuildingModels::SelectArchetypeForNativeHouseId(uint32
             return TownBuildingArchetype::DetachedHome;
 
         // Town houses / old row houses / terraced residential blocks
-        case 6u: case 24u: case 38u:
+        case 6u: case 24u:
         case 48u: case 49u: case 62u: case 63u:
         case 78u:
         case 92u: case 95u:
@@ -693,6 +693,36 @@ TownBuildingArchetype TownBuildingModels::SelectArchetypeForNativeHouseId(uint32
         default:
             return static_cast<TownBuildingArchetype>(native_house_id % kTownBuildingArchetypeCount);
     }
+}
+
+NativeTownVisualKind TownBuildingModels::SelectNativeTownVisualKind(
+    uint32_t native_house_id,
+    bool is_stadium,
+    bool is_church) noexcept {
+    if (is_stadium) {
+        return NativeTownVisualKind::Stadium;
+    }
+    if (is_church) {
+        return NativeTownVisualKind::Church;
+    }
+    if (native_house_id == 9u || native_house_id == 107u) {
+        return NativeTownVisualKind::Statue;
+    }
+    if (native_house_id == 10u) {
+        return NativeTownVisualKind::Fountain;
+    }
+    if (native_house_id == 11u || native_house_id == 12u) {
+        return NativeTownVisualKind::Park;
+    }
+    return NativeTownVisualKind::Building;
+}
+
+float TownBuildingModels::ComputeLeveledFoundationZ(
+    float z_north,
+    float z_east,
+    float z_south,
+    float z_west) noexcept {
+    return std::max({z_north, z_east, z_south, z_west});
 }
 
 Vec3f TownBuildingModels::ComputeInstanceScale(

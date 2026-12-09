@@ -7,6 +7,7 @@
 #include <array>
 #include <cmath>
 #include <set>
+#include <utility>
 #include <vector>
 
 using Catch::Approx;
@@ -312,4 +313,57 @@ TEST_CASE("TownBuildingModels native HouseID dispatch and footprint/stage scalin
     CHECK(half_tile_scale.x == Approx(1.0f).margin(1e-4f));
     CHECK(half_tile_scale.y == Approx(1.0f).margin(1e-4f));
     CHECK(half_tile_scale.z == Approx(0.5f).margin(1e-4f));
+}
+
+TEST_CASE("TownBuildingModels keeps all 19 Subarctic snow-line pairs consistent and dispatches special town visuals",
+          "[presentation_3d][town_buildings]") {
+    // Every vanilla OpenTTD Subarctic below-snow / above-snow house pair must select the same archetype.
+    constexpr std::array<std::pair<uint32_t, uint32_t>, 19> kSubarcticSnowPairs = {{
+        {4u, 5u},    // LARGE_OFFICE_BLOCK_1
+        {37u, 38u},  // HOUSES_2 (<=1960, TownOutskirt|TownEdge)
+        {44u, 45u},  // FLATS_1
+        {46u, 47u},  // HOUSES_2 (pop 16)
+        {48u, 49u},  // HOUSES_2 (pop 14)
+        {50u, 51u},  // TALL_OFFICE_BLOCK_1 (pop 135)
+        {52u, 53u},  // TALL_OFFICE_BLOCK_1 (pop 170)
+        {54u, 55u},  // TALL_OFFICE_BLOCK_1 (pop 210)
+        {56u, 57u},  // HOUSES_2 (pop 10)
+        {58u, 59u},  // SHOPS_AND_OFFICES_1 (pop 25)
+        {60u, 61u},  // CHURCH_1
+        {62u, 63u},  // HOUSES_2 (pop 17)
+        {64u, 65u},  // SHOPS_AND_OFFICES_1 (pop 90)
+        {66u, 68u},  // HOTEL_1 1x2 north
+        {67u, 69u},  // HOTEL_1 1x2 south
+        {70u, 71u},  // SHOPS_AND_OFFICES_1 (pop 105)
+        {72u, 73u},  // TALL_OFFICE_BLOCK_1 (pop 190)
+        {74u, 76u},  // TALL_OFFICE_BLOCK_1 2x1 north
+        {75u, 77u},  // TALL_OFFICE_BLOCK_1 2x1 south
+    }};
+    for (const auto& [below_snow, above_snow] : kSubarcticSnowPairs) {
+        CHECK(TownBuildingModels::SelectArchetypeForNativeHouseId(below_snow) ==
+              TownBuildingModels::SelectArchetypeForNativeHouseId(above_snow));
+    }
+    CHECK(TownBuildingModels::SelectArchetypeForNativeHouseId(37u) == TownBuildingArchetype::DetachedHome);
+    CHECK(TownBuildingModels::SelectArchetypeForNativeHouseId(38u) == TownBuildingArchetype::DetachedHome);
+
+    // Special town visual dispatch separates paved fountain (10) from grass parks (11, 12),
+    // routes statues (9, 107), and honors OpenTTD stadium/church flags first.
+    CHECK(TownBuildingModels::SelectNativeTownVisualKind(20u, true, false) == NativeTownVisualKind::Stadium);
+    CHECK(TownBuildingModels::SelectNativeTownVisualKind(32u, true, false) == NativeTownVisualKind::Stadium);
+    CHECK(TownBuildingModels::SelectNativeTownVisualKind(3u, false, true) == NativeTownVisualKind::Church);
+    CHECK(TownBuildingModels::SelectNativeTownVisualKind(61u, false, true) == NativeTownVisualKind::Church);
+    CHECK(TownBuildingModels::SelectNativeTownVisualKind(83u, false, true) == NativeTownVisualKind::Church);
+    CHECK(TownBuildingModels::SelectNativeTownVisualKind(91u, false, true) == NativeTownVisualKind::Church);
+    CHECK(TownBuildingModels::SelectNativeTownVisualKind(9u, false, false) == NativeTownVisualKind::Statue);
+    CHECK(TownBuildingModels::SelectNativeTownVisualKind(107u, false, false) == NativeTownVisualKind::Statue);
+    CHECK(TownBuildingModels::SelectNativeTownVisualKind(10u, false, false) == NativeTownVisualKind::Fountain);
+    CHECK(TownBuildingModels::SelectNativeTownVisualKind(11u, false, false) == NativeTownVisualKind::Park);
+    CHECK(TownBuildingModels::SelectNativeTownVisualKind(12u, false, false) == NativeTownVisualKind::Park);
+    CHECK(TownBuildingModels::SelectNativeTownVisualKind(0u, false, false) == NativeTownVisualKind::Building);
+    CHECK(TownBuildingModels::SelectNativeTownVisualKind(39u, false, false) == NativeTownVisualKind::Building);
+
+    // Leveled foundation elevation matches OpenTTD GetTileMaxZ on flat and sloped tiles.
+    CHECK(TownBuildingModels::ComputeLeveledFoundationZ(400.0f, 400.0f, 400.0f, 400.0f) == Approx(400.0f));
+    CHECK(TownBuildingModels::ComputeLeveledFoundationZ(200.0f, 400.0f, 200.0f, 200.0f) == Approx(400.0f));
+    CHECK(TownBuildingModels::ComputeLeveledFoundationZ(200.0f, 200.0f, 600.0f, 400.0f) == Approx(600.0f));
 }

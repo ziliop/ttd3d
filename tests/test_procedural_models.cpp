@@ -859,3 +859,60 @@ TEST_CASE("Temperate conifer and broadleaf tree meshes have realistic silhouette
               (lower_warm_sum / static_cast<float>(lower_count)) + 0.04f);
     }
 }
+
+TEST_CASE("Town fountain procedural model is paved, deterministic, grounded, and distinct from town park",
+          "[presentation_3d][models][town_buildings]") {
+    const MeshData fountain = ProceduralModels::BuildTownFountainMesh();
+    const MeshData fountain_repeat = ProceduralModels::BuildTownFountainMesh();
+    const MeshData park = ProceduralModels::BuildTownParkMesh();
+
+    REQUIRE(fountain.IsValid());
+    REQUIRE(fountain.positions.size() == fountain_repeat.positions.size());
+    REQUIRE(fountain.indices == fountain_repeat.indices);
+    REQUIRE(fountain.colors.size() == fountain.positions.size());
+    REQUIRE(fountain.positions.size() != park.positions.size());
+
+    float min_x = 1e9f, max_x = -1e9f;
+    float min_y = 1e9f, max_y = -1e9f;
+    float min_z = 1e9f, max_z = -1e9f;
+    bool has_water_blue = false;
+
+    for (size_t i = 0; i < fountain.positions.size(); ++i) {
+        const Vec3f& p = fountain.positions[i];
+        const Vec3f& n = fountain.normals[i];
+        const Vec3f& c = fountain.colors[i];
+        REQUIRE(std::isfinite(p.x));
+        REQUIRE(std::isfinite(p.y));
+        REQUIRE(std::isfinite(p.z));
+        CHECK(n.Length() == Approx(1.0f).margin(1e-3f));
+        CHECK(c.x >= 0.0f);
+        CHECK(c.x <= 1.0f);
+        CHECK(c.y >= 0.0f);
+        CHECK(c.y <= 1.0f);
+        CHECK(c.z >= 0.0f);
+        CHECK(c.z <= 1.0f);
+
+        min_x = std::min(min_x, p.x);
+        max_x = std::max(max_x, p.x);
+        min_y = std::min(min_y, p.y);
+        max_y = std::max(max_y, p.y);
+        min_z = std::min(min_z, p.z);
+        max_z = std::max(max_z, p.z);
+
+        // Paved concrete square semantics (OpenTTD HouseID 10): no grass lawn slab.
+        const bool looks_like_grass = (c.y > 0.35f && c.y > c.x * 1.35f && c.y > c.z * 1.35f);
+        CHECK_FALSE(looks_like_grass);
+        if (c.z > 0.70f && c.z > c.x * 1.25f) {
+            has_water_blue = true;
+        }
+    }
+
+    CHECK(min_z == Approx(0.0f).margin(1e-3f));
+    CHECK(max_z >= 360.0f);
+    CHECK(max_z <= 500.0f);
+    CHECK((max_x - min_x) >= 850.0f);
+    CHECK((max_x - min_x) <= 1100.0f);
+    CHECK((max_y - min_y) >= 850.0f);
+    CHECK((max_y - min_y) <= 1100.0f);
+    CHECK(has_water_blue);
+}
