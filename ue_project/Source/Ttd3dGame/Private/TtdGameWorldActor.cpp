@@ -4766,12 +4766,20 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
                     }
                 }
                 const uint8 Stage = Tile.reserved & Ttd3dBridge::HOUSE_STAGE_MASK;
+                const uint8 TileVariant =
+                    ttd3d::presentation::TownBuildingModels::ComputeNativeTileVariant2Bit(Tile.x, Tile.y);
+                const bool bHasVisibleBuilding =
+                    ttd3d::presentation::TownBuildingModels::HasVisibleBuildingGeometryAtStage(
+                        Tile.entity_id, Stage, TileVariant);
                 const FVector HouseLocation(X + TileSize * FootprintX * 0.5f,
                     Y + TileSize * FootprintY * 0.5f, LeveledZ);
                 const ttd3d::presentation::Vec3f ComputedScale =
                     ttd3d::presentation::TownBuildingModels::ComputeInstanceScale(Footprint, Stage, TileSize);
                 const FVector HouseScale(ComputedScale.x, ComputedScale.y, ComputedScale.z);
-                if (House) House->AddInstance(FTransform(FRotator::ZeroRotator, HouseLocation, HouseScale), false);
+                if (House && bHasVisibleBuilding)
+                {
+                    House->AddInstance(FTransform(FRotator::ZeroRotator, HouseLocation, HouseScale), false);
+                }
             }
         }
         else if (Tile.tile_type == 4)
