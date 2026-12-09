@@ -5322,10 +5322,38 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeNewGameSettingsWidget()
     TSharedRef<SVerticalBox> ScriptOptions = SNew(SVerticalBox)
         + SVerticalBox::Slot().AutoHeight()[ BuildScriptRow(false) ]
         + SVerticalBox::Slot().AutoHeight()[ BuildScriptRow(true) ];
+    TSharedRef<SHorizontalBox> ScriptSettingPagers = SNew(SHorizontalBox);
+    for (int32 Kind = 0; Kind < 2; ++Kind)
+    {
+        const bool bGameScript = Kind == 1;
+        ScriptSettingPagers->AddSlot().AutoWidth().Padding(2.0f)
+        [ SNew(SHorizontalBox)
+            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(1.0f)
+            [ SNew(STextBlock).Text_Lambda([this, bGameScript]() {
+                const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                if (!WA) return FText::GetEmpty();
+                const auto& Settings = WA->GetNativeScriptSettings(bGameScript);
+                const uint32 First = Settings.TotalCount == 0 ? 0 : Settings.Offset + 1;
+                const uint32 Last = Settings.Offset + Settings.Records.Num();
+                return FText::FromString(FString::Printf(TEXT("%s settings %u-%u of %u"), bGameScript ? TEXT("GS") : TEXT("AI"), First, Last, Settings.TotalCount));
+            }) ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
+            [ SNew(SButton).IsEnabled_Lambda([this, bGameScript]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->GetNativeScriptSettings(bGameScript).Offset > 0; }).OnClicked_Lambda([this, bGameScript]() -> FReply {
+                auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                if (WA) { const auto& Settings = WA->GetNativeScriptSettings(bGameScript); if (Settings.Offset > 0) WA->RequestNativeScriptSettings(bGameScript, Settings.CompanySlot, Settings.Offset > 16 ? Settings.Offset - 16 : 0, 16); }
+                return FReply::Handled();
+            }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Prev"))) ] ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
+            [ SNew(SButton).IsEnabled_Lambda([this, bGameScript]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!WA) return false; const auto& Settings = WA->GetNativeScriptSettings(bGameScript); return Settings.Offset + Settings.Records.Num() < Settings.TotalCount; }).OnClicked_Lambda([this, bGameScript]() -> FReply {
+                auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                if (WA) { const auto& Settings = WA->GetNativeScriptSettings(bGameScript); const uint32 NextOffset = Settings.Offset + Settings.Records.Num(); if (NextOffset < Settings.TotalCount) WA->RequestNativeScriptSettings(bGameScript, Settings.CompanySlot, NextOffset, 16); }
+                return FReply::Handled();
+            }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Next"))) ] ]
+        ];
+    }
     TSharedRef<SVerticalBox> ScriptSettingRows = SNew(SVerticalBox);
-    // Render the complete bounded bridge page (64 entries). Larger script catalogs
-    // are reported as a parity gap until the settings window gains offset paging.
-    for (int32 RowIndex = 0; RowIndex < Ttd3dBridge::MAX_SCRIPT_SETTINGS; ++RowIndex)
+    constexpr int32 ScriptSettingsPageSize = 16;
+    for (int32 RowIndex = 0; RowIndex < ScriptSettingsPageSize; ++RowIndex)
     {
         for (int32 Kind = 0; Kind < 2; ++Kind)
         {
@@ -5391,6 +5419,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeNewGameSettingsWidget()
         [ SNew(SBorder).Padding(4.0f)[ SNew(SVerticalBox)
             + SVerticalBox::Slot().AutoHeight()[ SNew(STextBlock).Text(FText::FromString(TEXT("AI and GameScript (OpenTTD installed content)"))) ]
             + SVerticalBox::Slot().AutoHeight()[ ScriptOptions ]
+            + SVerticalBox::Slot().AutoHeight()[ ScriptSettingPagers ]
             + SVerticalBox::Slot().AutoHeight()[ ScriptSettingRows ]
         ] ]
         + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 2.0f)

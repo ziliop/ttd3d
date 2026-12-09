@@ -355,7 +355,7 @@ public:
 	bool RequestRefreshNewGRFContent();
 	bool RequestNewGRFContentCatalog(uint32 Offset = 0, uint32 Limit = Ttd3dBridge::MAX_NEWGRF_CONTENT_RECORDS);
 	bool RequestScriptCatalog(bool bGameScript, uint8 CompanySlot = 1, uint32 Offset = 0);
-	bool RequestScriptSettings(bool bGameScript, uint8 CompanySlot = 1, uint32 Offset = 0);
+	bool RequestScriptSettings(bool bGameScript, uint8 CompanySlot = 1, uint32 Offset = 0, uint32 Limit = 16);
 	bool RequestSelectScript(bool bGameScript, uint8 CompanySlot, const FString& Name, int32 Version);
 	bool RequestSetScriptSetting(bool bGameScript, uint8 CompanySlot, const FString& Name, int32 Value);
 	bool RequestSelectNewGRFContent(uint32 ContentId, bool bSelected);

@@ -1039,18 +1039,18 @@ bool FTtdOpenTTDClient::RequestScriptCatalog(bool bGameScript, uint8 CompanySlot
 #endif
 }
 
-bool FTtdOpenTTDClient::RequestScriptSettings(bool bGameScript, uint8 CompanySlot, uint32 Offset)
+bool FTtdOpenTTDClient::RequestScriptSettings(bool bGameScript, uint8 CompanySlot, uint32 Offset, uint32 Limit)
 {
 #if !PLATFORM_WINDOWS
 	return false;
 #else
-	if (SharedState == nullptr || OutstandingSequence != 0 || Offset > INT32_MAX ||
+	if (SharedState == nullptr || OutstandingSequence != 0 || Offset > INT32_MAX || Limit == 0 || Limit > Ttd3dBridge::MAX_SCRIPT_SETTINGS ||
 		(!bGameScript && (CompanySlot == 0 || CompanySlot >= 15)) || !AcquireRequestMutex()) return false;
 	const int32 Sequence = AllocateSequence();
 	SharedState->request_x = bGameScript ? 0 : CompanySlot;
 	SharedState->request_y = 0;
 	SharedState->request_width = Offset;
-	SharedState->request_height = Ttd3dBridge::MAX_SCRIPT_SETTINGS;
+	SharedState->request_height = Limit;
 	SharedState->request_argument = bGameScript ? 1u : 0u;
 	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::ListScriptSettings);
 	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);

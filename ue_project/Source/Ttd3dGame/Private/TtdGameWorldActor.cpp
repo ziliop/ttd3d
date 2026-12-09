@@ -1469,7 +1469,10 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             else if (CommandResult.Kind == Ttd3dBridge::RequestKind::SetScriptSetting)
             {
                 SetToast(TEXT("OpenTTD saved the script setting for the next new game."));
-                RequestNativeScriptSettings(CommandResult.ScriptKind == 1, CommandResult.ScriptSlot == 0 ? 1 : CommandResult.ScriptSlot);
+                const bool bGameScript = CommandResult.ScriptKind == 1;
+                const auto& CurrentSettings = NativeScriptSettings[bGameScript ? 1 : 0];
+                RequestNativeScriptSettings(bGameScript,
+                    CommandResult.ScriptSlot == 0 ? 1 : CommandResult.ScriptSlot, CurrentSettings.Offset, 16);
             }
             else if (CommandResult.Kind == Ttd3dBridge::RequestKind::QuickSave)
             {
@@ -6086,10 +6089,10 @@ bool ATtdGameWorldActor::RequestNativeScriptCatalog(bool bGameScript, uint8 Comp
         NativeOpenTTDClient->RequestScriptCatalog(bGameScript, CompanySlot, 0);
 }
 
-bool ATtdGameWorldActor::RequestNativeScriptSettings(bool bGameScript, uint8 CompanySlot, uint32 Offset)
+bool ATtdGameWorldActor::RequestNativeScriptSettings(bool bGameScript, uint8 CompanySlot, uint32 Offset, uint32 Limit)
 {
     return NativeOpenTTDClient && PendingNativeActions.IsEmpty() &&
-        NativeOpenTTDClient->RequestScriptSettings(bGameScript, CompanySlot, Offset);
+        NativeOpenTTDClient->RequestScriptSettings(bGameScript, CompanySlot, Offset, Limit);
 }
 
 bool ATtdGameWorldActor::SelectNativeScript(bool bGameScript, uint8 CompanySlot, const FString& Name, int32 Version)
