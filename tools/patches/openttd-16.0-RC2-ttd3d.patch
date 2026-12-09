@@ -1,5 +1,5 @@
 diff --git a/cmake/scripts/Regression.cmake b/cmake/scripts/Regression.cmake
-index ce31781304..cf45761ad5 100644
+index ce3178130410..cf45761ad502 100644
 --- a/cmake/scripts/Regression.cmake
 +++ b/cmake/scripts/Regression.cmake
 @@ -22,10 +22,11 @@ endif()
@@ -35,7 +35,7 @@ index ce31781304..cf45761ad5 100644
  file(GLOB CRASH_FILES "regression/crash*.log")
  if (CRASH_FILES)
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
-index 6005a8ce41..f03bb1a3e8 100644
+index 6005a8ce41d7..f03bb1a3e8a8 100644
 --- a/src/CMakeLists.txt
 +++ b/src/CMakeLists.txt
 @@ -508,6 +508,9 @@ add_files(
@@ -49,7 +49,7 @@ index 6005a8ce41..f03bb1a3e8 100644
      textbuf_gui.h
      textbuf_type.h
 diff --git a/src/autoreplace_cmd.h b/src/autoreplace_cmd.h
-index f0b5a78868..1de213b2d8 100644
+index f0b5a7886855..1de213b2d811 100644
 --- a/src/autoreplace_cmd.h
 +++ b/src/autoreplace_cmd.h
 @@ -17,6 +17,7 @@
@@ -61,7 +61,7 @@ index f0b5a78868..1de213b2d8 100644
  DEF_CMD_TRAIT(Commands::AutoreplaceVehicle, CmdAutoreplaceVehicle, {}, CommandType::VehicleManagement)
  DEF_CMD_TRAIT(Commands::SetAutoreplace, CmdSetAutoReplace, {}, CommandType::VehicleManagement)
 diff --git a/src/command_func.h b/src/command_func.h
-index 11c88aa6c2..efb2b1b848 100644
+index 11c88aa6c2d1..efb2b1b8486b 100644
 --- a/src/command_func.h
 +++ b/src/command_func.h
 @@ -29,6 +29,10 @@ static const CommandCost CMD_ERROR = CommandCost(INVALID_STRING_ID);
@@ -85,7 +85,7 @@ index 11c88aa6c2..efb2b1b848 100644
  		return ExtractCommandCost(res).Succeeded();
  	}
 diff --git a/src/map.cpp b/src/map.cpp
-index 0220bb30c2..8c8c09acc4 100644
+index 0220bb30c250..8c8c09acc4bd 100644
 --- a/src/map.cpp
 +++ b/src/map.cpp
 @@ -12,6 +12,7 @@
@@ -105,7 +105,7 @@ index 0220bb30c2..8c8c09acc4 100644
  	Map::log_x = FindFirstBit(size_x);
  	Map::log_y = FindFirstBit(size_y);
 diff --git a/src/network/core/http_winhttp.cpp b/src/network/core/http_winhttp.cpp
-index 8331b3006e..57da092a3e 100644
+index 8331b3006ef1..57da092a3e3a 100644
 --- a/src/network/core/http_winhttp.cpp
 +++ b/src/network/core/http_winhttp.cpp
 @@ -32,6 +32,9 @@ private:
@@ -185,7 +185,7 @@ index 8331b3006e..57da092a3e 100644
  
  			break;
 diff --git a/src/network/network_command.cpp b/src/network/network_command.cpp
-index f018861e9c..1021a6eb13 100644
+index f018861e9cd4..1021a6eb139a 100644
 --- a/src/network/network_command.cpp
 +++ b/src/network/network_command.cpp
 @@ -38,6 +38,7 @@
@@ -208,7 +208,7 @@ index f018861e9c..1021a6eb13 100644
  
  #ifdef SILENCE_GCC_FUNCTION_POINTER_CAST
 diff --git a/src/network/network_content.cpp b/src/network/network_content.cpp
-index aa84ce1e36..273110c2bd 100644
+index aa84ce1e36c0..273110c2bdf8 100644
 --- a/src/network/network_content.cpp
 +++ b/src/network/network_content.cpp
 @@ -26,7 +26,6 @@
@@ -287,7 +287,7 @@ index aa84ce1e36..273110c2bd 100644
  
  		/* Nothing more to do now. */
 diff --git a/src/network/network_content.h b/src/network/network_content.h
-index 3978a3b6d4..97dcf26d38 100644
+index 3978a3b6d4a5..97dcf26d3839 100644
 --- a/src/network/network_content.h
 +++ b/src/network/network_content.h
 @@ -75,6 +75,8 @@ protected:
@@ -300,7 +300,7 @@ index 3978a3b6d4..97dcf26d38 100644
  	bool is_cancelled = false; ///< Whether the download has been cancelled
  	std::chrono::steady_clock::time_point last_activity = std::chrono::steady_clock::now(); ///< The last time there was network activity
 diff --git a/src/openttd.cpp b/src/openttd.cpp
-index f392064387..24b2816030 100644
+index f39206438713..24b281603072 100644
 --- a/src/openttd.cpp
 +++ b/src/openttd.cpp
 @@ -53,6 +53,7 @@
@@ -374,10 +374,10 @@ index f392064387..24b2816030 100644
  		_request_newgrf_scan = false;
 diff --git a/src/ttd3d_bridge.cpp b/src/ttd3d_bridge.cpp
 new file mode 100644
-index 0000000000..690e06b9d1
+index 000000000000..c105b50307fb
 --- /dev/null
 +++ b/src/ttd3d_bridge.cpp
-@@ -0,0 +1,5560 @@
+@@ -0,0 +1,5587 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -2688,6 +2688,7 @@ index 0000000000..690e06b9d1
 +	out.exclusive_company = town->exclusivity != CompanyID::Invalid() ? town->exclusivity.base() : 0xFFu;
 +	out.exclusive_counter = town->exclusive_counter;
 +	out.layout = to_underlying(town->layout);
++	out.reserved = static_cast<uint16_t>(_settings_game.economy.dist_local_authority);
 +	CopyUtf8Text(out.name, town->GetCachedName());
 +
 +	const bool has_local_company = Company::IsValidID(_local_company);
@@ -4436,6 +4437,14 @@ index 0000000000..690e06b9d1
 +					out.signal_reserved = GetRoadBits(tile, RoadTramType::Tram).base();
 +				}
 +			}
++			if (tile_type == TileType::Road && !IsRoadDepot(tile)) {
++				const TownID town_id = GetTownIndex(tile);
++				if (Town::IsValidID(town_id)) {
++					out.parent_id = Ttd3dBridge::ROAD_PARENT_HAS_TOWN_FLAG |
++						(HasTownOwnedRoad(tile) ? Ttd3dBridge::ROAD_PARENT_TOWN_OWNED_FLAG : 0u) |
++						town_id.base();
++				}
++			}
 +			if (IsRailDepotTile(tile)) {
 +				out.feature_flags |= 0x08;
 +				out.reserved = static_cast<uint8_t>(GetRailDepotDirection(tile));
@@ -4916,6 +4925,12 @@ index 0000000000..690e06b9d1
 +
 +void PublishMapOverview(int32_t sequence) noexcept
 +{
++	const uint32_t request_argument = shared_state->request_argument;
++	const bool include_authority_zone = (request_argument & Ttd3dBridge::REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW) != 0;
++	const Town *authority_town = include_authority_zone && _game_mode != GameMode::Menu
++		? Town::GetIfValid(TownID{static_cast<uint16_t>(request_argument & 0xFFFFu)})
++		: nullptr;
++	const uint32_t authority_distance = _settings_game.economy.dist_local_authority;
 +	shared_state->map_width = Map::SizeX();
 +	shared_state->map_height = Map::SizeY();
 +	shared_state->map_overview_count = 0;
@@ -4942,11 +4957,23 @@ index 0000000000..690e06b9d1
 +			/* Aggregate every tile in this display cell. Sparse infrastructure and
 +			 * town/industry tiles must not disappear because a fixed sample missed them. */
 +			record.feature_flags = 0;
++			uint32_t authority_zone_tile_count = 0;
++			uint32_t cell_tile_count = 0;
 +			for (uint32_t tile_y = cell_y_start; tile_y < cell_y_end; ++tile_y) {
 +				for (uint32_t tile_x = cell_x_start; tile_x < cell_x_end; ++tile_x) {
-+					const uint8_t tile_type = static_cast<uint8_t>(GetTileType(TileXY(tile_x, tile_y)));
++					const TileIndex covered_tile = TileXY(tile_x, tile_y);
++					const uint8_t tile_type = static_cast<uint8_t>(GetTileType(covered_tile));
 +					if (tile_type < 16) record.feature_flags |= static_cast<uint16_t>(1u << tile_type);
++					++cell_tile_count;
++					if (authority_town != nullptr &&
++						ClosestTownFromTile(covered_tile, authority_distance) == authority_town) {
++						++authority_zone_tile_count;
++					}
 +				}
++			}
++			if (authority_zone_tile_count > 0 && cell_tile_count > 0) {
++				record.reserved = static_cast<uint8_t>(std::max<uint32_t>(1u,
++					static_cast<uint32_t>(RoundDivSU(static_cast<int>(authority_zone_tile_count * 255u), cell_tile_count))));
 +			}
 +			record.tile_type = static_cast<uint8_t>(GetTileType(tile));
 +			/* Keep the representative tile explicit if display and map dimensions differ. */
@@ -5940,7 +5967,7 @@ index 0000000000..690e06b9d1
 +#endif
 diff --git a/src/ttd3d_bridge.h b/src/ttd3d_bridge.h
 new file mode 100644
-index 0000000000..0d8bfd899d
+index 000000000000..0d8bfd899d71
 --- /dev/null
 +++ b/src/ttd3d_bridge.h
 @@ -0,0 +1,28 @@
@@ -5974,10 +6001,10 @@ index 0000000000..0d8bfd899d
 +#endif // TTD3D_BRIDGE_H
 diff --git a/src/ttd3d_bridge_protocol.h b/src/ttd3d_bridge_protocol.h
 new file mode 100644
-index 0000000000..fe0d04cce8
+index 000000000000..905d9d22bd5b
 --- /dev/null
 +++ b/src/ttd3d_bridge_protocol.h
-@@ -0,0 +1,997 @@
+@@ -0,0 +1,1002 @@
 +/*
 + * TTD3D/OpenTTD local snapshot protocol.
 + * This header is included by both the OpenTTD process and the Unreal client.
@@ -6000,6 +6027,11 @@ index 0000000000..fe0d04cce8
 +inline constexpr uint32_t VERSION = 143;
 +/** request_argument bit used by native build requests that should only quote QueryCost. */
 +inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
++inline constexpr uint32_t REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1u << 31;
++/** Non-depot road TileRecord::parent_id flags for OpenTTD ClosestTownFromTile authority semantics. */
++inline constexpr uint32_t ROAD_PARENT_HAS_TOWN_FLAG = 1u << 30;
++inline constexpr uint32_t ROAD_PARENT_TOWN_OWNED_FLAG = 1u << 31;
++inline constexpr uint32_t ROAD_PARENT_TOWN_ID_MASK = 0xFFFFu;
 +inline constexpr uint32_t MAX_GROUPS = 1024;
 +inline constexpr uint32_t MAX_GROUP_NAME_BYTES = 128;
 +inline constexpr uint32_t MAX_AUTOREPLACE_RULES = 4096;
@@ -6246,7 +6278,7 @@ index 0000000000..fe0d04cce8
 +	uint16_t signal_reserved; // Low byte: tile-kind data (tram RoadBits in low nibble); high byte: native reserved rail TrackBits.
 +	uint64_t signal_type_by_trackdir; // Three bits per Trackdir, values from SignalType.
 +	uint32_t entity_id; // Tile-kind data: station/industry ID, house/tree type, paired tunnelbridge endpoint TileIndex, or clear-field stage[0:3].
-+	uint32_t parent_id; // House town ID; tree state; clear fields farm/fence data; bridge tile BridgeType.
++	uint32_t parent_id; // House town ID; non-depot road town ID (bit 30 valid, bit 31 town-owned); tree state; clear fields farm/fence data; bridge tile BridgeType.
 +};
 +
 +struct VehicleRecord {
@@ -6398,7 +6430,7 @@ index 0000000000..fe0d04cce8
 +	uint8_t local_unwanted_months;
 +	uint8_t layout; // Native TownLayout.
 +	int16_t local_rating; // Raw rating when local company has a rating, else 0.
-+	uint16_t reserved;
++	uint16_t reserved; // Native economy.dist_local_authority distance in tiles.
 +	char name[MAX_ENTITY_NAME_BYTES];
 +	char local_rating_label[64];
 +	uint32_t supplied_count;
@@ -6571,7 +6603,7 @@ index 0000000000..fe0d04cce8
 +	uint8_t tile_type;
 +	uint8_t slope;
 +	uint8_t owner;
-+	uint8_t reserved;
++	uint8_t reserved; // 0..255: percentage coverage by the selected Local Authority zone.
 +	uint8_t corner_north_height;
 +	uint8_t corner_east_height;
 +	uint8_t corner_south_height;

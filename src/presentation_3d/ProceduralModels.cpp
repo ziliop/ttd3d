@@ -868,6 +868,625 @@ void AppendCleanEllipsoid(
     }
 }
 
+[[nodiscard]] Vec3f ClampColor(const Vec3f& c) noexcept {
+    return {
+        std::clamp(c.x, 0.0f, 1.0f),
+        std::clamp(c.y, 0.0f, 1.0f),
+        std::clamp(c.z, 0.0f, 1.0f),
+    };
+}
+
+[[nodiscard]] Vec3f LerpVec3(const Vec3f& a, const Vec3f& b, float t) noexcept {
+    const float u = std::clamp(t, 0.0f, 1.0f);
+    return a * (1.0f - u) + b * u;
+}
+
+void AppendSmoothColoredTriUE5(
+    MeshData& mesh,
+    const Vec3f& a,
+    Vec3f b,
+    Vec3f c,
+    const Vec3f& na,
+    Vec3f nb,
+    Vec3f nc,
+    const Vec2f& uv0,
+    Vec2f uv1,
+    Vec2f uv2,
+    const Vec3f& ca,
+    Vec3f cb,
+    Vec3f cc) {
+    const Vec3f face_cross = Vec3f::Cross(c - a, b - a);
+    const float cross_len_sq = face_cross.LengthSquared();
+    if (cross_len_sq <= 1e-5f) {
+        return;
+    }
+
+    Vec3f una = na.Normalized();
+    Vec3f unb = nb.Normalized();
+    Vec3f unc = nc.Normalized();
+    Vec3f avg_n = una + unb + unc;
+    if (avg_n.LengthSquared() <= 1e-6f) {
+        avg_n = una;
+    } else {
+        avg_n = avg_n.Normalized();
+    }
+
+    const float cross_len = std::sqrt(cross_len_sq);
+    float align = Dot(face_cross, avg_n);
+    if (std::abs(align) <= 1e-3f * cross_len) {
+        const Vec3f geom_n = face_cross * (1.0f / cross_len);
+        const Vec3f fallback_n = (align < 0.0f) ? (geom_n * -1.0f) : geom_n;
+        una = fallback_n;
+        unb = fallback_n;
+        unc = fallback_n;
+        avg_n = fallback_n;
+        align = Dot(face_cross, avg_n);
+    }
+
+    if (align < 0.0f) {
+        std::swap(b, c);
+        std::swap(unb, unc);
+        std::swap(uv1, uv2);
+        std::swap(cb, cc);
+    }
+
+    const uint32_t base = static_cast<uint32_t>(mesh.positions.size());
+    mesh.positions.push_back(a);
+    mesh.positions.push_back(b);
+    mesh.positions.push_back(c);
+
+    mesh.normals.push_back(una);
+    mesh.normals.push_back(unb);
+    mesh.normals.push_back(unc);
+
+    mesh.uvs.push_back(uv0);
+    mesh.uvs.push_back(uv1);
+    mesh.uvs.push_back(uv2);
+
+    mesh.colors.push_back(ClampColor(ca));
+    mesh.colors.push_back(ClampColor(cb));
+    mesh.colors.push_back(ClampColor(cc));
+
+    mesh.indices.push_back(base + 0u);
+    mesh.indices.push_back(base + 1u);
+    mesh.indices.push_back(base + 2u);
+}
+
+void AppendSmoothColoredQuadUE5(
+    MeshData& mesh,
+    const Vec3f& a,
+    const Vec3f& b,
+    const Vec3f& c,
+    const Vec3f& d,
+    const Vec3f& na,
+    const Vec3f& nb,
+    const Vec3f& nc,
+    const Vec3f& nd,
+    const Vec2f& uva,
+    const Vec2f& uvb,
+    const Vec2f& uvc,
+    const Vec2f& uvd,
+    const Vec3f& ca,
+    const Vec3f& cb,
+    const Vec3f& cc,
+    const Vec3f& cd) {
+    AppendSmoothColoredTriUE5(mesh, a, b, c, na, nb, nc, uva, uvb, uvc, ca, cb, cc);
+    AppendSmoothColoredTriUE5(mesh, a, c, d, na, nc, nd, uva, uvc, uvd, ca, cc, cd);
+}
+
+struct WoodRing {
+    Vec3f center{};
+    float radius = 10.0f;
+    float flute_amp = 0.0f;
+    int flute_lobes = 5;
+    float flute_phase = 0.0f;
+    float shade = 1.0f;
+};
+
+void AppendWoodTube(
+    MeshData& mesh,
+    const std::vector<WoodRing>& rings,
+    int segments,
+    const Vec3f& bark_base,
+    const Vec3f& bark_crevice,
+    bool cap_top,
+    bool flat_base = false) {
+    if (rings.size() < 2u || segments < 3) {
+        return;
+    }
+
+    const size_t ring_count = rings.size();
+    const size_t usegs = static_cast<size_t>(segments);
+    const float step = (2.0f * kPi) / static_cast<float>(segments);
+
+    // Parallel-transported orthonormal frames along the branch/trunk spine
+    // so Cross(U, V) == +T and Cross(dP/dtheta, dP/ds) points outward.
+    std::vector<Vec3f> tangents(ring_count);
+    std::vector<Vec3f> axis_u(ring_count);
+    std::vector<Vec3f> axis_v(ring_count);
+    std::vector<float> v_coord(ring_count, 0.0f);
+
+    for (size_t s = 0; s < ring_count; ++s) {
+        if (s == 0u) {
+            tangents[s] = flat_base ? Vec3f{0.0f, 0.0f, 1.0f} : (rings[1].center - rings[0].center).Normalized();
+        } else if (s + 1u == ring_count) {
+            tangents[s] = (rings[s].center - rings[s - 1u].center).Normalized();
+        } else {
+            tangents[s] = (rings[s + 1u].center - rings[s - 1u].center).Normalized();
+        }
+        if (s > 0u) {
+            v_coord[s] = v_coord[s - 1u] + (rings[s].center - rings[s - 1u].center).Length() / 200.0f;
+        }
+    }
+
+    if (flat_base) {
+        axis_u[0] = {1.0f, 0.0f, 0.0f};
+        axis_v[0] = {0.0f, 1.0f, 0.0f};
+    } else {
+        const Vec3f ref = (std::abs(tangents[0].z) < 0.9f) ? Vec3f{0.0f, 0.0f, 1.0f} : Vec3f{1.0f, 0.0f, 0.0f};
+        axis_u[0] = Vec3f::Cross(tangents[0], ref).Normalized();
+        axis_v[0] = Vec3f::Cross(tangents[0], axis_u[0]).Normalized();
+    }
+    for (size_t s = 1u; s < ring_count; ++s) {
+        Vec3f u_proj = axis_u[s - 1u] - tangents[s] * Dot(axis_u[s - 1u], tangents[s]);
+        if (u_proj.LengthSquared() <= 1e-6f) {
+            const Vec3f ref = (std::abs(tangents[s].z) < 0.9f) ? Vec3f{0.0f, 0.0f, 1.0f} : Vec3f{1.0f, 0.0f, 0.0f};
+            axis_u[s] = Vec3f::Cross(tangents[s], ref).Normalized();
+        } else {
+            axis_u[s] = u_proj.Normalized();
+        }
+        axis_v[s] = Vec3f::Cross(tangents[s], axis_u[s]).Normalized();
+    }
+
+    std::vector<std::vector<Vec3f>> pts(ring_count, std::vector<Vec3f>(usegs));
+    std::vector<std::vector<Vec3f>> cols(ring_count, std::vector<Vec3f>(usegs));
+    std::vector<std::vector<Vec3f>> nrm_acc(ring_count, std::vector<Vec3f>(usegs, Vec3f{0.0f, 0.0f, 0.0f}));
+
+    for (size_t s = 0; s < ring_count; ++s) {
+        const WoodRing& r = rings[s];
+        for (size_t i = 0; i < usegs; ++i) {
+            const float theta = static_cast<float>(i) * step;
+            const float flute = (r.flute_amp > 0.0f)
+                ? std::cos(static_cast<float>(r.flute_lobes) * theta + r.flute_phase)
+                : 0.0f;
+            const float rad = std::max(0.5f, r.radius * (1.0f + r.flute_amp * flute));
+            const Vec3f radial = axis_u[s] * std::cos(theta) + axis_v[s] * std::sin(theta);
+            const Vec3f p = r.center + radial * rad;
+            pts[s][i] = p;
+
+            // Deterministic vertical bark furrows plus root-flute valley darkening.
+            const float ridge = 0.5f + 0.5f * (
+                0.65f * std::sin(7.0f * theta + 0.014f * p.z + r.flute_phase) +
+                0.35f * std::cos(13.0f * theta - 0.020f * p.z));
+            const float furrow_mix = std::clamp(0.32f + 0.58f * ridge + 0.22f * r.flute_amp * flute, 0.0f, 1.0f);
+            cols[s][i] = ClampColor(LerpVec3(bark_crevice, bark_base, furrow_mix) * r.shade);
+        }
+    }
+
+    for (size_t s = 0; s + 1u < ring_count; ++s) {
+        for (size_t i = 0; i < usegs; ++i) {
+            const size_t i1 = (i + 1u) % usegs;
+            const Vec3f& p00 = pts[s][i];
+            const Vec3f& p01 = pts[s][i1];
+            const Vec3f& p11 = pts[s + 1u][i1];
+            const Vec3f& p10 = pts[s + 1u][i];
+            const Vec3f fn0 = Vec3f::Cross(p01 - p00, p11 - p00);
+            const Vec3f fn1 = Vec3f::Cross(p11 - p00, p10 - p00);
+            const Vec3f fn = fn0 + fn1;
+            nrm_acc[s][i] = nrm_acc[s][i] + fn;
+            nrm_acc[s][i1] = nrm_acc[s][i1] + fn;
+            nrm_acc[s + 1u][i1] = nrm_acc[s + 1u][i1] + fn;
+            nrm_acc[s + 1u][i] = nrm_acc[s + 1u][i] + fn;
+        }
+    }
+
+    for (size_t s = 0; s < ring_count; ++s) {
+        for (size_t i = 0; i < usegs; ++i) {
+            if (nrm_acc[s][i].LengthSquared() > 1e-8f) {
+                nrm_acc[s][i] = nrm_acc[s][i].Normalized();
+            } else {
+                const float theta = static_cast<float>(i) * step;
+                nrm_acc[s][i] = (axis_u[s] * std::cos(theta) + axis_v[s] * std::sin(theta)).Normalized();
+            }
+        }
+    }
+
+    for (size_t s = 0; s + 1u < ring_count; ++s) {
+        const float v0 = v_coord[s];
+        const float v1 = v_coord[s + 1u];
+        for (size_t i = 0; i < usegs; ++i) {
+            const size_t i1 = (i + 1u) % usegs;
+            const float u0 = static_cast<float>(i) / static_cast<float>(segments);
+            const float u1 = static_cast<float>(i + 1u) / static_cast<float>(segments);
+            AppendSmoothColoredQuadUE5(
+                mesh,
+                pts[s][i], pts[s][i1], pts[s + 1u][i1], pts[s + 1u][i],
+                nrm_acc[s][i], nrm_acc[s][i1], nrm_acc[s + 1u][i1], nrm_acc[s + 1u][i],
+                {u0, v0}, {u1, v0}, {u1, v1}, {u0, v1},
+                cols[s][i], cols[s][i1], cols[s + 1u][i1], cols[s + 1u][i]);
+        }
+    }
+
+    if (cap_top && rings.back().radius > 1.0f) {
+        const size_t last = ring_count - 1u;
+        const Vec3f cap_n = tangents[last];
+        const Vec3f cap_center = rings[last].center;
+        const Vec3f cap_col = ClampColor(bark_crevice * rings[last].shade);
+        for (size_t i = 0; i < usegs; ++i) {
+            const size_t i1 = (i + 1u) % usegs;
+            const float u0 = static_cast<float>(i) / static_cast<float>(segments);
+            const float u1 = static_cast<float>(i + 1u) / static_cast<float>(segments);
+            AppendSmoothColoredTriUE5(
+                mesh,
+                cap_center, pts[last][i], pts[last][i1],
+                cap_n, cap_n, cap_n,
+                {0.5f, 0.5f}, {u0, 1.0f}, {u1, 1.0f},
+                cap_col, cols[last][i], cols[last][i1]);
+        }
+    }
+}
+
+struct ConiferWhorlSpec {
+    Vec3f center{};
+    float inner_radius = 12.0f;
+    float outer_radius = 140.0f;
+    float skirt_drop = 20.0f;
+    float rise_height = 100.0f;
+    float top_radius = 24.0f;
+    int radial_segments = 18;
+    int bough_count = 6;
+    float bough_phase = 0.0f;
+    float scallop_depth = 0.22f;
+    float droop_variation = 14.0f;
+    Vec3f base_color{};
+    Vec3f tip_color{};
+    Vec3f underside_color{};
+    bool pointed_apex = false;
+};
+
+void AppendConiferWhorl(MeshData& mesh, const ConiferWhorlSpec& spec) {
+    const int segs = std::max(6, spec.radial_segments);
+    const size_t usegs = static_cast<size_t>(segs);
+    const float step = (2.0f * kPi) / static_cast<float>(segs);
+
+    std::vector<Vec3f> ring0(usegs);
+    std::vector<Vec3f> ring1(usegs);
+    std::vector<Vec3f> ring2(usegs);
+    std::vector<Vec3f> ring3(usegs);
+
+    std::vector<Vec3f> col_under0(usegs);
+    std::vector<Vec3f> col_under1(usegs);
+    std::vector<Vec3f> col_up1(usegs);
+    std::vector<Vec3f> col_up2(usegs);
+    std::vector<Vec3f> col_up3(usegs);
+
+    auto eval_needle_mottle = [](const Vec3f& p) -> float {
+        return 0.65f * std::sin(0.055f * p.x + 0.042f * p.z) * std::cos(0.052f * p.y - 0.036f * p.z) +
+               0.35f * std::sin(0.115f * p.x + 0.095f * p.y + 0.070f * p.z);
+    };
+
+    for (size_t i = 0; i < usegs; ++i) {
+        const float theta = static_cast<float>(i) * step;
+        const float ca = std::cos(theta);
+        const float sa = std::sin(theta);
+
+        const float primary = std::cos(static_cast<float>(spec.bough_count) * (theta - spec.bough_phase));
+        const float asym = 0.20f * std::sin(2.0f * theta + spec.bough_phase * 1.7f) +
+                           0.12f * std::cos(3.0f * theta - spec.bough_phase * 2.3f);
+        const float lobe = std::clamp(primary + asym, -1.15f, 1.15f);
+        const float lobe01 = std::clamp(0.5f + 0.5f * lobe, 0.0f, 1.0f);
+
+        const float r1 = spec.outer_radius * (1.0f + spec.scallop_depth * lobe);
+        const float r2 = spec.outer_radius * 0.57f * (1.0f + 0.62f * spec.scallop_depth * lobe);
+        const float r3 = spec.top_radius * (1.0f + 0.18f * spec.scallop_depth * lobe);
+
+        ring0[i] = {
+            spec.center.x + ca * spec.inner_radius,
+            spec.center.y + sa * spec.inner_radius,
+            spec.center.z + 6.0f,
+        };
+        ring1[i] = {
+            spec.center.x + ca * r1,
+            spec.center.y + sa * r1,
+            spec.center.z - spec.skirt_drop - spec.droop_variation * lobe01,
+        };
+        ring2[i] = {
+            spec.center.x + ca * r2,
+            spec.center.y + sa * r2,
+            spec.center.z + spec.rise_height * 0.54f - spec.droop_variation * 0.24f * lobe01,
+        };
+        ring3[i] = {
+            spec.center.x + ca * r3,
+            spec.center.y + sa * r3,
+            spec.center.z + spec.rise_height,
+        };
+
+        const float m1 = eval_needle_mottle(ring1[i]);
+        const float m2 = eval_needle_mottle(ring2[i]);
+        const float m3 = eval_needle_mottle(ring3[i]);
+
+        // Underside soffit darkens deeply toward the trunk junction.
+        col_under0[i] = ClampColor(spec.underside_color * 0.68f);
+        col_under1[i] = ClampColor(LerpVec3(spec.underside_color, spec.base_color * 0.78f, 0.25f + 0.35f * lobe01) * (1.0f + 0.05f * m1));
+
+        // Upper boughs highlight sunlit tips and keep inner crevices cooler/darker.
+        col_up1[i] = ClampColor(LerpVec3(spec.base_color * 0.84f, spec.tip_color, 0.35f + 0.65f * lobe01) * (1.0f + 0.08f * m1));
+        col_up2[i] = ClampColor(LerpVec3(spec.base_color * 0.92f, spec.tip_color, 0.22f + 0.45f * lobe01) * (1.0f + 0.08f * m2));
+        col_up3[i] = ClampColor(spec.base_color * (0.74f + 0.06f * lobe01 + 0.05f * m3));
+    }
+
+    const Vec3f apex{spec.center.x, spec.center.y, spec.center.z + spec.rise_height};
+    const Vec3f col_apex = ClampColor(spec.tip_color * 1.06f);
+
+    // Smooth underside normals (Ring 0 -> Ring 1).
+    std::vector<Vec3f> n_under0(usegs, Vec3f{0.0f, 0.0f, 0.0f});
+    std::vector<Vec3f> n_under1(usegs, Vec3f{0.0f, 0.0f, 0.0f});
+    for (size_t i = 0; i < usegs; ++i) {
+        const size_t i1 = (i + 1u) % usegs;
+        const Vec3f fn = Vec3f::Cross(ring0[i1] - ring0[i], ring1[i1] - ring0[i]) +
+                         Vec3f::Cross(ring1[i1] - ring0[i], ring1[i] - ring0[i]);
+        n_under0[i] = n_under0[i] + fn;
+        n_under0[i1] = n_under0[i1] + fn;
+        n_under1[i] = n_under1[i] + fn;
+        n_under1[i1] = n_under1[i1] + fn;
+    }
+    for (size_t i = 0; i < usegs; ++i) {
+        n_under0[i] = (n_under0[i].LengthSquared() > 1e-8f) ? n_under0[i].Normalized() : Vec3f{0.0f, 0.0f, -1.0f};
+        n_under1[i] = (n_under1[i].LengthSquared() > 1e-8f) ? n_under1[i].Normalized() : Vec3f{0.0f, 0.0f, -1.0f};
+    }
+
+    // Smooth upper needle normals (Ring 1 -> Ring 2 -> Ring 3 or Apex).
+    std::vector<Vec3f> n_up1(usegs, Vec3f{0.0f, 0.0f, 0.0f});
+    std::vector<Vec3f> n_up2(usegs, Vec3f{0.0f, 0.0f, 0.0f});
+    std::vector<Vec3f> n_up3(usegs, Vec3f{0.0f, 0.0f, 0.0f});
+    for (size_t i = 0; i < usegs; ++i) {
+        const size_t i1 = (i + 1u) % usegs;
+        const Vec3f fn12 = Vec3f::Cross(ring1[i1] - ring1[i], ring2[i1] - ring1[i]) +
+                           Vec3f::Cross(ring2[i1] - ring1[i], ring2[i] - ring1[i]);
+        n_up1[i] = n_up1[i] + fn12;
+        n_up1[i1] = n_up1[i1] + fn12;
+        n_up2[i] = n_up2[i] + fn12;
+        n_up2[i1] = n_up2[i1] + fn12;
+
+        if (spec.pointed_apex) {
+            const Vec3f fn2a = Vec3f::Cross(ring2[i1] - ring2[i], apex - ring2[i]);
+            n_up2[i] = n_up2[i] + fn2a;
+            n_up2[i1] = n_up2[i1] + fn2a;
+        } else {
+            const Vec3f fn23 = Vec3f::Cross(ring2[i1] - ring2[i], ring3[i1] - ring2[i]) +
+                               Vec3f::Cross(ring3[i1] - ring2[i], ring3[i] - ring2[i]);
+            n_up2[i] = n_up2[i] + fn23;
+            n_up2[i1] = n_up2[i1] + fn23;
+            n_up3[i] = n_up3[i] + fn23;
+            n_up3[i1] = n_up3[i1] + fn23;
+        }
+    }
+    for (size_t i = 0; i < usegs; ++i) {
+        const float theta = static_cast<float>(i) * step;
+        const Vec3f fallback = Vec3f{std::cos(theta), std::sin(theta), 0.6f}.Normalized();
+        n_up1[i] = (n_up1[i].LengthSquared() > 1e-8f) ? n_up1[i].Normalized() : fallback;
+        n_up2[i] = (n_up2[i].LengthSquared() > 1e-8f) ? n_up2[i].Normalized() : fallback;
+        n_up3[i] = (n_up3[i].LengthSquared() > 1e-8f) ? n_up3[i].Normalized() : fallback;
+    }
+
+    for (size_t i = 0; i < usegs; ++i) {
+        const size_t i1 = (i + 1u) % usegs;
+        const float u0 = static_cast<float>(i) / static_cast<float>(segs);
+        const float u1 = static_cast<float>(i + 1u) / static_cast<float>(segs);
+
+        // Closed shadowed underside skirt (Ring 0 -> Ring 1).
+        AppendSmoothColoredQuadUE5(
+            mesh,
+            ring0[i], ring0[i1], ring1[i1], ring1[i],
+            n_under0[i], n_under0[i1], n_under1[i1], n_under1[i],
+            {u0, 0.0f}, {u1, 0.0f}, {u1, 0.35f}, {u0, 0.35f},
+            col_under0[i], col_under0[i1], col_under1[i1], col_under1[i]);
+
+        // Lower-to-mid upper needle bough slope (Ring 1 -> Ring 2).
+        AppendSmoothColoredQuadUE5(
+            mesh,
+            ring1[i], ring1[i1], ring2[i1], ring2[i],
+            n_up1[i], n_up1[i1], n_up2[i1], n_up2[i],
+            {u0, 0.35f}, {u1, 0.35f}, {u1, 0.72f}, {u0, 0.72f},
+            col_up1[i], col_up1[i1], col_up2[i1], col_up2[i]);
+
+        if (spec.pointed_apex) {
+            AppendSmoothColoredTriUE5(
+                mesh,
+                ring2[i], ring2[i1], apex,
+                n_up2[i], n_up2[i1], Vec3f{0.0f, 0.0f, 1.0f},
+                {u0, 0.72f}, {u1, 0.72f}, {0.5f * (u0 + u1), 1.0f},
+                col_up2[i], col_up2[i1], col_apex);
+        } else {
+            AppendSmoothColoredQuadUE5(
+                mesh,
+                ring2[i], ring2[i1], ring3[i1], ring3[i],
+                n_up2[i], n_up2[i1], n_up3[i1], n_up3[i],
+                {u0, 0.72f}, {u1, 0.72f}, {u1, 1.0f}, {u0, 1.0f},
+                col_up2[i], col_up2[i1], col_up3[i1], col_up3[i]);
+        }
+    }
+}
+
+struct FoliageClusterSpec {
+    Vec3f center{};
+    Vec3f radii{};
+    int lon_segments = 10;
+    int lat_segments = 6;
+    float bump_amp = 0.14f;
+    float flat_bottom = 0.20f;
+    float phase = 0.0f;
+    Vec3f base_color{};
+};
+
+void AppendFoliageCluster(
+    MeshData& mesh,
+    const FoliageClusterSpec& spec,
+    const Vec3f& crown_center,
+    const Vec3f& crown_radii) {
+    const int lon_segs = std::max(6, spec.lon_segments);
+    const int lat_segs = std::max(4, spec.lat_segments);
+    const size_t ulon = static_cast<size_t>(lon_segs);
+    const size_t ulat = static_cast<size_t>(lat_segs);
+
+    auto eval_cluster_pos = [&](const Vec3f& dir) -> Vec3f {
+        const float b1 = std::sin(3.0f * dir.x + 2.3f * dir.y + spec.phase) *
+                         std::cos(2.7f * dir.y - 2.1f * dir.z + spec.phase * 0.7f);
+        const float b2 = std::sin(5.2f * dir.x - 4.1f * dir.z + spec.phase * 1.3f) *
+                         std::cos(4.6f * dir.y + 3.4f * dir.x - spec.phase * 0.9f);
+        const float disp = 1.0f + spec.bump_amp * (0.68f * b1 + 0.32f * b2);
+        float z_factor = dir.z;
+        if (z_factor < 0.0f) {
+            z_factor *= (1.0f - spec.flat_bottom * (-z_factor));
+        }
+        return {
+            spec.center.x + spec.radii.x * dir.x * disp,
+            spec.center.y + spec.radii.y * dir.y * disp,
+            spec.center.z + spec.radii.z * z_factor * disp,
+        };
+    };
+
+    // Unique vertex grid: south pole, (lat_segs - 1) interior latitude rings, north pole.
+    const Vec3f south_pos = eval_cluster_pos({0.0f, 0.0f, -1.0f});
+    const Vec3f north_pos = eval_cluster_pos({0.0f, 0.0f, 1.0f});
+    const size_t interior_rings = ulat - 1u;
+
+    std::vector<std::vector<Vec3f>> ring_pos(interior_rings, std::vector<Vec3f>(ulon));
+    std::vector<std::vector<Vec3f>> ring_dir(interior_rings, std::vector<Vec3f>(ulon));
+    std::vector<std::vector<Vec3f>> ring_nrm(interior_rings, std::vector<Vec3f>(ulon, Vec3f{0.0f, 0.0f, 0.0f}));
+
+    for (size_t r = 0; r < interior_rings; ++r) {
+        const float v = static_cast<float>(r + 1u) / static_cast<float>(lat_segs);
+        const float phi = -0.5f * kPi + v * kPi;
+        const float cp = std::cos(phi);
+        const float sp = std::sin(phi);
+        for (size_t lon = 0; lon < ulon; ++lon) {
+            const float theta = (static_cast<float>(lon) / static_cast<float>(lon_segs)) * 2.0f * kPi;
+            const Vec3f dir{cp * std::cos(theta), cp * std::sin(theta), sp};
+            ring_dir[r][lon] = dir;
+            ring_pos[r][lon] = eval_cluster_pos(dir);
+        }
+    }
+
+    Vec3f south_nrm{0.0f, 0.0f, 0.0f};
+    Vec3f north_nrm{0.0f, 0.0f, 0.0f};
+
+    // Accumulate outward face normals across south cap, interior quads, and north cap.
+    for (size_t lon = 0; lon < ulon; ++lon) {
+        const size_t lon1 = (lon + 1u) % ulon;
+        const Vec3f fn_s = Vec3f::Cross(ring_pos[0][lon1] - south_pos, ring_pos[0][lon] - south_pos);
+        south_nrm = south_nrm + fn_s;
+        ring_nrm[0][lon] = ring_nrm[0][lon] + fn_s;
+        ring_nrm[0][lon1] = ring_nrm[0][lon1] + fn_s;
+
+        const size_t top_r = interior_rings - 1u;
+        const Vec3f fn_n = Vec3f::Cross(ring_pos[top_r][lon1] - ring_pos[top_r][lon], north_pos - ring_pos[top_r][lon]);
+        north_nrm = north_nrm + fn_n;
+        ring_nrm[top_r][lon] = ring_nrm[top_r][lon] + fn_n;
+        ring_nrm[top_r][lon1] = ring_nrm[top_r][lon1] + fn_n;
+    }
+
+    for (size_t r = 0; r + 1u < interior_rings; ++r) {
+        for (size_t lon = 0; lon < ulon; ++lon) {
+            const size_t lon1 = (lon + 1u) % ulon;
+            const Vec3f& a = ring_pos[r][lon];
+            const Vec3f& b = ring_pos[r][lon1];
+            const Vec3f& c = ring_pos[r + 1u][lon1];
+            const Vec3f& d = ring_pos[r + 1u][lon];
+            const Vec3f fn = Vec3f::Cross(b - a, c - a) + Vec3f::Cross(c - a, d - a);
+            ring_nrm[r][lon] = ring_nrm[r][lon] + fn;
+            ring_nrm[r][lon1] = ring_nrm[r][lon1] + fn;
+            ring_nrm[r + 1u][lon1] = ring_nrm[r + 1u][lon1] + fn;
+            ring_nrm[r + 1u][lon] = ring_nrm[r + 1u][lon] + fn;
+        }
+    }
+
+    auto blend_canopy_normal = [&](const Vec3f& pos, const Vec3f& geom_acc, const Vec3f& fallback) -> Vec3f {
+        const Vec3f n_geom = (geom_acc.LengthSquared() > 1e-8f) ? geom_acc.Normalized() : fallback;
+        const Vec3f n_crown = Vec3f{
+            (pos.x - crown_center.x) / std::max(crown_radii.x, 1.0f),
+            (pos.y - crown_center.y) / std::max(crown_radii.y, 1.0f),
+            (pos.z - crown_center.z) / std::max(crown_radii.z, 1.0f) + 0.22f,
+        }.Normalized();
+        // 72/28 blend preserves per-tuft micro-relief while unifying crown shading across overlapping lobes.
+        return (n_geom * 0.72f + n_crown * 0.28f).Normalized();
+    };
+
+    auto eval_foliage_color = [&](const Vec3f& pos, const Vec3f& n, const Vec3f& local_dir) -> Vec3f {
+        const float h = std::clamp((pos.z - 165.0f) / 275.0f, 0.0f, 1.0f);
+        const float rx = (pos.x - crown_center.x) / std::max(crown_radii.x, 1.0f);
+        const float ry = (pos.y - crown_center.y) / std::max(crown_radii.y, 1.0f);
+        const float rz = (pos.z - crown_center.z) / std::max(crown_radii.z, 1.0f);
+        const float radial = std::clamp(std::sqrt(rx * rx + ry * ry + rz * rz), 0.0f, 1.25f);
+        const float local_under = std::clamp(-local_dir.z, 0.0f, 1.0f);
+
+        const float ao = std::clamp(0.62f + 0.24f * radial + 0.20f * h - 0.16f * local_under, 0.50f, 1.08f);
+        const float sun = std::clamp(0.45f * h + 0.35f * std::max(0.0f, n.z) + 0.20f * std::min(radial, 1.0f), 0.0f, 1.0f);
+        const float mottle =
+            0.65f * std::sin(0.038f * pos.x + 0.029f * pos.z) * std::cos(0.041f * pos.y - 0.023f * pos.z) +
+            0.35f * std::sin(0.085f * pos.x + 0.072f * pos.y + 0.055f * pos.z);
+
+        Vec3f col = spec.base_color * (ao + 0.10f * mottle);
+        col.x += 0.055f * sun - 0.025f * local_under;
+        col.y += 0.050f * sun - 0.015f * local_under;
+        col.z += -0.012f * sun + 0.018f * local_under;
+        return ClampColor(col);
+    };
+
+    south_nrm = blend_canopy_normal(south_pos, south_nrm, {0.0f, 0.0f, -1.0f});
+    north_nrm = blend_canopy_normal(north_pos, north_nrm, {0.0f, 0.0f, 1.0f});
+    const Vec3f south_col = eval_foliage_color(south_pos, south_nrm, {0.0f, 0.0f, -1.0f});
+    const Vec3f north_col = eval_foliage_color(north_pos, north_nrm, {0.0f, 0.0f, 1.0f});
+
+    std::vector<std::vector<Vec3f>> ring_col(interior_rings, std::vector<Vec3f>(ulon));
+    for (size_t r = 0; r < interior_rings; ++r) {
+        for (size_t lon = 0; lon < ulon; ++lon) {
+            ring_nrm[r][lon] = blend_canopy_normal(ring_pos[r][lon], ring_nrm[r][lon], ring_dir[r][lon]);
+            ring_col[r][lon] = eval_foliage_color(ring_pos[r][lon], ring_nrm[r][lon], ring_dir[r][lon]);
+        }
+    }
+
+    const float v_south_ring = 1.0f / static_cast<float>(lat_segs);
+    const float v_north_ring = static_cast<float>(lat_segs - 1) / static_cast<float>(lat_segs);
+    const size_t top_r = interior_rings - 1u;
+
+    for (size_t lon = 0; lon < ulon; ++lon) {
+        const size_t lon1 = (lon + 1u) % ulon;
+        const float u0 = static_cast<float>(lon) / static_cast<float>(lon_segs);
+        const float u1 = static_cast<float>(lon + 1u) / static_cast<float>(lon_segs);
+
+        AppendSmoothColoredTriUE5(
+            mesh,
+            south_pos, ring_pos[0][lon1], ring_pos[0][lon],
+            south_nrm, ring_nrm[0][lon1], ring_nrm[0][lon],
+            {0.5f * (u0 + u1), 0.0f}, {u1, v_south_ring}, {u0, v_south_ring},
+            south_col, ring_col[0][lon1], ring_col[0][lon]);
+
+        AppendSmoothColoredTriUE5(
+            mesh,
+            ring_pos[top_r][lon], ring_pos[top_r][lon1], north_pos,
+            ring_nrm[top_r][lon], ring_nrm[top_r][lon1], north_nrm,
+            {u0, v_north_ring}, {u1, v_north_ring}, {0.5f * (u0 + u1), 1.0f},
+            ring_col[top_r][lon], ring_col[top_r][lon1], north_col);
+    }
+
+    for (size_t r = 0; r + 1u < interior_rings; ++r) {
+        const float v0 = static_cast<float>(r + 1u) / static_cast<float>(lat_segs);
+        const float v1 = static_cast<float>(r + 2u) / static_cast<float>(lat_segs);
+        for (size_t lon = 0; lon < ulon; ++lon) {
+            const size_t lon1 = (lon + 1u) % ulon;
+            const float u0 = static_cast<float>(lon) / static_cast<float>(lon_segs);
+            const float u1 = static_cast<float>(lon + 1u) / static_cast<float>(lon_segs);
+            AppendSmoothColoredQuadUE5(
+                mesh,
+                ring_pos[r][lon], ring_pos[r][lon1], ring_pos[r + 1u][lon1], ring_pos[r + 1u][lon],
+                ring_nrm[r][lon], ring_nrm[r][lon1], ring_nrm[r + 1u][lon1], ring_nrm[r + 1u][lon],
+                {u0, v0}, {u1, v0}, {u1, v1}, {u0, v1},
+                ring_col[r][lon], ring_col[r][lon1], ring_col[r + 1u][lon1], ring_col[r + 1u][lon]);
+        }
+    }
+}
+
 }  // namespace
 
 MeshData ProceduralModels::BuildLocomotiveMesh(uint8_t model_id) {
@@ -2225,20 +2844,83 @@ MeshData ProceduralModels::BuildTallFlatsMesh() {
 
 MeshData ProceduralModels::BuildBroadleafTreeMesh() {
     MeshData m;
-    // Tapered oak trunk and an irregular crown with stable, low-amplitude
-    // pigment variation to avoid a single smooth plastic-looking surface.
-    AppendCylinderZ(m, {0.0f, 0.0f, 0.0f}, 38.0f, 22.0f, 195.0f, 8, {0.38f, 0.25f, 0.14f});
-    auto AddCanopyLobe = [&m](const Vec3f& center, const Vec3f& radii, const Vec3f& color, int segments) {
-        const size_t first = m.positions.size();
-        AppendEllipsoid(m, center, radii, segments, std::max(8, segments / 2), color);
-        ApplyFoliageVariation(m, first, center, radii, 0.20f);
+    // Temperate oak/beech: root-flared, gently curved bark trunk, forked primary
+    // structural limbs reaching under the canopy skirt, and sculpted multi-tiered
+    // foliage clusters with warm-sunlit / cool-shaded leaf-mass vertex coloring.
+    const Vec3f bark_ridge{0.40f, 0.29f, 0.18f};
+    const Vec3f bark_furrow{0.24f, 0.17f, 0.11f};
+
+    const std::vector<WoodRing> trunk_rings = {
+        {{ 0.0f,  0.0f,   0.0f}, 49.0f, 0.22f, 5, 0.35f, 0.72f},
+        {{ 2.0f, -1.0f,  36.0f}, 35.0f, 0.11f, 5, 0.35f, 0.88f},
+        {{ 5.0f, -2.5f,  92.0f}, 29.0f, 0.04f, 5, 0.35f, 1.00f},
+        {{ 3.0f,  1.0f, 152.0f}, 25.5f, 0.02f, 5, 0.35f, 0.94f},
+        {{-1.0f,  3.0f, 198.0f}, 21.0f, 0.00f, 5, 0.35f, 0.78f},
+        {{-2.0f,  2.0f, 232.0f}, 13.0f, 0.00f, 5, 0.35f, 0.66f},
     };
-    AddCanopyLobe({0.0f, 0.0f, 270.0f}, {150.0f, 142.0f, 126.0f}, {0.18f, 0.45f, 0.15f}, 24);
-    AddCanopyLobe({-78.0f, 42.0f, 310.0f}, {102.0f, 93.0f, 88.0f}, {0.22f, 0.51f, 0.17f}, 20);
-    AddCanopyLobe({74.0f, -54.0f, 300.0f}, {100.0f, 88.0f, 86.0f}, {0.16f, 0.43f, 0.14f}, 20);
-    AddCanopyLobe({-24.0f, -76.0f, 324.0f}, {88.0f, 82.0f, 77.0f}, {0.20f, 0.48f, 0.16f}, 18);
-    AddCanopyLobe({64.0f, 66.0f, 336.0f}, {90.0f, 79.0f, 82.0f}, {0.24f, 0.54f, 0.18f}, 18);
-    AddCanopyLobe({2.0f, 10.0f, 366.0f}, {86.0f, 82.0f, 74.0f}, {0.25f, 0.56f, 0.19f}, 18);
+    AppendWoodTube(m, trunk_rings, 10, bark_ridge, bark_furrow, true, true);
+
+    // Four primary boughs + two upward secondary forks visibly anchor the
+    // spreading crown to the trunk from isometric and low camera angles.
+    const std::vector<WoodRing> limb_wnw = {
+        {{   2.0f,  0.0f, 156.0f}, 16.5f, 0.0f, 4, 0.0f, 0.84f},
+        {{ -44.0f, 24.0f, 194.0f}, 12.5f, 0.0f, 4, 0.0f, 0.78f},
+        {{ -88.0f, 44.0f, 234.0f},  8.5f, 0.0f, 4, 0.0f, 0.68f},
+        {{-112.0f, 54.0f, 266.0f},  5.0f, 0.0f, 4, 0.0f, 0.60f},
+    };
+    const std::vector<WoodRing> limb_ese = {
+        {{  3.0f,  -1.0f, 162.0f}, 16.0f, 0.0f, 4, 0.8f, 0.84f},
+        {{ 46.0f, -32.0f, 200.0f}, 12.0f, 0.0f, 4, 0.8f, 0.78f},
+        {{ 90.0f, -54.0f, 238.0f},  8.0f, 0.0f, 4, 0.8f, 0.68f},
+        {{112.0f, -62.0f, 268.0f},  5.0f, 0.0f, 4, 0.8f, 0.60f},
+    };
+    const std::vector<WoodRing> limb_ssw = {
+        {{  0.0f,  -2.0f, 170.0f}, 14.5f, 0.0f, 4, 1.6f, 0.82f},
+        {{-18.0f, -46.0f, 210.0f}, 10.5f, 0.0f, 4, 1.6f, 0.74f},
+        {{-34.0f, -84.0f, 250.0f},  7.0f, 0.0f, 4, 1.6f, 0.64f},
+    };
+    const std::vector<WoodRing> limb_nne = {
+        {{ -1.0f,   2.0f, 176.0f}, 15.0f, 0.0f, 4, 2.4f, 0.82f},
+        {{ 36.0f,  42.0f, 216.0f}, 11.0f, 0.0f, 4, 2.4f, 0.74f},
+        {{ 70.0f,  74.0f, 258.0f},  7.0f, 0.0f, 4, 2.4f, 0.64f},
+    };
+    const std::vector<WoodRing> fork_west = {
+        {{-44.0f, 24.0f, 194.0f}, 9.5f, 0.0f, 4, 0.4f, 0.76f},
+        {{-54.0f, -8.0f, 248.0f}, 5.5f, 0.0f, 4, 0.4f, 0.64f},
+    };
+    const std::vector<WoodRing> fork_east = {
+        {{ 46.0f, -32.0f, 200.0f}, 9.5f, 0.0f, 4, 1.2f, 0.76f},
+        {{ 58.0f,  12.0f, 256.0f}, 5.5f, 0.0f, 4, 1.2f, 0.64f},
+    };
+    AppendWoodTube(m, limb_wnw, 6, bark_ridge, bark_furrow, true);
+    AppendWoodTube(m, limb_ese, 6, bark_ridge, bark_furrow, true);
+    AppendWoodTube(m, limb_ssw, 6, bark_ridge, bark_furrow, true);
+    AppendWoodTube(m, limb_nne, 6, bark_ridge, bark_furrow, true);
+    AppendWoodTube(m, fork_west, 5, bark_ridge, bark_furrow, true);
+    AppendWoodTube(m, fork_east, 5, bark_ridge, bark_furrow, true);
+
+    // Sculpted, organically displaced oak crown clusters (~1,320 tris total with trunk & boughs).
+    const Vec3f crown_center{0.0f, 0.0f, 292.0f};
+    const Vec3f crown_radii{175.0f, 165.0f, 152.0f};
+    const std::array<FoliageClusterSpec, 10> clusters = {{
+        // Inner core filler around the main branch crotch
+        {{  0.0f,   2.0f, 276.0f}, {106.0f, 100.0f, 86.0f}, 10, 6, 0.11f, 0.20f, 0.30f, {0.16f, 0.41f, 0.13f}},
+        // Four wide lower/mid bough shelves anchored over the primary limbs
+        {{-94.0f,  46.0f, 268.0f}, { 86.0f,  78.0f, 66.0f}, 12, 6, 0.15f, 0.26f, 1.20f, {0.19f, 0.46f, 0.14f}},
+        {{ 92.0f, -52.0f, 262.0f}, { 88.0f,  76.0f, 64.0f}, 12, 6, 0.15f, 0.26f, 2.40f, {0.17f, 0.43f, 0.13f}},
+        {{-34.0f, -88.0f, 276.0f}, { 80.0f,  76.0f, 62.0f}, 12, 6, 0.15f, 0.24f, 3.70f, {0.18f, 0.45f, 0.14f}},
+        {{ 72.0f,  74.0f, 286.0f}, { 82.0f,  74.0f, 66.0f}, 12, 6, 0.15f, 0.24f, 4.90f, {0.20f, 0.48f, 0.15f}},
+        // Three staggered mid-upper billowy crown lobes
+        {{-26.0f,  86.0f, 314.0f}, { 76.0f,  70.0f, 62.0f}, 10, 6, 0.14f, 0.18f, 5.60f, {0.21f, 0.49f, 0.15f}},
+        {{ 96.0f,  16.0f, 322.0f}, { 74.0f,  68.0f, 62.0f}, 10, 6, 0.14f, 0.18f, 0.90f, {0.22f, 0.50f, 0.16f}},
+        {{-78.0f, -36.0f, 326.0f}, { 74.0f,  68.0f, 60.0f}, 10, 6, 0.14f, 0.18f, 2.10f, {0.20f, 0.47f, 0.15f}},
+        // Asymmetric sunlit upper crown dome and crest tuft
+        {{-10.0f,  12.0f, 376.0f}, { 80.0f,  74.0f, 66.0f}, 10, 5, 0.14f, 0.12f, 3.30f, {0.23f, 0.52f, 0.16f}},
+        {{ 36.0f, -18.0f, 386.0f}, { 62.0f,  58.0f, 54.0f}, 10, 5, 0.15f, 0.12f, 4.50f, {0.24f, 0.54f, 0.17f}},
+    }};
+    for (const FoliageClusterSpec& cluster : clusters) {
+        AppendFoliageCluster(m, cluster, crown_center, crown_radii);
+    }
     return m;
 }
 
@@ -2275,13 +2957,61 @@ MeshData ProceduralModels::BuildDeadTreeMesh() {
 
 MeshData ProceduralModels::BuildConiferTreeMesh() {
     MeshData m;
-    const Vec3f bark{0.31f, 0.22f, 0.15f};
-    AppendCylinderZ(m, {0.0f, 0.0f, 0.0f}, 23.0f, 11.0f, 520.0f, 12, bark);
-    // Layered, irregular boughs provide a distinct tapered silhouette at map zoom.
-    AppendCylinderZ(m, {0.0f, 0.0f, 112.0f}, 155.0f, 5.0f, 204.0f, 12, {0.10f, 0.29f, 0.12f});
-    AppendCylinderZ(m, {0.0f, 0.0f, 222.0f}, 133.0f, 4.0f, 196.0f, 12, {0.12f, 0.34f, 0.14f});
-    AppendCylinderZ(m, {0.0f, 0.0f, 324.0f}, 108.0f, 3.0f, 176.0f, 12, {0.14f, 0.38f, 0.16f});
-    AppendCylinderZ(m, {0.0f, 0.0f, 414.0f}, 78.0f, 1.0f, 138.0f, 12, {0.17f, 0.42f, 0.18f});
+    // Temperate spruce/fir: root-flared tapering bark trunk, subtle lower deadwood
+    // stubs, and staggered scalloped bough whorls with closed shadowed undersides
+    // tapering cleanly to a pointed spire leader (~850 tris for efficient instancing).
+    const Vec3f bark_ridge{0.33f, 0.23f, 0.15f};
+    const Vec3f bark_furrow{0.20f, 0.14f, 0.09f};
+
+    const std::vector<WoodRing> trunk_rings = {
+        {{ 0.0f,  0.0f,   0.0f}, 34.0f, 0.22f, 5, 0.20f, 0.72f},
+        {{ 2.0f, -1.0f,  38.0f}, 24.0f, 0.08f, 5, 0.20f, 0.90f},
+        {{ 3.5f, -1.5f, 110.0f}, 19.5f, 0.02f, 5, 0.20f, 0.92f},
+        {{ 1.5f,  1.5f, 240.0f}, 15.0f, 0.00f, 5, 0.20f, 0.72f},
+        {{-1.0f,  2.0f, 380.0f}, 10.5f, 0.00f, 5, 0.20f, 0.64f},
+        {{ 0.0f,  0.5f, 495.0f},  5.5f, 0.00f, 5, 0.20f, 0.58f},
+    };
+    AppendWoodTube(m, trunk_rings, 10, bark_ridge, bark_furrow, true, true);
+
+    // Subtle weathered lower dead-branch stubs peeking below the lowest skirt.
+    const std::array<std::vector<WoodRing>, 3> lower_stubs = {{
+        {
+            {{ 4.0f,  0.0f, 82.0f}, 5.5f, 0.0f, 4, 0.0f, 0.74f},
+            {{32.0f, 14.0f, 76.0f}, 2.2f, 0.0f, 4, 0.0f, 0.64f},
+        },
+        {
+            {{  2.0f,  -2.0f, 94.0f}, 5.0f, 0.0f, 4, 0.7f, 0.72f},
+            {{-26.0f, -20.0f, 87.0f}, 2.0f, 0.0f, 4, 0.7f, 0.62f},
+        },
+        {
+            {{  1.0f,   2.0f, 102.0f}, 4.8f, 0.0f, 4, 1.4f, 0.70f},
+            {{-18.0f,  28.0f,  96.0f}, 1.9f, 0.0f, 4, 1.4f, 0.60f},
+        },
+    }};
+    for (const auto& stub : lower_stubs) {
+        AppendWoodTube(m, stub, 5, bark_ridge, bark_furrow, true);
+    }
+
+    // Seven staggered, scalloped, drooping evergreen whorls from lower skirt to spire apex.
+    const std::array<ConiferWhorlSpec, 7> whorls = {{
+        {{ 3.0f, -2.0f, 128.0f}, 15.0f, 132.0f, 22.0f, 108.0f, 34.0f, 20, 6, 0.00f, 0.22f, 16.0f,
+         {0.09f, 0.26f, 0.11f}, {0.15f, 0.35f, 0.14f}, {0.05f, 0.14f, 0.07f}, false},
+        {{-3.0f,  3.0f, 202.0f}, 14.0f, 118.0f, 20.0f, 104.0f, 30.0f, 20, 6, 0.52f, 0.22f, 14.0f,
+         {0.10f, 0.29f, 0.12f}, {0.17f, 0.38f, 0.15f}, {0.06f, 0.16f, 0.08f}, false},
+        {{ 4.0f,  2.0f, 274.0f}, 12.0f, 100.0f, 18.0f,  98.0f, 24.0f, 18, 5, 1.18f, 0.21f, 13.0f,
+         {0.11f, 0.32f, 0.13f}, {0.18f, 0.41f, 0.16f}, {0.07f, 0.18f, 0.08f}, false},
+        {{-4.0f, -3.0f, 344.0f}, 10.0f,  80.0f, 15.0f,  90.0f, 19.0f, 18, 5, 1.85f, 0.20f, 11.0f,
+         {0.13f, 0.35f, 0.14f}, {0.20f, 0.44f, 0.17f}, {0.08f, 0.20f, 0.09f}, false},
+        {{ 2.0f, -2.0f, 408.0f},  8.5f,  61.0f, 12.0f,  80.0f, 14.0f, 16, 5, 2.52f, 0.19f,  9.0f,
+         {0.14f, 0.38f, 0.15f}, {0.22f, 0.47f, 0.18f}, {0.09f, 0.22f, 0.10f}, false},
+        {{-1.0f,  2.0f, 464.0f},  6.5f,  42.0f,  9.0f,  68.0f,  8.5f, 14, 4, 3.20f, 0.18f,  7.0f,
+         {0.16f, 0.41f, 0.16f}, {0.24f, 0.49f, 0.19f}, {0.10f, 0.24f, 0.11f}, false},
+        {{ 0.0f,  0.0f, 510.0f},  4.5f,  25.0f,  6.0f,  54.0f,  0.0f, 12, 4, 0.40f, 0.15f,  4.0f,
+         {0.18f, 0.43f, 0.17f}, {0.26f, 0.52f, 0.20f}, {0.11f, 0.26f, 0.12f}, true},
+    }};
+    for (const ConiferWhorlSpec& whorl : whorls) {
+        AppendConiferWhorl(m, whorl);
+    }
     return m;
 }
 

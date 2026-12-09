@@ -1,6 +1,6 @@
 ﻿# TTD3D implementation review and parity plan
 
-Date: 2026-12-08
+Date: 2026-12-09
 Scope: Installed OpenTTD reference at `D:\Program Files\OpenTTD`; TTD3D workspace source, Unreal integration, catalogs, and saved visual output.
 
 ## Executive assessment
@@ -341,3 +341,9 @@ TTD3D now routes click/Shift-estimate to `Commands::BuildLock`, publishes native
 The pinned 16.0-RC2 source comparison follows the installed artifact identity retained in v172; the installed executable was not modified. OpenTTD's `dock_gui.cpp` distinguishes the editor canal button's Ctrl-to-Sea behavior from drag-diagonal selection, gives River its own Editor-only placement route, and keeps the lock as a single sloped-tile click. `water_cmd.cpp` owns the WaterClass restrictions, native terrain clearing, water-class creation, random river details and Sea-to-Canal fallback above sea level. TTD3D v99 now submits those native water classes and publishes native WaterClass metadata.
 
 REA's v172 executable Evidence identifies the x86_64 PE at `D:\Program Files\OpenTTD\openttd.exe` (SHA-256 `68d4259f8f84471b7c6687bb1bd75bcaea48b3c5f7108fa63552f48ef2a383d0`); that artifact identity alone does not establish water behavior. Runtime evidence comes from the isolated patched source build: River quote/build/removal converged as River; an above-sea-level Sea request converged as Canal, matching source fallthrough. There is not yet a verified zero-height Sea placement or live Unreal editor interaction.
+
+## v277 Source-based native vehicle presentation check
+
+The installed OpenTTD executable identity and scope are unchanged; this increment uses the vendored OpenTTD 16.0-RC2 source as the native behavior reference and does not claim new binary-decompilation or live-runtime evidence. In `third_party/openttd/src/vehicle.cpp`, `GetNewVehiclePos()` indexes the N..NW direction table with `Vehicle::GetMovingDirection()` and yields the eight map-coordinate deltas. TTD3D places native `x/y` directly on Unreal X/Y (`TtdGameWorldActor.cpp` tile-corner and vehicle transforms), while `BuildShipMesh()` and other vehicle meshes face local +X. The previous yaw helper therefore did not match those deltas. The corrected helper is statically asserted for all eight directions and covered by Catch2 unit tests.
+
+For vertical placement, OpenTTD initializes ship `z_pos` from `GetSlopePixelZ()` and moves ships through lock elevations in native pixels (`third_party/openttd/src/ship_cmd.cpp`); the bridge publishes that native Z. TTD3D water corners use the configured height step, with eight native pixels per height level. The ship model's midship waterline is at local Z=58 cm, so its scaled origin offset now makes that boundary coincide with authoritative native surface Z. Regression tests check representative sea, canal, lock-step, and aqueduct elevations and preserve non-ship offsets. C++ tests pass 65/65, and the Unreal Win64 Development target builds. No new synchronized rendered frame was captured, so visual orientation and hull-to-water contact remain unverified; see `REMEDIATION_PROGRESS.md` v277.

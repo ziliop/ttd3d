@@ -1094,6 +1094,14 @@ Deferred workflows / source blockers recorded rather than approximated:
 
 Verification: OpenTTD 16.0-RC2 protocol-v143 Release builds and the distributable bridge patch passes `git apply --reverse --check`. Single-player and dedicated town/industry smoke pass; single-player confirms native detail reads and Local Authority quote/action/state-restoration round trips, while dedicated mode rejects the action. Scenario Editor no-company and full single-player bridge smoke were also completed for the tranche. Unreal `Ttd3dGame` Win64 Development compiles and links; command inventory contains 146 traits, 116 request kinds, and 68 direct command references. The focused industry model case passes (13 assertions), and the complete C++ suite passes all 61 cases / 3,166,593 assertions. `git diff --check` passes. Overall gameplay and 3D parity remain Partial.
 
+## v276 native Local Authority zone presentation
+
+The Town Detail panel adds a Show/Hide Zone control. Town detail responses now carry the native `economy.dist_local_authority` distance in the existing reserved ABI field. Unreal computes the zone over loaded native tiles using classic OpenTTD rules: house tiles always follow their owning town; other tiles use strict Manhattan distance and the nearest town, with equal-distance ties resolved by lower town ID. Selected tiles receive a restrained red tint that preserves native terrain color and relief.
+
+The overlay currently applies to loaded detailed tile chunks; far overview cells lack house ownership metadata and therefore are not tinted. Live Slate interaction and the tint's readability at different camera distances remain unverified.
+
+Verification: OpenTTD Release and Unreal Ttd3dGame Win64 Development builds pass. Single-player and dedicated town/industry bridge smoke pass, including validation of the authority distance. The focused authority-zone test passes 10 assertions; the full C++ suite passes 62 cases / 3,166,603 assertions. Python syntax, patch reverse-apply, and `git diff --check` pass. Overall parity remains Partial.
+
 
 ## v275 Local Authority affordability and verification follow-up
 
@@ -1101,7 +1109,25 @@ Matched Local Authority affordability metadata to classic OpenTTD exactly: an ac
 
 Verification: OpenTTD Release rebuild passes; single-player and dedicated town/industry smoke pass; the bridge patch passes reverse-apply check; full C++ suite passes 61/61 (3,166,593 assertions), focused industry geometry passes 1/1 (13 assertions), Unreal Ttd3dGame Win64 Development build passes, and Python syntax check passes. The exact-cash affordability boundary is now covered by implementation comparison, but no new UI integration test was added. Overall gameplay and 3D parity remain Partial.
 
-## v276 OpenTTD-native dock and airport 3D presentation and footprint/rotation parity
+## v277 Local Authority overview coverage
+
+Map overview records now use their existing reserved byte to carry 0 to 255 coverage for the selected town's native Local Authority zone. OpenTTD computes coverage while aggregating each overview cell, applying the same house ownership, strict Manhattan distance, and nearest-town rules as the detailed tile overlay. Unreal requests a refreshed overview when the zone selection changes, rejects responses for a stale town or map, retries failed reads, and tints far terrain only when the cached overview matches the selected town. The map overview ABI size is unchanged. The pinned OpenTTD 16.0-RC2 source is now stored as regular TTD3D files with base revision and native .ottdrev release markers, so detached builds retain the correct network-compatible version; the submodule and upstream URL are removed. NewGRF replacement assets remain out of scope.
+
+Verification: OpenTTD 16.0-RC2 Release and Unreal Ttd3dGame Win64 Development builds pass. Full single-player smoke and the focused town/industry mode pass; checks cover center coverage, clear outside cells, invalid town IDs, and clearing coverage when disabled. Full dedicated smoke passes. The C++ suite passes 62 cases / 3,166,603 assertions; Python syntax, PowerShell parsing, patch reverse-application, command inventory, and changed-project-file whitespace checks pass. The overview tint still needs live camera-distance and color-contrast review; overall gameplay and 3D parity remain Partial.
+
+## v278 Local Authority native tile semantics
+
+Corrected the detailed tile overlay and per-cell overview aggregation to follow OpenTTD 16.0-RC2 `ClosestTownFromTile` semantics. House tiles and town-owned roads (including level crossings) resolve to their owning town regardless of distance; other non-depot roads use their stored town index within the strict native radius; ordinary tiles and road depots use the nearest town with the strict Manhattan cutoff. Road ownership decoding now requires an explicit valid-town flag so zero-initialized records cannot be mistaken for town 0. Bridge protocol record sizes remain unchanged, and the copied OpenTTD bridge source and distributable patch are synchronized. The branch contains OpenTTD as regular vendored source files with no submodule or upstream Git remote.
+
+Verification on commit `3b1a89f`: full Catch2 executable passes 64 cases / 3,166,661 assertions; focused authority tests pass 3 cases / 68 assertions; CTest passes 51/51 registered tests; Unreal Ttd3dGame Win64 Development build succeeds; Python syntax, patch reverse-application and `git diff --check` pass. OpenTTD single-player bridge smoke compares all 65,536 overview cells for two towns against native coverage, including 78 town-owned road tiles, invalid town IDs and clearing the overlay; dedicated authority smoke passes. Live overlay contrast and camera-distance review remain open, and overall gameplay/3D parity remains Partial.
+
+## v279 Native vehicle orientation and ship waterline
+
+Corrected the eight-direction native vehicle heading conversion using OpenTTD 16.0-RC2 `GetNewVehiclePos()` deltas and TTD3D's direct native map `(x, y)` to Unreal `(X, Y)` mapping. Native vehicle models face local `+X`; directions `N..NW` now map to Unreal yaw steps `[5, 4, 3, 2, 1, 0, 7, 6]`. Ship instances now place the local midship waterline (`Z=58 cm` at the model's reference section) on the authoritative native vehicle surface height, including uniform instance scale. Train, road-vehicle and aircraft placement retain their existing `+45 cm` offset; lock/canal elevations remain driven by native `Vehicle.z`.
+
+Verification: four focused Catch2 cases pass (244 assertions), including all eight heading deltas, the actual `BuildShipMesh()` waterline boundary, scaled waterline placement at representative native elevations, and non-ship offset preservation. Full CTest passes 65/65. Unreal `Ttd3dGame` Win64 Development builds successfully (34/34 actions), and `git diff --check` passes. No synchronized in-scene capture was made; rendered heading and hull contact still need runtime visual review. Overall parity remains Partial.
+
+## v280 OpenTTD-native dock and airport 3D presentation and footprint/rotation parity
 
 Added `src/presentation_3d/FacilityModels.{hpp,cpp}` (bridged into Unreal via `ue_project/Source/Ttd3dGame/Private/SimBridge/Pres_FacilityModels.cpp`) and wired `ATtdGameWorldActor` to use its production helpers directly for both docks and airports without changing the bridge protocol ABI or `third_party/openttd` sources.
 

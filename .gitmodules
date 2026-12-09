@@ -1,3 +1,0 @@
-[submodule "third_party/openttd"]
-	path = third_party/openttd
-	url = https://github.com/OpenTTD/OpenTTD.git
