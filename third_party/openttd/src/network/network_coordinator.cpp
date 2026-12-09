@@ -112,6 +112,7 @@ public:
 	void OnFailure() override
 	{
 		TTD3DBridge::NotifyMultiplayerServerSearchComplete(0, false);
+		TTD3DBridge::NotifyHostedInviteCodeUnavailable();
 		_network_coordinator_client.connecting = false;
 		_network_coordinator_client.CloseConnection(true);
 	}
@@ -140,6 +141,7 @@ bool ClientNetworkCoordinatorSocketHandler::ReceiveGameCoordinatorError(Packet &
 
 		case NetworkCoordinatorErrorType::RegistrationFailed:
 			TTD3DBridge::NotifyMultiplayerServerSearchComplete(0, false);
+			TTD3DBridge::NotifyHostedInviteCodeUnavailable();
 			ShowErrorMessage(GetEncodedString(STR_NETWORK_ERROR_COORDINATOR_REGISTRATION_FAILED), {}, WarningLevel::Error);
 
 			/* To prevent that we constantly try to reconnect, switch to local game. */
@@ -165,6 +167,7 @@ bool ClientNetworkCoordinatorSocketHandler::ReceiveGameCoordinatorError(Packet &
 
 		case NetworkCoordinatorErrorType::ReuseOfInviteCode:
 			TTD3DBridge::NotifyMultiplayerServerSearchComplete(0, false);
+			TTD3DBridge::NotifyHostedInviteCodeUnavailable();
 			ShowErrorMessage(GetEncodedString(STR_NETWORK_ERROR_COORDINATOR_REUSE_OF_INVITE_CODE), {}, WarningLevel::Error);
 
 			/* To prevent that we constantly battle for the same invite-code, switch to local game. */
@@ -175,6 +178,7 @@ bool ClientNetworkCoordinatorSocketHandler::ReceiveGameCoordinatorError(Packet &
 
 		default:
 			TTD3DBridge::NotifyMultiplayerServerSearchComplete(0, false);
+			TTD3DBridge::NotifyHostedInviteCodeUnavailable();
 			Debug(Facility::Net, Severity::Critical, "Invalid error type {} received from Game Coordinator", error);
 			this->CloseConnection();
 			return false;

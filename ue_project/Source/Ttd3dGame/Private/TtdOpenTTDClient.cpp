@@ -10,6 +10,18 @@
 #include "Windows/HideWindowsPlatformTypes.h"
 #endif
 
+FText Ttd3dNativeHostInviteCodeStatusText(uint8 CodeState, const FString& InviteCode)
+{
+	switch (CodeState) {
+		case 1: return FText::FromString(TEXT("Waiting for OpenTTD to assign an invite code…"));
+		case 2: return InviteCode.IsEmpty()
+			? FText::FromString(TEXT("OpenTTD reported an invite code but did not publish its value."))
+			: FText::FromString(FString::Printf(TEXT("Invite code: %s"), *InviteCode));
+		case 3: return FText::FromString(TEXT("OpenTTD could not obtain an invite code. Invite-only access is unavailable."));
+		default: return FText::FromString(TEXT("Invite code is unavailable."));
+	}
+}
+
 static bool IsAllowedNativeGameOptionName(const FString& Name)
 {
 	static constexpr const TCHAR* Prefixes[] = {
@@ -1927,7 +1939,8 @@ bool FTtdOpenTTDClient::TryConsume(FTtdOpenTTDRegionSnapshot& OutSnapshot)
 		SharedState->multiplayer_company_count > Ttd3dBridge::MAX_MULTIPLAYER_COMPANIES ||
 		SharedState->multiplayer_client_count > Ttd3dBridge::MAX_MULTIPLAYER_CLIENTS ||
 		SharedState->multiplayer_chat_count > Ttd3dBridge::MAX_MULTIPLAYER_CHAT_MESSAGES ||
-		SharedState->multiplayer_is_server > 1 ||
+		SharedState->multiplayer_is_server > 1 || SharedState->multiplayer_host_state > 3 ||
+		SharedState->multiplayer_host_code_state > 3 || SharedState->multiplayer_host_visibility > 2 ||
 		SharedState->multiplayer_server_offset > SharedState->multiplayer_server_total_count ||
 		SharedState->multiplayer_server_count > SharedState->multiplayer_server_total_count - SharedState->multiplayer_server_offset)
 	{
@@ -1984,6 +1997,21 @@ bool FTtdOpenTTDClient::TryConsume(FTtdOpenTTDRegionSnapshot& OutSnapshot)
 	Snapshot.NativeGameMode = static_cast<uint8>(SharedState->native_game_mode & 0xFFu);
 	Snapshot.bNativeNetworking = (SharedState->native_game_mode & Ttd3dBridge::NATIVE_NETWORKING_FLAG) != 0;
 	Snapshot.bNativeNetworkServer = SharedState->multiplayer_is_server != 0;
+	Snapshot.NativeHostState = SharedState->multiplayer_host_state;
+	Snapshot.NativeHostInviteCodeState = SharedState->multiplayer_host_code_state;
+	Snapshot.NativeHostVisibility = SharedState->multiplayer_host_visibility;
+	const char* InviteCodeEnd = static_cast<const char*>(std::memchr(SharedState->multiplayer_host_invite_code, '\0', sizeof(SharedState->multiplayer_host_invite_code)));
+	const char* HostErrorEnd = static_cast<const char*>(std::memchr(SharedState->multiplayer_host_error, '\0', sizeof(SharedState->multiplayer_host_error)));
+	if (InviteCodeEnd == nullptr || HostErrorEnd == nullptr) {
+		OutstandingSequence = 0;
+		OutstandingKind = Ttd3dBridge::RequestKind::None;
+		ReleaseRequestMutex();
+		return false;
+	}
+	FUTF8ToTCHAR InviteCodeText(SharedState->multiplayer_host_invite_code, static_cast<int32>(InviteCodeEnd - SharedState->multiplayer_host_invite_code));
+	Snapshot.NativeHostInviteCode = FString(InviteCodeText.Length(), InviteCodeText.Get());
+	FUTF8ToTCHAR HostErrorText(SharedState->multiplayer_host_error, static_cast<int32>(HostErrorEnd - SharedState->multiplayer_host_error));
+	Snapshot.NativeHostError = FString(HostErrorText.Length(), HostErrorText.Get());
 	Snapshot.Multiplayer = SharedState->multiplayer;
 	Snapshot.MultiplayerLocalClientId = SharedState->multiplayer_local_client_id;
 	Snapshot.bMultiplayerCanCreateCompany = SharedState->multiplayer_can_create_company != 0;

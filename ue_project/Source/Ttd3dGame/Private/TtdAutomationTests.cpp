@@ -2,6 +2,7 @@
 #include "Engine/StaticMesh.h"
 #include "StaticMeshResources.h"
 #include "TtdGameWorldActor.h"
+#include "TtdOpenTTDClient.h"
 
 #include "presentation_3d/ProceduralModels.hpp"
 #include "presentation_3d/StationPropRenderer.hpp"
@@ -186,4 +187,26 @@ bool FTtd3dPlayableSmokeTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("State hash matches after LoadState"), LoadedEngine.ComputeStateHash(), HashBefore);
 
     return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FTtd3dNativeHostInviteStatusTest,
+    "Ttd3d.Multiplayer.HostInviteStatus",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTtd3dNativeHostInviteStatusTest::RunTest(const FString& Parameters)
+{
+	TestEqual(TEXT("Pending invite shows coordinator wait state"),
+		Ttd3dNativeHostInviteCodeStatusText(1, FString()).ToString(),
+		FString(TEXT("Waiting for OpenTTD to assign an invite code…")));
+	TestEqual(TEXT("Unavailable invite explains failure"),
+		Ttd3dNativeHostInviteCodeStatusText(3, FString()).ToString(),
+		FString(TEXT("OpenTTD could not obtain an invite code. Invite-only access is unavailable.")));
+	TestEqual(TEXT("Assigned invite code is shareable as text"),
+		Ttd3dNativeHostInviteCodeStatusText(2, TEXT("+ABC123")).ToString(),
+		FString(TEXT("Invite code: +ABC123")));
+	TestEqual(TEXT("Empty available state does not display an empty code"),
+		Ttd3dNativeHostInviteCodeStatusText(2, FString()).ToString(),
+		FString(TEXT("OpenTTD reported an invite code but did not publish its value.")));
+	return true;
 }

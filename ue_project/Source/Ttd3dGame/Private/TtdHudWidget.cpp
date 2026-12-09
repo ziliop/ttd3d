@@ -8,6 +8,7 @@
 
 #include "GenericPlatform/GenericPlatformMisc.h"
 #include "HAL/PlatformProcess.h"
+#include "HAL/PlatformApplicationMisc.h"
 #include "Styling/CoreStyle.h"
 #include "TtdCameraPawn.h"
 #include "TtdGameWorldActor.h"
@@ -1519,9 +1520,28 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
     }
     return SNew(SVerticalBox)
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(STextBlock).Visibility_Lambda([GetSnapshot]()
+            { const auto* S = GetSnapshot(); return S && S->NativeHostState == 3 ? EVisibility::Visible : EVisibility::Collapsed; })
+            .AutoWrapText(true)
+            .ColorAndOpacity(FLinearColor(1.0f, 0.35f, 0.25f, 1.0f))
+            .Text_Lambda([GetSnapshot]()
+            { const auto* S = GetSnapshot(); return FText::FromString(S && !S->NativeHostError.IsEmpty() ? S->NativeHostError : TEXT("OpenTTD could not start hosting.")); }) ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
         [ SNew(STextBlock).AutoWrapText(true)
             .Visibility_Lambda(IsNativeHostedServer)
             .Text(FText::FromString(TEXT("Hosting an OpenTTD multiplayer game. Open this menu to stop hosting."))) ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(SHorizontalBox).Visibility_Lambda([GetSnapshot, IsNativeHostedServer]()
+            { const auto* S = GetSnapshot(); return IsNativeHostedServer() == EVisibility::Visible && S && S->NativeHostVisibility == 2 ? EVisibility::Visible : EVisibility::Collapsed; })
+            + SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
+            [ SNew(STextBlock).AutoWrapText(true).Text_Lambda([GetSnapshot]()
+                { const auto* S = GetSnapshot(); return Ttd3dNativeHostInviteCodeStatusText(S ? S->NativeHostInviteCodeState : 0, S ? S->NativeHostInviteCode : FString()); }) ]
+            + SHorizontalBox::Slot().AutoWidth()
+            [ SNew(SButton).Visibility_Lambda([GetSnapshot]()
+                { const auto* S = GetSnapshot(); return S && S->NativeHostInviteCodeState == 2 ? EVisibility::Visible : EVisibility::Collapsed; })
+                .OnClicked_Lambda([GetSnapshot]()
+                { if (const auto* S = GetSnapshot(); S && S->NativeHostInviteCodeState == 2) FPlatformApplicationMisc::ClipboardCopy(*S->NativeHostInviteCode); return FReply::Handled(); })
+                [ SNew(STextBlock).Text(FText::FromString(TEXT("Copy invite code"))) ] ] ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
         [ SNew(SHorizontalBox).Visibility_Lambda(IsNativeHostedServer)
             + SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 5.0f, 0.0f)

@@ -4169,7 +4169,19 @@ void PopulateMultiplayerStatus() noexcept
 void PopulateMultiplayerLobbySnapshot() noexcept
 {
 	if (shared_state == nullptr) return;
+	static_assert(to_underlying(ServerGameType::Local) == 0);
+	static_assert(to_underlying(ServerGameType::Public) == 1);
+	static_assert(to_underlying(ServerGameType::InviteOnly) == 2);
 	shared_state->multiplayer_is_server = _networking && _network_server && !_network_dedicated ? 1u : 0u;
+	if (shared_state->multiplayer_is_server) shared_state->multiplayer_host_state = 2;
+	if (shared_state->multiplayer_host_visibility == to_underlying(ServerGameType::InviteOnly) && _network_server) {
+		if (!_network_server_invite_code.empty()) {
+			CopyUtf8Text(shared_state->multiplayer_host_invite_code, _network_server_invite_code);
+			shared_state->multiplayer_host_code_state = 2;
+		} else if (shared_state->multiplayer_host_code_state != 3) {
+			shared_state->multiplayer_host_code_state = 1;
+		}
+	}
 	shared_state->multiplayer_local_client_id = 0;
 	shared_state->multiplayer_company_count = 0;
 	shared_state->multiplayer_client_count = 0;
@@ -5866,6 +5878,12 @@ void ProcessRequest() noexcept
 				_settings_client.network.max_companies = static_cast<uint8_t>(shared_state->request_host_config.max_companies);
 				_settings_client.network.server_password = std::move(host_password);
 				_is_network_server = true;
+				shared_state->multiplayer_host_state = 1;
+				shared_state->multiplayer_host_code_state = shared_state->request_host_config.visibility == to_underlying(ServerGameType::InviteOnly) ? 1 : 0;
+				shared_state->multiplayer_host_visibility = static_cast<uint8_t>(shared_state->request_host_config.visibility);
+				std::memset(shared_state->multiplayer_host_invite_code, 0, sizeof(shared_state->multiplayer_host_invite_code));
+				std::memset(shared_state->multiplayer_host_error, 0, sizeof(shared_state->multiplayer_host_error));
+				_network_server_invite_code.clear();
 			}
 			_switch_mode = SwitchMode::NewGame;
 			shared_state->command_result = 1;
@@ -6333,7 +6351,33 @@ void NotifyMapReplaced() noexcept
 void NotifyHostedServerStopped() noexcept
 {
 	_settings_client.network.server_password.clear();
-	if (shared_state != nullptr) shared_state->multiplayer_is_server = 0;
+	if (shared_state != nullptr) {
+		shared_state->multiplayer_is_server = 0;
+		shared_state->multiplayer_host_state = 0;
+		shared_state->multiplayer_host_code_state = 0;
+		std::memset(shared_state->multiplayer_host_invite_code, 0, sizeof(shared_state->multiplayer_host_invite_code));
+		std::memset(shared_state->multiplayer_host_error, 0, sizeof(shared_state->multiplayer_host_error));
+	}
+}
+
+void NotifyHostedServerStartFailed() noexcept
+{
+	if (shared_state == nullptr || shared_state->multiplayer_host_state != 1) return;
+	_settings_client.network.server_password.clear();
+	shared_state->multiplayer_is_server = 0;
+	shared_state->multiplayer_host_state = 3;
+	shared_state->multiplayer_host_code_state = 0;
+	CopyUtf8Text(shared_state->multiplayer_host_error, "OpenTTD could not start the server listener. Check that the game and admin ports are available.");
+}
+
+void NotifyHostedInviteCodeUnavailable() noexcept
+{
+	if (shared_state != nullptr && (shared_state->multiplayer_host_state == 1 || shared_state->multiplayer_host_state == 2) &&
+		shared_state->multiplayer_host_visibility == to_underlying(ServerGameType::InviteOnly)) {
+		shared_state->multiplayer_host_code_state = 3;
+		std::memset(shared_state->multiplayer_host_invite_code, 0, sizeof(shared_state->multiplayer_host_invite_code));
+		_network_server_invite_code.clear();
+	}
 }
 
 } // namespace TTD3DBridge
@@ -6344,6 +6388,8 @@ namespace TTD3DBridge {
 void ProcessRequest() noexcept {}
 void NotifyMapReplaced() noexcept {}
 void NotifyHostedServerStopped() noexcept {}
+void NotifyHostedServerStartFailed() noexcept {}
+void NotifyHostedInviteCodeUnavailable() noexcept {}
 void CaptureMultiplayerChat(uint32_t, uint32_t, std::string_view) noexcept {}
 void NotifyMultiplayerFailure(uint32_t) noexcept {}
 void NotifyMultiplayerReconnectScheduled() noexcept {}
