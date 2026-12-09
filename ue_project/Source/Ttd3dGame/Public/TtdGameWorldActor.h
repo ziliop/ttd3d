@@ -324,7 +324,7 @@ public:
     bool BrowseNativeFileDirectory(uint8 FileType, int32 Index);
     bool SaveNativeSavegame(const FString& Name);
     bool LoadNativeSavegame(int32 Index);
-    bool LoadNativeFile(uint8 FileType, int32 Index, bool bEditScenario = false);
+    bool LoadNativeFile(uint8 FileType, int32 Index, bool bEditScenario = false, int32 HeightmapSizeXBits = 8, int32 HeightmapSizeYBits = 8, int32 HeightmapPeak = 30, int32 HeightmapRotation = 0);
     const TArray<FTtdOpenTTDSavegame>& GetNativeSavegames() const { return NativeSavegames; }
     const TArray<FTtdOpenTTDSavegame>& GetNativeFiles(uint8 FileType) const;
     uint32 GetNativeFileOffset(uint8 FileType) const { return FileType <= 2 ? NativeFileOffsets[FileType] : 0; }

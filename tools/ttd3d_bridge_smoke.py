@@ -3656,19 +3656,84 @@ def main() -> int:
                 if state.map_generation != preview_map_generation or native_terrain_signature() != preview_map_signature:
                     raise RuntimeError("Rejected scenario preview changed the active native world")
                 print(f"PASS: native scenario preview reports {scenario_preview['width']}x{scenario_preview['height']} landscape={scenario_preview['landscape']} year={scenario_preview['starting_year']} GRFs={scenario_preview['grf_count']}, with no world mutation")
-                previous_generation = state.map_generation
-                heightmap_result, heightmap_error, _, _ = request_command(18, 2, 0, 0, filename=nested_heightmap_file)
-                if heightmap_result != 1:
-                    raise RuntimeError(f"OpenTTD did not accept the selected native heightmap: {heightmap_result}/{heightmap_error}")
-                generation_deadline = time.monotonic() + 60
-                while state.map_generation == previous_generation and time.monotonic() < generation_deadline:
-                    time.sleep(0.2)
-                    try:
-                        request_snapshot(0, 0)
-                    except TimeoutError:
-                        continue
-                if state.map_generation == previous_generation or state.tile_count == 0:
-                    raise TimeoutError("OpenTTD did not publish a generated map after loading the selected heightmap")
+                # Heightmap import settings use the classic GenerateLandscape bounds:
+                # map size bits 6..12, peak height 1..native limit, and the two native rotations.
+                request_file_page(2)
+                heightmap_entries = request_file_entries_all(2)
+                nested_heightmap_file = next((name for name, modified_time in heightmap_entries
+                    if file_entry_matches(name, fixture_name) and modified_time != -(1 << 63)), None)
+                if nested_heightmap_file is None:
+                    heightmap_directory_entry = next((name for name, modified_time in heightmap_entries
+                        if file_entry_matches(name, nested_heightmap_dir.name) and modified_time == -(1 << 63)), None)
+                    if heightmap_directory_entry is None:
+                        heightmap_entries = request_browse_directory_all(2, "..")
+                        heightmap_directory_entry = next((name for name, modified_time in heightmap_entries
+                            if file_entry_matches(name, nested_heightmap_dir.name) and modified_time == -(1 << 63)), None)
+                    if heightmap_directory_entry is not None:
+                        nested_entries = request_browse_directory(2, heightmap_directory_entry)
+                        nested_heightmap_file = next((name for name, modified_time in nested_entries
+                            if file_entry_matches(name, fixture_name) and modified_time != -(1 << 63)), None)
+                if nested_heightmap_file is None:
+                    raise RuntimeError(f"Native heightmap catalog lost the selected fixture before option validation; path={last_file_page_directory!r}, entries={heightmap_entries!r}")
+                heightmap_selected_directory = last_file_page_directory
+                for invalid_options in ((5, 7, 30, 0), (6, 13, 30, 0), (6, 7, 0, 0), (6, 7, 30, 2)):
+                    bad_result, _, _, _ = request_command(
+                        18, 2, invalid_options[0], invalid_options[1], filename=nested_heightmap_file,
+                        command_width=invalid_options[2], command_height=invalid_options[3],
+                        directory=heightmap_selected_directory)
+                    if bad_result != 0:
+                        raise RuntimeError(f"OpenTTD accepted out-of-range heightmap options {invalid_options}")
+                stale_heightmap_result, _, _, _ = request_command(
+                    18, 2, 6, 7, filename=nested_heightmap_file, command_width=30, command_height=0,
+                    directory=heightmap_selected_directory + "\\stale")
+                missing_heightmap_result, _, _, _ = request_command(
+                    18, 2, 6, 7, filename="ttd3d_missing_heightmap.bmp", command_width=30, command_height=0,
+                    directory=heightmap_selected_directory)
+                if stale_heightmap_result != 0 or missing_heightmap_result != 0:
+                    raise RuntimeError("Native heightmap loading accepted a stale directory or unlisted filename")
+                print("PASS: native heightmap load rejects map-size, peak-height, and rotation values outside supported bounds")
+                for size_x, size_y, peak_height, rotation in ((6, 7, 1, 0), (7, 6, 30, 1)):
+                    request_file_page(2)
+                    heightmap_entries = request_file_entries_all(2)
+                    nested_heightmap_file = next((name for name, modified_time in heightmap_entries
+                        if file_entry_matches(name, fixture_name) and modified_time != -(1 << 63)), None)
+                    if nested_heightmap_file is None:
+                        heightmap_directory_entry = next((name for name, modified_time in heightmap_entries
+                            if file_entry_matches(name, nested_heightmap_dir.name) and modified_time == -(1 << 63)), None)
+                        if heightmap_directory_entry is None:
+                            heightmap_entries = request_browse_directory_all(2, "..")
+                            heightmap_directory_entry = next((name for name, modified_time in heightmap_entries
+                                if file_entry_matches(name, nested_heightmap_dir.name) and modified_time == -(1 << 63)), None)
+                        if heightmap_directory_entry is not None:
+                            nested_entries = request_browse_directory(2, heightmap_directory_entry)
+                            nested_heightmap_file = next((name for name, modified_time in nested_entries
+                                if file_entry_matches(name, fixture_name) and modified_time != -(1 << 63)), None)
+                    if nested_heightmap_file is None:
+                        raise RuntimeError(f"Native heightmap catalog lost the selected fixture during option conformance; path={last_file_page_directory!r}, entries={heightmap_entries!r}")
+                    previous_generation = state.map_generation
+                    heightmap_result, heightmap_error, _, _ = request_command(
+                        18, 2, size_x, size_y, filename=nested_heightmap_file,
+                        command_width=peak_height, command_height=rotation, directory=last_file_page_directory)
+                    if heightmap_result != 1:
+                        raise RuntimeError(f"OpenTTD did not accept heightmap options {(size_x, size_y, peak_height, rotation)}: {heightmap_error}")
+                    generation_deadline = time.monotonic() + 60
+                    while (state.map_generation == previous_generation or state.tile_count == 0) and time.monotonic() < generation_deadline:
+                        time.sleep(0.2)
+                        try:
+                            request_snapshot(0, 0)
+                        except TimeoutError:
+                            continue
+                    if state.map_generation == previous_generation or state.tile_count == 0:
+                        raise TimeoutError("OpenTTD did not publish a generated map after loading the selected heightmap")
+                    if (state.map_width, state.map_height) != (1 << size_x, 1 << size_y):
+                        raise RuntimeError(f"Native heightmap map size {(state.map_width, state.map_height)} did not match requested bits {(size_x, size_y)}")
+                    if rotation == 1 and peak_height == 30:
+                        heightmap_signature = native_terrain_signature()
+                        heights = {max(tile.corner_north_height, tile.corner_east_height, tile.corner_south_height, tile.corner_west_height)
+                                   for tile in state.tiles[:state.tile_count]}
+                        if len(heights) < 2:
+                            raise RuntimeError("Native heightmap generation did not produce varied terrain heights")
+                print("PASS: native heightmap dispatch generated requested 64x128 and 128x64 worlds with both OpenTTD rotations and distinct peak settings")
                 root_entries = request_browse_directory_all(2, "..")
                 if not any(name.endswith("\\heightmap\\" + fixture_name) and modified_time != -(1 << 63) for name, modified_time in root_entries):
                     raise RuntimeError(f"Browsing to the parent heightmap folder failed to restore {fixture_name}: {root_entries}")

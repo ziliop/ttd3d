@@ -1,5 +1,6 @@
 #include "TtdOpenTTDClient.h"
 #include "Containers/StringConv.h"
+#include "presentation_3d/NativeHeightmapOptions.hpp"
 
 #include <atomic>
 #include <cstring>
@@ -618,9 +619,10 @@ bool FTtdOpenTTDClient::RequestBrowseFileDirectory(uint8 FileType, const FString
 #endif
 }
 
-bool FTtdOpenTTDClient::RequestNamedSavegame(const FString& Name, bool bLoad, bool bConfirmOverwrite, uint8 FileType, bool bEditScenario, const FString& Directory)
+bool FTtdOpenTTDClient::RequestNamedSavegame(const FString& Name, bool bLoad, bool bConfirmOverwrite, uint8 FileType, bool bEditScenario, const FString& Directory, int32 HeightmapSizeXBits, int32 HeightmapSizeYBits, int32 HeightmapPeak, int32 HeightmapRotation)
 {
 	if (FileType > 2 || (bEditScenario && (!bLoad || FileType != 1))) return false;
+	if (bLoad && FileType == 2 && !ttd3d::presentation::IsValidNativeHeightmapOptions(HeightmapSizeXBits, HeightmapSizeYBits, HeightmapPeak, HeightmapRotation)) return false;
 #if !PLATFORM_WINDOWS
 	return false;
 #else
@@ -634,23 +636,23 @@ bool FTtdOpenTTDClient::RequestNamedSavegame(const FString& Name, bool bLoad, bo
 	}
 	FTCHARToUTF8 DirectoryUtf8(*Directory);
 	const int32 DirectoryBytes = DirectoryUtf8.Length();
-	if (bLoad && FileType <= 1 && (DirectoryBytes <= 0 || DirectoryBytes >= static_cast<int32>(sizeof(SharedState->request_file_directory))))
+	if (bLoad && (DirectoryBytes <= 0 || DirectoryBytes >= static_cast<int32>(sizeof(SharedState->request_file_directory))))
 	{
 		ReleaseRequestMutex();
 		return false;
 	}
 	const int32 Sequence = AllocateSequence();
-	SharedState->request_x = 0;
-	SharedState->request_y = 0;
-	SharedState->request_width = 0;
-	SharedState->request_height = 0;
+	SharedState->request_x = bLoad && FileType == 2 ? HeightmapSizeXBits : 0;
+	SharedState->request_y = bLoad && FileType == 2 ? HeightmapSizeYBits : 0;
+	SharedState->request_width = bLoad && FileType == 2 ? HeightmapPeak : 0;
+	SharedState->request_height = bLoad && FileType == 2 ? HeightmapRotation : 0;
 	SharedState->request_argument = bLoad
 		? (bEditScenario ? 0x101u : FileType)
 		: (FileType == 1 ? (bConfirmOverwrite ? 0x101u : 0x100u) : (bConfirmOverwrite ? 1u : 0u));
 	FMemory::Memzero(SharedState->request_filename, sizeof(SharedState->request_filename));
 	FMemory::Memcpy(SharedState->request_filename, Utf8.Get(), ByteCount);
 	FMemory::Memzero(SharedState->request_file_directory, sizeof(SharedState->request_file_directory));
-	if (bLoad && FileType <= 1 && DirectoryBytes > 0)
+	if (bLoad && DirectoryBytes > 0)
 		FMemory::Memcpy(SharedState->request_file_directory, DirectoryUtf8.Get(), DirectoryBytes);
 	const Ttd3dBridge::RequestKind Kind = bLoad
 		? Ttd3dBridge::RequestKind::LoadNamed

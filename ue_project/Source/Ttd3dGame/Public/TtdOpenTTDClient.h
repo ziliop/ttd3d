@@ -261,7 +261,7 @@ public:
 	bool RequestSavegameList(uint8 FileType = 0, uint32 Offset = 0);
 	bool RequestScenarioPreview(const FString& FilePath);
 	bool RequestBrowseFileDirectory(uint8 FileType, const FString& DirectoryEntryName);
-	bool RequestNamedSavegame(const FString& Name, bool bLoad, bool bConfirmOverwrite = false, uint8 FileType = 0, bool bEditScenario = false, const FString& Directory = FString());
+	bool RequestNamedSavegame(const FString& Name, bool bLoad, bool bConfirmOverwrite = false, uint8 FileType = 0, bool bEditScenario = false, const FString& Directory = FString(), int32 HeightmapSizeXBits = 8, int32 HeightmapSizeYBits = 8, int32 HeightmapPeak = 30, int32 HeightmapRotation = 0);
 	bool RequestFileLoadCheck(uint8 FileType, const FString& Name, const FString& Directory);
 
 	/** Ask the authoritative OpenTTD process to build one rail track through its native command system. */
