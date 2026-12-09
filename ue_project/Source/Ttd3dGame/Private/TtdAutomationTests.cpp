@@ -106,37 +106,6 @@ bool FTtd3dPlayableSmokeTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("Depot mesh valid"), ProceduralModels::BuildDepotMesh().IsValid());
     TestTrue(TEXT("Station mesh valid"), ProceduralModels::BuildStationMesh().IsValid());
     TestTrue(TEXT("Waypoint marker mesh valid"), ProceduralModels::BuildWaypointMarkerMesh().IsValid());
-    for (uint32_t FamilyIdx = 0u; FamilyIdx < ProceduralModels::kNativeTreeFamilyCount; ++FamilyIdx)
-    {
-        const auto Family = static_cast<NativeTreeFamily>(FamilyIdx);
-        for (uint32_t Variant = 0u; Variant < ProceduralModels::kTreeVariantCount; ++Variant)
-        {
-            const MeshData TreeMesh = ProceduralModels::BuildNativeTreeMesh(Family, Variant);
-            TestTrue(FString::Printf(TEXT("Tree mesh family %u variant %u valid"), FamilyIdx, Variant),
-                TreeMesh.IsValid() && !TreeMesh.positions.empty());
-            UStaticMesh* TreeSM = ATtdGameWorldActor::BuildProceduralMeshForTest(GetTransientPackage(), TreeMesh);
-            TestNotNull(FString::Printf(TEXT("Runtime Tree UStaticMesh family %u variant %u built"), FamilyIdx, Variant), TreeSM);
-        }
-    }
-    const ATtdGameWorldActor* DefaultWorldActor = GetDefault<ATtdGameWorldActor>();
-    TestNotNull(TEXT("ATtdGameWorldActor CDO available"), DefaultWorldActor);
-    if (DefaultWorldActor)
-    {
-        TestEqual(TEXT("All 21 family+variant tree ISMC slots registered"),
-            DefaultWorldActor->GetNativeTreeVariantSlotCount(),
-            static_cast<int32>(ProceduralModels::kNativeTreeFamilyCount * ProceduralModels::kTreeVariantCount));
-        for (uint32_t FamilyIdx = 0u; FamilyIdx < ProceduralModels::kNativeTreeFamilyCount; ++FamilyIdx)
-        {
-            const auto Family = static_cast<NativeTreeFamily>(FamilyIdx);
-            for (uint32_t Variant = 0u; Variant < ProceduralModels::kTreeVariantCount; ++Variant)
-            {
-                TestNotNull(
-                    FString::Printf(TEXT("Tree ISMC registered for family %u variant %u"), FamilyIdx, Variant),
-                    DefaultWorldActor->GetNativeTreeInstances(Family, Variant));
-            }
-        }
-    }
-
     for (uint32 FamilyIdx = 0u; FamilyIdx < ProceduralModels::kNativeTreeFamilyCount; ++FamilyIdx)
     {
         const auto Family = static_cast<NativeTreeFamily>(FamilyIdx);

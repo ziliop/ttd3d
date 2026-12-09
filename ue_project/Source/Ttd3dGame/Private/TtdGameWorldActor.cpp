@@ -749,9 +749,9 @@ ATtdGameWorldActor::ATtdGameWorldActor()
         NativeTreeVariantInstances.Add(BaseTreeFamilies[FamilyIdx].Value);
         for (uint32 Variant = 1u; Variant < ttd3d::presentation::ProceduralModels::kTreeVariantCount; ++Variant)
         {
-            const FName SubobjectName(*FString::Printf(TEXT("%sVariant%uInstances"),
-                BaseTreeFamilies[FamilyIdx].Key, Variant));
-            NativeTreeVariantInstances.Add(make_ism(SubobjectName));
+            const FString SubobjectName = FString::Printf(TEXT("%sVariant%uInstances"),
+                BaseTreeFamilies[FamilyIdx].Key, Variant);
+            NativeTreeVariantInstances.Add(make_ism(*SubobjectName));
         }
     }
 }
