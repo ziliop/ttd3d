@@ -416,68 +416,118 @@ MeshData ProceduralModels::BuildLocomotiveMesh(uint8_t model_id) {
     const Vec3f brass_col{0.88f, 0.70f, 0.22f};
     const Vec3f headlight_col{1.0f, 0.95f, 0.58f};
     const Vec3f glass_col{0.16f, 0.26f, 0.38f};
+    const Vec3f dark_col{0.10f, 0.11f, 0.13f};
 
-    Vec3f body_col{0.78f, 0.16f, 0.14f};
-    if (model_id == 1u) body_col = {0.15f, 0.36f, 0.74f};
-    else if (model_id == 2u) body_col = {0.84f, 0.48f, 0.14f};
-    else if (model_id == 3u) body_col = {0.18f, 0.62f, 0.40f};
+    Vec3f body_col{0.78f, 0.16f, 0.14f};  // steam default red
+    if (model_id == 1u) body_col = {0.15f, 0.36f, 0.74f};      // electric blue
+    else if (model_id == 2u) body_col = {0.84f, 0.48f, 0.14f}; // diesel orange
+    else if (model_id == 3u) body_col = {0.18f, 0.62f, 0.40f}; // monorail green
+    else if (model_id == 4u) body_col = {0.72f, 0.78f, 0.84f}; // maglev silver
 
-    // Heavy steel underframe + end buffers
-    AppendBox(m, {0.0f, 0.0f, 52.0f}, {640.0f, 196.0f, 28.0f}, chassis_col);
-    AppendBox(m, {326.0f, -68.0f, 52.0f}, {22.0f, 26.0f, 26.0f}, hub_col);
-    AppendBox(m, {326.0f,  68.0f, 52.0f}, {22.0f, 26.0f, 26.0f}, hub_col);
-    AppendBox(m, {-326.0f, -68.0f, 52.0f}, {22.0f, 26.0f, 26.0f}, hub_col);
-    AppendBox(m, {-326.0f,  68.0f, 52.0f}, {22.0f, 26.0f, 26.0f}, hub_col);
+    // Common heavy steel underframe + end buffers (skipped or lowered for maglev/monorail)
+    if (model_id < 3u) {
+        AppendBox(m, {0.0f, 0.0f, 52.0f}, {640.0f, 196.0f, 28.0f}, chassis_col);
+        AppendBox(m, {326.0f, -68.0f, 52.0f}, {22.0f, 26.0f, 26.0f}, hub_col);
+        AppendBox(m, {326.0f,  68.0f, 52.0f}, {22.0f, 26.0f, 26.0f}, hub_col);
+        AppendBox(m, {-326.0f, -68.0f, 52.0f}, {22.0f, 26.0f, 26.0f}, hub_col);
+        AppendBox(m, {-326.0f,  68.0f, 52.0f}, {22.0f, 26.0f, 26.0f}, hub_col);
+    }
 
-    if (model_id <= 1u) {
-        // Steam locomotive: flanged driving wheels + connecting rods + boiler + brass bands + smokebox + cab
+    if (model_id == 0u) {
+        // Classic steam: large driving wheels, rods, boiler, chimney, dome, cab
         for (int i = -1; i <= 1; ++i) {
-            AppendWheelPair(m, static_cast<float>(i) * 145.0f + 25.0f, 82.0f, 34.0f, 18.0f, tire_col, body_col);
+            AppendWheelPair(m, static_cast<float>(i) * 145.0f + 25.0f, 82.0f, 36.0f, 20.0f, tire_col, body_col);
         }
-        AppendWheelPair(m, 235.0f, 82.0f, 22.0f, 16.0f, tire_col, hub_col);
-        // Side connecting rods
-        AppendBox(m, {25.0f, -95.0f, 34.0f}, {320.0f, 8.0f, 12.0f}, hub_col);
-        AppendBox(m, {25.0f,  95.0f, 34.0f}, {320.0f, 8.0f, 12.0f}, hub_col);
-
-        // Boiler + smokebox + brass boiler bands
-        AppendCylinderX(m, {40.0f, 0.0f, 142.0f}, 74.0f, 320.0f, 14, body_col);
-        AppendCylinderX(m, {230.0f, 0.0f, 142.0f}, 76.0f, 95.0f, 14, chassis_col);
+        AppendWheelPair(m, 235.0f, 82.0f, 24.0f, 16.0f, tire_col, hub_col);
+        AppendBox(m, {25.0f, -95.0f, 36.0f}, {340.0f, 10.0f, 14.0f}, hub_col);
+        AppendBox(m, {25.0f,  95.0f, 36.0f}, {340.0f, 10.0f, 14.0f}, hub_col);
+        // Boiler + smokebox + brass bands
+        AppendCylinderX(m, {40.0f, 0.0f, 145.0f}, 76.0f, 340.0f, 16, body_col);
+        AppendCylinderX(m, {230.0f, 0.0f, 145.0f}, 78.0f, 100.0f, 16, chassis_col);
         for (int b = -1; b <= 1; ++b) {
-            AppendCylinderX(m, {40.0f + static_cast<float>(b) * 95.0f, 0.0f, 142.0f}, 76.5f, 10.0f, 14, brass_col);
+            AppendCylinderX(m, {40.0f + static_cast<float>(b) * 100.0f, 0.0f, 145.0f}, 78.5f, 12.0f, 16, brass_col);
         }
-        // Running boards
-        AppendBox(m, {55.0f, -96.0f, 84.0f}, {390.0f, 22.0f, 10.0f}, chassis_col);
-        AppendBox(m, {55.0f,  96.0f, 84.0f}, {390.0f, 22.0f, 10.0f}, chassis_col);
-        // Cab with windows & curved roof
-        AppendBox(m, {-190.0f, 0.0f, 162.0f}, {165.0f, 206.0f, 195.0f}, body_col);
-        AppendBox(m, {-190.0f, 0.0f, 205.0f}, {120.0f, 212.0f, 52.0f}, glass_col);
-        AppendBox(m, {-190.0f, 0.0f, 266.0f}, {195.0f, 224.0f, 16.0f}, chassis_col);
-        // Smokestack & steam dome
-        AppendCylinderZ(m, {225.0f, 0.0f, 205.0f}, 20.0f, 30.0f, 75.0f, 10, chassis_col);
-        AppendCylinderZ(m, {45.0f, 0.0f, 205.0f}, 26.0f, 20.0f, 38.0f, 10, brass_col);
-    } else {
-        // Modern Diesel/Electric: twin bogies + streamlined nose + panoramic windshields + roof vents
+        AppendBox(m, {55.0f, -98.0f, 86.0f}, {400.0f, 24.0f, 12.0f}, chassis_col);
+        AppendBox(m, {55.0f,  98.0f, 86.0f}, {400.0f, 24.0f, 12.0f}, chassis_col);
+        // Cab
+        AppendBox(m, {-190.0f, 0.0f, 165.0f}, {170.0f, 210.0f, 200.0f}, body_col);
+        AppendBox(m, {-190.0f, 0.0f, 210.0f}, {125.0f, 216.0f, 55.0f}, glass_col);
+        AppendBox(m, {-190.0f, 0.0f, 270.0f}, {200.0f, 228.0f, 18.0f}, chassis_col);
+        // Tall chimney and steam dome for distinctive silhouette
+        AppendCylinderZ(m, {230.0f, 0.0f, 210.0f}, 22.0f, 32.0f, 90.0f, 12, chassis_col);
+        AppendCylinderZ(m, {40.0f, 0.0f, 210.0f}, 28.0f, 22.0f, 45.0f, 12, brass_col);
+        // Pistons
+        AppendBox(m, {180.0f, -90.0f, 60.0f}, {40.0f, 16.0f, 20.0f}, hub_col);
+        AppendBox(m, {180.0f,  90.0f, 60.0f}, {40.0f, 16.0f, 20.0f}, hub_col);
+    } else if (model_id == 1u) {
+        // Electric: streamlined body, pantograph, smaller wheels
+        AppendWheelPair(m, -200.0f, 82.0f, 28.0f, 16.0f, tire_col, hub_col);
+        AppendWheelPair(m, -120.0f, 82.0f, 28.0f, 16.0f, tire_col, hub_col);
+        AppendWheelPair(m,  120.0f, 82.0f, 28.0f, 16.0f, tire_col, hub_col);
+        AppendWheelPair(m,  200.0f, 82.0f, 28.0f, 16.0f, tire_col, hub_col);
+        AppendBox(m, {0.0f, 0.0f, 150.0f}, {600.0f, 200.0f, 160.0f}, body_col);
+        AppendBox(m, {0.0f, 0.0f, 120.0f}, {610.0f, 210.0f, 24.0f}, {0.90f, 0.90f, 0.88f});
+        // Windshields
+        AppendBox(m, {250.0f, 0.0f, 175.0f}, {80.0f, 210.0f, 50.0f}, glass_col);
+        AppendBox(m, {-250.0f, 0.0f, 175.0f}, {80.0f, 210.0f, 50.0f}, glass_col);
+        // Roof equipment
+        AppendBox(m, {0.0f, 0.0f, 240.0f}, {520.0f, 160.0f, 16.0f}, chassis_col);
+        // Distinctive pantograph (tall diamond-like structure)
+        AppendBox(m, {0.0f, 0.0f, 280.0f}, {40.0f, 20.0f, 80.0f}, dark_col);
+        AppendBox(m, {-30.0f, 0.0f, 310.0f}, {80.0f, 8.0f, 8.0f}, hub_col);
+        AppendBox(m, { 30.0f, 0.0f, 310.0f}, {80.0f, 8.0f, 8.0f}, hub_col);
+        AppendBox(m, {0.0f, 0.0f, 340.0f}, {12.0f, 40.0f, 12.0f}, brass_col);
+    } else if (model_id == 2u) {
+        // Diesel: boxier body, exhaust stacks, roof fans, bogies
         AppendWheelPair(m, -210.0f, 82.0f, 26.0f, 18.0f, tire_col, hub_col);
         AppendWheelPair(m, -110.0f, 82.0f, 26.0f, 18.0f, tire_col, hub_col);
         AppendWheelPair(m,  110.0f, 82.0f, 26.0f, 18.0f, tire_col, hub_col);
         AppendWheelPair(m,  210.0f, 82.0f, 26.0f, 18.0f, tire_col, hub_col);
-
-        AppendBox(m, {0.0f, 0.0f, 148.0f}, {580.0f, 210.0f, 166.0f}, body_col);
-        AppendBox(m, {0.0f, 0.0f, 118.0f}, {584.0f, 214.0f, 22.0f}, {0.92f, 0.92f, 0.88f});
-        // Cab windows & intake louvers
-        AppendBox(m, {245.0f, 0.0f, 175.0f}, {98.0f, 214.0f, 52.0f}, glass_col);
-        AppendBox(m, {-245.0f, 0.0f, 175.0f}, {98.0f, 214.0f, 52.0f}, glass_col);
-        AppendBox(m, {0.0f, 0.0f, 175.0f}, {260.0f, 214.0f, 44.0f}, chassis_col);
-        // Roof cooling fans
-        AppendBox(m, {0.0f, 0.0f, 238.0f}, {540.0f, 186.0f, 18.0f}, {0.36f, 0.38f, 0.42f});
-        AppendCylinderZ(m, {-75.0f, 0.0f, 244.0f}, 44.0f, 44.0f, 16.0f, 10, chassis_col);
-        AppendCylinderZ(m, { 75.0f, 0.0f, 244.0f}, 44.0f, 44.0f, 16.0f, 10, chassis_col);
+        AppendBox(m, {0.0f, 0.0f, 145.0f}, {570.0f, 210.0f, 170.0f}, body_col);
+        AppendBox(m, {0.0f, 0.0f, 115.0f}, {580.0f, 216.0f, 22.0f}, {0.92f, 0.92f, 0.88f});
+        AppendBox(m, {240.0f, 0.0f, 170.0f}, {100.0f, 214.0f, 48.0f}, glass_col);
+        AppendBox(m, {-240.0f, 0.0f, 170.0f}, {100.0f, 214.0f, 48.0f}, glass_col);
+        AppendBox(m, {0.0f, 0.0f, 175.0f}, {280.0f, 214.0f, 40.0f}, chassis_col);
+        // Exhaust stacks (distinctive for diesel)
+        AppendCylinderZ(m, {-40.0f, 0.0f, 250.0f}, 16.0f, 16.0f, 40.0f, 8, dark_col);
+        AppendCylinderZ(m, { 40.0f, 0.0f, 250.0f}, 16.0f, 16.0f, 40.0f, 8, dark_col);
+        AppendBox(m, {0.0f, 0.0f, 235.0f}, {500.0f, 180.0f, 14.0f}, {0.36f, 0.38f, 0.42f});
+        AppendCylinderZ(m, {0.0f, 0.0f, 245.0f}, 36.0f, 36.0f, 12.0f, 10, chassis_col);
+    } else if (model_id == 3u) {
+        // Monorail: elevated body on a central beam, side guide wheels, no traditional dual track wheels
+        AppendBox(m, {0.0f, 0.0f, 80.0f}, {620.0f, 40.0f, 30.0f}, chassis_col);  // guide beam
+        AppendBox(m, {0.0f, 0.0f, 155.0f}, {560.0f, 180.0f, 140.0f}, body_col);
+        AppendBox(m, {0.0f, 0.0f, 125.0f}, {570.0f, 190.0f, 20.0f}, {0.90f, 0.90f, 0.88f});
+        // Side guide wheels
+        for (float x : {-200.0f, 0.0f, 200.0f}) {
+            AppendCylinderY(m, {x, -100.0f, 90.0f}, 18.0f, 12.0f, 8, tire_col);
+            AppendCylinderY(m, {x,  100.0f, 90.0f}, 18.0f, 12.0f, 8, tire_col);
+        }
+        AppendBox(m, {250.0f, 0.0f, 170.0f}, {70.0f, 190.0f, 40.0f}, glass_col);
+        AppendBox(m, {-250.0f, 0.0f, 170.0f}, {70.0f, 190.0f, 40.0f}, glass_col);
+        AppendBox(m, {0.0f, 0.0f, 230.0f}, {500.0f, 150.0f, 12.0f}, chassis_col);
+    } else {
+        // Maglev (4): ultra-sleek low profile, no wheels, magnetic skirt, rounded ends
+        AppendBox(m, {0.0f, 0.0f, 40.0f}, {650.0f, 220.0f, 20.0f}, dark_col);  // magnetic underbody
+        // Streamlined body using boxes + ellipsoid-like ends approximated
+        AppendBox(m, {0.0f, 0.0f, 110.0f}, {540.0f, 190.0f, 100.0f}, body_col);
+        AppendBox(m, {0.0f, 0.0f, 90.0f}, {560.0f, 200.0f, 16.0f}, {0.85f, 0.88f, 0.92f});
+        // Rounded nose approximations
+        AppendCylinderX(m, {280.0f, 0.0f, 110.0f}, 70.0f, 40.0f, 12, body_col);
+        AppendCylinderX(m, {-280.0f, 0.0f, 110.0f}, 70.0f, 40.0f, 12, body_col);
+        AppendBox(m, {200.0f, 0.0f, 130.0f}, {60.0f, 180.0f, 30.0f}, glass_col);
+        AppendBox(m, {-200.0f, 0.0f, 130.0f}, {60.0f, 180.0f, 30.0f}, glass_col);
+        // Low roof ridge
+        AppendBox(m, {0.0f, 0.0f, 165.0f}, {480.0f, 140.0f, 10.0f}, chassis_col);
     }
 
-    // Cowcatcher & twin front headlights
-    AppendBox(m, {322.0f, 0.0f, 28.0f}, {28.0f, 178.0f, 28.0f}, chassis_col);
-    AppendBox(m, {295.0f, -55.0f, 105.0f}, {16.0f, 28.0f, 24.0f}, headlight_col);
-    AppendBox(m, {295.0f,  55.0f, 105.0f}, {16.0f, 28.0f, 24.0f}, headlight_col);
+    // Common front headlights (position adjusted for low maglev)
+    const float head_z = (model_id == 4u) ? 70.0f : 105.0f;
+    AppendBox(m, {295.0f, -55.0f, head_z}, {16.0f, 28.0f, 24.0f}, headlight_col);
+    AppendBox(m, {295.0f,  55.0f, head_z}, {16.0f, 28.0f, 24.0f}, headlight_col);
+    if (model_id < 3u) {
+        AppendBox(m, {322.0f, 0.0f, 28.0f}, {28.0f, 178.0f, 28.0f}, chassis_col);  // cowcatcher
+    }
 
     return m;
 }
@@ -487,6 +537,7 @@ MeshData ProceduralModels::BuildWagonMesh(uint8_t cargo_slot) {
     const Vec3f chassis_col{0.18f, 0.19f, 0.21f};
     const Vec3f tire_col{0.24f, 0.25f, 0.28f};
     const Vec3f hub_col{0.66f, 0.68f, 0.72f};
+    const Vec3f wood_col{0.46f, 0.30f, 0.18f};
 
     AppendBox(m, {0.0f, 0.0f, 46.0f}, {530.0f, 192.0f, 24.0f}, chassis_col);
     AppendWheelPair(m, -190.0f, 82.0f, 22.0f, 16.0f, tire_col, hub_col);
@@ -495,36 +546,57 @@ MeshData ProceduralModels::BuildWagonMesh(uint8_t cargo_slot) {
     AppendWheelPair(m,  190.0f, 82.0f, 22.0f, 16.0f, tire_col, hub_col);
 
     if (cargo_slot == 0u) {
+        // Passenger coach: more window detail, roof, doors
         AppendBox(m, {0.0f, 0.0f, 130.0f}, {505.0f, 202.0f, 146.0f}, {0.18f, 0.42f, 0.78f});
         AppendBox(m, {0.0f, 0.0f, 150.0f}, {509.0f, 206.0f, 46.0f}, {0.92f, 0.92f, 0.86f});
         for (int w = -3; w <= 3; ++w) {
-            AppendBox(m, {static_cast<float>(w) * 64.0f, 0.0f, 152.0f}, {42.0f, 210.0f, 36.0f}, {0.16f, 0.26f, 0.38f});
+            AppendBox(m, {static_cast<float>(w) * 64.0f, 0.0f, 152.0f}, {40.0f, 210.0f, 38.0f}, {0.16f, 0.26f, 0.38f});
         }
-        AppendBox(m, {0.0f, 0.0f, 208.0f}, {510.0f, 208.0f, 18.0f}, {0.72f, 0.74f, 0.78f});
+        // Door
+        AppendBox(m, {-220.0f, 0.0f, 140.0f}, {50.0f, 210.0f, 80.0f}, {0.30f, 0.32f, 0.36f});
+        AppendBox(m, {0.0f, 0.0f, 210.0f}, {510.0f, 208.0f, 20.0f}, {0.72f, 0.74f, 0.78f});
     } else if (cargo_slot == 3u) {
-        AppendCylinderX(m, {0.0f, 0.0f, 132.0f}, 78.0f, 475.0f, 14, {0.82f, 0.84f, 0.86f});
-        AppendCylinderZ(m, {0.0f, 0.0f, 200.0f}, 28.0f, 28.0f, 24.0f, 10, chassis_col);
-        AppendBox(m, {0.0f, 0.0f, 214.0f}, {320.0f, 44.0f, 8.0f}, hub_col);
+        // Tank wagon: cylinder + access ladder + end caps emphasis
+        AppendCylinderX(m, {0.0f, 0.0f, 132.0f}, 80.0f, 480.0f, 16, {0.82f, 0.84f, 0.86f});
+        AppendCylinderZ(m, {0.0f, 0.0f, 205.0f}, 30.0f, 30.0f, 28.0f, 10, chassis_col);
+        AppendBox(m, {0.0f, 0.0f, 220.0f}, {340.0f, 48.0f, 10.0f}, hub_col);
+        // Ladder
+        for (int r = 0; r < 5; ++r) {
+            AppendBox(m, {200.0f, 90.0f, 80.0f + static_cast<float>(r) * 25.0f}, {8.0f, 8.0f, 18.0f}, chassis_col);
+        }
+        AppendBox(m, {200.0f, 90.0f, 140.0f}, {8.0f, 8.0f, 140.0f}, chassis_col);
     } else if (cargo_slot == 7u) {
-        AppendBox(m, {0.0f, 0.0f, 66.0f}, {495.0f, 196.0f, 22.0f}, {0.46f, 0.30f, 0.18f});
+        // Wood / open freight with stacked logs
+        AppendBox(m, {0.0f, 0.0f, 66.0f}, {495.0f, 196.0f, 22.0f}, wood_col);
         for (int s = -2; s <= 2; ++s) {
             const float sx = static_cast<float>(s) * 105.0f;
-            AppendBox(m, {sx, -94.0f, 128.0f}, {12.0f, 12.0f, 108.0f}, chassis_col);
-            AppendBox(m, {sx,  94.0f, 128.0f}, {12.0f, 12.0f, 108.0f}, chassis_col);
+            AppendBox(m, {sx, -94.0f, 130.0f}, {14.0f, 14.0f, 110.0f}, chassis_col);
+            AppendBox(m, {sx,  94.0f, 130.0f}, {14.0f, 14.0f, 110.0f}, chassis_col);
         }
-        AppendCylinderX(m, {0.0f, -44.0f, 106.0f}, 34.0f, 460.0f, 10, {0.56f, 0.36f, 0.20f});
-        AppendCylinderX(m, {0.0f,  44.0f, 106.0f}, 34.0f, 460.0f, 10, {0.52f, 0.33f, 0.18f});
-        AppendCylinderX(m, {0.0f,   0.0f, 152.0f}, 34.0f, 460.0f, 10, {0.60f, 0.40f, 0.22f});
+        AppendCylinderX(m, {0.0f, -44.0f, 108.0f}, 36.0f, 470.0f, 12, {0.56f, 0.36f, 0.20f});
+        AppendCylinderX(m, {0.0f,  44.0f, 108.0f}, 36.0f, 470.0f, 12, {0.52f, 0.33f, 0.18f});
+        AppendCylinderX(m, {0.0f,   0.0f, 155.0f}, 36.0f, 470.0f, 12, {0.60f, 0.40f, 0.22f});
+        // Extra top log for better recognition
+        AppendCylinderX(m, {0.0f, 0.0f, 190.0f}, 28.0f, 420.0f, 10, {0.58f, 0.38f, 0.21f});
     } else if (cargo_slot == 1u || cargo_slot == 8u) {
+        // Open hopper / bulk with ribs and visible load
         AppendBox(m, {0.0f, 0.0f, 112.0f}, {495.0f, 196.0f, 110.0f}, {0.54f, 0.28f, 0.20f});
         for (int r = -2; r <= 2; ++r) {
-            AppendBox(m, {static_cast<float>(r) * 95.0f, 0.0f, 112.0f}, {14.0f, 206.0f, 112.0f}, {0.42f, 0.20f, 0.14f});
+            AppendBox(m, {static_cast<float>(r) * 95.0f, 0.0f, 112.0f}, {16.0f, 206.0f, 112.0f}, {0.42f, 0.20f, 0.14f});
         }
         const Vec3f load_col = (cargo_slot == 1u) ? Vec3f{0.14f, 0.15f, 0.17f} : Vec3f{0.52f, 0.30f, 0.24f};
-        AppendBox(m, {0.0f, 0.0f, 168.0f}, {450.0f, 168.0f, 32.0f}, load_col);
+        AppendBox(m, {0.0f, 0.0f, 170.0f}, {460.0f, 170.0f, 36.0f}, load_col);
+        // Side stakes
+        for (float x : {-200.0f, 0.0f, 200.0f}) {
+            AppendBox(m, {x, -100.0f, 140.0f}, {8.0f, 8.0f, 50.0f}, chassis_col);
+            AppendBox(m, {x,  100.0f, 140.0f}, {8.0f, 8.0f, 50.0f}, chassis_col);
+        }
     } else {
+        // Covered / box wagon with pitched roof
         AppendBox(m, {0.0f, 0.0f, 130.0f}, {498.0f, 200.0f, 145.0f}, {0.74f, 0.26f, 0.22f});
-        AppendPitchedRoof(m, {0.0f, 0.0f, 202.0f}, 504.0f, 206.0f, 24.0f, {0.48f, 0.48f, 0.52f});
+        AppendPitchedRoof(m, {0.0f, 0.0f, 205.0f}, 504.0f, 206.0f, 28.0f, {0.48f, 0.48f, 0.52f});
+        // Side doors
+        AppendBox(m, {0.0f, 0.0f, 140.0f}, {80.0f, 204.0f, 90.0f}, {0.55f, 0.35f, 0.28f});
     }
 
     return m;

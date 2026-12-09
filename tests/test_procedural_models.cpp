@@ -98,6 +98,78 @@ TEST_CASE("SimulationEngine handles depots, terraforming, attach wagon, money ev
     CHECK(loaded.Depots().size() == 2);
 }
 
+TEST_CASE("Rail vehicle procedural models are valid, distinct, deterministic, and bounded", "[presentation_3d][models][rail]") {
+    auto verify_mesh = [](const MeshData& m) {
+        REQUIRE(m.IsValid());
+        REQUIRE_FALSE(m.positions.empty());
+        REQUIRE_FALSE(m.indices.empty());
+        REQUIRE(m.colors.size() == m.positions.size());
+        for (size_t i = 0; i < m.positions.size(); ++i) {
+            CHECK(std::isfinite(m.positions[i].x));
+            CHECK(std::isfinite(m.positions[i].y));
+            CHECK(std::isfinite(m.positions[i].z));
+            CHECK(m.normals[i].Length() == Approx(1.0f).margin(1e-3f));
+            CHECK(m.colors[i].x >= 0.0f);
+            CHECK(m.colors[i].x <= 1.0f);
+            CHECK(m.colors[i].y >= 0.0f);
+            CHECK(m.colors[i].y <= 1.0f);
+            CHECK(m.colors[i].z >= 0.0f);
+            CHECK(m.colors[i].z <= 1.0f);
+        }
+        // Reasonable bounds for a rail vehicle at world scale
+        for (const auto& p : m.positions) {
+            CHECK(std::abs(p.x) < 800.0f);
+            CHECK(std::abs(p.y) < 400.0f);
+            CHECK(p.z > -50.0f);
+            CHECK(p.z < 500.0f);
+        }
+    };
+
+    auto max_z = [](const MeshData& mesh) {
+        return std::max_element(mesh.positions.begin(), mesh.positions.end(),
+            [](const Vec3f& a, const Vec3f& b) { return a.z < b.z; })->z;
+    };
+
+    // Locomotives 0-4
+    std::vector<MeshData> locos;
+    for (uint8_t id = 0; id < 5; ++id) {
+        MeshData loco = ProceduralModels::BuildLocomotiveMesh(id);
+        verify_mesh(loco);
+        // Deterministic
+        MeshData loco2 = ProceduralModels::BuildLocomotiveMesh(id);
+        REQUIRE(loco.positions.size() == loco2.positions.size());
+        for (size_t i = 0; i < loco.positions.size(); ++i) {
+            CHECK(loco.positions[i].x == Approx(loco2.positions[i].x).margin(1e-4f));
+            CHECK(loco.positions[i].y == Approx(loco2.positions[i].y).margin(1e-4f));
+            CHECK(loco.positions[i].z == Approx(loco2.positions[i].z).margin(1e-4f));
+        }
+        locos.push_back(std::move(loco));
+    }
+
+    // Distinct silhouettes (tolerant of reasonable geometry revisions)
+    CHECK(max_z(locos[0]) > max_z(locos[2]));          // steam taller than diesel
+    CHECK(max_z(locos[1]) > max_z(locos[2]) + 30.0f);  // electric pantograph highest
+    CHECK(max_z(locos[4]) < max_z(locos[2]) - 50.0f);  // maglev lowest profile
+    CHECK(max_z(locos[3]) > 200.0f);                   // monorail elevated
+
+    // Wagons for key cargo slots
+    for (uint8_t cargo : {uint8_t{0}, uint8_t{1}, uint8_t{3}, uint8_t{5}, uint8_t{7}, uint8_t{8}}) {
+        MeshData wagon = ProceduralModels::BuildWagonMesh(cargo);
+        verify_mesh(wagon);
+        MeshData wagon2 = ProceduralModels::BuildWagonMesh(cargo);
+        REQUIRE(wagon.positions.size() == wagon2.positions.size());
+    }
+
+    // Distinct wagon features (tolerant)
+    const MeshData passenger = ProceduralModels::BuildWagonMesh(0);
+    const MeshData tank = ProceduralModels::BuildWagonMesh(3);
+    const MeshData wood = ProceduralModels::BuildWagonMesh(7);
+    const MeshData open = ProceduralModels::BuildWagonMesh(1);
+    CHECK(passenger.positions.size() > 2000);
+    CHECK(tank.positions.size() > 2000);
+    CHECK(max_z(wood) > max_z(open));  // stacked logs at least as tall
+}
+
 TEST_CASE("ProceduralModels generators produce valid unit-normal vertex-colored meshes", "[presentation_3d][models]") {
     auto verify_mesh = [](const MeshData& m) {
         REQUIRE(m.IsValid());
@@ -115,7 +187,7 @@ TEST_CASE("ProceduralModels generators produce valid unit-normal vertex-colored 
         }
     };
 
-    for (uint8_t id = 0; id < 4; ++id) {
+    for (uint8_t id = 0; id < 5; ++id) {
         verify_mesh(ProceduralModels::BuildLocomotiveMesh(id));
     }
     for (uint8_t cargo : {uint8_t{0}, uint8_t{1}, uint8_t{3}, uint8_t{5}, uint8_t{7}}) {
