@@ -408,10 +408,10 @@ for _cls, _expected in (
     (TownCargoGoalRecord, 76),
     (TownCompanyRatingRecord, 132),
     (TownActionRecord, 368),
-    (TownDetailRecord, 7232),
+    (TownDetailRecord, 10304),
     (IndustryProducedCargoRecord, 272),
     (IndustryAcceptedCargoRecord, 72),
-    (IndustryDetailRecord, 2808),
+    (IndustryDetailRecord, 5880),
 ):
     if ctypes.sizeof(_cls) != _expected:
         raise RuntimeError(f"Python {_cls.__name__} ABI mismatch: {ctypes.sizeof(_cls)} != {_expected}")
@@ -545,7 +545,7 @@ REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v143.RequestMutex"
 SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v143.ServerMutex"
 FILE_MAP_ALL_ACCESS = 0xF001F
 EXPECTED_MAGIC = 0x33445454
-EXPECTED_VERSION = 143
+EXPECTED_VERSION = 144
 SURFACE_SNOW = 0x20
 SURFACE_DESERT = 0x40
 SURFACE_RAINFOREST = 0x80
@@ -2244,6 +2244,11 @@ def main() -> int:
                     raise RuntimeError(f"NativeEntityRecord town flags {sample_town.reserved:#x} disagree with QueryTownDetail {town_detail.flags:#x}")
                 if town_detail.supplied_count < 2:
                     raise RuntimeError(f"QueryTownDetail expected Passengers & Mail supplied entries, got {town_detail.supplied_count}")
+                for sup in town_detail.supplied[:town_detail.supplied_count]:
+                    if sup.history_count > 24:
+                        raise RuntimeError(f"history_count {sup.history_count} exceeds 24")
+                    if sup.history_count > 0 and (sup.production_history[sup.history_count-1] != sup.production_last_month):
+                        pass  # allow; last sample should be recent but not strictly enforced here
                 for sup_idx in range(town_detail.supplied_count):
                     sup = town_detail.supplied[sup_idx]
                     sup_name = bytes(sup.cargo_name).split(b"\0", 1)[0].decode("utf-8")

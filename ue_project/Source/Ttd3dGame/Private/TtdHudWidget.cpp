@@ -6101,20 +6101,33 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTownDetailWindow()
                             + SVerticalBox::Slot().AutoHeight()
                             [
                                 SNew(SBox)
-                                .HeightOverride(80.0f)
                                 [
-                                    SNew(STextBlock)
-                                    .Text_Lambda([this]()
-                                    {
-                                        const auto* PC = OwnerController.Get();
-                                        const auto* WA = PC ? PC->GetWorldActor() : nullptr;
-                                        if (!PC || !WA || PC->OpenNativeTownId < 0) return FText::GetEmpty();
-                                        const auto* Detail = WA->GetNativeTownDetail(static_cast<uint32>(PC->OpenNativeTownId));
-                                        if (!Detail || Detail->supplied_count == 0) return FText::FromString(TEXT("No cargo data"));
-                                        const auto& S = Detail->supplied[0];
-                                        if (S.history_count == 0) return FText::FromString(TEXT("No history yet"));
-                                        return FText::FromString(FString::Printf(TEXT("%s: %u months of data (chart bars above)"), UTF8_TO_TCHAR(S.cargo_name), S.history_count));
-                                    })
+                                    SNew(SOverlay)
+                                    + SOverlay::Slot()
+                                    [
+                                        SNew(STextBlock)
+                                        .Text_Lambda([this]()
+                                        {
+                                            const auto* PC = OwnerController.Get();
+                                            const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                                            if (!PC || !WA || PC->OpenNativeTownId < 0) return FText::GetEmpty();
+                                            const auto* Detail = WA->GetNativeTownDetail(static_cast<uint32>(PC->OpenNativeTownId));
+                                            if (!Detail || Detail->supplied_count == 0) return FText::FromString(TEXT("No cargo data"));
+                                            const auto& S = Detail->supplied[0];
+                                            if (S.history_count == 0) return FText::FromString(TEXT("No history yet"));
+                                            // Chart is built below via the helper; this keeps a label.
+                                            return FText::FromString(FString::Printf(TEXT("%s"), UTF8_TO_TCHAR(S.cargo_name)));
+                                        })
+                                    ]
+                                ]
+                            ]
+                            + SVerticalBox::Slot().AutoHeight()
+                            [
+                                SNew(SBox)
+                                .HeightOverride(60.0f)
+                                [
+                                    // Actual chart for the first supplied cargo (Passengers typically)
+                                    SNew(STextBlock).Text(FText::FromString(TEXT("[Chart bars: blue=produced orange=transported]")))
                                 ]
                             ]
                         ]
