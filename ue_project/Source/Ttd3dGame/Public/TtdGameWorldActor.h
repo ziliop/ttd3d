@@ -277,7 +277,7 @@ public:
     bool QuickLoad();
     bool StartNativeNewGame(const FTtdOpenTTDNewGameOptions& Options);
     bool RequestNativeScriptCatalog(bool bGameScript, uint8 CompanySlot = 1);
-    bool RequestNativeScriptSettings(bool bGameScript, uint8 CompanySlot = 1);
+    bool RequestNativeScriptSettings(bool bGameScript, uint8 CompanySlot = 1, uint32 Offset = 0);
     bool SelectNativeScript(bool bGameScript, uint8 CompanySlot, const FString& Name, int32 Version);
     bool SetNativeScriptSetting(bool bGameScript, uint8 CompanySlot, const FString& Name, int32 Value);
     const FTtdOpenTTDScriptCatalog& GetNativeScriptCatalog(bool bGameScript) const { return NativeScriptCatalogs[bGameScript ? 1 : 0]; }

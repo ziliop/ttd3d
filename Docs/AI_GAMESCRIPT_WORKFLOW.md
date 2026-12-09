@@ -1,0 +1,7 @@
+# Native AI and GameScript setup
+
+TTD3D reads installed AI and GameScript catalogs from the pinned OpenTTD runtime and writes selections and pregame settings through OpenTTD's native script configuration. OpenTTD remains authoritative for installed content, valid values, company AI slots, script settings and new-game configuration. The setup panel supports selecting an installed AI for the first AI competitor, selecting/disabling the GameScript, random AI selection, and adjusting the values OpenTTD exposes.
+
+The bridge returns settings in bounded pages of at most 64 records. The current Unreal panel renders that bounded page and identifies Developer-only settings while disabling edits to them. **Parity gap:** the UI does not yet request subsequent pages when a script exposes more than 64 settings. Settings are also shown as value controls rather than using every script's richer metadata to choose specialized widgets. OpenTTD rejects invalid or unsupported edits; the UI refreshes settings after a successful mutation.
+
+Focused smoke coverage uses temporary installed AI and GameScript fixtures, asks OpenTTD for both catalogs, selects each script, reads native setting bounds/default/step, changes and rereads the value, and verifies that invalid values and uninstalled names are rejected. This covers pregame configuration only; it does not start a game with third-party scripts or claim AI/GameScript behavioral parity.

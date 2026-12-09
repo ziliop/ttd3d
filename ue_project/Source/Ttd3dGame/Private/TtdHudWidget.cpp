@@ -5323,7 +5323,9 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeNewGameSettingsWidget()
         + SVerticalBox::Slot().AutoHeight()[ BuildScriptRow(false) ]
         + SVerticalBox::Slot().AutoHeight()[ BuildScriptRow(true) ];
     TSharedRef<SVerticalBox> ScriptSettingRows = SNew(SVerticalBox);
-    for (int32 RowIndex = 0; RowIndex < 16; ++RowIndex)
+    // Render the complete bounded bridge page (64 entries). Larger script catalogs
+    // are reported as a parity gap until the settings window gains offset paging.
+    for (int32 RowIndex = 0; RowIndex < Ttd3dBridge::MAX_SCRIPT_SETTINGS; ++RowIndex)
     {
         for (int32 Kind = 0; Kind < 2; ++Kind)
         {
@@ -5337,10 +5339,11 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeNewGameSettingsWidget()
                     if (!WA || !WA->GetNativeScriptSettings(bGameScript).Records.IsValidIndex(RowIndex)) return FText::GetEmpty();
                     const auto& Setting = WA->GetNativeScriptSettings(bGameScript).Records[RowIndex];
                     const int32 Length = static_cast<int32>(std::strlen(Setting.name)); FUTF8ToTCHAR Name(Setting.name, Length);
-                    return FText::FromString(FString::Printf(TEXT("%s: %d"), *FString(Name.Length(), Name.Get()), Setting.value));
+                    const TCHAR* Access = (Setting.flags & (1u << 2)) != 0 ? TEXT(" [Developer only]") : TEXT("");
+                    return FText::FromString(FString::Printf(TEXT("%s: %d%s"), *FString(Name.Length(), Name.Get()), Setting.value, Access));
                 }) ]
                 + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
-                [ SNew(SButton).OnClicked_Lambda([this, bGameScript, RowIndex]() -> FReply {
+                [ SNew(SButton).IsEnabled_Lambda([this, bGameScript, RowIndex]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->GetNativeScriptSettings(bGameScript).Records.IsValidIndex(RowIndex) && (WA->GetNativeScriptSettings(bGameScript).Records[RowIndex].flags & (1u << 2)) == 0; }).OnClicked_Lambda([this, bGameScript, RowIndex]() -> FReply {
                     auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr;
                     if (!WA || !WA->GetNativeScriptSettings(bGameScript).Records.IsValidIndex(RowIndex)) return FReply::Handled();
                     const auto& Setting = WA->GetNativeScriptSettings(bGameScript).Records[RowIndex];
@@ -5349,7 +5352,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeNewGameSettingsWidget()
                     return FReply::Handled();
                 }) [ SNew(STextBlock).Text(FText::FromString(TEXT("−"))) ] ]
                 + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
-                [ SNew(SButton).OnClicked_Lambda([this, bGameScript, RowIndex]() -> FReply {
+                [ SNew(SButton).IsEnabled_Lambda([this, bGameScript, RowIndex]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->GetNativeScriptSettings(bGameScript).Records.IsValidIndex(RowIndex) && (WA->GetNativeScriptSettings(bGameScript).Records[RowIndex].flags & (1u << 2)) == 0; }).OnClicked_Lambda([this, bGameScript, RowIndex]() -> FReply {
                     auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr;
                     if (!WA || !WA->GetNativeScriptSettings(bGameScript).Records.IsValidIndex(RowIndex)) return FReply::Handled();
                     const auto& Setting = WA->GetNativeScriptSettings(bGameScript).Records[RowIndex];

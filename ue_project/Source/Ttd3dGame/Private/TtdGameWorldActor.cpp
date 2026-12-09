@@ -6086,10 +6086,10 @@ bool ATtdGameWorldActor::RequestNativeScriptCatalog(bool bGameScript, uint8 Comp
         NativeOpenTTDClient->RequestScriptCatalog(bGameScript, CompanySlot, 0);
 }
 
-bool ATtdGameWorldActor::RequestNativeScriptSettings(bool bGameScript, uint8 CompanySlot)
+bool ATtdGameWorldActor::RequestNativeScriptSettings(bool bGameScript, uint8 CompanySlot, uint32 Offset)
 {
     return NativeOpenTTDClient && PendingNativeActions.IsEmpty() &&
-        NativeOpenTTDClient->RequestScriptSettings(bGameScript, CompanySlot, 0);
+        NativeOpenTTDClient->RequestScriptSettings(bGameScript, CompanySlot, Offset);
 }
 
 bool ATtdGameWorldActor::SelectNativeScript(bool bGameScript, uint8 CompanySlot, const FString& Name, int32 Version)
