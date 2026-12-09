@@ -1,0 +1,44 @@
+name: Feature request for Grok
+description: Create a feature issue and dispatch it to the Grok Build cloud agent
+title: "[Feature] "
+labels:
+  - enhancement
+  - agent:grok
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues created with this form are automatically sent to the Grok Build cloud agent. Codex reviews the resulting pull request before integration.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or user need
+      description: What is missing or difficult for the player?
+      placeholder: Describe the gameplay or UX gap.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: Describe the intended OpenTTD parity behavior and player experience.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: List observable outcomes and relevant test or runtime evidence.
+      placeholder: |
+        - [ ] ...
+        - [ ] ...
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope and constraints
+      description: Name relevant modules or files and note exclusions. NewGRF replacement assets remain out of scope.
+      placeholder: Include relevant implementation boundaries; do not assume changes outside this issue are authorized.
+    validations:
+      required: true
