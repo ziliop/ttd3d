@@ -8,7 +8,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Issues created with this form are automatically sent to the Grok Build cloud agent. Codex reviews the resulting pull request before integration.
+        This form automatically marks the issue for Grok Build. GitHub Actions posts the required @Build comment to start the cloud agent. Codex reviews the resulting pull request before integration.
   - type: textarea
     id: problem
     attributes:
