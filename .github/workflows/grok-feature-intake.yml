@@ -1,0 +1,46 @@
+name: Dispatch Grok feature issues
+
+on:
+  issues:
+    types: [opened, labeled]
+
+permissions:
+  issues: write
+
+concurrency:
+  group: grok-feature-issue-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  dispatch:
+    if: contains(github.event.issue.labels.*.name, 'agent:grok')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Start Grok Build cloud agent
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const marker = '<!-- grok-feature-dispatch -->';
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number,
+              per_page: 100,
+            });
+
+            if (comments.some((comment) => comment.body?.includes(marker))) {
+              core.info(`Issue #${issue_number} has already been dispatched.`);
+              return;
+            }
+
+            const body = [
+              marker,
+              '@cursor Please implement this feature as the Grok Build cloud agent.',
+              '',
+              'Read the complete issue and repository guidance. Work from the latest `main` in a feature branch named `feature/issue-' + issue_number + '-<short-description>`. Implement the stated acceptance criteria, keep changes within the issue scope, and do not include NewGRF replacement assets. Run the relevant focused tests and `git diff --check`, then open a pull request targeting `main` with `Closes #' + issue_number + '`. Leave the PR open for Codex review; do not merge it. In the PR, summarize files changed, test results, and limitations.',
+            ].join('\n');
+
+            await github.rest.issues.createComment({ owner, repo, issue_number, body });
+            core.info(`Dispatched issue #${issue_number} to Grok Build.`);
