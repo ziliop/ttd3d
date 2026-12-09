@@ -978,18 +978,60 @@ def main() -> int:
         empty_scenario_fixture_path = temp_path / "scenario" / empty_scenario_fixture_name
         corrupt_scenario_fixture_name = f"ttd3d_corrupt_{temp_path.name[-10:]}.scn"
         corrupt_scenario_fixture_path = temp_path / "scenario" / corrupt_scenario_fixture_name
+        legacy_tto_save_name = f"ttd3d_legacy_tto_{temp_path.name[-8:]}.sv1"
+        legacy_ttd_save_name = f"ttd3d_legacy_ttd_{temp_path.name[-8:]}.ss1"
+        legacy_ttdp_save_name = f"ttd3d_legacy_ttdp_{temp_path.name[-8:]}.sv2"
+        legacy_tto_scenario_name = f"ttd3d_legacy_tto_{temp_path.name[-8:]}.sv0"
+        legacy_ttdp_scenario_name = f"ttd3d_legacy_ttdp_{temp_path.name[-8:]}.ss0"
+        legacy_save_dir = temp_path / "save"
+        legacy_save_paths = {
+            legacy_tto_save_name: legacy_save_dir / legacy_tto_save_name,
+            legacy_ttd_save_name: legacy_save_dir / legacy_ttd_save_name,
+            legacy_ttdp_save_name: legacy_save_dir / legacy_ttdp_save_name,
+        }
+        legacy_scenario_paths = {
+            legacy_tto_scenario_name: temp_path / "scenario" / legacy_tto_scenario_name,
+            legacy_ttdp_scenario_name: temp_path / "scenario" / legacy_ttdp_scenario_name,
+        }
         scenario_fixture_name = f"ttd3d_conformance_{temp_path.name[-10:]}.scn"
         nested_scenario_dir = temp_path / "scenario" / f"ttd3d_nested_{temp_path.name[-8:]}"
         scenario_fixture_path = nested_scenario_dir / scenario_fixture_name
         if args.file_catalogs_only:
             fixture_path.parent.mkdir(parents=True, exist_ok=True)
             empty_scenario_fixture_path.parent.mkdir(parents=True, exist_ok=True)
+            legacy_save_dir.mkdir(parents=True, exist_ok=True)
             nested_scenario_dir.mkdir(parents=True, exist_ok=True)
             scenario_fixture_source = Path(__file__).parent / "fixtures" / "openttd16rc2_empty.scn"
             if not scenario_fixture_source.is_file():
                 parser.error(f"Missing OpenTTD-generated scenario fixture: {scenario_fixture_source}")
             empty_scenario_fixture_path.write_bytes(scenario_fixture_source.read_bytes())
             corrupt_scenario_fixture_path.write_bytes(b"TTD3D corrupt scenario fixture\0not an OpenTTD save")
+
+            def make_legacy_header(format_name: str, title: str) -> bytes:
+                header_size = 41 if format_name == "TTO" else 49
+                header = bytearray(b" " * header_size)
+                title_bytes = title.encode("ascii")[:header_size - 2]
+                header[:len(title_bytes)] = title_bytes
+                checksum = 0
+                for value in header[:-2]:
+                    checksum = (checksum + value) & 0xFFFF
+                    checksum = ((checksum << 1) | (checksum >> 15)) & 0xFFFF
+                checksum ^= 0xAAAA
+                header[-2:] = checksum.to_bytes(2, "little")
+                # The source loader reads 49 bytes while classifying a TTO header.
+                # Payload bytes are deliberately malformed so the test can verify
+                # that native loading, rather than modern LoadCheck, handles errors.
+                return bytes(header) + bytes(max(0, 49 - header_size)) + b"\x00" * 8
+
+            legacy_fixtures = (
+                ("TTO", legacy_save_paths[legacy_tto_save_name], "TTD3D TTO save fixture"),
+                ("TTD", legacy_save_paths[legacy_ttd_save_name], "TTD3D TTD save fixture"),
+                ("TTD", legacy_save_paths[legacy_ttdp_save_name], "TTD3D TTDPatch save fixture"),
+                ("TTO", legacy_scenario_paths[legacy_tto_scenario_name], "TTD3D TTO scenario fixture"),
+                ("TTD", legacy_scenario_paths[legacy_ttdp_scenario_name], "TTD3D TTDPatch scenario fixture"),
+            )
+            for legacy_format, legacy_path, legacy_title in legacy_fixtures:
+                legacy_path.write_bytes(make_legacy_header(legacy_format, legacy_title))
             width = height = 64
             row_stride = (width * 3 + 3) & ~3
             pixels = bytearray()
@@ -2360,7 +2402,7 @@ def main() -> int:
             first_tile_info = (tile.x, tile.y, tile.tile_type, tile.slope)
             single_rail_tile = (build_tile.x, build_tile.y)
 
-            def request_command(kind: int, argument: int, x: int, y: int, end_x: int | None = None, end_y: int | None = None, filename: str | None = None, command_width: int | None = None, command_height: int | None = None, command_new_game_options: dict[str, int] | None = None, setting_name: str | None = None, directory: str | None = None) -> tuple[int, int, int, int]:
+            def request_command(kind: int, argument: int, x: int, y: int, end_x: int | None = None, end_y: int | None = None, filename: str | None = None, command_width: int | None = None, command_height: int | None = None, command_new_game_options: dict[str, int] | None = None, setting_name: str | None = None, directory: str | None = None, timeout_seconds: float = 5.0) -> tuple[int, int, int, int]:
                 nonlocal sequence
                 mutex_result = kernel32.WaitForSingleObject(request_mutex, 0)
                 if mutex_result not in (0, 0x80):
@@ -2381,7 +2423,7 @@ def main() -> int:
                 state.request_kind = kind
                 kernel32.FlushProcessWriteBuffers()
                 state.request_sequence = sequence
-                command_deadline = time.monotonic() + 5
+                command_deadline = time.monotonic() + timeout_seconds
                 while state.response_sequence != sequence and time.monotonic() < command_deadline:
                     time.sleep(0.02)
                 response_ready = state.response_sequence == sequence
@@ -3518,6 +3560,30 @@ def main() -> int:
                     18, 1, 0, 0, filename=scenario_file_path, directory=scenario_directory + "\\stale")
                 if stale_load_result != 0 or stale_load_error != 0xFFFFFFFD:
                     raise RuntimeError(f"Native LoadNamed accepted a mismatched checked directory: {stale_load_result}/{stale_load_error:#x}")
+
+                legacy_cases = (
+                    (0, legacy_tto_save_name, "TTO save"),
+                    (0, legacy_ttd_save_name, "TTD save"),
+                    (0, legacy_ttdp_save_name, "TTDPatch save"),
+                    (1, legacy_tto_scenario_name, "TTO scenario"),
+                    (1, legacy_ttdp_scenario_name, "TTDPatch scenario"),
+                )
+                for legacy_type, legacy_fixture_name, legacy_label in legacy_cases:
+                    legacy_names = request_savegame_list(legacy_type)
+                    legacy_name = next((name for name in legacy_names
+                        if Path(name.replace("\\", "/")).name == legacy_fixture_name), None)
+                    if legacy_name is None:
+                        raise RuntimeError(f"OpenTTD did not catalog the source-derived {legacy_label} fixture {legacy_fixture_name}: {legacy_names}")
+                    request_file_page(legacy_type)
+                    legacy_directory = last_file_page_directory
+                    legacy_check = request_file_load_check(legacy_type, legacy_name, legacy_directory)
+                    if (legacy_check["valid"] or legacy_check["checkable"] or not legacy_check["allowed"] or
+                            legacy_check["name"] != legacy_name or legacy_check["directory"] != legacy_directory or
+                            "legacy" not in str(legacy_check["error"]).lower()):
+                        raise RuntimeError(f"OpenTTD did not preserve the native legacy path for {legacy_label}: {legacy_check}")
+                print("PASS: source-derived TTO, TTD, and TTDPatch save/scenario headers are exact-path approved for OpenTTD's legacy loader without modern LoadCheck")
+                request_file_page(1)
+                scenario_directory = last_file_page_directory
                 if state.map_generation != check_generation or native_terrain_signature() != check_signature:
                     raise RuntimeError("Native save/scenario preflight changed the current OpenTTD world")
                 print("PASS: exact-path native scenario preflight allowed a valid file, rejected stale-directory and corrupt files, and left the world unchanged")
@@ -3896,6 +3962,23 @@ def main() -> int:
                             f"{remaining_object_tiles}")
                     print(f"PASS: Scenario Editor native object demolition cleared its {object_width}x{object_height} "
                           f"footprint through OpenTTD ClearArea for {object_clear_cost}")
+                    request_file_page(1)
+                    legacy_scenario_path = next((name for name, modified_time in request_file_entries(1)
+                        if modified_time != -(1 << 63) and
+                        Path(name.replace("\\", "/")).name == legacy_tto_scenario_name), None)
+                    if legacy_scenario_path is None:
+                        raise RuntimeError(f"OpenTTD legacy TTO scenario fixture disappeared before native-load check: {legacy_tto_scenario_name}")
+                    legacy_scenario_directory = last_file_page_directory
+                    state.command_error_text = b""
+                    legacy_load_result, legacy_load_error, _, _ = request_command(
+                        18, 1, 0, 0, filename=legacy_scenario_path, directory=legacy_scenario_directory,
+                        timeout_seconds=20.0)
+                    legacy_native_error = bytes(state.command_error_text).split(b"\0", 1)[0].decode("utf-8", errors="replace")
+                    if legacy_load_result != 0 or legacy_load_error != 0xFFFFFFFD or not legacy_native_error:
+                        raise RuntimeError(
+                            f"OpenTTD did not route malformed TTO scenario through its native legacy loader: "
+                            f"result={legacy_load_result}, error={legacy_load_error:#x}, message={legacy_native_error!r}")
+                    print(f"PASS: OpenTTD accepted the exact legacy TTO scenario path, ran its native legacy loader, and reported its malformed payload: {legacy_native_error}")
                     print(
                         f"PASS: OpenTTD native catalogs returned {len(saves)} saves, {len(scenarios)} scenarios and {len(heightmaps)} heightmaps; "
                         f"BMP generated terrain with {len(heights)} sampled height levels; empty fixture loaded in Scenario Editor "

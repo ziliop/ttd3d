@@ -771,6 +771,23 @@ void PublishFileLoadCheck(int32_t sequence) noexcept
 		reject("The selected file is no longer in this folder. Refresh the list and select it again.");
 		return;
 	}
+	if (item->type.detailed == DetailedFileType::OldGameFile) {
+		/* OpenTTD's legacy TTO/TTD/TTDPatch loader has no LoadCheck operation.
+		 * Preserve the native file-selection behavior after the exact FIOS path
+		 * has been verified; the legacy reader reports corruption on load. */
+		shared_state->load_check_valid = 0;
+		shared_state->load_check_checkable = 0;
+		shared_state->load_check_allowed = 1;
+		CopyUtf8Text(shared_state->load_check_error,
+			"This legacy file cannot be prechecked. Loading will use OpenTTD's native legacy reader, which reports errors while loading.");
+		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::FileLoadCheckReady);
+		std::atomic_ref<int32_t>(shared_state->response_sequence).store(sequence, std::memory_order_release);
+		return;
+	}
+	if (item->type.detailed != DetailedFileType::GameFile) {
+		reject("OpenTTD cannot precheck this file type. Refresh the file list and select a supported save or scenario.");
+		return;
+	}
 
 	_load_check_data.Clear();
 	try {
@@ -5995,7 +6012,8 @@ void ProcessRequest() noexcept
 					}
 				}
 			}
-			if (found != nullptr && file_type_argument <= 1) {
+			if (found != nullptr && file_type_argument <= 1 &&
+				found->type.detailed == DetailedFileType::GameFile) {
 				_load_check_data.Clear();
 				SaveOrLoad(found->name, SaveLoadOperation::Check, found->type.detailed, Subdirectory::None, false);
 				const bool has_missing_grfs = _load_check_data.HasNewGrfs() &&
@@ -6008,6 +6026,9 @@ void ProcessRequest() noexcept
 					PublishCommandResponse(request_sequence);
 					return;
 				}
+			} else if (found != nullptr && file_type_argument <= 1 &&
+				found->type.detailed != DetailedFileType::OldGameFile) {
+				found = nullptr;
 			}
 			if (const FiosItem *item = found; item != nullptr && item->type.abstract == requested_type) {
 				_file_to_saveload.Set(*item);
