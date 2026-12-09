@@ -5827,78 +5827,182 @@ const TCHAR* FormatNativeTownRatingTier(int16 Rating)
 }
 
 
-TSharedRef<SWidget> STtdHudWidget::BuildCargoHistoryChart(const uint32* Production, const uint32* Transported, uint8 HistoryCount, const FString& CargoName) const
+STtdHudWidget::FNativeCargoHistorySeries STtdHudWidget::GetNativeCargoHistorySeries(bool bTown, uint8 CargoIndex) const
 {
-    TSharedRef<SVerticalBox> Chart = SNew(SVerticalBox);
-    Chart->AddSlot().AutoHeight().Padding(0.0f, 2.0f)
-    [
-        SNew(STextBlock)
-        .Font(FCoreStyle::GetDefaultFontStyle("Bold", 10))
-        .Text(FText::FromString(FString::Printf(TEXT("%s history (oldest → recent)"), *CargoName)))
-    ];
-
-    if (HistoryCount == 0)
+    const ATtdPlayerController* PC = OwnerController.Get();
+    const ATtdGameWorldActor* WA = PC ? PC->GetWorldActor() : nullptr;
+    if (!PC || !WA) return {};
+    if (bTown)
     {
-        Chart->AddSlot().AutoHeight()
+        if (PC->OpenNativeTownId < 0) return {};
+        const auto* Detail = WA->GetNativeTownDetail(static_cast<uint32>(PC->OpenNativeTownId));
+        if (!Detail || CargoIndex >= Detail->supplied_count || CargoIndex >= Ttd3dBridge::MAX_TOWN_SUPPLIED_CARGOS) return {};
+        const auto& Cargo = Detail->supplied[CargoIndex];
+        return { Cargo.cargo_name, Cargo.production_history, Cargo.transported_history, Cargo.history_count };
+    }
+
+    if (PC->OpenNativeIndustryId < 0) return {};
+    const auto* Detail = WA->GetNativeIndustryDetail(static_cast<uint32>(PC->OpenNativeIndustryId));
+    if (!Detail || CargoIndex >= Detail->produced_count || CargoIndex >= Ttd3dBridge::MAX_INDUSTRY_PRODUCED_CARGOS) return {};
+    const auto& Cargo = Detail->produced[CargoIndex];
+    return { Cargo.cargo_name, Cargo.production_history, Cargo.transported_history, Cargo.history_count };
+}
+
+TSharedRef<SWidget> STtdHudWidget::BuildNativeCargoHistoryCharts(bool bTown)
+{
+    constexpr uint8 MaxRows = 16;
+    constexpr uint8 VisibleMonths = Ttd3dBridge::MAX_CARGO_HISTORY_MONTHS;
+    constexpr float BarMaxHeight = 44.0f;
+    const FLinearColor ProductionColor(0.20f, 0.60f, 0.90f, 1.0f);
+    const FLinearColor TransportedColor(0.90f, 0.50f, 0.20f, 1.0f);
+    TSharedRef<SVerticalBox> Charts = SNew(SVerticalBox);
+    Charts->AddSlot().AutoHeight().Padding(0.0f, 2.0f)
+    [ SNew(STextBlock).Text(FText::FromString(TEXT("Completed months, oldest to latest"))) ];
+    Charts->AddSlot().AutoHeight().Padding(0.0f, 1.0f)
+    [ SNew(STextBlock).Text(FText::FromString(TEXT("Blue: production    Orange: transported    Values are units per month"))) ];
+
+    for (uint8 CargoIndex = 0; CargoIndex < MaxRows; ++CargoIndex)
+    {
+        TSharedRef<SVerticalBox> CargoRow = SNew(SVerticalBox);
+        CargoRow->AddSlot().AutoHeight().Padding(0.0f, 3.0f)
         [
-            SNew(STextBlock).Text(FText::FromString(TEXT("No history data")))
+            SNew(STextBlock)
+            .Font(FCoreStyle::GetDefaultFontStyle("Bold", 10))
+            .Text_Lambda([this, bTown, CargoIndex]()
+            {
+                const auto Series = GetNativeCargoHistorySeries(bTown, CargoIndex);
+                if (!Series.CargoName) return FText::GetEmpty();
+                return FText::FromString(FString::Printf(TEXT("%s — %u completed months"), UTF8_TO_TCHAR(Series.CargoName), Series.HistoryCount));
+            })
         ];
-        return Chart;
-    }
-
-    uint32 MaxVal = 1;
-    for (uint8 i = 0; i < HistoryCount; ++i)
-    {
-        MaxVal = FMath::Max(MaxVal, Production[i]);
-        MaxVal = FMath::Max(MaxVal, Transported[i]);
-    }
-
-    TSharedRef<SHorizontalBox> Bars = SNew(SHorizontalBox);
-    const uint8 Show = FMath::Min(HistoryCount, static_cast<uint8>(12));
-    const uint8 Start = HistoryCount - Show;
-    for (uint8 i = Start; i < HistoryCount; ++i)
-    {
-        const float ProdH = static_cast<float>(Production[i]) / MaxVal * 40.0f;
-        const float TransH = static_cast<float>(Transported[i]) / MaxVal * 40.0f;
-        Bars->AddSlot().AutoWidth().Padding(1.0f, 0.0f)
+        // Re-evaluate the row against the live selected detail: the window is
+        // constructed before its asynchronous native detail request completes.
+        CargoRow->AddSlot().AutoHeight()
         [
-            SNew(SVerticalBox)
-            + SVerticalBox::Slot().AutoHeight()
+            SNew(SBox)
+            .Visibility_Lambda([this, bTown, CargoIndex]()
+            {
+                const auto Series = GetNativeCargoHistorySeries(bTown, CargoIndex);
+                return Series.CargoName && Series.HistoryCount > 0 ? EVisibility::Visible : EVisibility::Collapsed;
+            })
             [
-                SNew(SBox)
-                .HeightOverride(FMath::Max(2.0f, ProdH))
-                .WidthOverride(8.0f)
-                [
-                    SNew(SBorder)
-                    .BorderBackgroundColor(FLinearColor(0.2f, 0.6f, 0.9f, 1.0f))
-                ]
-            ]
-            + SVerticalBox::Slot().AutoHeight()
-            [
-                SNew(SBox)
-                .HeightOverride(FMath::Max(2.0f, TransH))
-                .WidthOverride(8.0f)
-                [
-                    SNew(SBorder)
-                    .BorderBackgroundColor(FLinearColor(0.9f, 0.5f, 0.2f, 1.0f))
-                ]
+                SNew(STextBlock)
+                .Font(FCoreStyle::GetDefaultFontStyle("Regular", 8))
+                .Text_Lambda([this, bTown, CargoIndex]()
+                {
+                    const auto Series = GetNativeCargoHistorySeries(bTown, CargoIndex);
+                    uint32 MaxValue = 1;
+                    if (Series.Production && Series.Transported && Series.HistoryCount <= Ttd3dBridge::MAX_CARGO_HISTORY_MONTHS)
+                    {
+                        const uint8 First = Series.HistoryCount > VisibleMonths ? Series.HistoryCount - VisibleMonths : 0;
+                        for (uint8 Month = First; Month < Series.HistoryCount; ++Month)
+                        {
+                            MaxValue = FMath::Max(MaxValue, Series.Production[Month]);
+                            MaxValue = FMath::Max(MaxValue, Series.Transported[Month]);
+                        }
+                    }
+                    return FText::FromString(FString::Printf(TEXT("Scale: 0–%u units/month"), MaxValue));
+                })
             ]
         ];
+
+        TSharedRef<SHorizontalBox> Bars = SNew(SHorizontalBox);
+        for (uint8 MonthSlot = 0; MonthSlot < VisibleMonths; ++MonthSlot)
+        {
+            const auto GetDataIndex = [this, bTown, CargoIndex, MonthSlot]() -> int32
+            {
+                const auto Series = GetNativeCargoHistorySeries(bTown, CargoIndex);
+                if (!Series.CargoName || Series.HistoryCount == 0 || Series.HistoryCount > Ttd3dBridge::MAX_CARGO_HISTORY_MONTHS) return INDEX_NONE;
+                const uint8 Shown = FMath::Min(Series.HistoryCount, VisibleMonths);
+                const uint8 Padding = VisibleMonths - Shown;
+                if (MonthSlot < Padding) return INDEX_NONE;
+                const uint8 First = Series.HistoryCount - Shown;
+                return First + MonthSlot - Padding;
+            };
+            const auto GetMaxValue = [this, bTown, CargoIndex]() -> uint32
+            {
+                const auto Series = GetNativeCargoHistorySeries(bTown, CargoIndex);
+                uint32 MaxValue = 1;
+                if (!Series.Production || !Series.Transported || Series.HistoryCount > Ttd3dBridge::MAX_CARGO_HISTORY_MONTHS) return MaxValue;
+                const uint8 First = Series.HistoryCount > VisibleMonths ? Series.HistoryCount - VisibleMonths : 0;
+                for (uint8 Month = First; Month < Series.HistoryCount; ++Month)
+                {
+                    MaxValue = FMath::Max(MaxValue, Series.Production[Month]);
+                    MaxValue = FMath::Max(MaxValue, Series.Transported[Month]);
+                }
+                return MaxValue;
+            };
+
+            TSharedRef<SHorizontalBox> MonthBars = SNew(SHorizontalBox);
+            for (int32 SeriesIndex = 0; SeriesIndex < 2; ++SeriesIndex)
+            {
+                const bool bProduction = SeriesIndex == 0;
+                const FLinearColor BarColor = bProduction ? ProductionColor : TransportedColor;
+                MonthBars->AddSlot().AutoWidth().VAlign(VAlign_Bottom).Padding(0.0f, 0.0f, 1.0f, 0.0f)
+                [
+                    SNew(SBox)
+                    .WidthOverride(5.0f)
+                    .HeightOverride_Lambda([this, bTown, CargoIndex, GetDataIndex, GetMaxValue, bProduction]()
+                    {
+                        const int32 DataIndex = GetDataIndex();
+                        const auto Series = GetNativeCargoHistorySeries(bTown, CargoIndex);
+                        if (DataIndex == INDEX_NONE || !Series.Production || !Series.Transported) return 0.0f;
+                        const uint32 Value = bProduction ? Series.Production[DataIndex] : Series.Transported[DataIndex];
+                        return Value == 0 ? 0.0f : FMath::Max(1.0f, static_cast<float>(Value) / GetMaxValue() * BarMaxHeight);
+                    })
+                    .Visibility_Lambda([this, bTown, CargoIndex, GetDataIndex, bProduction]()
+                    {
+                        const int32 DataIndex = GetDataIndex();
+                        const auto Series = GetNativeCargoHistorySeries(bTown, CargoIndex);
+                        if (DataIndex == INDEX_NONE || !Series.Production || !Series.Transported) return EVisibility::Collapsed;
+                        return (bProduction ? Series.Production[DataIndex] : Series.Transported[DataIndex]) > 0
+                            ? EVisibility::Visible : EVisibility::Collapsed;
+                    })
+                    [ SNew(SBorder).BorderBackgroundColor(BarColor) ]
+                ];
+            }
+            TSharedRef<SVerticalBox> MonthColumn = SNew(SVerticalBox);
+            MonthColumn->AddSlot().AutoHeight()
+            [
+                SNew(SBox).WidthOverride(14.0f).HeightOverride(BarMaxHeight)
+                [ SNew(SOverlay) + SOverlay::Slot().VAlign(VAlign_Bottom)[ MonthBars ] ]
+            ];
+            MonthColumn->AddSlot().AutoHeight().HAlign(HAlign_Center)
+            [
+                SNew(STextBlock)
+                .Font(FCoreStyle::GetDefaultFontStyle("Regular", 7))
+                .Text_Lambda([this, bTown, CargoIndex, GetDataIndex]()
+                {
+                    const int32 DataIndex = GetDataIndex();
+                    const auto Series = GetNativeCargoHistorySeries(bTown, CargoIndex);
+                    if (DataIndex == INDEX_NONE || Series.HistoryCount == 0) return FText::GetEmpty();
+                    const int32 MonthOffset = DataIndex - static_cast<int32>(Series.HistoryCount) + 1;
+                    return FText::FromString(MonthOffset == 0 ? TEXT("0") : FString::Printf(TEXT("%d"), MonthOffset));
+                })
+            ];
+            Bars->AddSlot().FillWidth(1.0f).HAlign(HAlign_Center)[ MonthColumn ];
+        }
+        CargoRow->AddSlot().AutoHeight()
+        [ SNew(SBox).WidthOverride(330.0f)[ Bars ] ];
+        CargoRow->AddSlot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(STextBlock).Text_Lambda([this, bTown, CargoIndex]()
+            {
+                const auto Series = GetNativeCargoHistorySeries(bTown, CargoIndex);
+                if (!Series.CargoName) return FText::GetEmpty();
+                return Series.HistoryCount == 0 ? FText::FromString(TEXT("No completed-month history yet")) : FText::GetEmpty();
+            }) ];
+
+        Charts->AddSlot().AutoHeight()
+        [
+            SNew(SBox)
+            .Visibility_Lambda([this, bTown, CargoIndex]()
+            {
+                return GetNativeCargoHistorySeries(bTown, CargoIndex).CargoName ? EVisibility::Visible : EVisibility::Collapsed;
+            })
+            [ CargoRow ]
+        ];
     }
-
-    Chart->AddSlot().AutoHeight().Padding(0.0f, 2.0f)
-    [
-        Bars
-    ];
-
-    Chart->AddSlot().AutoHeight()
-    [
-        SNew(STextBlock)
-        .Font(FCoreStyle::GetDefaultFontStyle("Regular", 8))
-        .Text(FText::FromString(TEXT("Blue = produced  Orange = transported")))
-    ];
-
-    return Chart;
+    return Charts;
 }
 
 TSharedRef<SWidget> STtdHudWidget::BuildNativeTownDetailWindow()
@@ -6099,54 +6203,9 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTownDetailWindow()
                                 .Text(FText::FromString(TEXT("Cargo history")))
                             ]
                             + SVerticalBox::Slot().AutoHeight()
-                            [
-                                SNew(SBox)
-                                [
-                                    SNew(SOverlay)
-                                    + SOverlay::Slot()
-                                    [
-                                        SNew(STextBlock)
-                                        .Text_Lambda([this]()
-                                        {
-                                            const auto* PC = OwnerController.Get();
-                                            const auto* WA = PC ? PC->GetWorldActor() : nullptr;
-                                            if (!PC || !WA || PC->OpenNativeTownId < 0) return FText::GetEmpty();
-                                            const auto* Detail = WA->GetNativeTownDetail(static_cast<uint32>(PC->OpenNativeTownId));
-                                            if (!Detail || Detail->supplied_count == 0) return FText::FromString(TEXT("No cargo data"));
-                                            const auto& S = Detail->supplied[0];
-                                            if (S.history_count == 0) return FText::FromString(TEXT("No history yet"));
-                                            // Chart is built below via the helper; this keeps a label.
-                                            return FText::FromString(FString::Printf(TEXT("%s"), UTF8_TO_TCHAR(S.cargo_name)));
-                                        })
-                                    ]
-                                ]
-                            ]
+                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Monthly cargo production and transport"))).Font(FCoreStyle::GetDefaultFontStyle("Bold", 11)) ]
                             + SVerticalBox::Slot().AutoHeight()
-                            [
-                                SNew(SBox)
-                                .HeightOverride(60.0f)
-                                [
-                                    // Actual chart for the first supplied cargo (Passengers typically)
-                                    SNew(SBox)
-                                [
-                                    // Wired chart for first supplied cargo
-                                    SNew(SOverlay)
-                                    + SOverlay::Slot()
-                                    [
-                                        SNew(STextBlock).Text_Lambda([this]()
-                                        {
-                                            const auto* PC = OwnerController.Get();
-                                            const auto* WA = PC ? PC->GetWorldActor() : nullptr;
-                                            if (!PC || !WA || PC->OpenNativeTownId < 0) return FText::GetEmpty();
-                                            const auto* Detail = WA->GetNativeTownDetail(static_cast<uint32>(PC->OpenNativeTownId));
-                                            if (!Detail || Detail->supplied_count == 0) return FText::FromString(TEXT("No data"));
-                                            const auto& S = Detail->supplied[0];
-                                            return FText::FromString(FString::Printf(TEXT("%s (%u mo)"), UTF8_TO_TCHAR(S.cargo_name), S.history_count));
-                                        })
-                                    ]
-                                ]
-                                ]
-                            ]
+                            [ BuildNativeCargoHistoryCharts(true) ]
                         ]
                         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 6.0f, 0.0f, 2.0f)
                         [
@@ -6309,7 +6368,10 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeIndustryDetailWindow()
                 [
                     SNew(SScrollBox)
                     + SScrollBox::Slot()
-                    [ SNew(STextBlock).Text(this, &STtdHudWidget::GetNativeIndustryDetailText).AutoWrapText(true) ]
+                    [
+                        SNew(SVerticalBox)
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                        [ SNew(STextBlock).Text(this, &STtdHudWidget::GetNativeIndustryDetailText).AutoWrapText(true) ]
                         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
                         [
                             SNew(SVerticalBox)
@@ -6328,21 +6390,11 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeIndustryDetailWindow()
                                 .Text(FText::FromString(TEXT("Produced cargo history")))
                             ]
                             + SVerticalBox::Slot().AutoHeight()
-                            [
-                                SNew(STextBlock)
-                                .Text_Lambda([this]()
-                                {
-                                    const auto* PC = OwnerController.Get();
-                                    const auto* WA = PC ? PC->GetWorldActor() : nullptr;
-                                    if (!PC || !WA || PC->OpenNativeIndustryId < 0) return FText::GetEmpty();
-                                    const auto* Detail = WA->GetNativeIndustryDetail(static_cast<uint32>(PC->OpenNativeIndustryId));
-                                    if (!Detail || Detail->produced_count == 0) return FText::FromString(TEXT("No produced cargo"));
-                                    const auto& P = Detail->produced[0];
-                                    if (P.history_count == 0) return FText::FromString(TEXT("No history yet"));
-                                    return FText::FromString(FString::Printf(TEXT("%s: %u months (blue=produced, orange=transported)"), UTF8_TO_TCHAR(P.cargo_name), P.history_count));
-                                })
-                            ]
+                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Monthly cargo production and transport"))).Font(FCoreStyle::GetDefaultFontStyle("Bold", 11)) ]
+                            + SVerticalBox::Slot().AutoHeight()
+                            [ BuildNativeCargoHistoryCharts(false) ]
                         ]
+                    ]
                 ]
             ]
         ];
@@ -6938,12 +6990,6 @@ FText STtdHudWidget::GetNativeTownDetailText() const
 
     if (Detail->supplied_count > 0)
     {
-        // Ensure chart helper is referenced
-        const auto& First = Detail->supplied[0];
-        (void)BuildCargoHistoryChart(First.production_history, First.transported_history, First.history_count, UTF8_TO_TCHAR(First.cargo_name));
-    }
-    if (Detail->supplied_count > 0)
-    {
         Text += FString::Printf(TEXT("Supplied (%s):\n"), PeriodName);
         for (uint32 i = 0; i < Detail->supplied_count; ++i)
         {
@@ -6954,7 +7000,7 @@ FText STtdHudWidget::GetNativeTownDetailText() const
             if (S.history_count > 0)
             {
                 Text += TEXT("    History (oldest -> recent): ");
-                const uint32 Show = FMath::Min(S.history_count, 8u);
+                const uint32 Show = FMath::Min<uint32>(S.history_count, 8u);
                 for (uint32 h = S.history_count - Show; h < S.history_count; ++h)
                 {
                     Text += FString::Printf(TEXT("%u/%u "), S.transported_history[h], S.production_history[h]);
@@ -7089,7 +7135,6 @@ FText STtdHudWidget::GetNativeIndustryDetailText() const
     if (Detail->produced_count > 0)
     {
         const auto& First = Detail->produced[0];
-        (void)BuildCargoHistoryChart(First.production_history, First.transported_history, First.history_count, UTF8_TO_TCHAR(First.cargo_name));
         Text += FString::Printf(TEXT("\nCargo produced (%s):\n"), PeriodName);
         for (uint32 i = 0; i < Detail->produced_count; ++i)
         {
@@ -7102,7 +7147,7 @@ FText STtdHudWidget::GetNativeIndustryDetailText() const
             if (P.history_count > 0)
             {
                 Text += TEXT("    History (oldest -> recent): ");
-                const uint32 Show = FMath::Min(P.history_count, 8u);
+                const uint32 Show = FMath::Min<uint32>(P.history_count, 8u);
                 for (uint32 h = P.history_count - Show; h < P.history_count; ++h)
                 {
                     Text += FString::Printf(TEXT("%u/%u "), P.transported_history[h], P.production_history[h]);

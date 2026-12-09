@@ -9,6 +9,7 @@
 #include "ttd3d_bridge.h"
 #include "ttd3d_bridge_protocol.h"
 #include "pbs.h"
+#include "misc/history_func.hpp"
 
 #if defined(_WIN32)
 
@@ -2342,6 +2343,14 @@ void ProcessQueryTownDetail(int32_t sequence) noexcept
 				row.pct_transported_last_month = static_cast<uint8_t>(ToPercent8(it->history[LAST_MONTH].PctTransported()));
 				row.production_this_month = it->history[THIS_MONTH].production;
 				row.transported_this_month = it->history[THIS_MONTH].transported;
+				row.history_count = 0;
+				for (int age = HISTORY_MONTH.periods - 1; age >= 0; --age) {
+					if (!IsValidHistory(town->valid_history, HISTORY_MONTH, age)) continue;
+					const auto history_index = row.history_count++;
+					const auto native_index = static_cast<size_t>(LAST_MONTH + age);
+					row.production_history[history_index] = it->history[native_index].production;
+					row.transported_history[history_index] = it->history[native_index].transported;
+				}
 			}
 			try {
 				CopyUtf8Text(row.cargo_name, StripOpenTTDControlCodes(GetString(cs->name)));
@@ -2515,6 +2524,14 @@ void ProcessQueryIndustryDetail(int32_t sequence) noexcept
 		row.pct_transported_last_month = static_cast<uint8_t>(ToPercent8(p.history[LAST_MONTH].PctTransported()));
 		row.production_this_month = p.history[THIS_MONTH].production;
 		row.transported_this_month = p.history[THIS_MONTH].transported;
+		row.history_count = 0;
+		for (int age = HISTORY_MONTH.periods - 1; age >= 0; --age) {
+			if (!IsValidHistory(industry->valid_history, HISTORY_MONTH, age)) continue;
+			const auto history_index = row.history_count++;
+			const auto native_index = static_cast<size_t>(LAST_MONTH + age);
+			row.production_history[history_index] = p.history[native_index].production;
+			row.transported_history[history_index] = p.history[native_index].transported;
+		}
 		if (const CargoSpec *cs = CargoSpec::Get(p.cargo); cs != nullptr) {
 			try {
 				CopyUtf8Text(row.cargo_name, StripOpenTTDControlCodes(GetString(cs->name)));

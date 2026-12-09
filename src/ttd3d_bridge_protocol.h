@@ -13,9 +13,9 @@
 
 namespace Ttd3dBridge {
 
-inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v143";
-inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v143.RequestMutex";
-inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v143.ServerMutex";
+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v144";
+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v144.RequestMutex";
+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v144.ServerMutex";
 inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
 inline constexpr uint32_t VERSION = 144;
 /** request_argument bit used by native build requests that should only quote QueryCost. */
@@ -984,14 +984,14 @@ static_assert(sizeof(NewGRFRecord) == 676);
 static_assert(sizeof(NewGRFParameterRecord) == 408);
 static_assert(sizeof(NewGRFContentRecord) == 740);
 static_assert(sizeof(SharedState::GameOptionRecord) == 5756);
-static_assert(sizeof(TownSuppliedCargoRecord) == 84);
+static_assert(sizeof(TownSuppliedCargoRecord) == 276);
 static_assert(sizeof(TownCargoGoalRecord) == 76);
 static_assert(sizeof(TownCompanyRatingRecord) == 132);
 static_assert(sizeof(TownActionRecord) == 368);
-static_assert(sizeof(TownDetailRecord) == 7232);
-static_assert(sizeof(IndustryProducedCargoRecord) == 80);
+static_assert(sizeof(TownDetailRecord) == 10304);
+static_assert(sizeof(IndustryProducedCargoRecord) == 272);
 static_assert(sizeof(IndustryAcceptedCargoRecord) == 72);
-static_assert(sizeof(IndustryDetailRecord) == 2808);
+static_assert(sizeof(IndustryDetailRecord) == 5880);
 static_assert(std::is_standard_layout_v<TileRecord>);
 static_assert(std::is_standard_layout_v<VehicleRecord>);
 static_assert(std::is_standard_layout_v<TownDetailRecord>);
@@ -1004,7 +1004,7 @@ static_assert(offsetof(SharedState, vehicles) % alignof(VehicleRecord) == 0);
 static_assert(offsetof(SharedState, vehicle_details) == 3051160);
 static_assert(offsetof(SharedState, groups) == 12881568);
 static_assert(offsetof(SharedState, engine_count) == 18296496);
-static_assert(sizeof(SharedState) == 28892520);
+static_assert(sizeof(SharedState) == 28898664);
 
 } // namespace Ttd3dBridge
 

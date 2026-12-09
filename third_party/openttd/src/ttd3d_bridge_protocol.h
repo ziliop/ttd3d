@@ -339,6 +339,7 @@ inline constexpr uint16_t INDUSTRY_ENTITY_FLAG_STOCKPILING = 1u << 1;
 inline constexpr uint16_t INDUSTRY_DETAIL_FLAG_WALLCLOCK_UNITS = 1u << 2;
 
 inline constexpr uint32_t MAX_TOWN_SUPPLIED_CARGOS = 16;
+inline constexpr uint32_t MAX_CARGO_HISTORY_MONTHS = 24;
 inline constexpr uint32_t MAX_TOWN_CARGO_GOALS = 8;
 inline constexpr uint32_t MAX_TOWN_COMPANY_RATINGS = 16;
 inline constexpr uint32_t MAX_TOWN_ACTIONS = 8;
@@ -367,11 +368,14 @@ struct NativeEntityRecord {
 struct TownSuppliedCargoRecord {
 	uint8_t cargo_type;
 	uint8_t pct_transported_last_month; // OpenTTD ToPercent8(history[LAST_MONTH].PctTransported()), 0..100.
-	uint16_t reserved;
+	uint8_t history_count; // Number of valid samples in the history arrays (0..MAX_CARGO_HISTORY_MONTHS).
+	uint8_t reserved;
 	uint32_t production_last_month;
 	uint32_t transported_last_month;
 	uint32_t production_this_month;
 	uint32_t transported_this_month;
+	uint32_t production_history[MAX_CARGO_HISTORY_MONTHS]; // Index 0 = oldest, higher = more recent.
+	uint32_t transported_history[MAX_CARGO_HISTORY_MONTHS];
 	char cargo_name[64];
 };
 
@@ -440,13 +444,14 @@ struct IndustryProducedCargoRecord {
 	uint8_t cargo_type;
 	uint8_t rate; // Native ProducedCargo::rate (0..255).
 	uint8_t pct_transported_last_month; // OpenTTD ToPercent8(history[LAST_MONTH].PctTransported()), 0..100.
-	uint8_t reserved;
+	uint8_t history_count; // Number of valid samples in the history arrays (0..MAX_CARGO_HISTORY_MONTHS).
 	uint16_t waiting;
 	uint16_t production_last_month;
 	uint16_t transported_last_month;
 	uint16_t production_this_month;
 	uint16_t transported_this_month;
-	uint16_t reserved2;
+	uint32_t production_history[MAX_CARGO_HISTORY_MONTHS]; // Index 0 = oldest, higher = more recent.
+	uint32_t transported_history[MAX_CARGO_HISTORY_MONTHS];
 	char cargo_name[64];
 };
 
@@ -975,14 +980,14 @@ static_assert(sizeof(NewGRFRecord) == 676);
 static_assert(sizeof(NewGRFParameterRecord) == 408);
 static_assert(sizeof(NewGRFContentRecord) == 740);
 static_assert(sizeof(SharedState::GameOptionRecord) == 5756);
-static_assert(sizeof(TownSuppliedCargoRecord) == 84);
+static_assert(sizeof(TownSuppliedCargoRecord) == 276);
 static_assert(sizeof(TownCargoGoalRecord) == 76);
 static_assert(sizeof(TownCompanyRatingRecord) == 132);
 static_assert(sizeof(TownActionRecord) == 368);
-static_assert(sizeof(TownDetailRecord) == 7232);
-static_assert(sizeof(IndustryProducedCargoRecord) == 80);
+static_assert(sizeof(TownDetailRecord) == 10304);
+static_assert(sizeof(IndustryProducedCargoRecord) == 272);
 static_assert(sizeof(IndustryAcceptedCargoRecord) == 72);
-static_assert(sizeof(IndustryDetailRecord) == 2808);
+static_assert(sizeof(IndustryDetailRecord) == 5880);
 static_assert(std::is_standard_layout_v<TileRecord>);
 static_assert(std::is_standard_layout_v<VehicleRecord>);
 static_assert(std::is_standard_layout_v<TownDetailRecord>);
@@ -995,7 +1000,7 @@ static_assert(offsetof(SharedState, vehicles) % alignof(VehicleRecord) == 0);
 static_assert(offsetof(SharedState, vehicle_details) == 3051160);
 static_assert(offsetof(SharedState, groups) == 12881568);
 static_assert(offsetof(SharedState, engine_count) == 18296496);
-static_assert(sizeof(SharedState) == 28892520);
+static_assert(sizeof(SharedState) == 28898664);
 
 } // namespace Ttd3dBridge
 

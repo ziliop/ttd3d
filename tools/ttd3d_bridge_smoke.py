@@ -416,6 +416,8 @@ for _cls, _expected in (
     if ctypes.sizeof(_cls) != _expected:
         raise RuntimeError(f"Python {_cls.__name__} ABI mismatch: {ctypes.sizeof(_cls)} != {_expected}")
 
+MAX_CARGO_HISTORY_MONTHS = 24
+
 
 class SharedState(ctypes.Structure):
     _fields_ = [
@@ -536,13 +538,13 @@ class SharedState(ctypes.Structure):
     ]
 
 
-if ctypes.sizeof(SharedState) != 28892520:
-    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != 28892520")
+if ctypes.sizeof(SharedState) != 28898664:
+    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != 28898664")
 
 
-MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v143"
-REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v143.RequestMutex"
-SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v143.ServerMutex"
+MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v144"
+REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v144.RequestMutex"
+SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v144.ServerMutex"
 FILE_MAP_ALL_ACCESS = 0xF001F
 EXPECTED_MAGIC = 0x33445454
 EXPECTED_VERSION = 144
@@ -1724,7 +1726,9 @@ def main() -> int:
                     time.sleep(0.02)
                 ready = (state.response_sequence == sequence and state.status == 18 and
                          state.town_detail.supplied_count <= 16 and state.town_detail.goal_count <= 8 and
-                         state.town_detail.rating_count <= 16 and state.town_detail.action_count <= 8)
+                         state.town_detail.rating_count <= 16 and state.town_detail.action_count <= 8 and
+                         all(state.town_detail.supplied[i].history_count <= MAX_CARGO_HISTORY_MONTHS
+                             for i in range(state.town_detail.supplied_count)))
                 detail = TownDetailRecord.from_buffer_copy(state.town_detail) if ready else None
                 kernel32.ReleaseMutex(request_mutex)
                 owns_request_mutex = False
@@ -1749,7 +1753,9 @@ def main() -> int:
                 while state.response_sequence != sequence and time.monotonic() < deadline:
                     time.sleep(0.02)
                 ready = (state.response_sequence == sequence and state.status == 19 and
-                         state.industry_detail.produced_count <= 16 and state.industry_detail.accepted_count <= 16)
+                         state.industry_detail.produced_count <= 16 and state.industry_detail.accepted_count <= 16 and
+                         all(state.industry_detail.produced[i].history_count <= MAX_CARGO_HISTORY_MONTHS
+                             for i in range(state.industry_detail.produced_count)))
                 detail = IndustryDetailRecord.from_buffer_copy(state.industry_detail) if ready else None
                 kernel32.ReleaseMutex(request_mutex)
                 owns_request_mutex = False
@@ -2244,16 +2250,18 @@ def main() -> int:
                     raise RuntimeError(f"NativeEntityRecord town flags {sample_town.reserved:#x} disagree with QueryTownDetail {town_detail.flags:#x}")
                 if town_detail.supplied_count < 2:
                     raise RuntimeError(f"QueryTownDetail expected Passengers & Mail supplied entries, got {town_detail.supplied_count}")
-                for sup in town_detail.supplied[:town_detail.supplied_count]:
-                    if sup.history_count > 24:
-                        raise RuntimeError(f"history_count {sup.history_count} exceeds 24")
-                    if sup.history_count > 0 and (sup.production_history[sup.history_count-1] != sup.production_last_month):
-                        pass  # allow; last sample should be recent but not strictly enforced here
                 for sup_idx in range(town_detail.supplied_count):
                     sup = town_detail.supplied[sup_idx]
                     sup_name = bytes(sup.cargo_name).split(b"\0", 1)[0].decode("utf-8")
                     if not sup_name or sup.pct_transported_last_month > 100:
                         raise RuntimeError(f"Invalid town supplied cargo row: name={sup_name!r}, pct={sup.pct_transported_last_month}")
+                    if sup.history_count > MAX_CARGO_HISTORY_MONTHS:
+                        raise RuntimeError(f"Town supplied history has invalid count {sup.history_count}")
+                    if sup.history_count:
+                        newest = sup.history_count - 1
+                        if (sup.production_history[newest] != sup.production_last_month or
+                                sup.transported_history[newest] != sup.transported_last_month):
+                            raise RuntimeError(f"Town {sup_name} newest completed history sample disagrees with last-month totals")
                 if town_detail.action_count != 8:
                     raise RuntimeError(f"QueryTownDetail expected 8 Local Authority actions, got {town_detail.action_count}")
                 for act_idx in range(town_detail.action_count):
@@ -2263,7 +2271,7 @@ def main() -> int:
                     if act.action != act_idx or act.cost <= 0 or not act_name or not act_desc:
                         raise RuntimeError(f"Invalid Local Authority action record {act_idx}: cost={act.cost}, name={act_name!r}")
                 invalid_town = request_town_detail(65000)
-                if invalid_town.valid != 0:
+                if invalid_town.valid != 0 or invalid_town.supplied_count != 0:
                     raise RuntimeError("QueryTownDetail returned valid=1 for nonexistent town 65000")
 
                 producing_ind = next((row for row in ind_rows if ((row.metric_c >> 16) & 0xFF) > 0), None)
@@ -2288,6 +2296,13 @@ def main() -> int:
                         p_name = bytes(p.cargo_name).split(b"\0", 1)[0].decode("utf-8")
                         if p.cargo_type >= 64 or not p_name or p.pct_transported_last_month > 100:
                             raise RuntimeError(f"Invalid produced cargo row on industry {ind_row.id}: {p_name!r}")
+                        if p.history_count > MAX_CARGO_HISTORY_MONTHS:
+                            raise RuntimeError(f"Industry produced history has invalid count {p.history_count}")
+                        if p.history_count:
+                            newest = p.history_count - 1
+                            if (p.production_history[newest] != p.production_last_month or
+                                    p.transported_history[newest] != p.transported_last_month):
+                                raise RuntimeError(f"Industry {p_name} newest completed history sample disagrees with last-month totals")
                         rate_sum += p.rate
                         waiting_sum += p.waiting
                         prod_mask |= 1 << p.cargo_type
@@ -2303,7 +2318,7 @@ def main() -> int:
                     if prod_mask != ind_row.cargo_rating_mask or acc_mask != ind_row.cargo_acceptance_mask:
                         raise RuntimeError("Industry per-cargo masks disagree with NativeEntityRecord masks")
                 invalid_ind = request_industry_detail(65000)
-                if invalid_ind.valid != 0:
+                if invalid_ind.valid != 0 or invalid_ind.produced_count != 0:
                     raise RuntimeError("QueryIndustryDetail returned valid=1 for nonexistent industry 65000")
 
                 if args.mode == "dedicated":

@@ -389,6 +389,7 @@ index 000000000000..c105b50307fb
 +#include "ttd3d_bridge.h"
 +#include "ttd3d_bridge_protocol.h"
 +#include "pbs.h"
++#include "misc/history_func.hpp"
 +
 +#if defined(_WIN32)
 +
@@ -2724,15 +2725,13 @@ index 000000000000..c105b50307fb
 +				row.transported_this_month = it->history[THIS_MONTH].transported;
 +				// Fill recent history samples (oldest first after reverse).
 +				row.history_count = 0;
-+				for (int i = 0; i < Ttd3dBridge::MAX_CARGO_HISTORY_MONTHS; ++i) {
-+					const int idx = LAST_MONTH - i;
-+					if (idx < 0) break;
-+					row.production_history[row.history_count] = it->history[idx].production;
-+					row.transported_history[row.history_count] = it->history[idx].transported;
-+					++row.history_count;
++				for (int age = HISTORY_MONTH.periods - 1; age >= 0; --age) {
++					if (!IsValidHistory(town->valid_history, HISTORY_MONTH, age)) continue;
++					const auto history_index = row.history_count++;
++					const auto native_index = static_cast<size_t>(LAST_MONTH + age);
++					row.production_history[history_index] = it->history[native_index].production;
++					row.transported_history[history_index] = it->history[native_index].transported;
 +				}
-+				std::reverse(row.production_history, row.production_history + row.history_count);
-+				std::reverse(row.transported_history, row.transported_history + row.history_count);
 +			}
 +			try {
 +				CopyUtf8Text(row.cargo_name, StripOpenTTDControlCodes(GetString(cs->name)));
@@ -2908,15 +2907,13 @@ index 000000000000..c105b50307fb
 +		row.transported_this_month = p.history[THIS_MONTH].transported;
 +		// Fill recent history samples
 +		row.history_count = 0;
-+		for (int i = 0; i < Ttd3dBridge::MAX_CARGO_HISTORY_MONTHS; ++i) {
-+			const int idx = LAST_MONTH - i;
-+			if (idx < 0) break;
-+			row.production_history[row.history_count] = p.history[idx].production;
-+			row.transported_history[row.history_count] = p.history[idx].transported;
-+			++row.history_count;
++		for (int age = HISTORY_MONTH.periods - 1; age >= 0; --age) {
++			if (!IsValidHistory(industry->valid_history, HISTORY_MONTH, age)) continue;
++			const auto history_index = row.history_count++;
++			const auto native_index = static_cast<size_t>(LAST_MONTH + age);
++			row.production_history[history_index] = p.history[native_index].production;
++			row.transported_history[history_index] = p.history[native_index].transported;
 +		}
-+		std::reverse(row.production_history, row.production_history + row.history_count);
-+		std::reverse(row.transported_history, row.transported_history + row.history_count);
 +		if (const CargoSpec *cs = CargoSpec::Get(p.cargo); cs != nullptr) {
 +			try {
 +				CopyUtf8Text(row.cargo_name, StripOpenTTDControlCodes(GetString(cs->name)));
@@ -6368,6 +6365,7 @@ index 000000000000..905d9d22bd5b
 +inline constexpr uint16_t INDUSTRY_DETAIL_FLAG_WALLCLOCK_UNITS = 1u << 2;
 +
 +inline constexpr uint32_t MAX_TOWN_SUPPLIED_CARGOS = 16;
++inline constexpr uint32_t MAX_CARGO_HISTORY_MONTHS = 24;
 +inline constexpr uint32_t MAX_TOWN_CARGO_GOALS = 8;
 +inline constexpr uint32_t MAX_TOWN_COMPANY_RATINGS = 16;
 +inline constexpr uint32_t MAX_TOWN_ACTIONS = 8;
@@ -6396,11 +6394,14 @@ index 000000000000..905d9d22bd5b
 +struct TownSuppliedCargoRecord {
 +	uint8_t cargo_type;
 +	uint8_t pct_transported_last_month; // OpenTTD ToPercent8(history[LAST_MONTH].PctTransported()), 0..100.
-+	uint16_t reserved;
++	uint8_t history_count; // Number of valid samples in the history arrays (0..MAX_CARGO_HISTORY_MONTHS).
++	uint8_t reserved;
 +	uint32_t production_last_month;
 +	uint32_t transported_last_month;
 +	uint32_t production_this_month;
 +	uint32_t transported_this_month;
++	uint32_t production_history[MAX_CARGO_HISTORY_MONTHS]; // Index 0 = oldest, higher = more recent.
++	uint32_t transported_history[MAX_CARGO_HISTORY_MONTHS];
 +	char cargo_name[64];
 +};
 +
@@ -6469,13 +6470,14 @@ index 000000000000..905d9d22bd5b
 +	uint8_t cargo_type;
 +	uint8_t rate; // Native ProducedCargo::rate (0..255).
 +	uint8_t pct_transported_last_month; // OpenTTD ToPercent8(history[LAST_MONTH].PctTransported()), 0..100.
-+	uint8_t reserved;
++	uint8_t history_count; // Number of valid samples in the history arrays (0..MAX_CARGO_HISTORY_MONTHS).
 +	uint16_t waiting;
 +	uint16_t production_last_month;
 +	uint16_t transported_last_month;
 +	uint16_t production_this_month;
 +	uint16_t transported_this_month;
-+	uint16_t reserved2;
++	uint32_t production_history[MAX_CARGO_HISTORY_MONTHS]; // Index 0 = oldest, higher = more recent.
++	uint32_t transported_history[MAX_CARGO_HISTORY_MONTHS];
 +	char cargo_name[64];
 +};
 +
@@ -7004,14 +7006,14 @@ index 000000000000..905d9d22bd5b
 +static_assert(sizeof(NewGRFParameterRecord) == 408);
 +static_assert(sizeof(NewGRFContentRecord) == 740);
 +static_assert(sizeof(SharedState::GameOptionRecord) == 5756);
-+static_assert(sizeof(TownSuppliedCargoRecord) == 84);
++static_assert(sizeof(TownSuppliedCargoRecord) == 276);
 +static_assert(sizeof(TownCargoGoalRecord) == 76);
 +static_assert(sizeof(TownCompanyRatingRecord) == 132);
 +static_assert(sizeof(TownActionRecord) == 368);
-+static_assert(sizeof(TownDetailRecord) == 7232);
-+static_assert(sizeof(IndustryProducedCargoRecord) == 80);
++static_assert(sizeof(TownDetailRecord) == 10304);
++static_assert(sizeof(IndustryProducedCargoRecord) == 272);
 +static_assert(sizeof(IndustryAcceptedCargoRecord) == 72);
-+static_assert(sizeof(IndustryDetailRecord) == 2808);
++static_assert(sizeof(IndustryDetailRecord) == 5880);
 +static_assert(std::is_standard_layout_v<TileRecord>);
 +static_assert(std::is_standard_layout_v<VehicleRecord>);
 +static_assert(std::is_standard_layout_v<TownDetailRecord>);
@@ -7024,7 +7026,7 @@ index 000000000000..905d9d22bd5b
 +static_assert(offsetof(SharedState, vehicle_details) == 3051160);
 +static_assert(offsetof(SharedState, groups) == 12881568);
 +static_assert(offsetof(SharedState, engine_count) == 18296496);
-+static_assert(sizeof(SharedState) == 28892520);
++static_assert(sizeof(SharedState) == 28898664);
 +
 +} // namespace Ttd3dBridge
 +
