@@ -17,12 +17,13 @@ enum class AirportArchetype : uint8_t {
     CityAirport = 1,         // Ref 6x6 (AT_LARGE=1 City 6x6, AT_METROPOLITAN=3 Metropolitan 6x6)
     InternationalHub = 2,    // Ref 7x7 (AT_INTERNATIONAL=4 International 7x7)
     IntercontinentalHub = 3, // Ref 9x11 (AT_INTERCON=7 Intercontinental 9x11)
-    Heliport = 4,            // Ref 1x1 (AT_HELIPORT=2, AT_OILRIG=9; no runway)
+    Heliport = 4,            // Ref 1x1 (AT_HELIPORT=2; no runway)
     Helidepot = 5,           // Ref 2x2 (AT_HELIDEPOT=6; no runway)
     Helistation = 6,         // Ref 4x2 (AT_HELISTATION=8; no runway)
+    OilRig = 7,              // Ref 1x1 (AT_OILRIG=9 / StationType::Oilrig; offshore rig with derrick & helipad, no runway)
 };
 
-inline constexpr size_t kAirportArchetypeCount = 7u;
+inline constexpr size_t kAirportArchetypeCount = 8u;
 
 inline constexpr std::array<AirportArchetype, kAirportArchetypeCount> kAllAirportArchetypes = {
     AirportArchetype::SmallAirfield,
@@ -32,6 +33,7 @@ inline constexpr std::array<AirportArchetype, kAirportArchetypeCount> kAllAirpor
     AirportArchetype::Heliport,
     AirportArchetype::Helidepot,
     AirportArchetype::Helistation,
+    AirportArchetype::OilRig,
 };
 
 struct AirportArchetypeSpec {
@@ -118,6 +120,11 @@ class FacilityModels {
 public:
     static constexpr float kReferenceTileSizeCm = 1600.0f;
     static constexpr float kReferenceHeightStepCm = 200.0f;
+    static constexpr uint8_t kOpenTtdAirportTypeOilRig = 9u;     // OpenTTD AT_OILRIG
+    static constexpr uint8_t kOpenTtdStationTypeAirport = 1u;    // OpenTTD StationType::Airport
+    static constexpr uint8_t kOpenTtdStationTypeOilRig = 4u;     // OpenTTD StationType::Oilrig
+    static constexpr uint8_t kOpenTtdStationTypeDock = 5u;       // OpenTTD StationType::Dock
+    static constexpr uint8_t kOpenTtdIndustryTypeOilRig = 5u;    // OpenTTD IT_OIL_RIG
 
     /// Returns static archetype reference dimensions and runway flag.
     [[nodiscard]] static AirportArchetypeSpec GetAirportArchetypeSpec(AirportArchetype archetype) noexcept;

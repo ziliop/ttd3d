@@ -704,6 +704,111 @@ MeshData BuildIntercontinentalHubMesh() {
     return m;
 }
 
+MeshData BuildOilRigMesh() {
+    MeshData m;
+    const Vec3f jacket_steel{0.26f, 0.30f, 0.34f};
+    const Vec3f splash_yellow{0.88f, 0.68f, 0.14f};
+    const Vec3f deck_steel{0.34f, 0.37f, 0.40f};
+    const Vec3f rail_yellow{0.90f, 0.72f, 0.16f};
+    const Vec3f derrick_steel{0.44f, 0.47f, 0.50f};
+    const Vec3f crown_orange{0.86f, 0.28f, 0.14f};
+    const Vec3f quarters_wall{0.72f, 0.74f, 0.75f};
+    const Vec3f quarters_roof{0.28f, 0.35f, 0.42f};
+    const Vec3f glass{0.18f, 0.36f, 0.50f};
+    const Vec3f tank_steel{0.60f, 0.62f, 0.64f};
+    const Vec3f crane_yellow{0.86f, 0.62f, 0.14f};
+    const Vec3f flare_tip{0.96f, 0.54f, 0.12f};
+
+    // 1x1 offshore oil rig platform (1600x1600 cm) anchored at sea level Z = 0,
+    // matching OpenTTD AT_OILRIG (1x1 station tile, helipad delta_z = 54 => 1350 cm).
+
+    // 1. Open offshore steel jacket legs + splash-zone collars + cross-bracing (z = 0..380 cm).
+    for (float lx : {-520.0f, 520.0f}) {
+        for (float ly : {-520.0f, 520.0f}) {
+            AppendCylinderZ(m, {lx, ly, 0.0f}, 72.0f, 66.0f, 110.0f, 10, splash_yellow);
+            AppendCylinderZ(m, {lx, ly, 110.0f}, 62.0f, 58.0f, 290.0f, 10, jacket_steel);
+        }
+    }
+    // Horizontal jacket bracing beams above water (leaving open clearance beneath deck)
+    for (float bz : {180.0f, 340.0f}) {
+        AppendBoxMinMax(m, {-520.0f, -545.0f, bz}, {520.0f, -495.0f, bz + 44.0f}, jacket_steel);
+        AppendBoxMinMax(m, {-520.0f, 495.0f, bz}, {520.0f, 545.0f, bz + 44.0f}, jacket_steel);
+        AppendBoxMinMax(m, {-545.0f, -520.0f, bz}, {-495.0f, 520.0f, bz + 44.0f}, jacket_steel);
+        AppendBoxMinMax(m, {495.0f, -520.0f, bz}, {545.0f, 520.0f, bz + 44.0f}, jacket_steel);
+    }
+    // Central wellhead conductor riser pipes descending to waterline
+    AppendCylinderZ(m, {-190.0f, -180.0f, 0.0f}, 34.0f, 34.0f, 390.0f, 8, jacket_steel);
+    AppendCylinderZ(m, {-90.0f, -180.0f, 0.0f}, 34.0f, 34.0f, 390.0f, 8, jacket_steel);
+
+    // 2. Elevated industrial main platform deck (z = 380..450 cm) and perimeter safety curbs.
+    AppendBoxMinMax(m, {-720.0f, -720.0f, 380.0f}, {720.0f, 720.0f, 450.0f}, deck_steel);
+    AppendBoxMinMax(m, {-720.0f, -720.0f, 450.0f}, {720.0f, -688.0f, 514.0f}, rail_yellow);
+    AppendBoxMinMax(m, {-720.0f, 688.0f, 450.0f}, {720.0f, 720.0f, 514.0f}, rail_yellow);
+    AppendBoxMinMax(m, {-720.0f, -688.0f, 450.0f}, {-688.0f, 688.0f, 514.0f}, rail_yellow);
+    AppendBoxMinMax(m, {688.0f, -688.0f, 450.0f}, {720.0f, 688.0f, 514.0f}, rail_yellow);
+
+    // 3. Tall tapered steel lattice drilling derrick tower (z = 450..1890 cm).
+    constexpr float dx = -140.0f;
+    constexpr float dy = -160.0f;
+    AppendBoxMinMax(m, {dx - 260.0f, dy - 260.0f, 450.0f}, {dx + 260.0f, dy + 260.0f, 630.0f}, jacket_steel);
+    constexpr int32_t kDerrickTiers = 4;
+    for (int32_t tier = 0; tier < kDerrickTiers; ++tier) {
+        const float z0 = 630.0f + static_cast<float>(tier) * 285.0f;
+        const float z1 = z0 + 285.0f;
+        const float half_span = 215.0f - static_cast<float>(tier) * 38.0f;
+        const float col_half = 24.0f - static_cast<float>(tier) * 2.0f;
+        for (float sx : {-1.0f, 1.0f}) {
+            for (float sy : {-1.0f, 1.0f}) {
+                AppendBoxMinMax(
+                    m,
+                    {dx + sx * half_span - col_half, dy + sy * half_span - col_half, z0},
+                    {dx + sx * half_span + col_half, dy + sy * half_span + col_half, z1},
+                    derrick_steel);
+            }
+        }
+        // Horizontal truss girts at top of each derrick tier
+        AppendBoxMinMax(m, {dx - half_span, dy - half_span - 14.0f, z1 - 30.0f}, {dx + half_span, dy - half_span + 14.0f, z1}, derrick_steel);
+        AppendBoxMinMax(m, {dx - half_span, dy + half_span - 14.0f, z1 - 30.0f}, {dx + half_span, dy + half_span + 14.0f, z1}, derrick_steel);
+        AppendBoxMinMax(m, {dx - half_span - 14.0f, dy - half_span, z1 - 30.0f}, {dx - half_span + 14.0f, dy + half_span, z1}, derrick_steel);
+        AppendBoxMinMax(m, {dx + half_span - 14.0f, dy - half_span, z1 - 30.0f}, {dx + half_span + 14.0f, dy + half_span, z1}, derrick_steel);
+    }
+    // Crown block and high-visibility beacon atop the derrick (z = 1770..1890 cm)
+    AppendBoxMinMax(m, {dx - 110.0f, dy - 110.0f, 1770.0f}, {dx + 110.0f, dy + 110.0f, 1845.0f}, crown_orange);
+    AppendCylinderZ(m, {dx, dy, 1845.0f}, 24.0f, 18.0f, 48.0f, 8, flare_tip);
+
+    // 4. Two-story marine living quarters & control module on +Y / -X deck quadrant.
+    AppendBoxMinMax(m, {-640.0f, 220.0f, 450.0f}, {40.0f, 640.0f, 920.0f}, quarters_wall);
+    AppendBoxMinMax(m, {-654.0f, 208.0f, 920.0f}, {54.0f, 654.0f, 964.0f}, quarters_roof);
+    AppendBoxMinMax(m, {-648.0f, 212.0f, 650.0f}, {48.0f, 648.0f, 704.0f}, crown_orange);
+    AppendBoxMinMax(m, {-560.0f, 210.0f, 740.0f}, {-40.0f, 650.0f, 855.0f}, glass);
+
+    // 5. Cylindrical crude oil storage & separator tanks on +X / -Y deck quadrant.
+    AppendCylinderZ(m, {360.0f, -430.0f, 450.0f}, 145.0f, 145.0f, 340.0f, 12, tank_steel);
+    AppendCylinderZ(m, {360.0f, -120.0f, 450.0f}, 135.0f, 135.0f, 310.0f, 12, ShadeColor(tank_steel, 0.92f));
+    AppendBoxMinMax(m, {120.0f, -440.0f, 520.0f}, {360.0f, -120.0f, 565.0f}, jacket_steel);
+
+    // 6. Offshore deck crane on -X / -Y corner and gas flare stack on +X / -Y corner.
+    AppendCylinderZ(m, {-560.0f, -540.0f, 450.0f}, 54.0f, 46.0f, 230.0f, 8, crane_yellow);
+    AppendBoxMinMax(m, {-600.0f, -580.0f, 650.0f}, {-460.0f, -480.0f, 745.0f}, crane_yellow);
+    AppendBoxMinMax(m, {-560.0f, -565.0f, 745.0f}, {-240.0f, -515.0f, 790.0f}, crane_yellow);
+
+    AppendCylinderZ(m, {590.0f, -590.0f, 450.0f}, 36.0f, 20.0f, 680.0f, 8, jacket_steel);
+    AppendCylinderZ(m, {590.0f, -590.0f, 1130.0f}, 38.0f, 8.0f, 95.0f, 8, flare_tip);
+
+    // 7. Integrated elevated offshore helipad on the +X / +Y quadrant as a feature of the rig
+    //    (surface at z = 1340..1362 cm, matching OpenTTD oilrig delta_z = 54 => 1350 cm).
+    constexpr float hx = 340.0f;
+    constexpr float hy = 340.0f;
+    for (float sx : {-1.0f, 1.0f}) {
+        for (float sy : {-1.0f, 1.0f}) {
+            AppendCylinderZ(m, {hx + sx * 190.0f, hy + sy * 190.0f, 450.0f}, 28.0f, 24.0f, 850.0f, 8, jacket_steel);
+        }
+    }
+    AppendBoxMinMax(m, {hx - 350.0f, hy - 350.0f, 1280.0f}, {hx + 350.0f, hy + 350.0f, 1340.0f}, deck_steel);
+    AppendHelipadMarking(m, hx, hy, 1340.0f, 310.0f);
+    return m;
+}
+
 }  // namespace
 
 AirportArchetypeSpec FacilityModels::GetAirportArchetypeSpec(AirportArchetype archetype) noexcept {
@@ -715,6 +820,7 @@ AirportArchetypeSpec FacilityModels::GetAirportArchetypeSpec(AirportArchetype ar
         case AirportArchetype::Heliport:            return {archetype, 1u, 1u, false};
         case AirportArchetype::Helidepot:           return {archetype, 2u, 2u, false};
         case AirportArchetype::Helistation:         return {archetype, 4u, 2u, false};
+        case AirportArchetype::OilRig:              return {archetype, 1u, 1u, false};
         default:                                    return {AirportArchetype::SmallAirfield, 4u, 3u, true};
     }
 }
@@ -795,6 +901,12 @@ AirportArchetype FacilityModels::SelectAirportArchetype(
     const uint8_t sx = std::max<uint8_t>(unrotated_tiles.size_x, 1u);
     const uint8_t sy = std::max<uint8_t>(unrotated_tiles.size_y, 1u);
 
+    // OpenTTD AT_OILRIG (9) is a 1x1 offshore oil rig station/industry facility,
+    // distinct from the urban AT_HELIPORT (2) tower pad.
+    if (native_airport_type == kOpenTtdAirportOilrig && sx <= 3u && sy <= 3u) {
+        return AirportArchetype::OilRig;
+    }
+
     if (sx <= 1u && sy <= 1u) {
         return AirportArchetype::Heliport;
     }
@@ -804,7 +916,6 @@ AirportArchetype FacilityModels::SelectAirportArchetype(
     // a NewGRF overrode a vanilla slot with a different class of footprint.
     switch (native_airport_type) {
         case kOpenTtdAirportHeliport:
-        case kOpenTtdAirportOilrig:
             if (sx <= 2u && sy <= 2u) return AirportArchetype::Helidepot;
             break;
         case kOpenTtdAirportHelidepot:
@@ -1058,6 +1169,7 @@ MeshData FacilityModels::BuildAirportMesh(AirportArchetype archetype) {
         case AirportArchetype::Heliport:            return BuildHeliportMesh();
         case AirportArchetype::Helidepot:           return BuildHelidepotMesh();
         case AirportArchetype::Helistation:         return BuildHelistationMesh();
+        case AirportArchetype::OilRig:              return BuildOilRigMesh();
         default:                                    return BuildSmallAirfieldMesh();
     }
 }

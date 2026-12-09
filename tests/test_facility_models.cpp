@@ -193,6 +193,86 @@ TEST_CASE("FacilityModels heliport archetypes have no runway geometry and fit na
     CHECK(hs_bounds.Size().y <= 2.0f * FacilityModels::kReferenceTileSizeCm);
 }
 
+TEST_CASE("FacilityModels AT_OILRIG maps to distinct offshore OilRig archetype and geometry separate from Heliport",
+          "[presentation_3d][facilities][airport][oilrig]") {
+    constexpr float kTile = FacilityModels::kReferenceTileSizeCm;
+
+    // AT_OILRIG (9) must map to OilRig while AT_HELIPORT (2) stays Heliport, both 1x1 without a runway.
+    CHECK(FacilityModels::SelectAirportArchetype(FacilityModels::kOpenTtdAirportTypeOilRig, {1u, 1u}) ==
+          AirportArchetype::OilRig);
+    CHECK(FacilityModels::SelectAirportArchetype(2u, {1u, 1u}) == AirportArchetype::Heliport);
+    CHECK_FALSE(FacilityModels::GetAirportArchetypeSpec(AirportArchetype::OilRig).has_runway);
+    CHECK(FacilityModels::GetAirportArchetypeSpec(AirportArchetype::OilRig).ref_size_x == 1u);
+    CHECK(FacilityModels::GetAirportArchetypeSpec(AirportArchetype::OilRig).ref_size_y == 1u);
+
+    AirportPlacementInput rig_in{};
+    rig_in.native_airport_type = FacilityModels::kOpenTtdAirportTypeOilRig;
+    rig_in.native_rotation = 0u;
+    rig_in.catalog_size_x = 1u;
+    rig_in.catalog_size_y = 1u;
+    rig_in.observed = {30, 45, 30, 45, 0.0f};
+    rig_in.tile_size_cm = kTile;
+
+    const AirportPlacement rig_place = FacilityModels::ComputeAirportPlacement(rig_in);
+    CHECK(rig_place.archetype == AirportArchetype::OilRig);
+    CHECK(rig_place.anchor_tile_x == 30);
+    CHECK(rig_place.anchor_tile_y == 45);
+    CHECK(rig_place.placed_tiles.size_x == 1u);
+    CHECK(rig_place.placed_tiles.size_y == 1u);
+    CHECK(rig_place.world_center.x == Approx(30.5f * kTile));
+    CHECK(rig_place.world_center.y == Approx(45.5f * kTile));
+    CHECK(rig_place.world_center.z == Approx(0.0f));
+    CHECK(rig_place.scale.x == Approx(1.0f));
+    CHECK(rig_place.scale.y == Approx(1.0f));
+    CHECK(rig_place.scale.z == Approx(1.0f));
+
+    // Verify OilRig mesh is genuinely an offshore rig structure distinct from the urban Heliport mesh.
+    const MeshData rig_mesh = FacilityModels::BuildAirportMesh(AirportArchetype::OilRig);
+    const MeshData heli_mesh = FacilityModels::BuildAirportMesh(AirportArchetype::Heliport);
+    const FacilityBounds rig_bounds = FacilityModels::ComputeBounds(rig_mesh);
+    const FacilityBounds heli_bounds = FacilityModels::ComputeBounds(heli_mesh);
+
+    CHECK_FALSE(HasAsphaltRunwayBand(rig_mesh, -800.0f, 800.0f, 800.0f));
+    CHECK(rig_bounds.min_point.z == Approx(0.0f).margin(1e-3f));
+    CHECK(rig_bounds.Size().x <= kTile);
+    CHECK(rig_bounds.Size().y <= kTile);
+
+    // Tall drilling derrick towers clearly above the urban Heliport rooftop pad.
+    CHECK(rig_bounds.max_point.z >= 1840.0f);
+    CHECK(rig_bounds.max_point.z > heli_bounds.max_point.z + 250.0f);
+    CHECK(rig_mesh.positions.size() != heli_mesh.positions.size());
+
+    // Offshore rig features an elevated deck above open jacket legs: no solid street podium at z <= 50
+    // spanning the outer corners (+/-700), unlike the grounded Heliport podium.
+    bool rig_has_wide_ground_podium = false;
+    bool heli_has_wide_ground_podium = false;
+    for (const Vec3f& p : rig_mesh.positions) {
+        if (p.z <= 50.0f && std::abs(p.x) > 650.0f && std::abs(p.y) > 650.0f) {
+            rig_has_wide_ground_podium = true;
+        }
+    }
+    for (const Vec3f& p : heli_mesh.positions) {
+        if (p.z <= 50.0f && std::abs(p.x) > 650.0f && std::abs(p.y) > 650.0f) {
+            heli_has_wide_ground_podium = true;
+        }
+    }
+    CHECK_FALSE(rig_has_wide_ground_podium);
+    CHECK(heli_has_wide_ground_podium);
+
+    // Oil rig includes a legible offset helipad feature near OpenTTD delta_z = 54 (1350 cm) in +X/+Y.
+    bool rig_has_offset_helipad_marking = false;
+    for (size_t i = 0; i < rig_mesh.positions.size(); ++i) {
+        const Vec3f& p = rig_mesh.positions[i];
+        const Vec3f& c = rig_mesh.colors[i];
+        const bool is_yellow_or_white = (c.x > 0.88f && c.y > 0.72f);
+        if (is_yellow_or_white && p.x > 100.0f && p.y > 100.0f && p.z >= 1345.0f && p.z <= 1375.0f) {
+            rig_has_offset_helipad_marking = true;
+            break;
+        }
+    }
+    CHECK(rig_has_offset_helipad_marking);
+}
+
 TEST_CASE("FacilityModels runway-bearing airport archetypes match OpenTTD Direction::N runway placement",
           "[presentation_3d][facilities][airport]") {
     const MeshData small = FacilityModels::BuildAirportMesh(AirportArchetype::SmallAirfield);
@@ -334,7 +414,7 @@ TEST_CASE("FacilityModels resolves vanilla, joined-station, chunk-clipped, and N
         {6u, 2u, 2u,  AirportArchetype::Helidepot,           1.0f},
         {7u, 9u, 11u, AirportArchetype::IntercontinentalHub, 1.0f},
         {8u, 4u, 2u,  AirportArchetype::Helistation,         1.0f},
-        {9u, 1u, 1u,  AirportArchetype::Heliport,            1.0f},
+        {9u, 1u, 1u,  AirportArchetype::OilRig,              1.0f},
     }};
     for (const auto& v : vanilla) {
         const TileSpan2D span = FacilityModels::VanillaAirportUnrotatedTiles(v.type);
