@@ -2043,8 +2043,8 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         SetToast(NativeClientNameFeedback);
     }
 
-    if (bNativeMapSignCommandPending && PendingNativeActions.IsEmpty() && !NativeOpenTTDClient->HasOutstandingRequest())
-        bNativeMapSignCommandPending = false;
+    if (NativeMapSignRequest.ExpireLostSubmission(NativeOpenTTDClient->GetOutstandingSequence()))
+        SetToast(TEXT("OpenTTD did not complete the sign request."));
 
     FTtdOpenTTDRegionSnapshot NewSnapshot;
     if (NativeOpenTTDClient->TryConsume(NewSnapshot))
@@ -3107,7 +3107,7 @@ bool ATtdGameWorldActor::RequestNativeRailDepot(ttd3d::sim::TileCoord Tile, uint
 }
 
 bool ATtdGameWorldActor::QueueNativeAction(TFunction<bool()>&& Submit, [[maybe_unused]] const FString& SuccessMessage,
-    const FString& FailureMessage, uint32 TownRenameId)
+    const FString& FailureMessage, uint32 TownRenameId, TFunction<void()> OnDiscard)
 {
     // Never carry commands across a bridge outage. A pending action belongs to
     // the session in which it was requested and must not execute after recovery.
@@ -3120,25 +3120,26 @@ bool ATtdGameWorldActor::QueueNativeAction(TFunction<bool()>&& Submit, [[maybe_u
     // SuccessMessage describes submission progress only. The authoritative
     // completion/rejection toast comes from TryConsumeCommand after OpenTTD
     // has actually executed the request, so never surface it as a result here.
-    PendingNativeActions.Add({MoveTemp(Submit), FailureMessage, 0.0f, TownRenameId});
+    PendingNativeActions.Add({MoveTemp(Submit), FailureMessage, 0.0f, TownRenameId, MoveTemp(OnDiscard)});
     SetToast(FString::Printf(TEXT("Queued action. Waiting for OpenTTD to finish its current request (%d queued)."),
         PendingNativeActions.Num()));
     return true;
 }
 
 bool ATtdGameWorldActor::SubmitOrQueueNativeAction(TFunction<bool()>&& Submit,
-    [[maybe_unused]] const FString& SuccessMessage, const FString& FailureMessage, uint32 TownRenameId)
+    [[maybe_unused]] const FString& SuccessMessage, const FString& FailureMessage, uint32 TownRenameId,
+    TFunction<void()> OnDiscard)
 {
     if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || !NativeOpenTTDClient->IsConnected()) return false;
     if (!PendingNativeActions.IsEmpty() || NativeOpenTTDClient->HasOutstandingRequest())
-        return QueueNativeAction(MoveTemp(Submit), SuccessMessage, FailureMessage, TownRenameId);
+        return QueueNativeAction(MoveTemp(Submit), SuccessMessage, FailureMessage, TownRenameId, MoveTemp(OnDiscard));
     if (Submit())
     {
         SetToast(TEXT("Request submitted to OpenTTD; waiting for its authoritative result."));
         return true;
     }
     if (NativeOpenTTDClient->HasOutstandingRequest())
-        return QueueNativeAction(MoveTemp(Submit), SuccessMessage, FailureMessage, TownRenameId);
+        return QueueNativeAction(MoveTemp(Submit), SuccessMessage, FailureMessage, TownRenameId, MoveTemp(OnDiscard));
     SetToast(FailureMessage);
     return false;
 }
@@ -3148,15 +3149,24 @@ bool ATtdGameWorldActor::DispatchPendingNativeAction(float DeltaTime)
     if (PendingNativeActions.IsEmpty() || !NativeOpenTTDClient) return false;
 
     FPendingNativeAction& Action = PendingNativeActions[0];
+    const auto Discard = [this, &Action]()
+    {
+        const uint32 TownRenameId = Action.TownRenameId;
+        TFunction<void()> OnDiscard = MoveTemp(Action.OnDiscard);
+        PendingNativeActions.RemoveAt(0, 1, EAllowShrinking::No);
+        if (TownRenameId != UINT32_MAX)
+        {
+            NativeTownRenamePendingNames.Remove(TownRenameId);
+            NativeTownRenameAwaitingReadbackIds.Remove(TownRenameId);
+        }
+        if (OnDiscard) OnDiscard();
+    };
     if (NativeOpenTTDClient->HasOutstandingRequest())
     {
         Action.WaitedSeconds += DeltaTime;
         if (Action.WaitedSeconds > 10.0f)
         {
-            const uint32 TownRenameId = Action.TownRenameId;
-            PendingNativeActions.RemoveAt(0, 1, EAllowShrinking::No);
-            if (TownRenameId != UINT32_MAX) NativeTownRenamePendingNames.Remove(TownRenameId);
-            if (TownRenameId != UINT32_MAX) NativeTownRenameAwaitingReadbackIds.Remove(TownRenameId);
+            Discard();
             SetToast(TEXT("OpenTTD did not finish its current request; queued action expired."));
         }
         return true;
@@ -3172,10 +3182,7 @@ bool ATtdGameWorldActor::DispatchPendingNativeAction(float DeltaTime)
     if (NativeOpenTTDClient->HasOutstandingRequest()) return true;
 
     const FString FailureMessage = Action.FailureMessage;
-    const uint32 TownRenameId = Action.TownRenameId;
-    PendingNativeActions.RemoveAt(0, 1, EAllowShrinking::No);
-    if (TownRenameId != UINT32_MAX) NativeTownRenamePendingNames.Remove(TownRenameId);
-    if (TownRenameId != UINT32_MAX) NativeTownRenameAwaitingReadbackIds.Remove(TownRenameId);
+    Discard();
     SetToast(FailureMessage);
     return true;
 }
@@ -3193,8 +3200,10 @@ void ATtdGameWorldActor::InvalidateNativeOpenTTDSession(const FString& Reason)
         bQuitRequestCancelled = true;
     }
     bNativeRuntimeStateSeen = false;
-    const int32 CancelledActions = PendingNativeActions.Num();
-    PendingNativeActions.Reset();
+    TArray<FPendingNativeAction> Cancelled = MoveTemp(PendingNativeActions);
+    const int32 CancelledActions = Cancelled.Num();
+    for (FPendingNativeAction& Action : Cancelled)
+        if (Action.OnDiscard) Action.OnDiscard();
     NativeTownRenamePendingNames.Reset();
     NativeTownRenameAwaitingReadbackIds.Reset();
     NativeClientNameFeedback.Reset();

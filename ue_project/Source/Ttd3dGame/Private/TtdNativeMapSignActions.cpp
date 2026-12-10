@@ -10,23 +10,36 @@ bool ATtdGameWorldActor::CanPlaceNativeMapSign() const
             (NativeOpenTTDSnapshot.NativeGameMode == 1 && NativeOpenTTDSnapshot.bCompanyValid));
 }
 
+bool ATtdGameWorldActor::SubmitNativeMapSignAction(TFunction<bool()>&& Submit, const FString& Failure)
+{
+    const uint64 Token = NativeMapSignRequest.Begin();
+    const auto Discard = [this, Token]() { NativeMapSignRequest.DiscardQueued(Token); };
+    const bool bAccepted = SubmitOrQueueNativeAction([this, Token, Submit = MoveTemp(Submit)]()
+    {
+        if (!NativeMapSignRequest.IsCurrent(Token) || !Submit()) return false;
+        NativeMapSignRequest.MarkSubmitted(Token, NativeOpenTTDClient->GetOutstandingSequence());
+        return true;
+    }, FString(), Failure, UINT32_MAX, Discard);
+    if (!bAccepted) Discard();
+    return bAccepted;
+}
+
 bool ATtdGameWorldActor::RequestPlaceNativeMapSign(ttd3d::sim::TileCoord Tile)
 {
-    if (!CanPlaceNativeMapSign() || bNativeMapSignCommandPending || Tile.x < 0 || Tile.y < 0 ||
+    if (!CanPlaceNativeMapSign() || NativeMapSignRequest.IsPending() || Tile.x < 0 || Tile.y < 0 ||
         static_cast<uint32>(Tile.x) >= NativeMapWidth || static_cast<uint32>(Tile.y) >= NativeMapHeight) return false;
 
     const uint32 Generation = NativeMapGeneration;
-    bNativeMapSignCommandPending = SubmitOrQueueNativeAction([this, Tile, Generation]()
+    return SubmitNativeMapSignAction([this, Tile, Generation]()
     {
         return Generation == NativeMapGeneration && CanPlaceNativeMapSign() &&
             NativeOpenTTDClient->RequestPlaceMapSign(Tile.x, Tile.y, Generation);
-    }, FString(), TEXT("OpenTTD could not submit the sign placement."));
-    return bNativeMapSignCommandPending;
+    }, TEXT("OpenTTD could not submit the sign placement."));
 }
 
 bool ATtdGameWorldActor::RequestRenameNativeMapSign(uint32 SignId, uint32 Revision, const FString& Name, uint8 Colour)
 {
-    if (!CanPlaceNativeMapSign() || bNativeMapSignCommandPending) return false;
+    if (!CanPlaceNativeMapSign() || NativeMapSignRequest.IsPending()) return false;
     if (Revision == 0 || Revision != LatestNativeMapSignRevision)
     {
         SetToast(TEXT("The sign list changed. Reopen the sign before making changes."));
@@ -41,12 +54,11 @@ bool ATtdGameWorldActor::RequestRenameNativeMapSign(uint32 SignId, uint32 Revisi
     }
 
     const uint32 Generation = NativeMapGeneration;
-    bNativeMapSignCommandPending = SubmitOrQueueNativeAction([this, SignId, Name, Colour, Revision, Generation]()
+    return SubmitNativeMapSignAction([this, SignId, Name, Colour, Revision, Generation]()
     {
         return Generation == NativeMapGeneration && Revision == LatestNativeMapSignRevision &&
             CanPlaceNativeMapSign() && NativeOpenTTDClient->RequestRenameMapSign(SignId, Name, Colour, Revision, Generation);
-    }, FString(), TEXT("The sign could not be edited. Reopen it and try again."));
-    return bNativeMapSignCommandPending;
+    }, TEXT("The sign could not be edited. Reopen it and try again."));
 }
 
 void ATtdGameWorldActor::ResetNativeMapSigns()
@@ -58,7 +70,7 @@ void ATtdGameWorldActor::ResetNativeMapSigns()
     NativeMapSignReadRevision = 0;
     NativeMapSignCursor = 0;
     PendingOpenNativeMapSignId = Ttd3dBridge::MAP_SIGN_NONE;
-    bNativeMapSignCommandPending = false;
+    NativeMapSignRequest.Reset();
 
     if (ATtdPlayerController* PC = Cast<ATtdPlayerController>(GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr))
     {
@@ -110,8 +122,7 @@ void ATtdGameWorldActor::ConsumeNativeMapSigns()
 
 void ATtdGameWorldActor::CompleteNativeMapSignCommand(const FTtdOpenTTDCommandResult& Result)
 {
-    bNativeMapSignCommandPending = false;
-    if (Result.MapGeneration != NativeMapGeneration) return;
+    if (!NativeMapSignRequest.Complete(Result.Sequence) || Result.MapGeneration != NativeMapGeneration) return;
     LatestNativeMapSignRevision = Result.MapSignRevision;
     if (!Result.bSucceeded)
     {

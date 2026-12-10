@@ -8,6 +8,7 @@
 #include "StaticMeshResources.h"
 #include "TtdGameWorldActor.h"
 #include "TtdNativeTransparency.h"
+#include "TtdNativeMapSignRequest.h"
 #include "presentation_3d/FacilityModels.hpp"
 #include "presentation_3d/NativeBridgeSpan.hpp"
 #include "presentation_3d/NativeCatenary.hpp"
@@ -22,6 +23,25 @@ bool FTtdNativeTransparencyTest::RunTest(const FString& Parameters)
     using Action = ETtdTransparencyAction;
     using Mode = ETtdSceneVisibility;
     using namespace ttd3d::presentation;
+
+    FTtdNativeMapSignRequest SignRequest;
+    const uint64 Expired = SignRequest.Begin();
+    TestFalse(TEXT("An ordinary bridge response cannot clear a queued sign edit"), SignRequest.ExpireLostSubmission(104));
+    TestTrue(TEXT("Discarding an expired queued sign action unlocks the sign editor"), SignRequest.DiscardQueued(Expired));
+    TestFalse(TEXT("Discarding the same queued sign action is idempotent"), SignRequest.DiscardQueued(Expired));
+
+    const uint64 ReplacedMap = SignRequest.Begin();
+    SignRequest.Reset();
+    const uint64 Next = SignRequest.Begin();
+    TestFalse(TEXT("A stale map action cannot clear the next queued sign edit"), SignRequest.DiscardQueued(ReplacedMap));
+    SignRequest.MarkSubmitted(Next, 106);
+    TestFalse(TEXT("Discarding a submitted edit cannot clear its in-flight request"), SignRequest.DiscardQueued(Next));
+    TestFalse(TEXT("Another command result cannot finish the sign edit"), SignRequest.Complete(105));
+    TestTrue(TEXT("Only the sign bridge sequence completes the edit"), SignRequest.Complete(106));
+    const uint64 TimedOut = SignRequest.Begin();
+    SignRequest.MarkSubmitted(TimedOut, 107);
+    TestTrue(TEXT("The sign editor unlocks when its submitted request times out"), SignRequest.ExpireLostSubmission(0));
+    TestFalse(TEXT("A timed-out sign action no longer blocks sign placement"), SignRequest.IsPending());
 
     FTtdNativeTransparency SignPreferences;
     SignPreferences.Apply(Category::Signs, Action::ToggleTransparency);
