@@ -406,6 +406,20 @@ void ATtdPlayerController::OpenNativeSaveLoadDialog(bool bSaving)
     if (ATtdGameWorldActor* MutableWorldActor = GetWorldActor()) MutableWorldActor->RequestNativeFileList(NativeFileDialogKind);
 }
 
+void ATtdPlayerController::OpenNativeHeightmapSaveDialog()
+{
+    const ATtdGameWorldActor* WorldActor = GetWorldActor();
+    if (!WorldActor || WorldActor->GetNativeOpenTTDSnapshot().bCompanyValid) return;
+    NativeFileDialogKind = 2;
+    NativeSelectedSavegameIndex = INDEX_NONE;
+    NativeSelectedScenarioIndex = INDEX_NONE;
+    bNativeScenarioEditDialog = false;
+    bNativeSaveLoadDialogForSaving = true;
+    bShowGameMenu = false;
+    bShowNativeSaveLoadWindow = true;
+    if (ATtdGameWorldActor* MutableWorldActor = GetWorldActor()) MutableWorldActor->RequestNativeFileList(2);
+}
+
 void ATtdPlayerController::OpenNativeFileDialog(uint8 FileType, bool bEditScenario)
 {
     if (FileType < 1 || FileType > 2) return;

@@ -1274,6 +1274,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         {
             NativeFileOffsets[UpdatedFileType] = UpdatedFileOffset;
             NativeFileTotalCounts[UpdatedFileType] = UpdatedFileTotalCount;
+            NativeFileDirectories[UpdatedFileType] = UpdatedFileDirectory;
         }
         const TCHAR* KindName = UpdatedFileType == 1 ? TEXT("scenarios") : UpdatedFileType == 2 ? TEXT("heightmaps") : TEXT("saves");
         SetToast(FString::Printf(TEXT("OpenTTD %s list refreshed (%u entries)"), KindName, UpdatedFileTotalCount));
@@ -1585,12 +1586,22 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             }
             else if (CommandResult.Kind == Ttd3dBridge::RequestKind::SaveNamed)
             {
-                const bool bScenarioEditor = !NativeOpenTTDSnapshot.bCompanyValid;
-                SetToast(bScenarioEditor ? TEXT("OpenTTD scenario saved.") : TEXT("OpenTTD save completed."));
+                const uint8 SavedFileType = PendingNativeSavegameFileType;
+                SetToast(SavedFileType == 2 ? TEXT("OpenTTD heightmap exported.") :
+                    SavedFileType == 1 ? TEXT("OpenTTD scenario saved.") : TEXT("OpenTTD save completed."));
                 PendingNativeSavegameName.Reset();
+                PendingNativeSavegameDirectory.Reset();
                 PendingOverwriteSavegameName.Reset();
-                if (bScenarioEditor) RequestNativeFileList(1);
+                PendingOverwriteSavegameDirectory.Reset();
+                PendingNativeSavegameFileType = 0;
+                PendingOverwriteSavegameFileType = UINT8_MAX;
+                if (SavedFileType <= 2) RequestNativeFileList(SavedFileType);
                 else RequestNativeSavegameList();
+                if (SavedFileType == 2)
+                {
+                    if (ATtdPlayerController* PC = Cast<ATtdPlayerController>(GetWorld()->GetFirstPlayerController()))
+                        PC->bShowNativeSaveLoadWindow = false;
+                }
             }
             else if (CommandResult.Kind == Ttd3dBridge::RequestKind::MoveRailVehicle ||
                 CommandResult.Kind == Ttd3dBridge::RequestKind::SellTrainVehicle)
@@ -1779,6 +1790,8 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         else if (CommandResult.ErrorStringId == Ttd3dBridge::SAVE_OVERWRITE_CONFIRM_REQUIRED)
         {
             PendingOverwriteSavegameName = PendingNativeSavegameName;
+            PendingOverwriteSavegameDirectory = PendingNativeSavegameDirectory;
+            PendingOverwriteSavegameFileType = PendingNativeSavegameFileType;
             SetToast(FString::Printf(TEXT("%s already exists. Click Save as again to confirm overwrite."), *PendingNativeSavegameName));
         }
         else if (CommandResult.ErrorStringId == Ttd3dBridge::SAVE_LOAD_FAILED)
@@ -1793,6 +1806,10 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             else if (CommandResult.Kind == Ttd3dBridge::RequestKind::QuickLoad)
             {
                 SetToast(TEXT("OpenTTD quick save could not be loaded."));
+            }
+            else if (CommandResult.Kind == Ttd3dBridge::RequestKind::SaveNamed && PendingNativeSavegameFileType == 2)
+            {
+                SetToast(TEXT("OpenTTD could not export the heightmap."));
             }
             else
             {
@@ -2942,7 +2959,11 @@ void ATtdGameWorldActor::InvalidateNativeOpenTTDSession(const FString& Reason)
     bNativeClientNameFeedbackSucceeded = false;
     NativeClientNameFeedbackSequence = 0;
     PendingNativeSavegameName.Reset();
+    PendingNativeSavegameDirectory.Reset();
     PendingOverwriteSavegameName.Reset();
+    PendingOverwriteSavegameDirectory.Reset();
+    PendingNativeSavegameFileType = UINT8_MAX;
+    PendingOverwriteSavegameFileType = UINT8_MAX;
     PendingNativeFileListType = -1;
     PendingNativeFileListOffset = 0;
     NativeSavegames.Reset();
@@ -2950,6 +2971,7 @@ void ATtdGameWorldActor::InvalidateNativeOpenTTDSession(const FString& Reason)
     NativeHeightmaps.Reset();
     for (uint32& Offset : NativeFileOffsets) Offset = 0;
     for (uint32& Count : NativeFileTotalCounts) Count = 0;
+    for (FString& Directory : NativeFileDirectories) Directory.Reset();
     NativeRefitOptions.Reset();
     NativeRefitOptionsVehicleId = UINT32_MAX;
     NativeRefitOptionsRequestedVehicleId = UINT32_MAX;
@@ -6572,6 +6594,12 @@ bool ATtdGameWorldActor::BrowseNativeFileDirectory(uint8 FileType, int32 Index)
     if (FileType > 2 || !Files.IsValidIndex(Index) || Files[Index].ModifiedTime != Ttd3dBridge::FIOS_DIRECTORY_MTIME ||
         !bNativeOpenTTDViewActive || !NativeOpenTTDClient || !NativeOpenTTDClient->IsConnected()) return false;
     const FString EntryName = Files[Index].Name;
+    if (FileType == 2)
+    {
+        PendingOverwriteSavegameName.Reset();
+        PendingOverwriteSavegameDirectory.Reset();
+        PendingOverwriteSavegameFileType = UINT8_MAX;
+    }
     if (FileType <= 2) NativeFileOffsets[FileType] = 0;
     return SubmitOrQueueNativeAction(
         [this, FileType, EntryName]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestBrowseFileDirectory(FileType, EntryName); },
@@ -6595,15 +6623,53 @@ bool ATtdGameWorldActor::SaveNativeSavegame(const FString& Name)
         return false;
     }
     const FString CleanName = Name.TrimStartAndEnd();
-    const bool bConfirmOverwrite = PendingOverwriteSavegameName.Equals(CleanName, ESearchCase::IgnoreCase);
     const bool bScenarioEditor = !NativeOpenTTDSnapshot.bCompanyValid;
+    const uint8 FileType = bScenarioEditor ? 1 : 0;
+    const bool bConfirmOverwrite = PendingOverwriteSavegameFileType == FileType &&
+        PendingOverwriteSavegameName.Equals(CleanName, ESearchCase::IgnoreCase);
     PendingNativeSavegameName = CleanName;
+    PendingNativeSavegameDirectory.Reset();
+    PendingNativeSavegameFileType = FileType;
     return SubmitOrQueueNativeAction([this, CleanName, bConfirmOverwrite, bScenarioEditor]()
         { return NativeOpenTTDClient && NativeOpenTTDClient->RequestNamedSavegame(CleanName, false, bConfirmOverwrite, bScenarioEditor ? 1 : 0); },
         bScenarioEditor
             ? (bConfirmOverwrite ? FString::Printf(TEXT("Overwriting OpenTTD scenario %s…"), *CleanName) : FString::Printf(TEXT("Saving OpenTTD scenario as %s…"), *CleanName))
             : (bConfirmOverwrite ? FString::Printf(TEXT("Overwriting OpenTTD save %s…"), *CleanName) : FString::Printf(TEXT("Saving OpenTTD as %s…"), *CleanName)),
         TEXT("Could not send the save request; check the name and try again."));
+}
+
+bool ATtdGameWorldActor::SaveNativeHeightmap(const FString& Name)
+{
+    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || !NativeOpenTTDClient->IsConnected()) return false;
+    if (NativeOpenTTDSnapshot.NativeGameMode != 2)
+    {
+        SetToast(TEXT("OpenTTD heightmaps can only be exported from Scenario Editor."));
+        return false;
+    }
+    const FString CleanName = Name.TrimStartAndEnd();
+    if (CleanName.IsEmpty())
+    {
+        SetToast(TEXT("Enter a heightmap name first."));
+        return false;
+    }
+    const FString Directory = GetNativeFileDirectory(2);
+    if (Directory.IsEmpty())
+    {
+        SetToast(TEXT("Wait for OpenTTD's heightmap folder to finish loading."));
+        return false;
+    }
+    const bool bConfirmOverwrite = PendingOverwriteSavegameFileType == 2 &&
+        PendingOverwriteSavegameName.Equals(CleanName, ESearchCase::IgnoreCase) &&
+        PendingOverwriteSavegameDirectory == Directory;
+    PendingNativeSavegameName = CleanName;
+    PendingNativeSavegameDirectory = Directory;
+    PendingNativeSavegameFileType = 2;
+    return SubmitOrQueueNativeAction(
+        [this, CleanName, Directory, bConfirmOverwrite]()
+        { return NativeOpenTTDClient && NativeOpenTTDClient->RequestNamedSavegame(CleanName, false, bConfirmOverwrite, 2, false, Directory); },
+        bConfirmOverwrite ? FString::Printf(TEXT("Overwriting OpenTTD heightmap %s..."), *CleanName) :
+            FString::Printf(TEXT("Exporting OpenTTD heightmap %s..."), *CleanName),
+        TEXT("Could not send the heightmap export request; check the name and try again."));
 }
 
 bool ATtdGameWorldActor::LoadNativeSavegame(int32 Index)

@@ -1196,8 +1196,11 @@ void SwitchToMode(SwitchMode new_mode)
 			break;
 
 		case SwitchMode::SaveHeightmap: // Save heightmap.
-			MakeHeightmapScreenshot(_file_to_saveload.name);
-			CloseWindowById(WindowClass::SaveLoad, 0);
+			if (!MakeHeightmapScreenshot(_file_to_saveload.name)) {
+				ShowErrorMessage(GetEncodedString(STR_ERROR_SCREENSHOT_FAILED), {}, WarningLevel::Error);
+			} else {
+				CloseWindowById(WindowClass::SaveLoad, 0);
+			}
 			break;
 
 		case SwitchMode::GenerateRandomLand: // Generate random land within scenario editor

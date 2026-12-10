@@ -82,6 +82,7 @@ public:
 
     void SetToolMode(ETtdToolMode Mode);
     void OpenNativeSaveLoadDialog(bool bSaving);
+    void OpenNativeHeightmapSaveDialog();
     void OpenNativeFileDialog(uint8 FileType, bool bEditScenario = false);
     ETtdToolMode GetToolMode() const { return ToolMode; }
     FString GetToolModeName() const;

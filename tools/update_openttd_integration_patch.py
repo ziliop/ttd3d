@@ -19,6 +19,33 @@ FILES = {
     "src/ttd3d_bridge.cpp": ROOT / "third_party" / "openttd" / "src" / "ttd3d_bridge.cpp",
     "src/ttd3d_bridge_protocol.h": ROOT / "src" / "ttd3d_bridge_protocol.h",
 }
+UPSTREAM_SOURCE_PATCH = (
+    "diff --git a/src/fios_gui.cpp b/src/fios_gui.cpp\n"
+    "--- a/src/fios_gui.cpp\n"
+    "+++ b/src/fios_gui.cpp\n"
+    "@@ -930,1 +930,2 @@\n"
+    "-\t\t\t\tif (FioCheckFileExists(_file_to_saveload.name, Subdirectory::Save)) {\n"
+    "+\t\t\t\t/* FiosMakeSavegameName already returns the selected directory path. */\n"
+    "+\t\t\t\tif (FileExists(_file_to_saveload.name)) {\n"
+    "@@ -938,1 +939,2 @@\n"
+    "-\t\t\t\tif (FioCheckFileExists(_file_to_saveload.name, Subdirectory::Save)) {\n"
+    "+\t\t\t\t/* FiosMakeHeightmapName already returns the selected heightmap directory path. */\n"
+    "+\t\t\t\tif (FileExists(_file_to_saveload.name)) {\n"
+)
+
+OPENTTD_SOURCE_PATCH = (
+    "diff --git a/src/openttd.cpp b/src/openttd.cpp\n"
+    "--- a/src/openttd.cpp\n"
+    "+++ b/src/openttd.cpp\n"
+    "@@ -1199,2 +1199,5 @@\n"
+    "-\t\t\tMakeHeightmapScreenshot(_file_to_saveload.name);\n"
+    "-\t\t\tCloseWindowById(WindowClass::SaveLoad, 0);\n"
+    "+\t\t\tif (!MakeHeightmapScreenshot(_file_to_saveload.name)) {\n"
+    "+\t\t\t\tShowErrorMessage(GetEncodedString(STR_ERROR_SCREENSHOT_FAILED), {}, WarningLevel::Error);\n"
+    "+\t\t\t} else {\n"
+    "+\t\t\t\tCloseWindowById(WindowClass::SaveLoad, 0);\n"
+    "+\t\t\t}\n"
+)
 
 
 def new_file_hunk(relative_path: str, source_path: Path) -> str:
@@ -42,6 +69,28 @@ def new_file_hunk(relative_path: str, source_path: Path) -> str:
 
 def main() -> None:
     patch = PATCH.read_text(encoding="utf-8").replace("\r\n", "\n")
+    upstream_marker = "diff --git a/src/fios_gui.cpp b/src/fios_gui.cpp\n"
+    if upstream_marker in patch:
+        start = patch.index(upstream_marker)
+        next_section = patch.find("diff --git ", start + len(upstream_marker))
+        end = len(patch) if next_section < 0 else next_section
+        patch = patch[:start] + UPSTREAM_SOURCE_PATCH + patch[end:]
+    else:
+        bridge_marker = "diff --git a/src/ttd3d_bridge.cpp b/src/ttd3d_bridge.cpp\n"
+        insertion = patch.index(bridge_marker)
+        patch = patch[:insertion] + UPSTREAM_SOURCE_PATCH + patch[insertion:]
+    # Keep the existing src/openttd.cpp integration hooks intact. The focused
+    # save failure change lives in its own later diff section, which can be
+    # regenerated without replacing any of the bridge hooks above it.
+    openttd_marker = "diff --git a/src/openttd.cpp b/src/openttd.cpp\n"
+    heightmap_failure_marker = "if (!MakeHeightmapScreenshot(_file_to_saveload.name))"
+    if heightmap_failure_marker in patch:
+        start = patch.rfind(openttd_marker)
+        next_section = patch.find("diff --git ", start + len(openttd_marker))
+        end = len(patch) if next_section < 0 else next_section
+        patch = patch[:start] + OPENTTD_SOURCE_PATCH + patch[end:]
+    else:
+        patch = patch.rstrip() + "\n" + OPENTTD_SOURCE_PATCH
     for relative_path, source_path in FILES.items():
         marker = f"diff --git a/{relative_path} b/{relative_path}\n"
         start = patch.find(marker)
@@ -50,6 +99,7 @@ def main() -> None:
         next_section = patch.find("diff --git ", start + len(marker))
         end = len(patch) if next_section < 0 else next_section
         patch = patch[:start] + new_file_hunk(relative_path, source_path) + patch[end:]
+    patch = patch.replace("\n+ \t", "\n+\t")
     PATCH.write_text(patch, encoding="utf-8", newline="\n")
 
 

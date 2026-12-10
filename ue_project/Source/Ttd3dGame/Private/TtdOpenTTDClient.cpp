@@ -727,7 +727,7 @@ bool FTtdOpenTTDClient::RequestNamedSavegame(const FString& Name, bool bLoad, bo
 	}
 	FTCHARToUTF8 DirectoryUtf8(*Directory);
 	const int32 DirectoryBytes = DirectoryUtf8.Length();
-	if (bLoad && (DirectoryBytes <= 0 || DirectoryBytes >= static_cast<int32>(sizeof(SharedState->request_file_directory))))
+	if ((bLoad || (!bLoad && FileType == 2)) && (DirectoryBytes <= 0 || DirectoryBytes >= static_cast<int32>(sizeof(SharedState->request_file_directory))))
 	{
 		ReleaseRequestMutex();
 		return false;
@@ -739,11 +739,12 @@ bool FTtdOpenTTDClient::RequestNamedSavegame(const FString& Name, bool bLoad, bo
 	SharedState->request_height = bLoad && FileType == 2 ? HeightmapRotation : 0;
 	SharedState->request_argument = bLoad
 		? (bEditScenario ? 0x101u : FileType)
-		: (FileType == 1 ? (bConfirmOverwrite ? 0x101u : 0x100u) : (bConfirmOverwrite ? 1u : 0u));
+		: (FileType == 2 ? (bConfirmOverwrite ? 0x201u : 0x200u)
+			: FileType == 1 ? (bConfirmOverwrite ? 0x101u : 0x100u) : (bConfirmOverwrite ? 1u : 0u));
 	FMemory::Memzero(SharedState->request_filename, sizeof(SharedState->request_filename));
 	FMemory::Memcpy(SharedState->request_filename, Utf8.Get(), ByteCount);
 	FMemory::Memzero(SharedState->request_file_directory, sizeof(SharedState->request_file_directory));
-	if (bLoad && DirectoryBytes > 0)
+	if (DirectoryBytes > 0)
 		FMemory::Memcpy(SharedState->request_file_directory, DirectoryUtf8.Get(), DirectoryBytes);
 	const Ttd3dBridge::RequestKind Kind = bLoad
 		? Ttd3dBridge::RequestKind::LoadNamed
