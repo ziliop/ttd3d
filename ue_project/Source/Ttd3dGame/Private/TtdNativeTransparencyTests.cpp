@@ -23,6 +23,20 @@ bool FTtdNativeTransparencyTest::RunTest(const FString& Parameters)
     using Mode = ETtdSceneVisibility;
     using namespace ttd3d::presentation;
 
+    FTtdNativeTransparency SignPreferences;
+    SignPreferences.Apply(Category::Signs, Action::ToggleTransparency);
+    TestTrue(TEXT("Map sign transparency leaves wires solid"),
+        SignPreferences.GetVisibility(Category::Signs) == Mode::Translucent &&
+        SignPreferences.GetVisibility(Category::Catenary) == Mode::Solid);
+    SignPreferences.Apply(Category::Signs, Action::ToggleLock);
+    SignPreferences.ToggleUnlocked();
+    TestTrue(TEXT("Bulk transparency retains the locked map sign preference"),
+        SignPreferences.GetVisibility(Category::Signs) == Mode::Translucent &&
+        SignPreferences.GetVisibility(Category::Catenary) == Mode::Translucent);
+    SignPreferences.Apply(Category::Signs, Action::ToggleInvisibility);
+    TestTrue(TEXT("The individual map sign shortcut can hide the locked category"),
+        SignPreferences.GetVisibility(Category::Signs) == Mode::Hidden);
+
     FTtdNativeTransparency Preferences;
     Preferences.Apply(Category::Trees, Action::ToggleInvisibilityPreference);
     TestTrue(TEXT("Invisibility preference preserves solid mode"), Preferences.GetVisibility(Category::Trees) == Mode::Solid);
