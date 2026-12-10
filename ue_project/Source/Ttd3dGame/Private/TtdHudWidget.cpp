@@ -24,6 +24,7 @@
 #include "Widgets/Notifications/SProgressBar.h"
 #include "Widgets/Layout/SSpacer.h"
 #include "Widgets/Layout/SWidgetSwitcher.h"
+#include "Widgets/Layout/SWrapBox.h"
 #include "Widgets/SLeafWidget.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SOverlay.h"
@@ -36,6 +37,8 @@
 
 namespace
 {
+    constexpr float NativeTransparencyScreenPadding = 12.0f;
+
     FString NativeMultiplayerRecordString(const char* Value, int32 Capacity)
     {
         if (Value == nullptr || Capacity <= 0) return FString();
@@ -274,7 +277,8 @@ public:
                 OutlinePoints.Emplace(TilePoint.X / Snapshot.MapWidth * Size.X,
                     TilePoint.Y / Snapshot.MapHeight * Size.Y);
             }
-            OutlinePoints.Add(OutlinePoints[0]);
+            const FVector2D FirstOutlinePoint = OutlinePoints[0];
+            OutlinePoints.Add(FirstOutlinePoint);
             FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 3, Geometry.ToPaintGeometry(), OutlinePoints,
                 ESlateDrawEffect::None, FLinearColor(0.10f, 1.0f, 0.90f, 1.0f), true, 1.5f);
         }
@@ -4069,7 +4073,7 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
         + SOverlay::Slot()
         .HAlign(HAlign_Center)
         .VAlign(VAlign_Top)
-        .Padding(12.0f)
+        .Padding(NativeTransparencyScreenPadding)
         [ BuildNativeTransparencyToolbar() ]
         + SOverlay::Slot()
         .HAlign(HAlign_Center)
@@ -5242,12 +5246,26 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTransparencyToolbar()
     };
     static_assert(UE_ARRAY_COUNT(CategoryNames) == UE_ARRAY_COUNT(TtdTransparencyCategories));
 
-    const TSharedRef<SHorizontalBox> Columns = SNew(SHorizontalBox);
+    constexpr float PanelPadding = 7.0f;
+    constexpr float MaximumWrapWidth = 720.0f;
+    constexpr float ScrollBarWidth = 9.0f;
+    constexpr float ScrollBarGutter = 4.0f;
+    constexpr float OuterPadding = 2.0f * (NativeTransparencyScreenPadding + PanelPadding);
+    const auto WrapWidth = [this]()
+    {
+        const float HudWidth = GetTickSpaceGeometry().GetLocalSize().X;
+        return HudWidth > 0.0f
+            ? FMath::Clamp(HudWidth - OuterPadding - ScrollBarWidth - ScrollBarGutter, 1.0f, MaximumWrapWidth)
+            : MaximumWrapWidth;
+    };
+    const TSharedRef<SWrapBox> Categories = SNew(SWrapBox)
+        .PreferredSize_Lambda(WrapWidth)
+        .InnerSlotPadding(FVector2D(6.0f, 8.0f));
     for (int32 Index = 0; Index < UE_ARRAY_COUNT(TtdTransparencyCategories); ++Index)
     {
         const ETtdTransparencyCategory Category = TtdTransparencyCategories[Index];
         const int32 Shortcut = static_cast<int32>(Category) + 1;
-        Columns->AddSlot().AutoWidth().Padding(3.0f, 0.0f)
+        Categories->AddSlot().VAlign(VAlign_Top)
         [
             SNew(SVerticalBox)
             + SVerticalBox::Slot().AutoHeight()
@@ -5326,39 +5344,53 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTransparencyToolbar()
         })
         .BorderImage(FCoreStyle::Get().GetBrush("White"))
         .BorderBackgroundColor(FLinearColor(0.035f, 0.055f, 0.075f, 0.97f))
-        .Padding(7.0f)
+        .Padding(PanelPadding)
         [
-            SNew(SVerticalBox)
-            + SVerticalBox::Slot().AutoHeight().Padding(3.0f, 0.0f, 3.0f, 4.0f)
+            SNew(SBox)
+            .MaxDesiredHeight_Lambda([this]() -> FOptionalSize
+            {
+                const float HudHeight = GetTickSpaceGeometry().GetLocalSize().Y;
+                return HudHeight > 0.0f ? FOptionalSize(FMath::Max(1.0f, HudHeight - OuterPadding)) : FOptionalSize();
+            })
             [
-                SNew(SHorizontalBox)
-                + SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
-                [ SNew(STextBlock).Text(NSLOCTEXT("TtdTransparency", "Title", "Transparency")) ]
-                + SHorizontalBox::Slot().AutoWidth().Padding(2.0f, 0.0f)
+                SNew(SScrollBox)
+                .ScrollBarThickness(FVector2D(ScrollBarWidth, ScrollBarWidth))
+                .ScrollBarPadding(FMargin(ScrollBarGutter, 0.0f, 0.0f, 0.0f))
+                .ScrollWhenFocusChanges(EScrollWhenFocusChanges::InstantScroll)
+                + SScrollBox::Slot()
                 [
-                    SNew(SButton)
-                    .OnClicked_Lambda([World]()
-                    {
-                        if (ATtdGameWorldActor* WA = World()) WA->ToggleUnlockedNativeTransparency();
-                        return FReply::Handled();
-                    })
-                    [ SNew(STextBlock).Text(NSLOCTEXT("TtdTransparency", "ToggleUnlocked", "Toggle unlocked (X)")) ]
+                    SNew(SVerticalBox)
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)
+                    [
+                        SNew(SWrapBox)
+                        .PreferredSize_Lambda(WrapWidth)
+                        .InnerSlotPadding(FVector2D(6.0f, 4.0f))
+                        + SWrapBox::Slot().VAlign(VAlign_Center)
+                        [ SNew(STextBlock).Text(NSLOCTEXT("TtdTransparency", "Title", "Transparency")) ]
+                        + SWrapBox::Slot()
+                        [
+                            SNew(SButton)
+                            .OnClicked_Lambda([World]()
+                            {
+                                if (ATtdGameWorldActor* WA = World()) WA->ToggleUnlockedNativeTransparency();
+                                return FReply::Handled();
+                            })
+                            [ SNew(STextBlock).Text(NSLOCTEXT("TtdTransparency", "ToggleUnlocked", "Toggle unlocked (X)")) ]
+                        ]
+                        + SWrapBox::Slot()
+                        [
+                            SNew(SButton)
+                            .OnClicked_Lambda([this]()
+                            {
+                                if (ATtdPlayerController* PC = OwnerController.Get()) PC->bShowNativeTransparencyToolbar = false;
+                                return FReply::Handled();
+                            })
+                            [ SNew(STextBlock).Text(NSLOCTEXT("TtdTransparency", "Close", "Close")) ]
+                        ]
+                    ]
+                    + SVerticalBox::Slot().AutoHeight()
+                    [ Categories ]
                 ]
-                + SHorizontalBox::Slot().AutoWidth().Padding(2.0f, 0.0f)
-                [
-                    SNew(SButton)
-                    .OnClicked_Lambda([this]()
-                    {
-                        if (ATtdPlayerController* PC = OwnerController.Get()) PC->bShowNativeTransparencyToolbar = false;
-                        return FReply::Handled();
-                    })
-                    [ SNew(STextBlock).Text(NSLOCTEXT("TtdTransparency", "Close", "Close")) ]
-                ]
-            ]
-            + SVerticalBox::Slot().AutoHeight()
-            [
-                SNew(SBox).MaxDesiredWidth(720.0f)
-                [ SNew(SScrollBox).Orientation(Orient_Horizontal) + SScrollBox::Slot()[Columns] ]
             ]
         ];
 }
