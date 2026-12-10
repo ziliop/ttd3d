@@ -526,11 +526,26 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeScenarioSetupWidget()
                                 .Text_Lambda([this]() { InitializeNativeNewGameWorldOptions(); return FText::AsNumber(NativeNewGameStartingYear); }).HintText(FText::FromString(TEXT("Starting year")))
                                 .OnTextCommitted_Lambda([this](const FText& Text, ETextCommit::Type) { const FString Value = Text.ToString(); if (Value.IsNumeric()) NativeNewGameStartingYear = FMath::Clamp(FCString::Atoi(*Value), 0, 5000000); }) ]
                         ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 1.0f)
+                        [ SNew(SHorizontalBox).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->IsNativeOpenTTDViewportMode() ? EVisibility::Visible : EVisibility::Collapsed; })
+                            + SHorizontalBox::Slot().FillWidth(1.0f).Padding(1.0f)
+                            [ SNew(SButton).IsEnabled_Lambda([this]() { return bNativeScenarioRandomTerrain; })
+                                .OnClicked_Lambda([this]() -> FReply { NativeScenarioLandGenerator = (NativeScenarioLandGenerator + 1) % 2; return FReply::Handled(); })
+                                [ SNew(STextBlock).Justification(ETextJustify::Center).Text_Lambda([this]() { return FText::FromString(NativeScenarioLandGenerator == 1 ? TEXT("Generator: TerraGenesis") : TEXT("Generator: Original")); }) ] ]
+                            + SHorizontalBox::Slot().FillWidth(1.0f).Padding(1.0f)
+                            [ SNew(SButton).IsEnabled_Lambda([this]() { return bNativeScenarioRandomTerrain && NativeScenarioLandGenerator == 1; })
+                                .OnClicked_Lambda([this]() -> FReply { NativeScenarioSmoothness = (NativeScenarioSmoothness + 1) % 4; return FReply::Handled(); })
+                                [ SNew(STextBlock).Justification(ETextJustify::Center).Text_Lambda([this]() { static const TCHAR* Names[] = { TEXT("Very smooth"), TEXT("Smooth"), TEXT("Rough"), TEXT("Very rough") }; return FText::FromString(FString::Printf(TEXT("Smoothness: %s"), Names[NativeScenarioSmoothness])); }) ] ]
+                            + SHorizontalBox::Slot().FillWidth(1.0f).Padding(1.0f)
+                            [ SNew(SButton).IsEnabled_Lambda([this]() { return bNativeScenarioRandomTerrain && NativeScenarioLandGenerator == 1; })
+                                .OnClicked_Lambda([this]() -> FReply { NativeScenarioVariety = (NativeScenarioVariety + 1) % 6; return FReply::Handled(); })
+                                [ SNew(STextBlock).Justification(ETextJustify::Center).Text_Lambda([this]() { static const TCHAR* Names[] = { TEXT("None"), TEXT("Very low"), TEXT("Low"), TEXT("Medium"), TEXT("High"), TEXT("Very high") }; return FText::FromString(FString::Printf(TEXT("Variety: %s"), Names[NativeScenarioVariety])); }) ] ]
+                        ]
                         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
                         [ SNew(SButton).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->IsNativeOpenTTDViewportMode() ? EVisibility::Visible : EVisibility::Collapsed; })
                             .ButtonColorAndOpacity(FLinearColor(0.18f, 0.22f, 0.26f, 1.0f)).HAlign(HAlign_Center)
-                            .ToolTipText(FText::FromString(TEXT("Create a native OpenTTD scenario with the selected map size, climate, date and terrain.")))
-                            .OnClicked_Lambda([this]() -> FReply { if (ATtdPlayerController* PC = OwnerController.Get()) { InitializeNativeNewGameWorldOptions(); FTtdOpenTTDScenarioEditorOptions Options; Options.MapX = NativeNewGameMapX; Options.MapY = NativeNewGameMapY; Options.Landscape = NativeNewGameLandscape; Options.StartingYear = NativeNewGameStartingYear; Options.FlatHeight = NativeScenarioFlatHeight; Options.bRandomTerrain = bNativeScenarioRandomTerrain; if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA && WA->StartNativeScenarioEditor(Options)) { PC->bShowGameMenu = false; NativeTitlePage = ENativeTitlePage::Home; } } return FReply::Handled(); })
+                            .ToolTipText(FText::FromString(TEXT("Create a native OpenTTD scenario with the selected map size, climate, date, terrain generator, smoothness and variety.")))
+                            .OnClicked_Lambda([this]() -> FReply { if (ATtdPlayerController* PC = OwnerController.Get()) { InitializeNativeNewGameWorldOptions(); FTtdOpenTTDScenarioEditorOptions Options; Options.MapX = NativeNewGameMapX; Options.MapY = NativeNewGameMapY; Options.Landscape = NativeNewGameLandscape; Options.LandGenerator = NativeScenarioLandGenerator; Options.Smoothness = NativeScenarioSmoothness; Options.Variety = NativeScenarioVariety; Options.StartingYear = NativeNewGameStartingYear; Options.FlatHeight = NativeScenarioFlatHeight; Options.bRandomTerrain = bNativeScenarioRandomTerrain; if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA && WA->StartNativeScenarioEditor(Options)) { PC->bShowGameMenu = false; NativeTitlePage = ENativeTitlePage::Home; } } return FReply::Handled(); })
                             [ SNew(STextBlock).Justification(ETextJustify::Center).Text(FText::FromString(TEXT("Create Scenario World"))) ] ]
                         ;
 }
@@ -1093,6 +1108,9 @@ void STtdHudWidget::InitializeNativeNewGameWorldOptions()
     NativeNewGameGenerator = FMath::Min<uint8>(Snapshot.LandGenerator, 1);
     NativeNewGameSmoothness = FMath::Min<uint8>(Snapshot.TerrainSmoothness, 3);
     NativeNewGameVariety = FMath::Min<uint8>(Snapshot.TerrainVariety, 3);
+    NativeScenarioLandGenerator = NativeNewGameGenerator;
+    NativeScenarioSmoothness = NativeNewGameSmoothness;
+    NativeScenarioVariety = FMath::Min<uint8>(Snapshot.TerrainVariety, 5);
     NativeNewGameTowns = FMath::Min<uint8>(Snapshot.NumberTowns, 4);
     NativeNewGameIndustries = FMath::Min<uint8>(Snapshot.IndustryDensity, 6);
     NativeNewGameAverageHeight = FMath::Min<uint8>(Snapshot.AverageHeight, 3);

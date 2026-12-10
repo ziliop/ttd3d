@@ -268,7 +268,8 @@ bool FTtdOpenTTDClient::RequestQuickLoad()
 bool FTtdOpenTTDClient::RequestStartScenarioEditor(const FTtdOpenTTDScenarioEditorOptions& Options)
 {
 	if (Options.MapX < 6 || Options.MapX > 12 || Options.MapY < 6 || Options.MapY > 12 ||
-		Options.Landscape > 3 || Options.StartingYear < 0 || Options.StartingYear > 5000000) return false;
+		Options.Landscape > 3 || Options.LandGenerator > 1 || Options.Smoothness > 3 || Options.Variety > 5 ||
+		Options.StartingYear < 0 || Options.StartingYear > 5000000) return false;
 #if !PLATFORM_WINDOWS
 	return false;
 #else
@@ -281,6 +282,9 @@ bool FTtdOpenTTDClient::RequestStartScenarioEditor(const FTtdOpenTTDScenarioEdit
 	SharedState->request_argument = Options.bRandomTerrain ? 1u : 0u;
 	SharedState->new_game_settings = {};
 	SharedState->new_game_settings.landscape = Options.Landscape;
+	SharedState->new_game_settings.land_generator = Options.LandGenerator;
+	SharedState->new_game_settings.tgen_smoothness = Options.Smoothness;
+	SharedState->new_game_settings.variety = Options.Variety;
 	SharedState->new_game_settings.starting_year = Options.StartingYear;
 	FMemory::Memzero(SharedState->request_filename, sizeof(SharedState->request_filename));
 	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::StartScenarioEditor);

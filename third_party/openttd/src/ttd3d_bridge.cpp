@@ -5966,6 +5966,9 @@ void ProcessRequest() noexcept
 		} else if (shared_state->request_x < MIN_MAP_SIZE_BITS || shared_state->request_x > MAX_MAP_SIZE_BITS ||
 			shared_state->request_y < MIN_MAP_SIZE_BITS || shared_state->request_y > MAX_MAP_SIZE_BITS ||
 			shared_state->new_game_settings.landscape > to_underlying(LandscapeType::Toyland) ||
+			shared_state->new_game_settings.land_generator > LG_TERRAGENESIS ||
+			shared_state->new_game_settings.tgen_smoothness > TGEN_SMOOTHNESS_VERY_ROUGH ||
+			shared_state->new_game_settings.variety > 5 ||
 			shared_state->new_game_settings.starting_year < 0 || shared_state->new_game_settings.starting_year > CalendarTime::MAX_YEAR.base() ||
 			/* request_width is unsigned in the shared ABI; reject a signed-negative wire encoding before narrowing. */
 			(shared_state->request_width & 0x80000000u) != 0 ||
@@ -5976,6 +5979,9 @@ void ProcessRequest() noexcept
 			_settings_newgame.game_creation.map_x = static_cast<uint8_t>(shared_state->request_x);
 			_settings_newgame.game_creation.map_y = static_cast<uint8_t>(shared_state->request_y);
 			_settings_newgame.game_creation.landscape = static_cast<LandscapeType>(shared_state->new_game_settings.landscape);
+			_settings_newgame.game_creation.land_generator = shared_state->new_game_settings.land_generator;
+			_settings_newgame.game_creation.tgen_smoothness = shared_state->new_game_settings.tgen_smoothness;
+			_settings_newgame.game_creation.variety = shared_state->new_game_settings.variety;
 			_settings_newgame.game_creation.starting_year = TimerGameCalendar::Year(shared_state->new_game_settings.starting_year);
 			_settings_newgame.game_creation.se_flat_world_height = static_cast<uint8_t>(shared_state->request_width);
 			/* Scenario editor creation uses OpenTTD's own settings handoff before allocation. */

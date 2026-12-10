@@ -3595,6 +3595,22 @@ RegisterGS(Ttd3dSmokeGS());
 
             def verify_configured_scenario_generation() -> int:
                 previous_editor_generation = state.map_generation
+                for invalid_options, label in (
+                    ({"land_generator": 2, "tgen_smoothness": 1, "variety": 2}, "land generator"),
+                    ({"land_generator": 1, "tgen_smoothness": 4, "variety": 2}, "smoothness"),
+                    ({"land_generator": 1, "tgen_smoothness": 1, "variety": 6}, "variety"),
+                ):
+                    invalid_result, invalid_error, _, _ = request_command(
+                        61, 1, 7, 6, command_width=0,
+                        command_new_game_options={"landscape": 1, "starting_year": 1961, **invalid_options})
+                    if (invalid_result != 0 or invalid_error != INVALID_REQUEST or
+                            state.map_generation != previous_editor_generation):
+                        raise RuntimeError(
+                            f"Scenario Editor accepted invalid random-land {label} or changed the active world: "
+                            f"result={invalid_result}/{invalid_error:#x}, "
+                            f"generation={previous_editor_generation}->{state.map_generation}"
+                        )
+                print("PASS: Scenario Editor rejects out-of-range random-land smoothness and variety without changing the world")
                 negative_flat_height_result, negative_flat_height_error, _, _ = request_command(
                     61, 0, 7, 6, command_width=0xFFFFFFFF,
                     command_new_game_options={"landscape": 1, "starting_year": 1961})
@@ -3645,7 +3661,8 @@ RegisterGS(Ttd3dSmokeGS());
                 random_generation = state.map_generation
                 random_result, random_error, _, _ = request_command(
                     61, 1, 6, 7, command_width=0,
-                    command_new_game_options={"landscape": 2, "starting_year": 1972})
+                    command_new_game_options={"landscape": 2, "land_generator": 1,
+                        "tgen_smoothness": 3, "variety": 5, "starting_year": 1972})
                 if random_result != 1 or random_error not in (0, 0xFFFF):
                     raise RuntimeError(f"Configured random Scenario Editor generation was rejected: {random_result}/{random_error:#x}")
                 random_deadline = time.monotonic() + 60
@@ -3665,6 +3682,12 @@ RegisterGS(Ttd3dSmokeGS());
                         "Configured random Scenario Editor world did not preserve its options: "
                         f"generation={random_generation}->{state.map_generation}, map={state.map_width}x{state.map_height}, "
                         f"climate={state.native_landscape}, year={state.calendar_year}"
+                    )
+                if (state.native_land_generator, state.native_tgen_smoothness, state.native_terrain_variety) != (1, 3, 5):
+                    raise RuntimeError(
+                        "Random Scenario Editor generation did not apply its selected TerraGenesis settings: "
+                        f"generator={state.native_land_generator}, smoothness={state.native_tgen_smoothness}, "
+                        f"variety={state.native_terrain_variety}"
                     )
                 request_snapshot(0, 0)
                 random_signature = native_terrain_signature()
