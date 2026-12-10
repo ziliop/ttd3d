@@ -26,7 +26,7 @@ void OnCommandComplete(Commands cmd, const CommandCost &result, TileIndex tile);
 void OnLoadComplete(bool loaded, std::string_view error, std::string_view extra);
 
 /** Record a native OpenTTD multiplayer connection failure for the bridge UI. */
-void NotifyMultiplayerFailure(uint32_t error) noexcept;
+void NotifyMultiplayerFailure(uint32_t attempt_id, uint32_t error) noexcept;
 
 /** Publish OpenTTD's server-reboot reconnect schedule without creating a new join attempt. */
 void NotifyMultiplayerReconnectScheduled() noexcept;
@@ -38,7 +38,10 @@ void NotifyMultiplayerReconnectStarted() noexcept;
 void NotifyMultiplayerReconnectFailed() noexcept;
 
 /** Report a native server password challenge without opening OpenTTD's hidden GUI. */
-void NotifyMultiplayerPasswordRequired() noexcept;
+void NotifyMultiplayerPasswordRequired(uint32_t attempt_id) noexcept;
+
+/** Return the bridge's currently active multiplayer attempt ID. */
+uint32_t GetMultiplayerAttemptId() noexcept;
 
 /** Clear a password challenge after the client submitted a response. */
 void NotifyMultiplayerPasswordSubmitted() noexcept;

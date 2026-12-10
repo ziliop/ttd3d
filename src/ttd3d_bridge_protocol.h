@@ -13,11 +13,21 @@
 
 namespace Ttd3dBridge {
 
-inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v157.CargoHistoryCapture";
-inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v157.CargoHistoryCapture.RequestMutex";
-inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v157.CargoHistoryCapture.ServerMutex";
+/** True only when an asynchronous network callback still belongs to the active join. */
+constexpr bool IsCurrentMultiplayerAttempt(uint32_t callback_attempt_id, uint32_t current_attempt_id)
+{
+	return callback_attempt_id != 0 && callback_attempt_id == current_attempt_id;
+}
+
+static_assert(IsCurrentMultiplayerAttempt(1, 1));
+static_assert(!IsCurrentMultiplayerAttempt(1, 2));
+static_assert(!IsCurrentMultiplayerAttempt(0, 0));
+
+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v158.MultiplayerAttemptFence";
+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v158.MultiplayerAttemptFence.RequestMutex";
+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v158.MultiplayerAttemptFence.ServerMutex";
 inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-inline constexpr uint32_t VERSION = 157;
+inline constexpr uint32_t VERSION = 158;
 /** request_argument bit used by native build requests that should only quote QueryCost. */
 inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
 inline constexpr uint32_t REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1u << 31;

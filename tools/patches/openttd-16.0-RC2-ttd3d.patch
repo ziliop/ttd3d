@@ -697,7 +697,7 @@ index f392064..75ec439 100644
  			 * We do this here, because it means that the network is really closed */
 -			NetworkClientConnectGame(_settings_client.network.last_joined, COMPANY_SPECTATOR);
 +			TTD3DBridge::NotifyMultiplayerReconnectStarted();
-+			if (!NetworkClientConnectGame(_settings_client.network.last_joined, COMPANY_SPECTATOR)) {
++			if (!NetworkClientConnectGame(_settings_client.network.last_joined, COMPANY_SPECTATOR, "", TTD3DBridge::GetMultiplayerAttemptId())) {
 +				TTD3DBridge::NotifyMultiplayerReconnectFailed();
 +			}
  		}
@@ -756,10 +756,10 @@ diff --git a/src/openttd.h b/src/openttd.h
  
 diff --git a/src/ttd3d_bridge.cpp b/src/ttd3d_bridge.cpp
 new file mode 100644
-index 0000000..1bbcee1
+index 0000000..d475d8b
 --- /dev/null
 +++ b/src/ttd3d_bridge.cpp
-@@ -0,0 +1,6768 @@
+@@ -0,0 +1,6776 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -5824,8 +5824,9 @@ index 0000000..1bbcee1
 +	PushMultiplayerChatRecord(packed_colour, duration, message);
 +}
 +
-+void NotifyMultiplayerFailure(uint32_t error) noexcept
++void NotifyMultiplayerFailure(uint32_t attempt_id, uint32_t error) noexcept
 +{
++	if (!Ttd3dBridge::IsCurrentMultiplayerAttempt(attempt_id, multiplayer_attempt_id)) return;
 +	if (!multiplayer_connect_pending && !_networking) return;
 +	if (error == static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::None) ||
 +		error > static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::MalformedPacket)) {
@@ -5861,14 +5862,20 @@ index 0000000..1bbcee1
 +
 +void NotifyMultiplayerReconnectFailed() noexcept
 +{
-+	NotifyMultiplayerFailure(static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ConnectionFailed));
++	NotifyMultiplayerFailure(multiplayer_attempt_id, static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ConnectionFailed));
 +}
 +
-+void NotifyMultiplayerPasswordRequired() noexcept
++void NotifyMultiplayerPasswordRequired(uint32_t attempt_id) noexcept
 +{
++	if (!Ttd3dBridge::IsCurrentMultiplayerAttempt(attempt_id, multiplayer_attempt_id)) return;
 +	if (!multiplayer_connect_pending && !_networking) return;
 +	multiplayer_password_required = true;
 +	PopulateMultiplayerStatus();
++}
++
++uint32_t GetMultiplayerAttemptId() noexcept
++{
++	return multiplayer_attempt_id;
 +}
 +
 +void NotifyMultiplayerPasswordSubmitted() noexcept
@@ -6568,19 +6575,19 @@ index 0000000..1bbcee1
 +			std::string client_name(shared_state->request_network_client_name, client_name_length);
 +			const SettingDesc *client_name_setting = GetSettingFromName("network.client_name");
 +			if (!NetworkValidateClientName(client_name) || client_name_setting == nullptr || !client_name_setting->IsStringSetting()) {
-+				NotifyMultiplayerFailure(static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ServerRejected));
++				NotifyMultiplayerFailure(multiplayer_attempt_id, static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ServerRejected));
 +				PublishCommandResponse(request_sequence);
 +				return;
 +			}
 +			const std::string validated_client_name = client_name;
 +			client_name_setting->AsStringSetting()->ChangeValue(&_settings_client, std::move(client_name));
 +			if (client_name_setting->AsStringSetting()->Read(&_settings_client) != validated_client_name) {
-+				NotifyMultiplayerFailure(static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ServerRejected));
++				NotifyMultiplayerFailure(multiplayer_attempt_id, static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ServerRejected));
 +				PublishCommandResponse(request_sequence);
 +				return;
 +			}
 +			const CompanyID join_as = (shared_state->request_argument & 1u) != 0 ? COMPANY_SPECTATOR : COMPANY_NEW_COMPANY;
-+			if (NetworkClientConnectGame(std::string_view(shared_state->request_filename, address_length), join_as, password)) {
++			if (NetworkClientConnectGame(std::string_view(shared_state->request_filename, address_length), join_as, password, multiplayer_attempt_id)) {
 +				multiplayer_connect_pending = true;
 +				shared_state->command_result = 1;
 +				shared_state->command_error = INVALID_STRING_ID.base();
@@ -6590,7 +6597,7 @@ index 0000000..1bbcee1
 +		}
 +		if (shared_state->command_result == 0 && !_networking &&
 +			multiplayer_error_latched == static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::None)) {
-+			NotifyMultiplayerFailure(static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ConnectionFailed));
++			NotifyMultiplayerFailure(multiplayer_attempt_id, static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ConnectionFailed));
 +		}
 +		PublishCommandResponse(request_sequence);
 +	} else if (kind == Ttd3dBridge::RequestKind::SubmitMultiplayerPassword) {
@@ -7516,11 +7523,12 @@ index 0000000..1bbcee1
 +void NotifyHostedServerStartFailed() noexcept {}
 +void NotifyHostedInviteCodeUnavailable() noexcept {}
 +void CaptureMultiplayerChat(uint32_t, uint32_t, std::string_view) noexcept {}
-+void NotifyMultiplayerFailure(uint32_t) noexcept {}
++void NotifyMultiplayerFailure(uint32_t, uint32_t) noexcept {}
 +void NotifyMultiplayerReconnectScheduled() noexcept {}
 +void NotifyMultiplayerReconnectStarted() noexcept {}
 +void NotifyMultiplayerReconnectFailed() noexcept {}
-+void NotifyMultiplayerPasswordRequired() noexcept {}
++void NotifyMultiplayerPasswordRequired(uint32_t) noexcept {}
++uint32_t GetMultiplayerAttemptId() noexcept { return 0; }
 +void NotifyMultiplayerPasswordSubmitted() noexcept {}
 +void NotifyMultiplayerServerSearchComplete(uint32_t, bool) noexcept {}
 +void OnCommandComplete(Commands, const CommandCost &, TileIndex) {}
@@ -7530,10 +7538,10 @@ index 0000000..1bbcee1
 +#endif
 diff --git a/src/ttd3d_bridge.h b/src/ttd3d_bridge.h
 new file mode 100644
-index 0000000..99a9a7d
+index 0000000..f3f0fb8
 --- /dev/null
 +++ b/src/ttd3d_bridge.h
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,75 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -7562,7 +7570,7 @@ index 0000000..99a9a7d
 +void OnLoadComplete(bool loaded, std::string_view error, std::string_view extra);
 +
 +/** Record a native OpenTTD multiplayer connection failure for the bridge UI. */
-+void NotifyMultiplayerFailure(uint32_t error) noexcept;
++void NotifyMultiplayerFailure(uint32_t attempt_id, uint32_t error) noexcept;
 +
 +/** Publish OpenTTD's server-reboot reconnect schedule without creating a new join attempt. */
 +void NotifyMultiplayerReconnectScheduled() noexcept;
@@ -7574,7 +7582,10 @@ index 0000000..99a9a7d
 +void NotifyMultiplayerReconnectFailed() noexcept;
 +
 +/** Report a native server password challenge without opening OpenTTD's hidden GUI. */
-+void NotifyMultiplayerPasswordRequired() noexcept;
++void NotifyMultiplayerPasswordRequired(uint32_t attempt_id) noexcept;
++
++/** Return the bridge's currently active multiplayer attempt ID. */
++uint32_t GetMultiplayerAttemptId() noexcept;
 +
 +/** Clear a password challenge after the client submitted a response. */
 +void NotifyMultiplayerPasswordSubmitted() noexcept;
@@ -7608,10 +7619,10 @@ index 0000000..99a9a7d
 +#endif // TTD3D_BRIDGE_H
 diff --git a/src/ttd3d_bridge_protocol.h b/src/ttd3d_bridge_protocol.h
 new file mode 100644
-index 0000000..b84037b
+index 0000000..93015c4
 --- /dev/null
 +++ b/src/ttd3d_bridge_protocol.h
-@@ -0,0 +1,1324 @@
+@@ -0,0 +1,1334 @@
 +/*
 + * TTD3D/OpenTTD local snapshot protocol.
 + * This header is included by both the OpenTTD process and the Unreal client.
@@ -7627,11 +7638,21 @@ index 0000000..b84037b
 +
 +namespace Ttd3dBridge {
 +
-+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v157.CargoHistoryCapture";
-+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v157.CargoHistoryCapture.RequestMutex";
-+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v157.CargoHistoryCapture.ServerMutex";
++/** True only when an asynchronous network callback still belongs to the active join. */
++constexpr bool IsCurrentMultiplayerAttempt(uint32_t callback_attempt_id, uint32_t current_attempt_id)
++{
++	return callback_attempt_id != 0 && callback_attempt_id == current_attempt_id;
++}
++
++static_assert(IsCurrentMultiplayerAttempt(1, 1));
++static_assert(!IsCurrentMultiplayerAttempt(1, 2));
++static_assert(!IsCurrentMultiplayerAttempt(0, 0));
++
++inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v158.MultiplayerAttemptFence";
++inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v158.MultiplayerAttemptFence.RequestMutex";
++inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v158.MultiplayerAttemptFence.ServerMutex";
 +inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-+inline constexpr uint32_t VERSION = 157;
++inline constexpr uint32_t VERSION = 158;
 +/** request_argument bit used by native build requests that should only quote QueryCost. */
 +inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
 +inline constexpr uint32_t REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1u << 31;
@@ -8947,3 +8968,355 @@ diff --git a/src/openttd.cpp b/src/openttd.cpp
 +			} else {
 +				CloseWindowById(WindowClass::SaveLoad, 0);
 +			}
+diff --git a/src/network/network.cpp b/src/network/network.cpp
+index cfc37f8..a1e609c 100644
+--- a/src/network/network.cpp
++++ b/src/network/network.cpp
+@@ -761,18 +761,20 @@ void NetworkRebuildHostList()
+ class TCPClientConnecter : public TCPServerConnecter {
+ private:
+ 	std::string connection_string; ///< The address that this connecter is trying to connect to.
++	uint32_t attempt_id;
+ 
+ public:
+ 	/**
+ 	 * Create the connecter.
+ 	 * @param connection_string The address to connect to.
+ 	 */
+-	TCPClientConnecter(std::string_view connection_string) : TCPServerConnecter(connection_string, NETWORK_DEFAULT_PORT), connection_string(connection_string) {}
++	TCPClientConnecter(std::string_view connection_string, uint32_t attempt_id) : TCPServerConnecter(connection_string, NETWORK_DEFAULT_PORT), connection_string(connection_string), attempt_id(attempt_id) {}
+ 
+ 	void OnFailure() override
+ 	{
++		if (this->attempt_id != 0 && !Ttd3dBridge::IsCurrentMultiplayerAttempt(this->attempt_id, TTD3DBridge::GetMultiplayerAttemptId())) return;
+ 		Debug(Facility::Net, Severity::Trace3, "Client::OnFailure(): connection_string={}", this->connection_string);
+-		TTD3DBridge::NotifyMultiplayerFailure(static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ConnectionFailed));
++		TTD3DBridge::NotifyMultiplayerFailure(this->attempt_id, static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ConnectionFailed));
+ 
+ 		ShowNetworkError(STR_NETWORK_ERROR_NOCONNECTION);
+ 	}
+@@ -780,10 +782,14 @@ public:
+ 	void OnConnect(SOCKET s) override
+ 	{
+ 		Debug(Facility::Net, Severity::Trace3, "Client::OnConnect(): connection_string={}", this->connection_string);
++		if (this->attempt_id != 0 && !Ttd3dBridge::IsCurrentMultiplayerAttempt(this->attempt_id, TTD3DBridge::GetMultiplayerAttemptId())) {
++			closesocket(s);
++			return;
++		}
+ 
+ 		_networking = true;
+ 		_network_own_client_id = ClientID{};
+-		new ClientNetworkGameSocketHandler(s, this->connection_string);
++		new ClientNetworkGameSocketHandler(s, this->connection_string, this->attempt_id);
+ 		IConsoleCmdExec("exec scripts/on_client.scr 0");
+ 		NetworkClient_Connected();
+ 	}
+@@ -805,7 +811,7 @@ public:
+  * @param join_server_password  The password for the server.
+  * @return Whether the join has started.
+  */
+-bool NetworkClientConnectGame(std::string_view connection_string, CompanyID default_company, const std::string &join_server_password)
++bool NetworkClientConnectGame(std::string_view connection_string, CompanyID default_company, const std::string &join_server_password, uint32_t ttd3d_attempt_id)
+ {
+ 	Debug(Facility::Net, Severity::Trace3, "NetworkClientConnectGame(): connection_string={}", connection_string);
+ 
+@@ -818,6 +824,7 @@ bool NetworkClientConnectGame(std::string_view connection_string, CompanyID defa
+ 	_network_join.connection_string = std::move(resolved_connection_string);
+ 	_network_join.company = join_as;
+ 	_network_join.server_password = join_server_password;
++	_network_join.ttd3d_attempt_id = ttd3d_attempt_id;
+ 
+ 	if (_game_mode == GameMode::Menu) {
+ 		/* From the menu we can immediately continue with the actual join. */
+@@ -848,7 +855,7 @@ void NetworkClientJoinGame()
+ 	_network_join_status = NetworkJoinStatus::Connecting;
+ 	ShowJoinStatusWindow();
+ 
+-	TCPConnecter::Create<TCPClientConnecter>(_network_join.connection_string);
++	TCPConnecter::Create<TCPClientConnecter>(_network_join.connection_string, _network_join.ttd3d_attempt_id);
+ }
+ 
+ /** Initialise/fill the server's game info. */
+diff --git a/src/network/network_client.cpp b/src/network/network_client.cpp
+index 02f45f5..79128b5 100644
+--- a/src/network/network_client.cpp
++++ b/src/network/network_client.cpp
+@@ -42,6 +42,7 @@
+ /* This file handles all the client-commands */
+ 
+ static std::shared_ptr<NetworkAuthenticationPasswordRequest> ttd3d_pending_multiplayer_password_request;
++static uint32_t ttd3d_pending_multiplayer_password_attempt_id = 0;
+ 
+ /** Read some packets, and when do use that data as initial load filter. */
+ struct PacketReader : LoadFilter {
+@@ -104,7 +105,7 @@ void ClientNetworkEmergencySave()
+  * @param s The socket to connect with.
+  * @param connection_string The connection string that the connection was made with.
+  */
+-ClientNetworkGameSocketHandler::ClientNetworkGameSocketHandler(SOCKET s, std::string_view connection_string) : NetworkGameSocketHandler(s), connection_string(connection_string)
++ClientNetworkGameSocketHandler::ClientNetworkGameSocketHandler(SOCKET s, std::string_view connection_string, uint32_t ttd3d_attempt_id) : NetworkGameSocketHandler(s), connection_string(connection_string), ttd3d_attempt_id(ttd3d_attempt_id)
+ {
+ 	assert(ClientNetworkGameSocketHandler::my_client == nullptr);
+ 	ClientNetworkGameSocketHandler::my_client = this;
+@@ -150,7 +151,10 @@ NetworkRecvStatus ClientNetworkGameSocketHandler::CloseConnection(NetworkRecvSta
+ void ClientNetworkGameSocketHandler::ClientError(NetworkRecvStatus res)
+ {
+ 	if (this->IsPendingDeletion()) return;
+-	ttd3d_pending_multiplayer_password_request.reset();
++	if (ttd3d_pending_multiplayer_password_attempt_id == this->ttd3d_attempt_id) {
++		ttd3d_pending_multiplayer_password_request.reset();
++		ttd3d_pending_multiplayer_password_attempt_id = 0;
++	}
+ 	if (res != NetworkRecvStatus::CloseQuery) {
+ 		using Ttd3dBridge::MultiplayerError;
+ 		MultiplayerError bridge_error = MultiplayerError::ServerRejected;
+@@ -170,7 +174,7 @@ void ClientNetworkGameSocketHandler::ClientError(NetworkRecvStatus res)
+ 		/* ServerNewGame schedules an automatic reconnect. Keep that session in a
+ 		 * reconnecting state instead of exposing the intermediate socket teardown as
+ 		 * a terminal failure. Any failure after the countdown reaches zero is final. */
+-		if (_network_reconnect == 0) TTD3DBridge::NotifyMultiplayerFailure(static_cast<uint32_t>(bridge_error));
++		if (_network_reconnect == 0) TTD3DBridge::NotifyMultiplayerFailure(this->ttd3d_attempt_id, static_cast<uint32_t>(bridge_error));
+ 	}
+ 
+ 	/* We just want to close the connection.. */
+@@ -735,16 +739,26 @@ NetworkRecvStatus ClientNetworkGameSocketHandler::ReceiveServerCheckNewGRFs(Pack
+ 
+ /** Handles requests by immediately returning the server password, or show the user to password window. */
+ class ClientGamePasswordRequestHandler : public NetworkAuthenticationPasswordRequestHandler {
++	uint32_t attempt_id;
++
++	public:
++	explicit ClientGamePasswordRequestHandler(uint32_t attempt_id) : attempt_id(attempt_id) {}
++
+ 	void SendResponse() override { MyClient::SendAuthResponse(); }
+ 	void AskUserForPassword(std::shared_ptr<NetworkAuthenticationPasswordRequest> request) override
+ 	{
++		if (this->attempt_id != 0 && !Ttd3dBridge::IsCurrentMultiplayerAttempt(this->attempt_id, TTD3DBridge::GetMultiplayerAttemptId())) {
++			request->Reply(std::string{});
++			return;
++		}
+ 		if (!_network_join.server_password.empty()) {
+ 			request->Reply(_network_join.server_password);
+ 		} else {
+ 			/* The bridge client has no OpenTTD GUI in which to answer this challenge.
+ 			 * Retain the native authentication callback until Unreal submits a password. */
+ 			ttd3d_pending_multiplayer_password_request = std::move(request);
+-			TTD3DBridge::NotifyMultiplayerPasswordRequired();
++			ttd3d_pending_multiplayer_password_attempt_id = this->attempt_id;
++			TTD3DBridge::NotifyMultiplayerPasswordRequired(this->attempt_id);
+ 		}
+ 	}
+ };
+@@ -753,8 +767,10 @@ namespace TTD3DBridge {
+ 
+ bool SubmitMultiplayerPassword(std::string_view password)
+ {
+-	if (password.empty() || ttd3d_pending_multiplayer_password_request == nullptr) return false;
++	if (password.empty() || ttd3d_pending_multiplayer_password_request == nullptr ||
++		!Ttd3dBridge::IsCurrentMultiplayerAttempt(ttd3d_pending_multiplayer_password_attempt_id, GetMultiplayerAttemptId())) return false;
+ 	auto request = std::move(ttd3d_pending_multiplayer_password_request);
++	ttd3d_pending_multiplayer_password_attempt_id = 0;
+ 	request->Reply(std::string(password));
+ 	NotifyMultiplayerPasswordSubmitted();
+ 	return true;
+@@ -763,6 +779,7 @@ bool SubmitMultiplayerPassword(std::string_view password)
+ void CancelMultiplayerPasswordRequest() noexcept
+ {
+ 	ttd3d_pending_multiplayer_password_request.reset();
++	ttd3d_pending_multiplayer_password_attempt_id = 0;
+ }
+ 
+ } // namespace TTD3DBridge
+@@ -776,7 +793,7 @@ NetworkRecvStatus ClientNetworkGameSocketHandler::ReceiveServerAuthenticationReq
+ 	Debug(Facility::Net, Severity::Trace3, "Client::ReceiveServerAuthenticationRequest()");
+ 
+ 	if (this->authentication_handler == nullptr) {
+-		this->authentication_handler = NetworkAuthenticationClientHandler::Create(std::make_shared<ClientGamePasswordRequestHandler>(),
++		this->authentication_handler = NetworkAuthenticationClientHandler::Create(std::make_shared<ClientGamePasswordRequestHandler>(this->ttd3d_attempt_id),
+ 				_settings_client.network.client_secret_key, _settings_client.network.client_public_key);
+ 	}
+ 	switch (this->authentication_handler->ReceiveRequest(p)) {
+diff --git a/src/network/network_client.h b/src/network/network_client.h
+index eb907b9..672fdd8 100644
+--- a/src/network/network_client.h
++++ b/src/network/network_client.h
+@@ -17,6 +17,7 @@ class ClientNetworkGameSocketHandler : public NetworkGameSocketHandler {
+ private:
+ 	std::unique_ptr<class NetworkAuthenticationClientHandler> authentication_handler = nullptr; ///< The handler for the authentication.
+ 	std::string connection_string; ///< Address we are connected to.
++	uint32_t ttd3d_attempt_id = 0; ///< Bridge connection attempt that owns this client.
+ 	std::shared_ptr<struct PacketReader> savegame = nullptr; ///< Packet reader for reading the savegame.
+ 	uint8_t token = 0; ///< The token we need to send back to the server to prove we're the right client.
+ 
+@@ -74,7 +75,7 @@ protected:
+ 	static NetworkRecvStatus SendIdentify();
+ 	void CheckConnection();
+ public:
+-	ClientNetworkGameSocketHandler(SOCKET s, std::string_view connection_string);
++	ClientNetworkGameSocketHandler(SOCKET s, std::string_view connection_string, uint32_t ttd3d_attempt_id);
+ 	~ClientNetworkGameSocketHandler() override;
+ 
+ 	NetworkRecvStatus CloseConnection(NetworkRecvStatus status) override;
+@@ -111,6 +112,7 @@ struct NetworkJoinInfo {
+ 	std::string connection_string; ///< The address of the server to join.
+ 	CompanyID company;             ///< The company to join.
+ 	std::string server_password;   ///< The password of the server to join.
++	uint32_t ttd3d_attempt_id = 0; ///< Bridge connection attempt that owns this join.
+ };
+ 
+ extern NetworkJoinInfo _network_join;
+diff --git a/src/network/network_func.h b/src/network/network_func.h
+index 6d8f9c8..a54cbea 100644
+--- a/src/network/network_func.h
++++ b/src/network/network_func.h
+@@ -49,7 +49,7 @@ NetworkCompanyStatsArray NetworkGetCompanyStats();
+ 
+ void NetworkUpdateClientInfo(ClientID client_id);
+ void NetworkClientsToSpectators(CompanyID cid);
+-bool NetworkClientConnectGame(std::string_view connection_string, CompanyID default_company, const std::string &join_server_password = "");
++bool NetworkClientConnectGame(std::string_view connection_string, CompanyID default_company, const std::string &join_server_password = "", uint32_t ttd3d_attempt_id = 0);
+ void NetworkClientJoinGame();
+ void NetworkClientRequestMove(CompanyID company);
+ void NetworkClientSendRcon(std::string_view password, std::string_view command);
+diff --git a/src/ttd3d_bridge.cpp b/src/ttd3d_bridge.cpp
+index 1bbcee1..d475d8b 100644
+--- a/src/ttd3d_bridge.cpp
++++ b/src/ttd3d_bridge.cpp
+@@ -5062,8 +5062,9 @@ void CaptureMultiplayerChat(uint32_t packed_colour, uint32_t duration, std::stri
+ 	PushMultiplayerChatRecord(packed_colour, duration, message);
+ }
+ 
+-void NotifyMultiplayerFailure(uint32_t error) noexcept
++void NotifyMultiplayerFailure(uint32_t attempt_id, uint32_t error) noexcept
+ {
++	if (!Ttd3dBridge::IsCurrentMultiplayerAttempt(attempt_id, multiplayer_attempt_id)) return;
+ 	if (!multiplayer_connect_pending && !_networking) return;
+ 	if (error == static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::None) ||
+ 		error > static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::MalformedPacket)) {
+@@ -5099,16 +5100,22 @@ void NotifyMultiplayerReconnectStarted() noexcept
+ 
+ void NotifyMultiplayerReconnectFailed() noexcept
+ {
+-	NotifyMultiplayerFailure(static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ConnectionFailed));
++	NotifyMultiplayerFailure(multiplayer_attempt_id, static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ConnectionFailed));
+ }
+ 
+-void NotifyMultiplayerPasswordRequired() noexcept
++void NotifyMultiplayerPasswordRequired(uint32_t attempt_id) noexcept
+ {
++	if (!Ttd3dBridge::IsCurrentMultiplayerAttempt(attempt_id, multiplayer_attempt_id)) return;
+ 	if (!multiplayer_connect_pending && !_networking) return;
+ 	multiplayer_password_required = true;
+ 	PopulateMultiplayerStatus();
+ }
+ 
++uint32_t GetMultiplayerAttemptId() noexcept
++{
++	return multiplayer_attempt_id;
++}
++
+ void NotifyMultiplayerPasswordSubmitted() noexcept
+ {
+ 	multiplayer_password_required = false;
+@@ -5806,19 +5813,19 @@ void ProcessRequest() noexcept
+ 			std::string client_name(shared_state->request_network_client_name, client_name_length);
+ 			const SettingDesc *client_name_setting = GetSettingFromName("network.client_name");
+ 			if (!NetworkValidateClientName(client_name) || client_name_setting == nullptr || !client_name_setting->IsStringSetting()) {
+-				NotifyMultiplayerFailure(static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ServerRejected));
++				NotifyMultiplayerFailure(multiplayer_attempt_id, static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ServerRejected));
+ 				PublishCommandResponse(request_sequence);
+ 				return;
+ 			}
+ 			const std::string validated_client_name = client_name;
+ 			client_name_setting->AsStringSetting()->ChangeValue(&_settings_client, std::move(client_name));
+ 			if (client_name_setting->AsStringSetting()->Read(&_settings_client) != validated_client_name) {
+-				NotifyMultiplayerFailure(static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ServerRejected));
++				NotifyMultiplayerFailure(multiplayer_attempt_id, static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ServerRejected));
+ 				PublishCommandResponse(request_sequence);
+ 				return;
+ 			}
+ 			const CompanyID join_as = (shared_state->request_argument & 1u) != 0 ? COMPANY_SPECTATOR : COMPANY_NEW_COMPANY;
+-			if (NetworkClientConnectGame(std::string_view(shared_state->request_filename, address_length), join_as, password)) {
++			if (NetworkClientConnectGame(std::string_view(shared_state->request_filename, address_length), join_as, password, multiplayer_attempt_id)) {
+ 				multiplayer_connect_pending = true;
+ 				shared_state->command_result = 1;
+ 				shared_state->command_error = INVALID_STRING_ID.base();
+@@ -5828,7 +5835,7 @@ void ProcessRequest() noexcept
+ 		}
+ 		if (shared_state->command_result == 0 && !_networking &&
+ 			multiplayer_error_latched == static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::None)) {
+-			NotifyMultiplayerFailure(static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ConnectionFailed));
++			NotifyMultiplayerFailure(multiplayer_attempt_id, static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ConnectionFailed));
+ 		}
+ 		PublishCommandResponse(request_sequence);
+ 	} else if (kind == Ttd3dBridge::RequestKind::SubmitMultiplayerPassword) {
+@@ -6754,11 +6761,12 @@ void NotifyHostedServerStopped() noexcept {}
+ void NotifyHostedServerStartFailed() noexcept {}
+ void NotifyHostedInviteCodeUnavailable() noexcept {}
+ void CaptureMultiplayerChat(uint32_t, uint32_t, std::string_view) noexcept {}
+-void NotifyMultiplayerFailure(uint32_t) noexcept {}
++void NotifyMultiplayerFailure(uint32_t, uint32_t) noexcept {}
+ void NotifyMultiplayerReconnectScheduled() noexcept {}
+ void NotifyMultiplayerReconnectStarted() noexcept {}
+ void NotifyMultiplayerReconnectFailed() noexcept {}
+-void NotifyMultiplayerPasswordRequired() noexcept {}
++void NotifyMultiplayerPasswordRequired(uint32_t) noexcept {}
++uint32_t GetMultiplayerAttemptId() noexcept { return 0; }
+ void NotifyMultiplayerPasswordSubmitted() noexcept {}
+ void NotifyMultiplayerServerSearchComplete(uint32_t, bool) noexcept {}
+ void OnCommandComplete(Commands, const CommandCost &, TileIndex) {}
+diff --git a/src/ttd3d_bridge.h b/src/ttd3d_bridge.h
+index 99a9a7d..f3f0fb8 100644
+--- a/src/ttd3d_bridge.h
++++ b/src/ttd3d_bridge.h
+@@ -26,7 +26,7 @@ void OnCommandComplete(Commands cmd, const CommandCost &result, TileIndex tile);
+ void OnLoadComplete(bool loaded, std::string_view error, std::string_view extra);
+ 
+ /** Record a native OpenTTD multiplayer connection failure for the bridge UI. */
+-void NotifyMultiplayerFailure(uint32_t error) noexcept;
++void NotifyMultiplayerFailure(uint32_t attempt_id, uint32_t error) noexcept;
+ 
+ /** Publish OpenTTD's server-reboot reconnect schedule without creating a new join attempt. */
+ void NotifyMultiplayerReconnectScheduled() noexcept;
+@@ -38,7 +38,10 @@ void NotifyMultiplayerReconnectStarted() noexcept;
+ void NotifyMultiplayerReconnectFailed() noexcept;
+ 
+ /** Report a native server password challenge without opening OpenTTD's hidden GUI. */
+-void NotifyMultiplayerPasswordRequired() noexcept;
++void NotifyMultiplayerPasswordRequired(uint32_t attempt_id) noexcept;
++
++/** Return the bridge's currently active multiplayer attempt ID. */
++uint32_t GetMultiplayerAttemptId() noexcept;
+ 
+ /** Clear a password challenge after the client submitted a response. */
+ void NotifyMultiplayerPasswordSubmitted() noexcept;
+diff --git a/src/ttd3d_bridge_protocol.h b/src/ttd3d_bridge_protocol.h
+index b84037b..93015c4 100644
+--- a/src/ttd3d_bridge_protocol.h
++++ b/src/ttd3d_bridge_protocol.h
+@@ -13,11 +13,21 @@
+ 
+ namespace Ttd3dBridge {
+ 
+-inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v157.CargoHistoryCapture";
+-inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v157.CargoHistoryCapture.RequestMutex";
+-inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v157.CargoHistoryCapture.ServerMutex";
++/** True only when an asynchronous network callback still belongs to the active join. */
++constexpr bool IsCurrentMultiplayerAttempt(uint32_t callback_attempt_id, uint32_t current_attempt_id)
++{
++	return callback_attempt_id != 0 && callback_attempt_id == current_attempt_id;
++}
++
++static_assert(IsCurrentMultiplayerAttempt(1, 1));
++static_assert(!IsCurrentMultiplayerAttempt(1, 2));
++static_assert(!IsCurrentMultiplayerAttempt(0, 0));
++
++inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v158.MultiplayerAttemptFence";
++inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v158.MultiplayerAttemptFence.RequestMutex";
++inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v158.MultiplayerAttemptFence.ServerMutex";
+ inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
+-inline constexpr uint32_t VERSION = 157;
++inline constexpr uint32_t VERSION = 158;
+ /** request_argument bit used by native build requests that should only quote QueryCost. */
+ inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
+ inline constexpr uint32_t REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1u << 31;

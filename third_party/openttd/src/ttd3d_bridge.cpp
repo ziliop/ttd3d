@@ -5062,8 +5062,9 @@ void CaptureMultiplayerChat(uint32_t packed_colour, uint32_t duration, std::stri
 	PushMultiplayerChatRecord(packed_colour, duration, message);
 }
 
-void NotifyMultiplayerFailure(uint32_t error) noexcept
+void NotifyMultiplayerFailure(uint32_t attempt_id, uint32_t error) noexcept
 {
+	if (!Ttd3dBridge::IsCurrentMultiplayerAttempt(attempt_id, multiplayer_attempt_id)) return;
 	if (!multiplayer_connect_pending && !_networking) return;
 	if (error == static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::None) ||
 		error > static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::MalformedPacket)) {
@@ -5099,14 +5100,20 @@ void NotifyMultiplayerReconnectStarted() noexcept
 
 void NotifyMultiplayerReconnectFailed() noexcept
 {
-	NotifyMultiplayerFailure(static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ConnectionFailed));
+	NotifyMultiplayerFailure(multiplayer_attempt_id, static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ConnectionFailed));
 }
 
-void NotifyMultiplayerPasswordRequired() noexcept
+void NotifyMultiplayerPasswordRequired(uint32_t attempt_id) noexcept
 {
+	if (!Ttd3dBridge::IsCurrentMultiplayerAttempt(attempt_id, multiplayer_attempt_id)) return;
 	if (!multiplayer_connect_pending && !_networking) return;
 	multiplayer_password_required = true;
 	PopulateMultiplayerStatus();
+}
+
+uint32_t GetMultiplayerAttemptId() noexcept
+{
+	return multiplayer_attempt_id;
 }
 
 void NotifyMultiplayerPasswordSubmitted() noexcept
@@ -5806,19 +5813,19 @@ void ProcessRequest() noexcept
 			std::string client_name(shared_state->request_network_client_name, client_name_length);
 			const SettingDesc *client_name_setting = GetSettingFromName("network.client_name");
 			if (!NetworkValidateClientName(client_name) || client_name_setting == nullptr || !client_name_setting->IsStringSetting()) {
-				NotifyMultiplayerFailure(static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ServerRejected));
+				NotifyMultiplayerFailure(multiplayer_attempt_id, static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ServerRejected));
 				PublishCommandResponse(request_sequence);
 				return;
 			}
 			const std::string validated_client_name = client_name;
 			client_name_setting->AsStringSetting()->ChangeValue(&_settings_client, std::move(client_name));
 			if (client_name_setting->AsStringSetting()->Read(&_settings_client) != validated_client_name) {
-				NotifyMultiplayerFailure(static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ServerRejected));
+				NotifyMultiplayerFailure(multiplayer_attempt_id, static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ServerRejected));
 				PublishCommandResponse(request_sequence);
 				return;
 			}
 			const CompanyID join_as = (shared_state->request_argument & 1u) != 0 ? COMPANY_SPECTATOR : COMPANY_NEW_COMPANY;
-			if (NetworkClientConnectGame(std::string_view(shared_state->request_filename, address_length), join_as, password)) {
+			if (NetworkClientConnectGame(std::string_view(shared_state->request_filename, address_length), join_as, password, multiplayer_attempt_id)) {
 				multiplayer_connect_pending = true;
 				shared_state->command_result = 1;
 				shared_state->command_error = INVALID_STRING_ID.base();
@@ -5828,7 +5835,7 @@ void ProcessRequest() noexcept
 		}
 		if (shared_state->command_result == 0 && !_networking &&
 			multiplayer_error_latched == static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::None)) {
-			NotifyMultiplayerFailure(static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ConnectionFailed));
+			NotifyMultiplayerFailure(multiplayer_attempt_id, static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ConnectionFailed));
 		}
 		PublishCommandResponse(request_sequence);
 	} else if (kind == Ttd3dBridge::RequestKind::SubmitMultiplayerPassword) {
@@ -6754,11 +6761,12 @@ void NotifyHostedServerStopped() noexcept {}
 void NotifyHostedServerStartFailed() noexcept {}
 void NotifyHostedInviteCodeUnavailable() noexcept {}
 void CaptureMultiplayerChat(uint32_t, uint32_t, std::string_view) noexcept {}
-void NotifyMultiplayerFailure(uint32_t) noexcept {}
+void NotifyMultiplayerFailure(uint32_t, uint32_t) noexcept {}
 void NotifyMultiplayerReconnectScheduled() noexcept {}
 void NotifyMultiplayerReconnectStarted() noexcept {}
 void NotifyMultiplayerReconnectFailed() noexcept {}
-void NotifyMultiplayerPasswordRequired() noexcept {}
+void NotifyMultiplayerPasswordRequired(uint32_t) noexcept {}
+uint32_t GetMultiplayerAttemptId() noexcept { return 0; }
 void NotifyMultiplayerPasswordSubmitted() noexcept {}
 void NotifyMultiplayerServerSearchComplete(uint32_t, bool) noexcept {}
 void OnCommandComplete(Commands, const CommandCost &, TileIndex) {}
