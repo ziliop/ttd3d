@@ -16,11 +16,15 @@ public:
     SLATE_END_ARGS()
 
     void Construct(const FArguments& InArgs);
+    virtual bool SupportsKeyboardFocus() const override { return true; }
+    virtual FReply OnFocusReceived(const FGeometry& MyGeometry, const FFocusEvent& InFocusEvent) override;
+    virtual FReply OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& InKeyEvent) override;
 
 private:
     TSharedRef<SWidget> BuildNativeGroupWindow();
     TSharedRef<SWidget> BuildNativeAutoReplaceControls();
     TSharedRef<SWidget> BuildNativeMultiplayerWidget();
+    TSharedRef<SWidget> BuildNativeTitleLauncher();
     const TArray<int32>& GetNativeMultiplayerServerRows(const FTtdOpenTTDRegionSnapshot& Snapshot) const;
     void CycleNativeMultiplayerServerSort();
     FText GetNativeMultiplayerServerSortLabel() const;
@@ -121,6 +125,7 @@ private:
     FText GetNativeStatusText() const;
     FText GetNativeFinancesText() const;
     EVisibility GetGameMenuVisibility() const;
+    EVisibility GetNativeTitleVisibility() const;
     EVisibility GetOptionsVisibility() const;
     EVisibility GetTownListVisibility() const;
     EVisibility GetIndustryListVisibility() const;
@@ -211,6 +216,10 @@ private:
     FSlateColor GetToggleColor(bool bActive) const;
 
     TWeakObjectPtr<ATtdPlayerController> OwnerController;
+    enum class ENativeTitlePage : uint8 { Home, NewGame, Scenario, Multiplayer, HighScores };
+    mutable ENativeTitlePage NativeTitlePage = ENativeTitlePage::Home;
+    TSharedPtr<class SButton> NativeTitleFirstButton;
+    bool StartNativeTitleNewGame();
     TSharedPtr<class SEditableTextBox> NativeSaveNameBox;
     TSharedPtr<class SEditableTextBox> NativeMultiplayerAddressBox;
     TSharedPtr<class SEditableTextBox> NativeMultiplayerClientNameBox;

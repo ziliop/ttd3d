@@ -530,7 +530,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeScenarioSetupWidget()
                         [ SNew(SButton).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->IsNativeOpenTTDViewportMode() ? EVisibility::Visible : EVisibility::Collapsed; })
                             .ButtonColorAndOpacity(FLinearColor(0.18f, 0.22f, 0.26f, 1.0f)).HAlign(HAlign_Center)
                             .ToolTipText(FText::FromString(TEXT("Create a native OpenTTD scenario with the selected map size, climate, date and terrain.")))
-                            .OnClicked_Lambda([this]() -> FReply { if (ATtdPlayerController* PC = OwnerController.Get()) { InitializeNativeNewGameWorldOptions(); FTtdOpenTTDScenarioEditorOptions Options; Options.MapX = NativeNewGameMapX; Options.MapY = NativeNewGameMapY; Options.Landscape = NativeNewGameLandscape; Options.StartingYear = NativeNewGameStartingYear; Options.FlatHeight = NativeScenarioFlatHeight; Options.bRandomTerrain = bNativeScenarioRandomTerrain; if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA && WA->StartNativeScenarioEditor(Options)) PC->bShowGameMenu = false; } return FReply::Handled(); })
+                            .OnClicked_Lambda([this]() -> FReply { if (ATtdPlayerController* PC = OwnerController.Get()) { InitializeNativeNewGameWorldOptions(); FTtdOpenTTDScenarioEditorOptions Options; Options.MapX = NativeNewGameMapX; Options.MapY = NativeNewGameMapY; Options.Landscape = NativeNewGameLandscape; Options.StartingYear = NativeNewGameStartingYear; Options.FlatHeight = NativeScenarioFlatHeight; Options.bRandomTerrain = bNativeScenarioRandomTerrain; if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA && WA->StartNativeScenarioEditor(Options)) { PC->bShowGameMenu = false; NativeTitlePage = ENativeTitlePage::Home; } } return FReply::Handled(); })
                             [ SNew(STextBlock).Justification(ETextJustify::Center).Text(FText::FromString(TEXT("Create Scenario World"))) ] ]
                         ;
 }
@@ -4326,6 +4326,8 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
 
         // 6. Modern-Classic OpenTTD Game Menu Overlay
         + SOverlay::Slot()
+        [ BuildNativeTitleLauncher() ]
+        + SOverlay::Slot()
         [
             SNew(SBorder)
             .Visibility(this, &STtdHudWidget::GetGameMenuVisibility)
@@ -8044,7 +8046,175 @@ FText STtdHudWidget::GetNativeStatusText() const
 EVisibility STtdHudWidget::GetGameMenuVisibility() const
 {
     const ATtdPlayerController* PC = OwnerController.Get();
-    return (PC && PC->bShowGameMenu) ? EVisibility::Visible : EVisibility::Collapsed;
+    const ATtdGameWorldActor* WA = PC ? PC->GetWorldActor() : nullptr;
+    return (PC && PC->bShowGameMenu &&
+        !(PC->IsNativeOpenTTDViewportMode() && WA && WA->GetNativeOpenTTDSnapshot().NativeGameMode == 0))
+        ? EVisibility::Visible : EVisibility::Collapsed;
+}
+
+EVisibility STtdHudWidget::GetNativeTitleVisibility() const
+{
+    const ATtdPlayerController* PC = OwnerController.Get();
+    const ATtdGameWorldActor* WA = PC ? PC->GetWorldActor() : nullptr;
+    if (!PC || !WA || !PC->IsNativeOpenTTDViewportMode())
+        return EVisibility::Collapsed;
+    const FTtdOpenTTDRegionSnapshot& Snapshot = WA->GetNativeOpenTTDSnapshot();
+    if (!WA->IsNativeBridgeConnected() || Snapshot.Status != Ttd3dBridge::Status::RuntimeStateReady)
+        return EVisibility::Collapsed;
+    if (Snapshot.NativeGameMode != 0)
+    {
+        NativeTitlePage = ENativeTitlePage::Home;
+        return EVisibility::Collapsed;
+    }
+    if (PC->bShowNativeSaveLoadWindow ||
+        PC->bShowOptionsWindow || PC->bShowNativeNewGRFManager)
+        return EVisibility::Collapsed;
+    return EVisibility::Visible;
+}
+
+TSharedRef<SWidget> STtdHudWidget::BuildNativeTitleLauncher()
+{
+    const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("GenericWhiteBox");
+    auto MakeButton = [this](const TCHAR* Label, TFunction<void(ATtdPlayerController*)> Action)
+    {
+        return SNew(SButton).OnClicked_Lambda([this, Action]() -> FReply
+        {
+            if (ATtdPlayerController* PC = OwnerController.Get()) Action(PC);
+            return FReply::Handled();
+        })[ SNew(STextBlock).Text(FText::FromString(Label)) ];
+    };
+    auto BackButton = [this]()
+    {
+        return SNew(SButton).OnClicked_Lambda([this]() -> FReply
+        {
+            if (ATtdPlayerController* PC = OwnerController.Get()) PC->bShowHighScoreTable = false;
+            NativeTitlePage = ENativeTitlePage::Home;
+            if (NativeTitleFirstButton.IsValid())
+                return FReply::Handled().SetUserFocus(NativeTitleFirstButton.ToSharedRef(), EFocusCause::Navigation);
+            return FReply::Handled();
+        })[ SNew(STextBlock).Text(FText::FromString(TEXT("Back to Title"))) ];
+    };
+
+    return SNew(SBorder)
+        .Visibility(this, &STtdHudWidget::GetNativeTitleVisibility)
+        .BorderImage(WhiteBrush)
+        .BorderBackgroundColor(FLinearColor(0.015f, 0.025f, 0.04f, 0.68f))
+        .HAlign(HAlign_Center).VAlign(VAlign_Center)
+        [
+            SNew(SBorder).BorderImage(WhiteBrush)
+            .BorderBackgroundColor(FLinearColor(0.07f, 0.11f, 0.14f, 0.97f)).Padding(FMargin(28.0f, 22.0f))
+            [
+                SNew(SBox).WidthOverride(460.0f)
+                [
+                    SNew(SVerticalBox)
+                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 0.0f, 0.0f, 6.0f)
+                    [ SNew(STextBlock).Text(FText::FromString(TEXT("TRANSPORT TYCOON 3D"))).ColorAndOpacity(FLinearColor(0.98f, 0.84f, 0.34f)) ]
+                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 0.0f, 0.0f, 14.0f)
+                    [ SNew(STextBlock).Text(FText::FromString(TEXT("OpenTTD 16  |  Choose a game"))).ColorAndOpacity(FLinearColor(0.76f, 0.84f, 0.88f)) ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 8.0f)
+                    [ SNew(SVerticalBox).Visibility_Lambda([this]() { return NativeTitlePage == ENativeTitlePage::Home ? EVisibility::Visible : EVisibility::Collapsed; })
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ SAssignNew(NativeTitleFirstButton, SButton).OnClicked_Lambda([this]() -> FReply { InitializeNativeNewGameWorldOptions(); NativeTitlePage = ENativeTitlePage::NewGame; return FReply::Handled(); })[ SNew(STextBlock).Text(FText::FromString(TEXT("New Game Setup"))) ] ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Play Scenario..."), [](ATtdPlayerController* PC) { PC->OpenNativeFileDialog(1); }) ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Play Heightmap..."), [](ATtdPlayerController* PC) { PC->OpenNativeFileDialog(2); }) ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("New Scenario Editor"), [this](ATtdPlayerController*) { NativeTitlePage = ENativeTitlePage::Scenario; }) ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Edit Scenario..."), [](ATtdPlayerController* PC) { PC->OpenNativeFileDialog(1, true); }) ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Load Game..."), [](ATtdPlayerController* PC) { PC->OpenNativeSaveLoadDialog(false); }) ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Multiplayer"), [this](ATtdPlayerController*) { NativeTitlePage = ENativeTitlePage::Multiplayer; }) ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("High Scores"), [this](ATtdPlayerController* PC) { PC->bShowHighScoreTable = true; PC->NativeHighScoreProfile = 3; NativeTitlePage = ENativeTitlePage::HighScores; }) ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ SNew(SButton).IsEnabled(false).ToolTipText(FText::FromString(TEXT("The content browser is currently unavailable. Custom NewGRF graphics are outside the current project scope.")))[ SNew(STextBlock).Text(FText::FromString(TEXT("Online Content (Unavailable)"))) ] ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Options & Settings"), [](ATtdPlayerController* PC) { PC->bShowOptionsWindow = true; }) ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Help & OpenTTD Manual"), [](ATtdPlayerController*) { FPlatformProcess::LaunchURL(TEXT("https://wiki.openttd.org/en/Manual/"), nullptr, nullptr); }) ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Quit to Desktop"), [](ATtdPlayerController*) { FGenericPlatformMisc::RequestExit(false); }) ] ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                    [ SNew(SVerticalBox).Visibility_Lambda([this]() { return NativeTitlePage == ENativeTitlePage::NewGame ? EVisibility::Visible : EVisibility::Collapsed; })
+                        + SVerticalBox::Slot().AutoHeight()[ SNew(STextBlock).Text(FText::FromString(TEXT("New Game Settings"))) ]
+                        + SVerticalBox::Slot().AutoHeight().MaxHeight(410.0f)[ SNew(SScrollBox) + SScrollBox::Slot()[ BuildNativeNewGameSettingsWidget() ] ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Start New Game"), [this](ATtdPlayerController*) { StartNativeTitleNewGame(); }) ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ BackButton() ] ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                    [ SNew(SVerticalBox).Visibility_Lambda([this]() { return NativeTitlePage == ENativeTitlePage::Scenario ? EVisibility::Visible : EVisibility::Collapsed; })
+                        + SVerticalBox::Slot().AutoHeight()[ BuildNativeScenarioHeightmapButtons() ]
+                        + SVerticalBox::Slot().AutoHeight().MaxHeight(330.0f)[ SNew(SScrollBox) + SScrollBox::Slot()[ BuildNativeScenarioSetupWidget() ] ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ BackButton() ] ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                    [ SNew(SVerticalBox).Visibility_Lambda([this]() { return NativeTitlePage == ENativeTitlePage::Multiplayer ? EVisibility::Visible : EVisibility::Collapsed; })
+                        + SVerticalBox::Slot().AutoHeight().MaxHeight(520.0f)[ SNew(SScrollBox) + SScrollBox::Slot()[ BuildNativeMultiplayerWidget() ] ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ BackButton() ] ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                    [ SNew(SVerticalBox).Visibility_Lambda([this]() { return NativeTitlePage == ENativeTitlePage::HighScores ? EVisibility::Visible : EVisibility::Collapsed; })
+                        + SVerticalBox::Slot().AutoHeight()[ SNew(STextBlock).Text(this, &STtdHudWidget::GetMenuSubtitleText).AutoWrapText(true) ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (ATtdPlayerController* PC = OwnerController.Get()) PC->NativeHighScoreProfile = PC->NativeHighScoreProfile > 0 ? PC->NativeHighScoreProfile - 1 : 3; return FReply::Handled(); })[ SNew(STextBlock).Text_Lambda([this]() { const ATtdPlayerController* PC = OwnerController.Get(); return FText::FromString(PC ? FString::Printf(TEXT("Change profile (current: %u)"), PC->NativeHighScoreProfile) : TEXT("Change profile")); }) ] ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ BackButton() ] ]
+                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 8.0f, 0.0f, 0.0f)
+                    [ SNew(STextBlock).Text(FText::FromString(TEXT("Keyboard: Tab / Shift+Tab to move, Enter or Space to select, Esc to go back."))).ColorAndOpacity(FLinearColor(0.68f, 0.74f, 0.78f)) ]
+                ]
+            ]
+        ];
+}
+
+bool STtdHudWidget::StartNativeTitleNewGame()
+{
+    InitializeNativeNewGameWorldOptions();
+    ATtdPlayerController* PC = OwnerController.Get();
+    ATtdGameWorldActor* WA = PC ? PC->GetWorldActor() : nullptr;
+    if (!PC || !WA) return false;
+
+    FTtdOpenTTDNewGameOptions Options;
+    Options.MapX = NativeNewGameMapX;
+    Options.MapY = NativeNewGameMapY;
+    Options.Landscape = NativeNewGameLandscape;
+    Options.LandGenerator = NativeNewGameGenerator;
+    Options.Smoothness = NativeNewGameSmoothness;
+    Options.Variety = NativeNewGameVariety;
+    Options.NumberTowns = NativeNewGameTowns;
+    Options.IndustryDensity = NativeNewGameIndustries;
+    Options.AverageHeight = NativeNewGameAverageHeight;
+    Options.AmountOfRivers = NativeNewGameRivers;
+    Options.TerrainType = NativeNewGameTerrainType;
+    Options.SeaLakes = NativeNewGameSeaLakes;
+    Options.CustomTerrainType = NativeNewGameCustomTerrain;
+    Options.CustomSeaLevel = NativeNewGameCustomSeaLevel;
+    Options.CustomTownNumber = NativeNewGameCustomTowns;
+    Options.CustomIndustryNumber = NativeNewGameCustomIndustries;
+    Options.GenerationSeed = NativeNewGameSeed;
+    Options.StartingYear = NativeNewGameStartingYear;
+    Options.SnowCoverage = NativeNewGameSnowCoverage;
+    Options.DesertCoverage = NativeNewGameDesertCoverage;
+    Options.WaterBorders = NativeNewGameWaterBorders;
+    Options.WaterBorderPreset = NativeNewGameWaterBorderPreset;
+    Options.FreeformEdges = bNativeNewGameFreeformEdges ? 1 : 0;
+
+    if (!WA->StartNativeNewGame(Options))
+    {
+        WA->SetToast(TEXT("OpenTTD could not start the new game. Check the selected settings and try again."));
+        return false;
+    }
+    NativeTitlePage = ENativeTitlePage::Home;
+    return true;
+}
+
+FReply STtdHudWidget::OnFocusReceived(const FGeometry& MyGeometry, const FFocusEvent& InFocusEvent)
+{
+    if (NativeTitleFirstButton.IsValid())
+        return FReply::Handled().SetUserFocus(NativeTitleFirstButton.ToSharedRef(), EFocusCause::SetDirectly);
+    return SCompoundWidget::OnFocusReceived(MyGeometry, InFocusEvent);
+}
+
+FReply STtdHudWidget::OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& InKeyEvent)
+{
+    ATtdPlayerController* PC = OwnerController.Get();
+    if (PC && GetNativeTitleVisibility() == EVisibility::Visible && InKeyEvent.GetKey() == EKeys::Escape)
+    {
+        if (NativeTitlePage != ENativeTitlePage::Home)
+        {
+            PC->bShowHighScoreTable = false;
+            NativeTitlePage = ENativeTitlePage::Home;
+            if (NativeTitleFirstButton.IsValid())
+                return FReply::Handled().SetUserFocus(NativeTitleFirstButton.ToSharedRef(), EFocusCause::Navigation);
+        }
+        return FReply::Handled();
+    }
+    return SCompoundWidget::OnKeyDown(MyGeometry, InKeyEvent);
 }
 
 EVisibility STtdHudWidget::GetOptionsVisibility() const

@@ -1859,8 +1859,11 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 bNativeRuntimeStateSeen = true;
             }
             if (!bNativeOpenTTDViewActive) SetNativeOpenTTDViewActive();
-            if (ATtdPlayerController* PC = Cast<ATtdPlayerController>(GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr))
-                PC->bShowGameMenu = NewSnapshot.NativeGameMode == 0;
+            if (NewSnapshot.NativeGameMode == 0)
+            {
+                if (ATtdPlayerController* PC = Cast<ATtdPlayerController>(GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr))
+                    PC->bShowGameMenu = false;
+            }
         }
         else if (NewSnapshot.Status == Ttd3dBridge::Status::MapOverviewReady)
         {
