@@ -1816,6 +1816,14 @@ void ATtdPlayerController::HandleOpenTtdHotkeys()
                 Cam->CenterOnWorldLocation(NativeWorld->TileToWorldCenter(HoveredTile));
             }
         }
+        if (WasInputKeyJustPressed(EKeys::SpaceBar) || WasInputKeyJustPressed(EKeys::F1))
+        {
+            NativeWorld->RequestNativePause(!NativeWorld->GetNativeOpenTTDSnapshot().bPaused);
+        }
+        if (WasInputKeyJustPressed(EKeys::Tab))
+        {
+            NativeWorld->RequestNativeFastForward(!NativeWorld->GetNativeOpenTTDSnapshot().bFastForward);
+        }
         return;
     }
 
