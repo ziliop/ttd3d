@@ -4315,10 +4315,13 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
     auto HeightZ = [HeightStep](uint8 Height) { return static_cast<float>(Height) * HeightStep; };
     TMap<FIntPoint, FLinearColor> GroundColorByTile;
     TMap<FIntPoint, uint8> TileTypeByTile;
+    TMap<FIntPoint, const Ttd3dBridge::TileRecord*> NativeTileByCoordinate;
     GroundColorByTile.Reserve(NativeOpenTTDSnapshot.Tiles.Num());
     TileTypeByTile.Reserve(NativeOpenTTDSnapshot.Tiles.Num());
+    NativeTileByCoordinate.Reserve(NativeOpenTTDSnapshot.Tiles.Num());
     for (const Ttd3dBridge::TileRecord& Tile : NativeOpenTTDSnapshot.Tiles)
     {
+        NativeTileByCoordinate.Add(FIntPoint(Tile.x, Tile.y), &Tile);
         if (Tile.tile_type != 7)
         {
             GroundColorByTile.Add(FIntPoint(Tile.x, Tile.y), NativeTileColor(Tile));
@@ -4851,20 +4854,56 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
             const float ZS = HeightZ(Tile.corner_south_height);
             const float ZW = HeightZ(Tile.corner_west_height);
             const float LeveledZ = ttd3d::presentation::TownBuildingModels::ComputeLeveledFoundationZ(ZN, ZE, ZS, ZW);
-            const ttd3d::presentation::TownSlopeFoundation Foundation =
-                ttd3d::presentation::TownBuildingModels::ComputeSlopeFoundation(ZN, ZE, ZS, ZW, TileSize);
-            if (Foundation.size_z > 0.0f)
-            {
-                const FVector FoundationCenter(X + TileSize * 0.5f, Y + TileSize * 0.5f, Foundation.center_z);
-                const FVector FoundationSize(Foundation.size_x, Foundation.size_y, Foundation.size_z);
-                AppendNativeBox(NativeStructureMesh, FoundationCenter, FoundationSize,
-                    FLinearColor(Foundation.color.x, Foundation.color.y, Foundation.color.z, 1.0f), 1.0f / TileSize);
-            }
             if ((Tile.reserved & Ttd3dBridge::HOUSE_NORTH_TILE) != 0)
             {
                 const uint8 Footprint = (Tile.reserved & Ttd3dBridge::HOUSE_FOOTPRINT_MASK) >> Ttd3dBridge::HOUSE_FOOTPRINT_SHIFT;
                 const float FootprintX = (Footprint & 0x01) != 0 ? 2.0f : 1.0f;
                 const float FootprintY = (Footprint & 0x02) != 0 ? 2.0f : 1.0f;
+
+                // Build one skirt across the whole native building footprint.
+                // Requiring every tile prevents chunk-clipped houses from
+                // receiving a partial skirt that would reintroduce seams.
+                TArray<ttd3d::presentation::TownFoundationTileCorners> FoundationCorners;
+                FoundationCorners.Reserve(static_cast<int32>(FootprintX * FootprintY));
+                bool bCompleteFoundationFootprint = true;
+                for (int32 OffsetY = 0; OffsetY < static_cast<int32>(FootprintY); ++OffsetY)
+                {
+                    for (int32 OffsetX = 0; OffsetX < static_cast<int32>(FootprintX); ++OffsetX)
+                    {
+                        const FIntPoint PartCoordinate(Tile.x + OffsetX, Tile.y + OffsetY);
+                        const Ttd3dBridge::TileRecord* const* Part = NativeTileByCoordinate.Find(PartCoordinate);
+                        if (Part == nullptr || *Part == nullptr || (*Part)->tile_type != 3)
+                        {
+                            bCompleteFoundationFootprint = false;
+                            break;
+                        }
+                        FoundationCorners.Add({{
+                            HeightZ((*Part)->corner_north_height),
+                            HeightZ((*Part)->corner_east_height),
+                            HeightZ((*Part)->corner_south_height),
+                            HeightZ((*Part)->corner_west_height),
+                        }});
+                    }
+                    if (!bCompleteFoundationFootprint) break;
+                }
+                if (bCompleteFoundationFootprint)
+                {
+                    const std::span<const ttd3d::presentation::TownFoundationTileCorners> CornerSpan(
+                        FoundationCorners.GetData(), static_cast<size_t>(FoundationCorners.Num()));
+                    const ttd3d::presentation::TownSlopeFoundation Foundation =
+                        ttd3d::presentation::TownBuildingModels::ComputeSlopeFoundation(
+                            Footprint, LeveledZ, CornerSpan, TileSize);
+                    if (Foundation.size_z > 0.0f)
+                    {
+                        const FVector FoundationCenter(X + TileSize * FootprintX * 0.5f,
+                            Y + TileSize * FootprintY * 0.5f, Foundation.center_z);
+                        const FVector FoundationSize(Foundation.size_x, Foundation.size_y, Foundation.size_z);
+                        AppendNativeBox(NativeStructureMesh, FoundationCenter, FoundationSize,
+                            FLinearColor(Foundation.color.x, Foundation.color.y, Foundation.color.z, 1.0f),
+                            1.0f / TileSize);
+                    }
+                }
+
                 const bool bStadium = (Tile.reserved & Ttd3dBridge::HOUSE_STADIUM) != 0;
                 const bool bChurch = (Tile.reserved & Ttd3dBridge::HOUSE_CHURCH) != 0;
                 UInstancedStaticMeshComponent* const TownHouseComponents[6] = {

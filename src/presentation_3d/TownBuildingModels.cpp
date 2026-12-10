@@ -825,24 +825,38 @@ float TownBuildingModels::ComputeLeveledFoundationZ(
 }
 
 TownSlopeFoundation TownBuildingModels::ComputeSlopeFoundation(
-    float z_north,
-    float z_east,
-    float z_south,
-    float z_west,
+    uint8_t footprint_bits,
+    float house_level_z,
+    std::span<const TownFoundationTileCorners> tile_corners,
     float tile_size_cm) noexcept {
-    const float min_z = std::min({z_north, z_east, z_south, z_west});
-    const float max_z = std::max({z_north, z_east, z_south, z_west});
-    if (!std::isfinite(min_z) || !std::isfinite(max_z) || max_z - min_z <= 1.0f) return {};
+    const size_t tiles_x = (footprint_bits & 0x01u) != 0u ? 2u : 1u;
+    const size_t tiles_y = (footprint_bits & 0x02u) != 0u ? 2u : 1u;
+    if (tile_corners.size() != tiles_x * tiles_y || !std::isfinite(house_level_z)) return {};
+
+    float min_z = std::numeric_limits<float>::max();
+    float max_z = std::numeric_limits<float>::lowest();
+    for (const TownFoundationTileCorners& tile : tile_corners) {
+        for (const float z : tile.z) {
+            if (!std::isfinite(z)) return {};
+            min_z = std::min(min_z, z);
+            max_z = std::max(max_z, z);
+        }
+    }
+    // The authored house mesh is leveled from the root tile. If any
+    // continuation terrain rises above that native level, a spanning skirt
+    // would intersect it; suppress the skirt rather than moving the house.
+    if (max_z > house_level_z) return {};
+    if (house_level_z - min_z <= 1.0f) return {};
 
     constexpr float kHouseFootprintRatio = 0.78f;
     const float tile_size = std::isfinite(tile_size_cm) && tile_size_cm > 1e-3f
         ? tile_size_cm
         : kReferenceTileSizeCm;
-    const float size_z = (max_z - min_z) + 20.0f;
+    const float size_z = (house_level_z - min_z) + 20.0f;
     return {
-        max_z - size_z * 0.5f,
-        tile_size * kHouseFootprintRatio,
-        tile_size * kHouseFootprintRatio,
+        house_level_z - size_z * 0.5f,
+        tile_size * static_cast<float>(tiles_x) * kHouseFootprintRatio,
+        tile_size * static_cast<float>(tiles_y) * kHouseFootprintRatio,
         size_z,
         {0.46f, 0.44f, 0.40f},
     };

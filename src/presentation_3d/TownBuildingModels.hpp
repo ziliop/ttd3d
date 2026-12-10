@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 
 namespace ttd3d::presentation {
 
@@ -54,6 +55,10 @@ struct TownSlopeFoundation {
     float size_y = 0.0f;
     float size_z = 0.0f;
     Vec3f color{};
+};
+
+struct TownFoundationTileCorners {
+    std::array<float, 4> z{}; // north, east, south, west corner elevations
 };
 
 class TownBuildingModels {
@@ -107,14 +112,13 @@ public:
         float z_south,
         float z_west) noexcept;
 
-    /// Computes the presentation skirt used beneath a house on uneven terrain.
-    /// OpenTTD corner elevations remain authoritative; the visible skirt fits
-    /// within the ordinary house footprint so it leaves a terrain margin.
+    /// Computes one connected presentation skirt beneath a native house's full
+    /// footprint. Requires one corner record per footprint tile; incomplete
+    /// native snapshots yield no skirt instead of truncated support geometry.
     [[nodiscard]] static TownSlopeFoundation ComputeSlopeFoundation(
-        float z_north,
-        float z_east,
-        float z_south,
-        float z_west,
+        uint8_t footprint_bits,
+        float house_level_z,
+        std::span<const TownFoundationTileCorners> tile_corners,
         float tile_size_cm = kReferenceTileSizeCm) noexcept;
 
     /// Computes instance scale compatible with OpenTTD's native footprint bits

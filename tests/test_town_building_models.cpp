@@ -422,10 +422,16 @@ TEST_CASE("TownBuildingModels keeps all 19 Subarctic snow-line pairs consistent 
 
 TEST_CASE("Town slope foundations stay inside the house footprint and use subdued stone tint",
           "[presentation_3d][town_buildings][foundations]") {
-    const TownSlopeFoundation flat = TownBuildingModels::ComputeSlopeFoundation(320.0f, 320.0f, 320.0f, 320.0f);
+    const std::array<TownFoundationTileCorners, 1> flat_tiles = {{
+        {{{320.0f, 320.0f, 320.0f, 320.0f}}},
+    }};
+    const TownSlopeFoundation flat = TownBuildingModels::ComputeSlopeFoundation(0u, 320.0f, flat_tiles);
     CHECK(flat.size_z == 0.0f);
 
-    const TownSlopeFoundation slope = TownBuildingModels::ComputeSlopeFoundation(200.0f, 400.0f, 200.0f, 200.0f);
+    const std::array<TownFoundationTileCorners, 1> slope_tile = {{
+        {{{200.0f, 400.0f, 200.0f, 200.0f}}},
+    }};
+    const TownSlopeFoundation slope = TownBuildingModels::ComputeSlopeFoundation(0u, 400.0f, slope_tile);
     CHECK(slope.size_x == Approx(1248.0f));
     CHECK(slope.size_y == Approx(1248.0f));
     CHECK(slope.size_x < TownBuildingModels::kReferenceTileSizeCm);
@@ -437,8 +443,59 @@ TEST_CASE("Town slope foundations stay inside the house footprint and use subdue
     CHECK(slope.color.y < 0.50f);
     CHECK(slope.color.z < 0.50f);
 
+    const std::array<TownFoundationTileCorners, 2> two_by_one_tiles = {{
+        {{{100.0f, 200.0f, 100.0f, 100.0f}}},
+        {{{150.0f, 190.0f, 150.0f, 150.0f}}},
+    }};
+    const TownSlopeFoundation two_by_one = TownBuildingModels::ComputeSlopeFoundation(
+        0x01u, 200.0f, two_by_one_tiles);
+    const TownSlopeFoundation two_by_one_repeat = TownBuildingModels::ComputeSlopeFoundation(
+        0x01u, 200.0f, two_by_one_tiles);
+    CHECK(two_by_one.size_x == Approx(2496.0f));
+    CHECK(two_by_one.size_y == Approx(1248.0f));
+    CHECK(two_by_one.center_z == Approx(140.0f));
+    CHECK(two_by_one.size_z == Approx(120.0f));
+    CHECK(two_by_one.center_z + two_by_one.size_z * 0.5f == Approx(200.0f));
+    CHECK(two_by_one.center_z == two_by_one_repeat.center_z);
+    CHECK(two_by_one.size_x == two_by_one_repeat.size_x);
+    CHECK(two_by_one.size_z == two_by_one_repeat.size_z);
+
+    const std::array<TownFoundationTileCorners, 2> two_by_one_with_high_continuation = {{
+        {{{100.0f, 200.0f, 100.0f, 100.0f}}},
+        {{{150.0f, 250.0f, 150.0f, 150.0f}}},
+    }};
+    CHECK(TownBuildingModels::ComputeSlopeFoundation(0x01u, 200.0f,
+        two_by_one_with_high_continuation).size_z == 0.0f);
+
+    const std::array<TownFoundationTileCorners, 4> two_by_two_tiles = {{
+        {{{300.0f, 350.0f, 300.0f, 300.0f}}},
+        {{{250.0f, 325.0f, 250.0f, 300.0f}}},
+        {{{200.0f, 300.0f, 180.0f, 250.0f}}},
+        {{{150.0f, 300.0f, 150.0f, 180.0f}}},
+    }};
+    const TownSlopeFoundation two_by_two = TownBuildingModels::ComputeSlopeFoundation(
+        0x03u, 350.0f, two_by_two_tiles);
+    CHECK(two_by_two.size_x == Approx(2496.0f));
+    CHECK(two_by_two.size_y == Approx(2496.0f));
+    CHECK(two_by_two.center_z == Approx(240.0f));
+    CHECK(two_by_two.size_z == Approx(220.0f));
+    CHECK(two_by_two.center_z + two_by_two.size_z * 0.5f == Approx(350.0f));
+
+    const std::array<TownFoundationTileCorners, 4> two_by_two_high_continuation = {{
+        {{{300.0f, 350.0f, 300.0f, 300.0f}}},
+        {{{250.0f, 351.0f, 250.0f, 300.0f}}},
+        {{{200.0f, 300.0f, 180.0f, 250.0f}}},
+        {{{150.0f, 300.0f, 150.0f, 180.0f}}},
+    }};
+    CHECK(TownBuildingModels::ComputeSlopeFoundation(0x03u, 350.0f,
+        two_by_two_high_continuation).size_z == 0.0f);
+
+    // Missing native footprint tiles suppress the skirt instead of emitting a partial box.
+    CHECK(TownBuildingModels::ComputeSlopeFoundation(0x03u, 350.0f,
+        std::span<const TownFoundationTileCorners>(two_by_two_tiles.data(), 3u)).size_z == 0.0f);
+
     const TownSlopeFoundation scaled = TownBuildingModels::ComputeSlopeFoundation(
-        200.0f, 400.0f, 200.0f, 200.0f, 800.0f);
+        0u, 400.0f, slope_tile, 800.0f);
     CHECK(scaled.size_x == Approx(624.0f));
     CHECK(scaled.size_y == Approx(624.0f));
 }
