@@ -6217,6 +6217,18 @@ bool ATtdGameWorldActor::SetNativeGameOption(const FString& Name, int32 Value)
         FString::Printf(TEXT("OpenTTD rejected %s = %d."), *Name, Value));
 }
 
+bool ATtdGameWorldActor::SetNativeStringGameOption(const FString& Name, const FString& Value, bool bResetToDefault)
+{
+    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient) return false;
+    return SubmitOrQueueNativeAction(
+        [this, Name, Value, bResetToDefault]()
+        {
+            return NativeOpenTTDClient && NativeOpenTTDClient->RequestSetNativeStringGameOption(Name, Value, bResetToDefault);
+        },
+        FString::Printf(TEXT("OpenTTD accepted the %s setting."), *Name),
+        FString::Printf(TEXT("OpenTTD rejected the %s setting."), *Name));
+}
+
 bool ATtdGameWorldActor::StartNativeScenarioEditor(const FTtdOpenTTDScenarioEditorOptions& Options)
 {
     if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient) return false;

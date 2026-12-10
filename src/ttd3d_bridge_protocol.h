@@ -13,11 +13,11 @@
 
 namespace Ttd3dBridge {
 
-inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v153.ScenarioFixAudit";
-inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v153.ScenarioFixAudit.RequestMutex";
-inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v153.ScenarioFixAudit.ServerMutex";
+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v154.SettingsStringAudit";
+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v154.SettingsStringAudit.RequestMutex";
+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v154.SettingsStringAudit.ServerMutex";
 inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-inline constexpr uint32_t VERSION = 153;
+inline constexpr uint32_t VERSION = 154;
 /** request_argument bit used by native build requests that should only quote QueryCost. */
 inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
 inline constexpr uint32_t REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1u << 31;
@@ -53,6 +53,9 @@ inline constexpr uint32_t MAX_GAME_OPTION_TITLE_BYTES = 512;
 inline constexpr uint32_t MAX_GAME_OPTION_HELP_BYTES = 1024;
 inline constexpr uint32_t MAX_GAME_OPTION_CHOICES = 32;
 inline constexpr uint32_t MAX_GAME_OPTION_CHOICE_LABEL_BYTES = 128;
+inline constexpr uint32_t MAX_GAME_OPTION_STRINGS = 16;
+inline constexpr uint32_t MAX_GAME_OPTION_STRING_TITLE_BYTES = 128;
+inline constexpr uint32_t MAX_GAME_OPTION_STRING_VALUE_BYTES = 128;
 inline constexpr int64_t FIOS_DIRECTORY_MTIME = (-9223372036854775807LL - 1);
 enum TileSurfaceFlag : uint8_t {
 	SurfaceSnow = 0x20,
@@ -1159,6 +1162,18 @@ struct SharedState {
 		uint8_t category; // OpenTTD SettingCategory inclusion bits: Basic=1, Advanced=2, Expert=4.
 		char choice_labels[MAX_GAME_OPTION_CHOICES][MAX_GAME_OPTION_CHOICE_LABEL_BYTES]; // Localized OpenTTD dropdown value labels, indexed from minimum.
 	} native_game_options[MAX_GAME_OPTIONS];
+	uint32_t native_game_option_string_count;
+	uint32_t native_game_option_string_total_count;
+	uint32_t native_game_option_strings_truncated;
+	struct GameOptionStringRecord {
+		char name[MAX_GAME_OPTION_NAME_BYTES];
+		char title[MAX_GAME_OPTION_STRING_TITLE_BYTES]; // Native localized UI title where one exists.
+		char value[MAX_GAME_OPTION_STRING_VALUE_BYTES];
+		char default_value[MAX_GAME_OPTION_STRING_VALUE_BYTES];
+		uint32_t max_length; // Descriptor limit in UTF-8 bytes, including the NUL byte; 0 means unbounded.
+		uint16_t flags; // bit 0 editable; bit 8 client scope; bit 10 differs from default.
+		uint16_t reserved;
+	} native_game_option_strings[MAX_GAME_OPTION_STRINGS];
 	uint32_t scenario_preview_valid;
 	uint32_t scenario_preview_checkable;
 	uint32_t scenario_preview_map_width;
@@ -1265,6 +1280,7 @@ static_assert(sizeof(NewGRFRecord) == 676);
 static_assert(sizeof(NewGRFParameterRecord) == 408);
 static_assert(sizeof(NewGRFContentRecord) == 740);
 static_assert(sizeof(SharedState::GameOptionRecord) == 5756);
+static_assert(sizeof(SharedState::GameOptionStringRecord) == 488);
 static_assert(sizeof(TownSuppliedCargoRecord) == 696);
 static_assert(sizeof(TownCargoGoalRecord) == 76);
 static_assert(sizeof(TownCompanyRatingRecord) == 132);
@@ -1289,7 +1305,7 @@ static_assert(offsetof(SharedState, vehicles) % alignof(VehicleRecord) == 0);
 static_assert(offsetof(SharedState, vehicle_details) == 3119320);
 static_assert(offsetof(SharedState, groups) == 12949728);
 static_assert(offsetof(SharedState, engine_count) == 18364656);
-static_assert(sizeof(SharedState) == 29075152);
+static_assert(sizeof(SharedState) == 29082968);
 
 } // namespace Ttd3dBridge
 

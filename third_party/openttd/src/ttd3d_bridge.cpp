@@ -54,6 +54,7 @@ extern void TTD3DSetScenarioEditorRandomLand(bool random_land);
 #include "timer/timer_game_tick.h"
 #include "timer/timer_game_economy.h"
 #include "settings_type.h"
+#include "settings_func.h"
 #include "settings_internal.h"
 #include "settings_table.h"
 #include "train_cmd.h"
@@ -460,6 +461,13 @@ static bool IsSupportedNativeGameOptionName(std::string_view name)
 		std::any_of(game_setting_groups.begin(), game_setting_groups.end(), [name](std::string_view prefix) { return name.starts_with(prefix); });
 }
 
+static bool IsSupportedNativeStringGameOptionName(std::string_view name)
+{
+	/* The first string control is the non-secret local player name. Network
+	 * passwords, keys, invite tokens and addresses are deliberately excluded. */
+	return name == "network.client_name";
+}
+
 void CopyNativeGameOptions()
 {
 	static const std::vector<const SettingDesc *> settings = [] {
@@ -548,6 +556,36 @@ void CopyNativeGameOptions()
 			}
 		}
 	}
+}
+
+void CopyNativeStringGameOptions()
+{
+	shared_state->native_game_option_string_count = 0;
+	shared_state->native_game_option_string_total_count = 0;
+	shared_state->native_game_option_strings_truncated = 0;
+	std::memset(shared_state->native_game_option_strings, 0, sizeof(shared_state->native_game_option_strings));
+
+	const SettingDesc *setting = GetSettingFromName("network.client_name");
+	if (setting == nullptr || !setting->IsStringSetting() || setting->GetType() != ST_CLIENT ||
+		!setting->flags.Test(SettingFlag::NoNetworkSync) || !IsSupportedNativeStringGameOptionName(setting->GetName())) return;
+
+	const StringSettingDesc *string_setting = setting->AsStringSetting();
+	if (string_setting == nullptr || string_setting->max_length == 0 ||
+		string_setting->max_length > Ttd3dBridge::MAX_GAME_OPTION_STRING_VALUE_BYTES) return;
+
+	shared_state->native_game_option_string_total_count = 1;
+
+	auto &record = shared_state->native_game_option_strings[0];
+	CopyUtf8Text(record.name, setting->GetName());
+	CopyUtf8Text(record.title, StripOpenTTDControlCodes(GetString(STR_NETWORK_CLIENT_LIST_PLAYER_NAME_QUERY_CAPTION)));
+	const std::string &value = string_setting->Read(&_settings_client);
+	CopyUtf8Text(record.value, value);
+	CopyUtf8Text(record.default_value, string_setting->def);
+	record.max_length = string_setting->max_length;
+	if (setting->IsEditable()) record.flags |= 1u << 0;
+	record.flags |= 1u << 8; // ClientSettings scope.
+	if (value != string_setting->def) record.flags |= 1u << 10;
+	shared_state->native_game_option_string_count = 1;
 }
 
 static bool IsSupportedNativeCompanySetting(std::string_view name)
@@ -4324,6 +4362,7 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 	shared_state->native_economy_inflation = _settings_game.economy.inflation ? 1 : 0;
 	shared_state->native_difficulty_disasters = _settings_game.difficulty.disasters ? 1 : 0;
 	CopyNativeGameOptions();
+	CopyNativeStringGameOptions();
 	CopyNativeObjectSpecs();
 	CopyNativeSubsidies();
 	shared_state->native_paused = _pause_mode.Test(PauseMode::Normal) ? 1u : 0u;
@@ -5311,6 +5350,7 @@ void ProcessRequest() noexcept
 		shared_state->native_economy_inflation = _settings_game.economy.inflation ? 1 : 0;
 		shared_state->native_difficulty_disasters = _settings_game.difficulty.disasters ? 1 : 0;
 		CopyNativeGameOptions();
+		CopyNativeStringGameOptions();
 		CopyNativeObjectSpecs();
 		CopyNativeSubsidies();
 		shared_state->map_width = _game_mode == GameMode::Menu ? 0 : Map::SizeX();
@@ -5336,7 +5376,49 @@ void ProcessRequest() noexcept
 		shared_state->command_error = INVALID_STRING_ID.base();
 		shared_state->command_extra_error = INVALID_STRING_ID.base();
 		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
-		if (shared_state->request_argument == 4 &&
+		if (shared_state->request_argument == 5) {
+			const size_t name_length = strnlen(shared_state->request_game_option_name, sizeof(shared_state->request_game_option_name));
+			const size_t value_length = strnlen(shared_state->request_network_client_name, sizeof(shared_state->request_network_client_name));
+			const std::string_view name(shared_state->request_game_option_name, name_length);
+			std::string value(shared_state->request_network_client_name, value_length);
+			const bool reset_to_default = shared_state->request_x == 1;
+			const SettingDesc *setting = name_length > 0 && name_length < sizeof(shared_state->request_game_option_name) &&
+				((reset_to_default && value_length == 0) || (!reset_to_default && value_length > 0 &&
+					value_length < sizeof(shared_state->request_network_client_name))) && shared_state->request_x >= 0 && shared_state->request_x <= 1 &&
+				IsSupportedNativeStringGameOptionName(name) ? GetSettingFromName(name) : nullptr;
+			if (setting != nullptr && setting->IsStringSetting() && setting->GetType() == ST_CLIENT &&
+				setting->flags.Test(SettingFlag::NoNetworkSync) && setting->IsEditable()) {
+				const StringSettingDesc *string_setting = setting->AsStringSetting();
+				if (string_setting == nullptr || string_setting->max_length == 0 ||
+					string_setting->max_length > sizeof(shared_state->request_network_client_name)) {
+					shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+				} else if (reset_to_default && !_networking) {
+					string_setting->ResetToDefault(&_settings_client);
+					SaveToConfig();
+					if (string_setting->Read(&_settings_client) == string_setting->def) {
+						shared_state->command_result = 1;
+						shared_state->command_error = INVALID_STRING_ID.base();
+						CopyNativeStringGameOptions();
+					} else {
+						shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+					}
+				} else if (!reset_to_default && value_length < string_setting->max_length && NetworkValidateClientName(value)) {
+					const std::string validated_value = value;
+					string_setting->ChangeValue(&_settings_client, std::move(value));
+					if (string_setting->Read(&_settings_client) == validated_value) {
+						shared_state->command_result = 1;
+						shared_state->command_error = INVALID_STRING_ID.base();
+						CopyNativeStringGameOptions();
+					} else {
+						shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+					}
+				} else {
+					shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+				}
+			} else {
+				shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+			}
+		} else if (shared_state->request_argument == 4 &&
 			IsSupportedNativeClientSettingName(std::string_view(shared_state->request_game_option_name,
 				strnlen(shared_state->request_game_option_name, sizeof(shared_state->request_game_option_name))))) {
 			const size_t name_length = strnlen(shared_state->request_game_option_name, sizeof(shared_state->request_game_option_name));
@@ -5353,6 +5435,7 @@ void ProcessRequest() noexcept
 					if (integer->Read(&_settings_client) == shared_state->request_x) {
 						shared_state->command_result = 1;
 						CopyNativeGameOptions();
+						CopyNativeStringGameOptions();
 					} else {
 					shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
 					}
@@ -5404,6 +5487,7 @@ void ProcessRequest() noexcept
 					SetSettingValue(integer, shared_state->request_x)) {
 					shared_state->command_result = 1;
 					CopyNativeGameOptions();
+					CopyNativeStringGameOptions();
 				} else {
 					shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
 				}

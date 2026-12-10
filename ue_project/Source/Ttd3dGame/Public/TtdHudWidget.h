@@ -26,6 +26,7 @@ private:
     TSharedRef<SWidget> BuildNativeAutoReplaceControls();
     TSharedRef<SWidget> BuildNativeMultiplayerWidget();
     TSharedRef<SWidget> BuildNativeTitleLauncher();
+    TSharedRef<SWidget> BuildNativeStringGameOptionsCatalog();
     const TArray<int32>& GetNativeMultiplayerServerRows(const FTtdOpenTTDRegionSnapshot& Snapshot, const FString& Filter) const;
     void CycleNativeMultiplayerServerSort();
     FText GetNativeMultiplayerServerSortLabel() const;
