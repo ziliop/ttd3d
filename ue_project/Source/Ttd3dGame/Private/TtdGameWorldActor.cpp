@@ -1461,6 +1461,10 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
     FTtdOpenTTDCommandResult CommandResult;
     if (NativeOpenTTDClient->TryConsumeCommand(CommandResult))
     {
+        if (CommandResult.Kind == Ttd3dBridge::RequestKind::SetFastForward && !CommandResult.bSucceeded)
+        {
+            bNativeFastForwardRequestedStateValid = false;
+        }
         if (CommandResult.Kind == Ttd3dBridge::RequestKind::ConfirmedQuit)
         {
             if (!CommandResult.bSucceeded)
@@ -2070,6 +2074,8 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         if (bMapReplaced)
         {
             ResetNativeMapSigns();
+            bNativeFastForwardRequestedStateValid = false;
+            NativeFastForwardTabHold.Cancel();
             NativeVehiclePresentations.Reset();
             NativeVehicleInterpolationElapsed = 0.0f;
             NativeObjectSpecCatalog.Reset();
@@ -3112,7 +3118,7 @@ bool ATtdGameWorldActor::RequestNativeRailDepot(ttd3d::sim::TileCoord Tile, uint
 }
 
 bool ATtdGameWorldActor::QueueNativeAction(TFunction<bool()>&& Submit, [[maybe_unused]] const FString& SuccessMessage,
-    const FString& FailureMessage, uint32 TownRenameId, TFunction<void()> OnDiscard)
+    const FString& FailureMessage, uint32 TownRenameId, TFunction<void()> OnDiscard, bool bFastForwardState)
 {
     // Never carry commands across a bridge outage. A pending action belongs to
     // the session in which it was requested and must not execute after recovery.
@@ -3125,7 +3131,7 @@ bool ATtdGameWorldActor::QueueNativeAction(TFunction<bool()>&& Submit, [[maybe_u
     // SuccessMessage describes submission progress only. The authoritative
     // completion/rejection toast comes from TryConsumeCommand after OpenTTD
     // has actually executed the request, so never surface it as a result here.
-    PendingNativeActions.Add({MoveTemp(Submit), FailureMessage, 0.0f, TownRenameId, MoveTemp(OnDiscard)});
+    PendingNativeActions.Add({MoveTemp(Submit), FailureMessage, 0.0f, TownRenameId, MoveTemp(OnDiscard), bFastForwardState});
     SetToast(FString::Printf(TEXT("Queued action. Waiting for OpenTTD to finish its current request (%d queued)."),
         PendingNativeActions.Num()));
     return true;
@@ -3133,18 +3139,18 @@ bool ATtdGameWorldActor::QueueNativeAction(TFunction<bool()>&& Submit, [[maybe_u
 
 bool ATtdGameWorldActor::SubmitOrQueueNativeAction(TFunction<bool()>&& Submit,
     [[maybe_unused]] const FString& SuccessMessage, const FString& FailureMessage, uint32 TownRenameId,
-    TFunction<void()> OnDiscard)
+    TFunction<void()> OnDiscard, bool bFastForwardState)
 {
     if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || !NativeOpenTTDClient->IsConnected()) return false;
     if (!PendingNativeActions.IsEmpty() || NativeOpenTTDClient->HasOutstandingRequest())
-        return QueueNativeAction(MoveTemp(Submit), SuccessMessage, FailureMessage, TownRenameId, MoveTemp(OnDiscard));
+        return QueueNativeAction(MoveTemp(Submit), SuccessMessage, FailureMessage, TownRenameId, MoveTemp(OnDiscard), bFastForwardState);
     if (Submit())
     {
         SetToast(TEXT("Request submitted to OpenTTD; waiting for its authoritative result."));
         return true;
     }
     if (NativeOpenTTDClient->HasOutstandingRequest())
-        return QueueNativeAction(MoveTemp(Submit), SuccessMessage, FailureMessage, TownRenameId, MoveTemp(OnDiscard));
+        return QueueNativeAction(MoveTemp(Submit), SuccessMessage, FailureMessage, TownRenameId, MoveTemp(OnDiscard), bFastForwardState);
     SetToast(FailureMessage);
     return false;
 }
@@ -3171,6 +3177,7 @@ bool ATtdGameWorldActor::DispatchPendingNativeAction(float DeltaTime)
         Action.WaitedSeconds += DeltaTime;
         if (Action.WaitedSeconds > 10.0f)
         {
+            if (Action.bFastForwardState) bNativeFastForwardRequestedStateValid = false;
             Discard();
             SetToast(TEXT("OpenTTD did not finish its current request; queued action expired."));
         }
@@ -3187,6 +3194,7 @@ bool ATtdGameWorldActor::DispatchPendingNativeAction(float DeltaTime)
     if (NativeOpenTTDClient->HasOutstandingRequest()) return true;
 
     const FString FailureMessage = Action.FailureMessage;
+    if (Action.bFastForwardState) bNativeFastForwardRequestedStateValid = false;
     Discard();
     SetToast(FailureMessage);
     return true;
@@ -3205,10 +3213,12 @@ void ATtdGameWorldActor::InvalidateNativeOpenTTDSession(const FString& Reason)
         bQuitRequestCancelled = true;
     }
     bNativeRuntimeStateSeen = false;
+    NativeFastForwardTabHold.Cancel();
     TArray<FPendingNativeAction> Cancelled = MoveTemp(PendingNativeActions);
     const int32 CancelledActions = Cancelled.Num();
     for (FPendingNativeAction& Action : Cancelled)
         if (Action.OnDiscard) Action.OnDiscard();
+    bNativeFastForwardRequestedStateValid = false;
     NativeTownRenamePendingNames.Reset();
     NativeTownRenameAwaitingReadbackIds.Reset();
     NativeClientNameFeedback.Reset();
@@ -4131,9 +4141,92 @@ bool ATtdGameWorldActor::RequestNativePause(bool bPause)
 
 bool ATtdGameWorldActor::RequestNativeFastForward(bool bEnable)
 {
-    return SubmitOrQueueNativeAction([this, bEnable]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestFastForward(bEnable); },
-        bEnable ? TEXT("Enabling OpenTTD fast forward...") : TEXT("Restoring OpenTTD normal speed..."),
-        TEXT("OpenTTD is busy; try changing game speed again."));
+    if (bNativeFastForwardRequestedStateValid && bNativeFastForwardRequestedState == bEnable) return true;
+    if (!SubmitOrQueueNativeAction(
+            [this, bEnable]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestFastForward(bEnable); },
+            bEnable ? TEXT("Enabling OpenTTD fast forward...") : TEXT("Restoring OpenTTD normal speed..."),
+            TEXT("OpenTTD is busy; try changing game speed again."), UINT32_MAX, {}, true))
+    {
+        return false;
+    }
+    bNativeFastForwardRequestedStateValid = true;
+    bNativeFastForwardRequestedState = bEnable;
+    return true;
+}
+
+bool ATtdGameWorldActor::RequestNativeFastForwardTab(bool bHeld)
+{
+    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || !NativeOpenTTDClient->IsConnected()) return false;
+
+    if (bHeld)
+    {
+        NativeFastForwardTabHold.BeginHold();
+    }
+    else
+    {
+        NativeFastForwardTabHold.BeginRelease();
+    }
+
+    bool bFastForwardActionQueued = false;
+    for (const FPendingNativeAction& Action : PendingNativeActions)
+        bFastForwardActionQueued |= Action.bFastForwardState;
+
+    if (!bHeld && NativeFastForwardTabHold.CompleteReleaseIfConverged(!NativeOpenTTDSnapshot.bFastForward,
+        NativeOpenTTDClient->HasOutstandingRequest(), bFastForwardActionQueued))
+    {
+        bNativeFastForwardRequestedStateValid = true;
+        bNativeFastForwardRequestedState = false;
+        return true;
+    }
+
+    if (!bHeld && (NativeOpenTTDClient->HasOutstandingRequest() || bFastForwardActionQueued)) return false;
+
+    if (bNativeFastForwardRequestedStateValid && bNativeFastForwardRequestedState == bHeld)
+    {
+        if (bHeld || !NativeOpenTTDSnapshot.bFastForward) return true;
+        // The native command was rejected or superseded. Retry the normal-speed
+        // release while the Tab hold intent remains active.
+        bNativeFastForwardRequestedStateValid = false;
+    }
+
+    if (!bNativeFastForwardRequestedStateValid && !NativeOpenTTDClient->HasOutstandingRequest() &&
+        NativeOpenTTDSnapshot.bFastForward == bHeld)
+    {
+        if (bHeld)
+        {
+            bNativeFastForwardRequestedStateValid = true;
+            bNativeFastForwardRequestedState = true;
+            return true;
+        }
+        bNativeFastForwardRequestedStateValid = true;
+        bNativeFastForwardRequestedState = false;
+        return true;
+    }
+
+    if (!SubmitOrQueueNativeAction(
+            [this, bHeld]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestFastForward(bHeld); },
+            bHeld ? TEXT("Enabling OpenTTD fast forward...") : TEXT("Restoring OpenTTD normal speed..."),
+            TEXT("OpenTTD is busy; try changing game speed again."), UINT32_MAX, {}, true))
+    {
+        return false;
+    }
+    bNativeFastForwardRequestedStateValid = true;
+    bNativeFastForwardRequestedState = bHeld;
+    return true;
+}
+
+void ATtdGameWorldActor::CancelNativeFastForwardTabHold()
+{
+    NativeFastForwardTabHold.Cancel();
+    bNativeFastForwardRequestedStateValid = false;
+
+    for (int32 Index = PendingNativeActions.Num() - 1; Index >= 0; --Index)
+    {
+        if (!PendingNativeActions[Index].bFastForwardState) continue;
+        TFunction<void()> OnDiscard = MoveTemp(PendingNativeActions[Index].OnDiscard);
+        PendingNativeActions.RemoveAt(Index, 1, EAllowShrinking::No);
+        if (OnDiscard) OnDiscard();
+    }
 }
 bool ATtdGameWorldActor::RequestNativeRailStation(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 Axis, uint8 TrackCount, bool bRemoveMode, uint8 RailType, bool bQuoteOnly, uint32 JoinStationId, bool bAdjacent, bool bQueueWhenBusy, bool bUseExactRailType, uint32 ExpectedMapGeneration)
 {

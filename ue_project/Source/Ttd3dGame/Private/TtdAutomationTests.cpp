@@ -3,7 +3,7 @@
 #include "StaticMeshResources.h"
 #include "TtdGameWorldActor.h"
 #include "TtdOpenTTDClient.h"
-#include "TtdNativeSnapshotPublication.h"
+#include "TtdNativeSnapshotPublication.h"`r`n#include "TtdNativeFastForwardTabHold.h"
 
 #include "presentation_3d/ProceduralModels.hpp"
 #include "presentation_3d/StationPropRenderer.hpp"

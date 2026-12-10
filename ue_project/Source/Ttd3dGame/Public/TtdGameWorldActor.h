@@ -12,6 +12,7 @@
 #include "presentation_3d/TrainViewController.hpp"
 #include "sim_core/SimulationEngine.hpp"
 #include "TtdOpenTTDClient.h"
+#include "TtdNativeFastForwardTabHold.h"
 #include "TtdNativeTransparency.h"
 #include "TtdNativeMapSignRequest.h"
 
@@ -460,6 +461,10 @@ public:
         uint8 Track, uint8 SignalType, uint8 SignalVariant, bool bAutofill, bool bRemoveMode, bool bQuoteOnly = false);
     bool RequestNativePause(bool bPause);
     bool RequestNativeFastForward(bool bEnable);
+    bool RequestNativeFastForwardTab(bool bHeld);
+    bool IsNativeFastForwardTabActive() const { return NativeFastForwardTabHold.IsActive(); }
+    bool IsNativeFastForwardTabHeld() const { return NativeFastForwardTabHold.IsHeld(); }
+    void CancelNativeFastForwardTabHold();
     bool RequestNativeRailStation(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 Axis, uint8 TrackCount, bool bRemoveMode, uint8 RailType = 0, bool bQuoteOnly = false, uint32 JoinStationId = UINT32_MAX, bool bAdjacent = false, bool bQueueWhenBusy = true, bool bUseExactRailType = false, uint32 ExpectedMapGeneration = 0);
     bool RequestNativeRailStationJoinCandidates(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 Axis, uint8 TrackCount, uint8 RailType, uint32 ExpectedMapGeneration);
     bool RequestNativeRailWaypoint(ttd3d::sim::TileCoord Tile, uint8 Axis, uint8 TrackCount = 1, bool bRemoveMode = false, bool bQuoteOnly = false);
@@ -630,6 +635,7 @@ private:
         float WaitedSeconds = 0.0f;
         uint32 TownRenameId = UINT32_MAX;
         TFunction<void()> OnDiscard;
+        bool bFastForwardState = false;
     };
 
     struct FNativeVehiclePresentation
@@ -644,9 +650,10 @@ private:
 
     bool QueueNativeAction(TFunction<bool()>&& Submit, const FString& SuccessMessage,
         const FString& FailureMessage = TEXT("OpenTTD could not accept the queued action."), uint32 TownRenameId = UINT32_MAX,
-        TFunction<void()> OnDiscard = {});
+        TFunction<void()> OnDiscard = {}, bool bFastForwardState = false);
     bool SubmitOrQueueNativeAction(TFunction<bool()>&& Submit, const FString& SuccessMessage,
-        const FString& FailureMessage, uint32 TownRenameId = UINT32_MAX, TFunction<void()> OnDiscard = {});
+        const FString& FailureMessage, uint32 TownRenameId = UINT32_MAX,
+        TFunction<void()> OnDiscard = {}, bool bFastForwardState = false);
     bool DispatchPendingNativeAction(float DeltaTime);
     void InvalidateNativeOpenTTDSession(const FString& Reason);
     void ResetNativeMapSigns();
@@ -772,6 +779,9 @@ private:
     uint8 PendingOverwriteSavegameFileType = UINT8_MAX;
     TMap<FIntPoint, FTtdOpenTTDRegionSnapshot> NativeChunkCache;
     TArray<FPendingNativeAction> PendingNativeActions;
+    bool bNativeFastForwardRequestedStateValid = false;
+    bool bNativeFastForwardRequestedState = false;
+    FTtdNativeFastForwardTabHold NativeFastForwardTabHold;
     ttd3d::sim::TileCoord NativeWaypointPreviewTile{};
     uint8 NativeWaypointPreviewAxis = 0;
     uint8 NativeWaypointPreviewTrackCount = 0;
