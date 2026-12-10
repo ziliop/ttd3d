@@ -8,6 +8,7 @@ enum class ETtdTransparencyCategory : uint8
     Houses = 2,
     Industries = 3,
     Buildings = 4,
+    Bridges = 5,
     Structures = 6,
 };
 
@@ -16,6 +17,7 @@ inline constexpr ETtdTransparencyCategory TtdTransparencyCategories[] = {
     ETtdTransparencyCategory::Houses,
     ETtdTransparencyCategory::Industries,
     ETtdTransparencyCategory::Buildings,
+    ETtdTransparencyCategory::Bridges,
     ETtdTransparencyCategory::Structures,
 };
 

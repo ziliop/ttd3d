@@ -20,6 +20,7 @@
 #include "TtdGameWorldActor.generated.h"
 
 class UInstancedStaticMeshComponent;
+class UMeshComponent;
 class UProceduralMeshComponent;
 class UStaticMesh;
 
@@ -58,6 +59,12 @@ public:
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
     TObjectPtr<UProceduralMeshComponent> StructureMeshComponent;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UProceduralMeshComponent> BridgeSpanMeshComponent;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UProceduralMeshComponent> BridgeTrackMeshComponent;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
     TObjectPtr<UInstancedStaticMeshComponent> LocomotiveInstances;
@@ -757,6 +764,8 @@ private:
     ttd3d::presentation::MeshData NativeReservationMesh{};
     ttd3d::presentation::MeshData NativeRoadMesh{};
     ttd3d::presentation::MeshData NativeStructureMesh{};
+    ttd3d::presentation::MeshData NativeBridgeSpanMesh{};
+    ttd3d::presentation::MeshData NativeBridgeTrackMesh{};
     std::vector<ttd3d::presentation::TrainVisualState> CachedTrainPoses{};
     std::vector<ttd3d::presentation::PropInstanceData> CachedProps{};
 
@@ -791,7 +800,7 @@ private:
     TObjectPtr<class UMaterialInstanceDynamic> InvisibleSceneMat;
 
     UPROPERTY(Transient)
-    TMap<TObjectPtr<UInstancedStaticMeshComponent>, TObjectPtr<UMaterialInterface>> NativeSolidMaterials;
+    TMap<TObjectPtr<UMeshComponent>, TObjectPtr<UMaterialInterface>> NativeSolidMaterials;
 
     FTtdNativeTransparency NativeTransparency;
     bool bNativeTransparencyAppliedInGame = false;

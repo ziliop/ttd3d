@@ -5236,6 +5236,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTransparencyToolbar()
         NSLOCTEXT("TtdTransparency", "Houses", "Town buildings"),
         NSLOCTEXT("TtdTransparency", "Industries", "Industries"),
         NSLOCTEXT("TtdTransparency", "Buildings", "Stations and depots"),
+        NSLOCTEXT("TtdTransparency", "Bridges", "Bridges"),
         NSLOCTEXT("TtdTransparency", "Structures", "Map objects"),
     };
     static_assert(UE_ARRAY_COUNT(CategoryNames) == UE_ARRAY_COUNT(TtdTransparencyCategories));
