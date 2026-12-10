@@ -12,6 +12,7 @@
 #include "presentation_3d/TrainViewController.hpp"
 #include "sim_core/SimulationEngine.hpp"
 #include "TtdOpenTTDClient.h"
+#include "TtdNativeTransparency.h"
 
 #include <memory>
 #include <vector>
@@ -325,6 +326,9 @@ public:
     bool RequestNativeMultiplayerServerPage(uint32 Offset);
     bool RequestNativeMultiplayerServerRefresh(const FString& Address);
     bool IsNativeMainMenu() const { return NativeOpenTTDSnapshot.NativeGameMode == 0; }
+    const FTtdNativeTransparency& GetNativeTransparency() const { return NativeTransparency; }
+    void ChangeNativeTransparency(ETtdTransparencyCategory Category, ETtdTransparencyAction Action);
+    void ToggleUnlockedNativeTransparency();
     bool RequestNativeSavegameList();
     bool RequestNativeNewGRFCatalog(uint8 Kind);
     bool ModifyNativeNewGRFs(uint8 Operation, int32 Index);
@@ -554,7 +558,7 @@ public:
     UMaterialInterface* GetGhostMaterial() const;
     UStaticMesh* GetPreviewMeshForTool(uint8 ToolModeIndex) const;
 
-    static UStaticMesh* BuildProceduralMeshForTest(UObject* Outer, const ttd3d::presentation::MeshData& Data);
+    static UStaticMesh* BuildProceduralMeshForTest(UObject* Outer, const ttd3d::presentation::MeshData& Data, const ttd3d::presentation::MeshData* Ground = nullptr);
     UInstancedStaticMeshComponent* GetNativeTreeInstances(
         ttd3d::presentation::NativeTreeFamily Family,
         uint32_t Variant) const;
@@ -564,6 +568,10 @@ public:
 protected:
     void EnsureEnvironmentLighting();
     void SetupProceduralVisuals();
+    void LoadNativeTransparency();
+    void SaveNativeTransparency() const;
+    void ApplyNativeTransparency();
+    void RefreshNativeTransparencyMode();
     void RebuildTerrainMesh();
     void RebuildStaticWorldMarkers();
     void RebuildTrackMeshIfNeeded();
@@ -772,6 +780,18 @@ private:
 
     UPROPERTY()
     TObjectPtr<class UMaterialInterface> CookedGhostMat;
+
+    UPROPERTY()
+    TObjectPtr<class UMaterialInterface> CookedTransparencyMat;
+
+    UPROPERTY(Transient)
+    TObjectPtr<class UMaterialInstanceDynamic> InvisibleSceneMat;
+
+    UPROPERTY(Transient)
+    TMap<TObjectPtr<UInstancedStaticMeshComponent>, TObjectPtr<UMaterialInterface>> NativeSolidMaterials;
+
+    FTtdNativeTransparency NativeTransparency;
+    bool bNativeTransparencyAppliedInGame = false;
 
     int32 SimSpeedMultiplier = 1;
     bool bNativeOpenTTDViewActive = false;

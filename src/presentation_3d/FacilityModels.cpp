@@ -464,8 +464,9 @@ void AppendRadarStation(MeshData& mesh, float cx, float cy, float base_z) {
     AppendBoxMinMax(mesh, {cx - 196.0f, cy - 38.0f, base_z + 462.0f}, {cx + 196.0f, cy + 38.0f, base_z + 488.0f}, stripe);
 }
 
-MeshData BuildHeliportMesh() {
+MeshData BuildHeliportMesh(MeshData* ground) {
     MeshData m;
+    MeshData& surface = ground ? *ground : m;
     const Vec3f concrete{0.68f, 0.67f, 0.63f};
     const Vec3f tower_wall{0.76f, 0.74f, 0.68f};
     const Vec3f glass{0.19f, 0.37f, 0.52f};
@@ -473,7 +474,7 @@ MeshData BuildHeliportMesh() {
     const Vec3f deck_col{0.42f, 0.44f, 0.46f};
 
     // Street-level podium grounded at Z = 0 inside a single 1600x1600 cm tile.
-    AppendBoxMinMax(m, {-740.0f, -740.0f, 0.0f}, {740.0f, 740.0f, 44.0f}, concrete);
+    AppendBoxMinMax(surface, {-740.0f, -740.0f, 0.0f}, {740.0f, 740.0f, 44.0f}, concrete);
     // Four-story urban heliport tower bringing the rooftop pad to OpenTTD delta_z = 60 (1500 cm).
     AppendBoxMinMax(m, {-520.0f, -520.0f, 44.0f}, {520.0f, 520.0f, 1380.0f}, tower_wall);
     // Horizontal glazed window bands on all four stories
@@ -505,8 +506,9 @@ MeshData BuildHeliportMesh() {
     return m;
 }
 
-MeshData BuildHelidepotMesh() {
+MeshData BuildHelidepotMesh(MeshData* ground) {
     MeshData m;
+    MeshData& surface = ground ? *ground : m;
     const Vec3f apron{0.46f, 0.47f, 0.45f};
     const Vec3f building{0.74f, 0.70f, 0.62f};
     const Vec3f roof{0.30f, 0.36f, 0.42f};
@@ -514,21 +516,22 @@ MeshData BuildHelidepotMesh() {
 
     // 2x2 footprint (3200x3200 cm), grounded at Z = 0, matching _tile_table_helidepot_0:
     // (0,0) low building, (1,0) hangar, (0,1) helipad, (1,1) apron.
-    AppendBoxMinMax(m, {-1540.0f, -1540.0f, 0.0f}, {1540.0f, 1540.0f, 26.0f}, apron);
+    AppendBoxMinMax(surface, {-1540.0f, -1540.0f, 0.0f}, {1540.0f, 1540.0f, 26.0f}, apron);
     AppendTerminalBlock(m, -800.0f, -820.0f, 26.0f, 1180.0f, 920.0f, 320.0f, building, roof);
     AppendHangar(m, 800.0f, -800.0f, 26.0f, 1240.0f, 1080.0f, 360.0f, 150.0f);
-    AppendHelipadMarking(m, -800.0f, 780.0f, 26.0f, 580.0f);
+    AppendHelipadMarking(surface, -800.0f, 780.0f, 26.0f, 580.0f);
     // Ground taxiway guidelines between hangar and helipad
-    AppendBoxMinMax(m, {-220.0f, 740.0f, 26.0f}, {820.0f, 820.0f, 33.0f}, {0.90f, 0.78f, 0.22f});
-    AppendBoxMinMax(m, {760.0f, -240.0f, 26.0f}, {840.0f, 820.0f, 33.0f}, {0.90f, 0.78f, 0.22f});
+    AppendBoxMinMax(surface, {-220.0f, 740.0f, 26.0f}, {820.0f, 820.0f, 33.0f}, {0.90f, 0.78f, 0.22f});
+    AppendBoxMinMax(surface, {760.0f, -240.0f, 26.0f}, {840.0f, 820.0f, 33.0f}, {0.90f, 0.78f, 0.22f});
     // Low perimeter curb along south/east edges
     AppendBoxMinMax(m, {-1540.0f, 1490.0f, 26.0f}, {1540.0f, 1540.0f, 78.0f}, fence);
     AppendBoxMinMax(m, {1490.0f, -1540.0f, 26.0f}, {1540.0f, 1540.0f, 78.0f}, fence);
     return m;
 }
 
-MeshData BuildHelistationMesh() {
+MeshData BuildHelistationMesh(MeshData* ground) {
     MeshData m;
+    MeshData& surface = ground ? *ground : m;
     const Vec3f apron{0.45f, 0.46f, 0.45f};
     const Vec3f terminal{0.76f, 0.72f, 0.64f};
     const Vec3f roof{0.26f, 0.34f, 0.44f};
@@ -536,24 +539,25 @@ MeshData BuildHelistationMesh() {
 
     // 4x2 footprint (6400x3200 cm), matching _tile_table_helistation_0:
     // (0,0) hangar, (1,0) ops building, (2,0)(3,0)(3,1) three helipads, (0..2,1) apron.
-    AppendBoxMinMax(m, {-3140.0f, -1540.0f, 0.0f}, {3140.0f, 1540.0f, 26.0f}, apron);
+    AppendBoxMinMax(surface, {-3140.0f, -1540.0f, 0.0f}, {3140.0f, 1540.0f, 26.0f}, apron);
     AppendHangar(m, -2380.0f, -800.0f, 26.0f, 1280.0f, 1120.0f, 380.0f, 160.0f);
     AppendTerminalBlock(m, -800.0f, -800.0f, 26.0f, 1320.0f, 1020.0f, 360.0f, terminal, roof);
     AppendControlTower(m, -800.0f, -1100.0f, 386.0f, 220.0f);
 
     // Three distinct landing pads without any runway strip
-    AppendHelipadMarking(m, 800.0f, -800.0f, 26.0f, 560.0f);
-    AppendHelipadMarking(m, 2380.0f, -800.0f, 26.0f, 560.0f);
-    AppendHelipadMarking(m, 2380.0f, 780.0f, 26.0f, 560.0f);
+    AppendHelipadMarking(surface, 800.0f, -800.0f, 26.0f, 560.0f);
+    AppendHelipadMarking(surface, 2380.0f, -800.0f, 26.0f, 560.0f);
+    AppendHelipadMarking(surface, 2380.0f, 780.0f, 26.0f, 560.0f);
 
     // Connecting apron taxi guide lines
-    AppendBoxMinMax(m, {-2400.0f, 740.0f, 26.0f}, {1780.0f, 820.0f, 33.0f}, taxi_line);
-    AppendBoxMinMax(m, {760.0f, -200.0f, 26.0f}, {840.0f, 820.0f, 33.0f}, taxi_line);
+    AppendBoxMinMax(surface, {-2400.0f, 740.0f, 26.0f}, {1780.0f, 820.0f, 33.0f}, taxi_line);
+    AppendBoxMinMax(surface, {760.0f, -200.0f, 26.0f}, {840.0f, 820.0f, 33.0f}, taxi_line);
     return m;
 }
 
-MeshData BuildSmallAirfieldMesh() {
+MeshData BuildSmallAirfieldMesh(MeshData* ground) {
     MeshData m;
+    MeshData& surface = ground ? *ground : m;
     const Vec3f turf_apron{0.44f, 0.46f, 0.39f};
     const Vec3f tarmac{0.46f, 0.47f, 0.45f};
     const Vec3f terminal{0.76f, 0.68f, 0.56f};
@@ -562,11 +566,11 @@ MeshData BuildSmallAirfieldMesh() {
 
     // 4x3 footprint (6400x4800 cm), matching _tile_table_country_0 (Direction::N):
     // y=0 (-Y): buildings & hangar; y=1: apron/grass; y=2 (+Y): single runway along X.
-    AppendBoxMinMax(m, {-3120.0f, -2320.0f, 0.0f}, {3120.0f, 2320.0f, 24.0f}, turf_apron);
-    AppendBoxMinMax(m, {-2960.0f, -2200.0f, 24.0f}, {2960.0f, 780.0f, 34.0f}, tarmac);
+    AppendBoxMinMax(surface, {-3120.0f, -2320.0f, 0.0f}, {3120.0f, 2320.0f, 24.0f}, turf_apron);
+    AppendBoxMinMax(surface, {-2960.0f, -2200.0f, 24.0f}, {2960.0f, 780.0f, 34.0f}, tarmac);
 
     // Single runway along X on +Y side (y = +1600)
-    AppendRunwayStrip(m, 0.0f, 1560.0f, 24.0f, 6080.0f, 1020.0f);
+    AppendRunwayStrip(surface, 0.0f, 1560.0f, 24.0f, 6080.0f, 1020.0f);
 
     // Small rural terminal + boarding shed on -Y side (x = -2400..+600, y = -1600)
     AppendTerminalBlock(m, -1480.0f, -1580.0f, 34.0f, 1860.0f, 880.0f, 300.0f, terminal, roof);
@@ -581,8 +585,9 @@ MeshData BuildSmallAirfieldMesh() {
     return m;
 }
 
-MeshData BuildCityAirportMesh() {
+MeshData BuildCityAirportMesh(MeshData* ground) {
     MeshData m;
+    MeshData& surface = ground ? *ground : m;
     const Vec3f apron{0.47f, 0.48f, 0.46f};
     const Vec3f taxi{0.34f, 0.36f, 0.38f};
     const Vec3f terminal{0.78f, 0.75f, 0.67f};
@@ -591,13 +596,13 @@ MeshData BuildCityAirportMesh() {
 
     // 6x6 footprint (9600x9600 cm), matching _tile_table_city_0 (Direction::N):
     // terminal on -X/-Y, hangar at (5,0), tower at (5,3), radar at (0,3), runway on +Y (y=5).
-    AppendBoxMinMax(m, {-4720.0f, -4720.0f, 0.0f}, {4720.0f, 4720.0f, 28.0f}, apron);
+    AppendBoxMinMax(surface, {-4720.0f, -4720.0f, 0.0f}, {4720.0f, 4720.0f, 28.0f}, apron);
     // Parallel taxiway strip & cross connectors
-    AppendBoxMinMax(m, {-4560.0f, 2100.0f, 28.0f}, {4560.0f, 2720.0f, 36.0f}, taxi);
-    AppendBoxMinMax(m, {-4500.0f, 2380.0f, 36.0f}, {4500.0f, 2440.0f, 41.0f}, taxi_line);
+    AppendBoxMinMax(surface, {-4560.0f, 2100.0f, 28.0f}, {4560.0f, 2720.0f, 36.0f}, taxi);
+    AppendBoxMinMax(surface, {-4500.0f, 2380.0f, 36.0f}, {4500.0f, 2440.0f, 41.0f}, taxi_line);
 
     // Main runway along X on +Y side (y = +3920)
-    AppendRunwayStrip(m, 0.0f, 3920.0f, 28.0f, 9260.0f, 1180.0f);
+    AppendRunwayStrip(surface, 0.0f, 3920.0f, 28.0f, 9260.0f, 1180.0f);
 
     // Main terminal concourse along west/north apron
     AppendTerminalBlock(m, -3660.0f, -2380.0f, 28.0f, 1520.0f, 3680.0f, 440.0f, terminal, roof);
@@ -615,8 +620,9 @@ MeshData BuildCityAirportMesh() {
     return m;
 }
 
-MeshData BuildInternationalHubMesh() {
+MeshData BuildInternationalHubMesh(MeshData* ground) {
     MeshData m;
+    MeshData& surface = ground ? *ground : m;
     const Vec3f apron{0.47f, 0.48f, 0.46f};
     const Vec3f terminal{0.80f, 0.77f, 0.70f};
     const Vec3f roof{0.22f, 0.32f, 0.44f};
@@ -625,15 +631,15 @@ MeshData BuildInternationalHubMesh() {
     // 7x7 footprint (11200x11200 cm), matching _tile_table_international_0:
     // North runway at y=0 (-Y), south runway at y=6 (+Y), central concourse & tower,
     // two hangars at (6,1) and (0,3), two helipads at (6,3) and (6,4).
-    AppendBoxMinMax(m, {-5520.0f, -5520.0f, 0.0f}, {5520.0f, 5520.0f, 30.0f}, apron);
+    AppendBoxMinMax(surface, {-5520.0f, -5520.0f, 0.0f}, {5520.0f, 5520.0f, 30.0f}, apron);
 
     // Dual split runways along X on -Y and +Y edges
-    AppendRunwayStrip(m, 0.0f, -4760.0f, 30.0f, 10840.0f, 1180.0f);
-    AppendRunwayStrip(m, 0.0f, 4760.0f, 30.0f, 10840.0f, 1180.0f);
+    AppendRunwayStrip(surface, 0.0f, -4760.0f, 30.0f, 10840.0f, 1180.0f);
+    AppendRunwayStrip(surface, 0.0f, 4760.0f, 30.0f, 10840.0f, 1180.0f);
 
     // Apron perimeter taxiway markings
-    AppendBoxMinMax(m, {-4600.0f, -3200.0f, 30.0f}, {4600.0f, -3140.0f, 36.0f}, taxi_line);
-    AppendBoxMinMax(m, {-4600.0f, 3140.0f, 30.0f}, {4600.0f, 3200.0f, 36.0f}, taxi_line);
+    AppendBoxMinMax(surface, {-4600.0f, -3200.0f, 30.0f}, {4600.0f, -3140.0f, 36.0f}, taxi_line);
+    AppendBoxMinMax(surface, {-4600.0f, 3140.0f, 30.0f}, {4600.0f, 3200.0f, 36.0f}, taxi_line);
 
     // Central island terminal concourse with dual gate piers
     AppendTerminalBlock(m, 0.0f, -640.0f, 30.0f, 1780.0f, 3960.0f, 480.0f, terminal, roof);
@@ -648,16 +654,17 @@ MeshData BuildInternationalHubMesh() {
     AppendHangar(m, 4640.0f, -3040.0f, 30.0f, 1440.0f, 1320.0f, 440.0f, 200.0f);
     AppendHangar(m, -4640.0f, 0.0f, 30.0f, 1440.0f, 1320.0f, 440.0f, 200.0f);
     // Two helipads at (6,3) and (6,4)
-    AppendHelipadMarking(m, 4640.0f, 0.0f, 30.0f, 560.0f);
-    AppendHelipadMarking(m, 4640.0f, 1600.0f, 30.0f, 560.0f);
+    AppendHelipadMarking(surface, 4640.0f, 0.0f, 30.0f, 560.0f);
+    AppendHelipadMarking(surface, 4640.0f, 1600.0f, 30.0f, 560.0f);
     // Radar stations
     AppendRadarStation(m, -4680.0f, -3040.0f, 30.0f);
     AppendRadarStation(m, 4680.0f, 3100.0f, 30.0f);
     return m;
 }
 
-MeshData BuildIntercontinentalHubMesh() {
+MeshData BuildIntercontinentalHubMesh(MeshData* ground) {
     MeshData m;
+    MeshData& surface = ground ? *ground : m;
     const Vec3f apron{0.46f, 0.47f, 0.46f};
     const Vec3f terminal{0.82f, 0.79f, 0.72f};
     const Vec3f roof{0.20f, 0.30f, 0.44f};
@@ -666,17 +673,17 @@ MeshData BuildIntercontinentalHubMesh() {
     // 9x11 footprint (14400x17600 cm), matching _tile_table_intercontinental_0:
     // Dual parallel north runways (y=0,1), dual parallel south runways (y=9,10),
     // grand central concourse, tower, 2 helipads, 2 wide-body hangars.
-    AppendBoxMinMax(m, {-7120.0f, -8720.0f, 0.0f}, {7120.0f, 8720.0f, 32.0f}, apron);
+    AppendBoxMinMax(surface, {-7120.0f, -8720.0f, 0.0f}, {7120.0f, 8720.0f, 32.0f}, apron);
 
     // Four runways: two parallel on -Y and two parallel on +Y
-    AppendRunwayStrip(m, 400.0f, -7900.0f, 32.0f, 12800.0f, 1140.0f);
-    AppendRunwayStrip(m, -400.0f, -6300.0f, 32.0f, 12800.0f, 1140.0f);
-    AppendRunwayStrip(m, 400.0f, 6300.0f, 32.0f, 12800.0f, 1140.0f);
-    AppendRunwayStrip(m, -400.0f, 7900.0f, 32.0f, 12800.0f, 1140.0f);
+    AppendRunwayStrip(surface, 400.0f, -7900.0f, 32.0f, 12800.0f, 1140.0f);
+    AppendRunwayStrip(surface, -400.0f, -6300.0f, 32.0f, 12800.0f, 1140.0f);
+    AppendRunwayStrip(surface, 400.0f, 6300.0f, 32.0f, 12800.0f, 1140.0f);
+    AppendRunwayStrip(surface, -400.0f, 7900.0f, 32.0f, 12800.0f, 1140.0f);
 
     // Central apron taxiway guidelines
-    AppendBoxMinMax(m, {-5600.0f, -4820.0f, 32.0f}, {5600.0f, -4760.0f, 38.0f}, taxi_line);
-    AppendBoxMinMax(m, {-5600.0f, 4760.0f, 32.0f}, {5600.0f, 4820.0f, 38.0f}, taxi_line);
+    AppendBoxMinMax(surface, {-5600.0f, -4820.0f, 32.0f}, {5600.0f, -4760.0f, 38.0f}, taxi_line);
+    AppendBoxMinMax(surface, {-5600.0f, 4760.0f, 32.0f}, {5600.0f, 4820.0f, 38.0f}, taxi_line);
 
     // Grand central hub concourse spanning y=4..7 (x=0)
     AppendTerminalBlock(m, 0.0f, 480.0f, 32.0f, 2100.0f, 5400.0f, 560.0f, terminal, roof);
@@ -691,8 +698,8 @@ MeshData BuildIntercontinentalHubMesh() {
 
     // Flagship ATC tower at (3,3) and two helipads at (4,3) & (5,3)
     AppendControlTower(m, -1560.0f, -3200.0f, 32.0f, 1080.0f);
-    AppendHelipadMarking(m, 0.0f, -3200.0f, 32.0f, 580.0f);
-    AppendHelipadMarking(m, 1600.0f, -3200.0f, 32.0f, 580.0f);
+    AppendHelipadMarking(surface, 0.0f, -3200.0f, 32.0f, 580.0f);
+    AppendHelipadMarking(surface, 1600.0f, -3200.0f, 32.0f, 580.0f);
 
     // Two wide-body hangars at (8,4) and (0,5)
     AppendHangar(m, 6080.0f, -1600.0f, 32.0f, 1680.0f, 1520.0f, 480.0f, 220.0f);
@@ -1307,17 +1314,17 @@ MeshData FacilityModels::BuildDockMesh() {
     return m;
 }
 
-MeshData FacilityModels::BuildAirportMesh(AirportArchetype archetype) {
+MeshData FacilityModels::BuildAirportMesh(AirportArchetype archetype, MeshData* ground) {
     switch (archetype) {
-        case AirportArchetype::SmallAirfield:       return BuildSmallAirfieldMesh();
-        case AirportArchetype::CityAirport:         return BuildCityAirportMesh();
-        case AirportArchetype::InternationalHub:    return BuildInternationalHubMesh();
-        case AirportArchetype::IntercontinentalHub: return BuildIntercontinentalHubMesh();
-        case AirportArchetype::Heliport:            return BuildHeliportMesh();
-        case AirportArchetype::Helidepot:           return BuildHelidepotMesh();
-        case AirportArchetype::Helistation:         return BuildHelistationMesh();
+        case AirportArchetype::SmallAirfield:       return BuildSmallAirfieldMesh(ground);
+        case AirportArchetype::CityAirport:         return BuildCityAirportMesh(ground);
+        case AirportArchetype::InternationalHub:    return BuildInternationalHubMesh(ground);
+        case AirportArchetype::IntercontinentalHub: return BuildIntercontinentalHubMesh(ground);
+        case AirportArchetype::Heliport:            return BuildHeliportMesh(ground);
+        case AirportArchetype::Helidepot:           return BuildHelidepotMesh(ground);
+        case AirportArchetype::Helistation:         return BuildHelistationMesh(ground);
         case AirportArchetype::OilRig:              return BuildOilRigMesh();
-        default:                                    return BuildSmallAirfieldMesh();
+        default:                                    return BuildSmallAirfieldMesh(ground);
     }
 }
 

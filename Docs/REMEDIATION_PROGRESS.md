@@ -1320,9 +1320,16 @@ The title launcher and in-game pause menu route Quit to Desktop through one keyb
 
 Verification: OpenTTD 16.0-RC2 Release build and Unreal `Ttd3dGame` / `Ttd3dGameEditor` Win64 Development builds pass. The bridge smoke script parses, the integration patch reverse-check passes, and the patch generator refreshes the new bridge files. Runtime click-through and verification of an actual autosave artifact remain acceptance items; overall gameplay and realistic-3D parity remain Partial.
 
+## Native viewport transparency
+
+The Unreal toolbar has local solid, translucent, and hidden states for trees, town buildings, industries, stations and depots, and map objects. Each category has an invisibility preference and a lock. X toggles the unlocked categories, Ctrl+X opens the toolbar, and Ctrl+2/3/4/5/7 toggle the corresponding categories. Ctrl+Shift with those numbers switches directly between hidden and solid. Shift+X rotates native construction placement.
+
+Vertex colors remain visible through the translucent material. House foundations, station platforms, road aprons, airport runways, and ground-level helipads stay opaque when the structures above them are translucent or hidden. The controls use no OpenTTD protocol or simulation changes and leave terrain picking and collision in place.
+
+Verification at `bf37c88`. Unreal `Ttd3dGame` and `Ttd3dGameEditor` Win64 Development builds passed. `Ttd3d.NativeTransparency` passed under Unreal Editor NullRHI, covering visibility preferences and locks, station and airport geometry splits, actual Unreal material section indices, and loading the translucent material. Live viewport appearance, toolbar interaction, and the signs, bridges, catenary, and loading/finance text categories remain open.
 
 ## v307 Scenario Editor town expansion and deletion
 
 The Town Detail UI now exposes the classic OpenTTD expansion variants (buildings and roads, buildings only, roads only) and a confirmed Delete action. The bridge dispatches Commands::ExpandTown and Commands::DeleteTown as the sole simulation authority, gates both commands to local Scenario Editor mode, rejects networking, bounds the optional native grow_amount field, refreshes native town detail/directory after expansion, and clears selected/deleted town detail and rename caches after deletion. Native command failures are forwarded to the HUD.
 
-Verification on the original pre-rebase town branch used a bounded `grow_amount=100`; that run does not validate the current native-default grow path or the corrected disposable-town sequencing. At rebased code commit `9e72aa0`, isolated OpenTTD 16.0-RC2 Release, Unreal `Ttd3dGame` Win64 Development, and patch reverse-check pass. The focused smoke now sends native `grow_amount=0`, expands and deletes a separate disposable town, and verifies the industry fixture town remains valid; this exact smoke has not yet run pending coordinator approval to use the shared helper. The Editor target build is tracked separately in the integration report. Runtime Unreal UI interaction remains open.
+Verification at code commit `9e72aa0` and fixture commit `6038bea`: OpenTTD 16.0-RC2 Release and both Unreal Win64 Development targets built. The isolated native Scenario Editor smoke used the default `grow_amount=0`, expanded and deleted a separate disposable town, and successfully placed an industry in the retained town. Live Unreal UI interaction and validation of the regenerated patch on this branch remain open.
