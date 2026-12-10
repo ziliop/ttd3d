@@ -86,3 +86,48 @@ TEST_CASE("Coordinator disconnect drains an active bridge listing without blocki
 	REQUIRE(pending.empty());
 	REQUIRE(Ttd3dBridge::ShouldReconnectGameCoordinator(true));
 }
+
+TEST_CASE("A failed coordinator connector retries listings queued after an older search was drained", "[native][multiplayer][browser]")
+{
+	std::deque<uint32_t> pending{53};
+	std::vector<uint32_t> failed_generations;
+	uint32_t active_attempt = Ttd3dBridge::NextCoordinatorConnectorAttempt(0);
+	bool connecting = true;
+
+	/* A private-host transition drains generation 53 while its connector remains in flight. */
+	Ttd3dBridge::FailMultiplayerServerListings(pending, [&failed_generations](uint32_t generation) {
+		failed_generations.push_back(generation);
+	});
+	pending.push_back(54);
+
+	/* Generation 53's current connector fails. Do not notify 53 a second time; clear it and retry 54. */
+	REQUIRE(Ttd3dBridge::IsCurrentCoordinatorConnectorAttempt(active_attempt, active_attempt));
+	REQUIRE_FALSE(Ttd3dBridge::IsTTD3DListingConnectorFailure(53, Ttd3dBridge::CurrentMultiplayerServerListingGeneration(pending)));
+	connecting = false;
+	if (!pending.empty()) {
+		active_attempt = Ttd3dBridge::NextCoordinatorConnectorAttempt(active_attempt);
+		connecting = true;
+	}
+
+	REQUIRE(failed_generations == std::vector<uint32_t>{53});
+	REQUIRE(pending == std::deque<uint32_t>{54});
+	REQUIRE(connecting);
+	REQUIRE(active_attempt == 2);
+}
+
+TEST_CASE("Stale coordinator connector callbacks cannot disturb a newer attempt", "[native][multiplayer][browser]")
+{
+	const uint32_t old_attempt = Ttd3dBridge::NextCoordinatorConnectorAttempt(0);
+	const uint32_t current_attempt = Ttd3dBridge::NextCoordinatorConnectorAttempt(old_attempt);
+	std::deque<uint32_t> pending{54};
+	bool connecting = true;
+
+	if (Ttd3dBridge::IsCurrentCoordinatorConnectorAttempt(current_attempt, old_attempt)) {
+		connecting = false;
+		pending.clear();
+	}
+
+	REQUIRE_FALSE(Ttd3dBridge::IsCurrentCoordinatorConnectorAttempt(current_attempt, old_attempt));
+	REQUIRE(connecting);
+	REQUIRE(pending == std::deque<uint32_t>{54});
+}

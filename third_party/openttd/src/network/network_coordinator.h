@@ -16,6 +16,7 @@
 #include "core/tcp_coordinator.h"
 #include "network_stun.h"
 #include "network_turn.h"
+#include "../ttd3d_bridge_protocol.h"
 
 /**
  * Game Coordinator communication.
@@ -63,6 +64,7 @@ private:
 	std::shared_ptr<TCPConnecter> game_connecter{}; ///< Pending connecter to the game server.
 
 	uint32_t newgrf_lookup_table_cursor = 0;
+	uint32_t coordinator_connect_attempt = 0; ///< Identity of the active or most recent coordinator connector.
 	std::deque<uint32_t> ttd3d_listing_generations; ///< TTD3D identity for each ordered coordinator listing reply.
 	GameInfoNewGRFLookupTable newgrf_lookup_table; ///< Table to look up NewGRFs in the GC_LISTING packets.
 
@@ -84,6 +86,7 @@ public:
 
 	std::chrono::steady_clock::time_point last_activity;  ///< The last time there was network activity.
 	bool connecting; ///< Are we connecting to the Game Coordinator?
+	bool IsCurrentConnectAttempt(uint32_t attempt) const { return Ttd3dBridge::IsCurrentCoordinatorConnectorAttempt(this->coordinator_connect_attempt, attempt); }
 
 	ClientNetworkCoordinatorSocketHandler() : connecting(false) {}
 

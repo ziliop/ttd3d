@@ -491,7 +491,6 @@ index 3978a3b..97dcf26 100644
  	bool is_cancelled = false; ///< Whether the download has been cancelled
  	std::chrono::steady_clock::time_point last_activity = std::chrono::steady_clock::now(); ///< The last time there was network activity
 diff --git a/src/network/network_coordinator.cpp b/src/network/network_coordinator.cpp
-index fc4787e..4712bea 100644
 --- a/src/network/network_coordinator.cpp
 +++ b/src/network/network_coordinator.cpp
 @@ -23,6 +23,8 @@
@@ -503,12 +502,13 @@ index fc4787e..4712bea 100644
  
  #include "../safeguards.h"
  
-@@ -101,17 +103,26 @@
+@@ -101,21 +103,38 @@
  
  /** Connect to the Game Coordinator server. */
  class NetworkCoordinatorConnecter : public TCPConnecter {
 +private:
 +	uint32_t ttd3d_generation;
++	uint32_t attempt;
 +
  public:
  	/**
@@ -516,22 +516,34 @@ index fc4787e..4712bea 100644
  	 * @param connection_string The address of the Game Coordinator server.
  	 */
 -	NetworkCoordinatorConnecter(std::string_view connection_string) : TCPConnecter(connection_string, NETWORK_COORDINATOR_SERVER_PORT) {}
-+	NetworkCoordinatorConnecter(std::string_view connection_string, uint32_t generation) : TCPConnecter(connection_string, NETWORK_COORDINATOR_SERVER_PORT), ttd3d_generation(generation) {}
++	NetworkCoordinatorConnecter(std::string_view connection_string, uint32_t generation, uint32_t attempt) : TCPConnecter(connection_string, NETWORK_COORDINATOR_SERVER_PORT), ttd3d_generation(generation), attempt(attempt) {}
  
  	void OnFailure() override
  	{
-+		/* A native UI connector does not own bridge searches queued after it starts. */
-+		const bool failed_ttd3d_listing = this->ttd3d_generation != 0 && _network_coordinator_client.FailPendingTTD3DListings(this->ttd3d_generation);
-+		if (this->ttd3d_generation != 0 && !failed_ttd3d_listing) return;
- 		_network_coordinator_client.connecting = false;
+-		_network_coordinator_client.connecting = false;
++		/* A late callback must not change the state of a newer connector. */
++		if (!_network_coordinator_client.IsCurrentConnectAttempt(this->attempt)) return;
++
++		/* Fail only the listing still owned by this connector. It may have been drained
++		 * during a host transition, with newer listings queued while this attempt ran. */
++		if (this->ttd3d_generation != 0) _network_coordinator_client.FailPendingTTD3DListings(this->ttd3d_generation);
 +		if (this->ttd3d_generation == 0) _network_coordinator_client.DiscardFailedNativeListing();
  		_network_coordinator_client.CloseConnection(true);
++		if (_network_server && _settings_client.network.server_game_type != ServerGameType::Local) _network_coordinator_client.Register();
 +		_network_coordinator_client.RetryPendingListings();
-+		TTD3DBridge::NotifyHostedInviteCodeUnavailable();
++		if (this->ttd3d_generation == 0) TTD3DBridge::NotifyHostedInviteCodeUnavailable();
  	}
  
  	void OnConnect(SOCKET s) override
-@@ -132,10 +143,13 @@
+ 	{
++		if (!_network_coordinator_client.IsCurrentConnectAttempt(this->attempt)) {
++			closesocket(s);
++			return;
++		}
+ 		assert(_network_coordinator_client.sock == INVALID_SOCKET);
+ 
+ 		_network_coordinator_client.sock = s;
+@@ -132,10 +151,13 @@
  
  	switch (error) {
  		case NetworkCoordinatorErrorType::Unknown:
@@ -545,7 +557,7 @@ index fc4787e..4712bea 100644
  			ShowErrorMessage(GetEncodedString(STR_NETWORK_ERROR_COORDINATOR_REGISTRATION_FAILED), {}, WarningLevel::Error);
  
  			/* To prevent that we constantly try to reconnect, switch to local game. */
-@@ -160,6 +174,8 @@
+@@ -160,6 +182,8 @@
  		}
  
  		case NetworkCoordinatorErrorType::ReuseOfInviteCode:
@@ -554,7 +566,7 @@ index fc4787e..4712bea 100644
  			ShowErrorMessage(GetEncodedString(STR_NETWORK_ERROR_COORDINATOR_REUSE_OF_INVITE_CODE), {}, WarningLevel::Error);
  
  			/* To prevent that we constantly battle for the same invite-code, switch to local game. */
-@@ -169,6 +185,8 @@
+@@ -169,6 +193,8 @@
  			return false;
  
  		default:
@@ -563,7 +575,7 @@ index fc4787e..4712bea 100644
  			Debug(Facility::Net, Severity::Critical, "Invalid error type {} received from Game Coordinator", error);
  			this->CloseConnection();
  			return false;
-@@ -238,11 +256,13 @@
+@@ -238,11 +264,13 @@
  bool ClientNetworkCoordinatorSocketHandler::ReceiveGameCoordinatorListing(Packet &p)
  {
  	uint8_t servers = p.Recv_uint16();
@@ -577,7 +589,7 @@ index fc4787e..4712bea 100644
  		return true;
  	}
  
-@@ -251,6 +271,7 @@
+@@ -251,6 +279,7 @@
  
  		/* Now we know the connection string, we can add it to our list. */
  		NetworkGame *item = NetworkGameListAddItem(connection_string);
@@ -585,7 +597,7 @@ index fc4787e..4712bea 100644
  
  		/* Clear any existing GRFConfig chain. */
  		ClearGRFConfigList(item->info.grfconfig);
-@@ -268,6 +289,25 @@
+@@ -268,6 +297,25 @@
  	return true;
  }
  
@@ -611,16 +623,24 @@ index fc4787e..4712bea 100644
  bool ClientNetworkCoordinatorSocketHandler::ReceiveGameCoordinatorConnecting(Packet &p)
  {
  	std::string token = p.Recv_string(NETWORK_TOKEN_LENGTH);
-@@ -439,7 +479,7 @@
+@@ -438,12 +486,14 @@
+ 
  	this->connecting = true;
  	this->last_activity = std::chrono::steady_clock::now();
- 
+-
 -	TCPConnecter::Create<NetworkCoordinatorConnecter>(NetworkCoordinatorConnectionString());
-+	TCPConnecter::Create<NetworkCoordinatorConnecter>(NetworkCoordinatorConnectionString(), this->GetPendingTTD3DListingGeneration());
++	this->coordinator_connect_attempt = Ttd3dBridge::NextCoordinatorConnectorAttempt(this->coordinator_connect_attempt);
++
++	TCPConnecter::Create<NetworkCoordinatorConnecter>(NetworkCoordinatorConnectionString(), this->GetPendingTTD3DListingGeneration(), this->coordinator_connect_attempt);
  }
  
  NetworkRecvStatus ClientNetworkCoordinatorSocketHandler::CloseConnection(bool error)
-@@ -507,11 +547,30 @@
+ {
++	this->coordinator_connect_attempt = Ttd3dBridge::NextCoordinatorConnectorAttempt(this->coordinator_connect_attempt);
+ 	NetworkCoordinatorSocketHandler::CloseConnection(error);
+ 
+ 	this->CloseSocket();
+@@ -507,11 +557,30 @@
  /**
   * Request a listing of all public servers.
   */
@@ -655,7 +675,7 @@ index fc4787e..4712bea 100644
  
  	auto p = std::make_unique<Packet>(this, PacketCoordinatorType::ClientListing);
  	p->Send_uint8(NETWORK_COORDINATOR_VERSION);
-@@ -742,6 +801,8 @@
+@@ -742,6 +811,8 @@
  {
  	/* Private games are not listed via the Game Coordinator. */
  	if (_network_server && _settings_client.network.server_game_type == ServerGameType::Local) {
@@ -664,7 +684,7 @@ index fc4787e..4712bea 100644
  		if (this->sock != INVALID_SOCKET) {
  			this->CloseConnection();
  		}
-@@ -755,7 +816,7 @@
+@@ -755,7 +826,7 @@
  		static std::chrono::steady_clock::time_point last_attempt = {};
  
  		/* Don't auto-reconnect when we are not a server. */
@@ -673,7 +693,7 @@ index fc4787e..4712bea 100644
  		/* Don't reconnect if we are connecting. */
  		if (this->connecting) return;
  		/* Throttle how often we try to reconnect. */
-@@ -789,6 +850,7 @@
+@@ -789,6 +860,7 @@
  	}
  
  	if (!_network_server && std::chrono::steady_clock::now() > this->last_activity + IDLE_TIMEOUT) {
@@ -681,7 +701,7 @@ index fc4787e..4712bea 100644
  		this->CloseConnection();
  		return;
  	}
-@@ -797,9 +859,19 @@
+@@ -797,9 +869,19 @@
  		if (this->ReceivePackets()) {
  			this->last_activity = std::chrono::steady_clock::now();
  		}
@@ -701,6 +721,58 @@ index fc4787e..4712bea 100644
  
  	for (const auto &[token, families] : this->stun_handlers) {
  		for (const auto &[family, stun_handler] : families) {
+diff --git a/src/network/network_coordinator.h b/src/network/network_coordinator.h
+--- a/src/network/network_coordinator.h
++++ b/src/network/network_coordinator.h
+@@ -10,10 +10,13 @@
+ #ifndef NETWORK_COORDINATOR_H
+ #define NETWORK_COORDINATOR_H
+ 
++#include <deque>
++
+ #include "core/network_game_info.h"
+ #include "core/tcp_coordinator.h"
+ #include "network_stun.h"
+ #include "network_turn.h"
++#include "../ttd3d_bridge_protocol.h"
+ 
+ /**
+  * Game Coordinator communication.
+@@ -60,7 +63,9 @@
+ 	std::map<std::string, std::unique_ptr<ClientNetworkTurnSocketHandler>, std::less<>> turn_handlers; ///< Pending TURN handler (if any), stored by token.
+ 	std::shared_ptr<TCPConnecter> game_connecter{}; ///< Pending connecter to the game server.
+ 
+-	uint32_t newgrf_lookup_table_cursor = 0; ///< Last received cursor for the #GameInfoNewGRFLookupTable updates.
++	uint32_t newgrf_lookup_table_cursor = 0;
++	uint32_t coordinator_connect_attempt = 0; ///< Identity of the active or most recent coordinator connector.
++	std::deque<uint32_t> ttd3d_listing_generations; ///< TTD3D identity for each ordered coordinator listing reply.
+ 	GameInfoNewGRFLookupTable newgrf_lookup_table; ///< Table to look up NewGRFs in the GC_LISTING packets.
+ 
+ protected:
+@@ -81,6 +86,7 @@
+ 
+ 	std::chrono::steady_clock::time_point last_activity;  ///< The last time there was network activity.
+ 	bool connecting; ///< Are we connecting to the Game Coordinator?
++	bool IsCurrentConnectAttempt(uint32_t attempt) const { return Ttd3dBridge::IsCurrentCoordinatorConnectorAttempt(this->coordinator_connect_attempt, attempt); }
+ 
+ 	ClientNetworkCoordinatorSocketHandler() : connecting(false) {}
+ 
+@@ -99,7 +105,14 @@
+ 
+ 	void Register();
+ 	void SendServerUpdate();
+-	void GetListing();
++	void GetListing(uint32_t generation = 0);
++	void RetryPendingListings();
++	void DiscardFailedNativeListing();
++	void SendListingRequest();
++	uint32_t GetPendingTTD3DListingGeneration() const { return this->ttd3d_listing_generations.empty() ? 0u : this->ttd3d_listing_generations.front(); }
++	void CompleteTTD3DListing(bool success);
++	bool FailPendingTTD3DListings(uint32_t connector_generation);
++	void FailAllTTD3DListings();
+ 
+ 	void ConnectToServer(std::string_view invite_code, TCPServerConnecter *connecter);
+ 	void StartTurnConnection(std::string_view token);
 diff --git a/src/network/network_udp.cpp b/src/network/network_udp.cpp
 index ef8a94f..e18f457 100644
 --- a/src/network/network_udp.cpp
@@ -7795,10 +7867,10 @@ index 0000000..c4eb0ff
 +#endif // TTD3D_BRIDGE_H
 diff --git a/src/ttd3d_bridge_protocol.h b/src/ttd3d_bridge_protocol.h
 new file mode 100644
-index 0000000..a5c1790
+index 0000000..ac49665
 --- /dev/null
 +++ b/src/ttd3d_bridge_protocol.h
-@@ -0,0 +1,1404 @@
+@@ -0,0 +1,1418 @@
 +/*
 + * TTD3D/OpenTTD local snapshot protocol.
 + * This header is included by both the OpenTTD process and the Unreal client.
@@ -8764,6 +8836,16 @@ index 0000000..a5c1790
 +	return IsTTD3DMultiplayerServerSearchGeneration(connector_generation) && connector_generation == pending_generation;
 +}
 +
++constexpr uint32_t NextCoordinatorConnectorAttempt(uint32_t attempt)
++{
++	return ++attempt == 0 ? 1 : attempt;
++}
++
++constexpr bool IsCurrentCoordinatorConnectorAttempt(uint32_t current_attempt, uint32_t callback_attempt)
++{
++	return current_attempt != 0 && current_attempt == callback_attempt;
++}
++
 +template <typename ListingQueue>
 +uint32_t CurrentMultiplayerServerListingGeneration(const ListingQueue &pending)
 +{
@@ -8812,6 +8894,10 @@ index 0000000..a5c1790
 +static_assert(!IsTTD3DListingConnectorFailure(0, 9));
 +static_assert(IsTTD3DListingConnectorFailure(9, 9));
 +static_assert(!IsTTD3DListingConnectorFailure(8, 9));
++static_assert(NextCoordinatorConnectorAttempt(0) == 1);
++static_assert(NextCoordinatorConnectorAttempt(UINT32_MAX) == 1);
++static_assert(IsCurrentCoordinatorConnectorAttempt(4, 4));
++static_assert(!IsCurrentCoordinatorConnectorAttempt(5, 4));
 +
 +inline constexpr uint32_t MULTIPLAYER_SERVER_FLAG_REFRESHING = 1u << 0;
 +inline constexpr uint32_t MULTIPLAYER_SERVER_FLAG_VERSION_COMPATIBLE = 1u << 1;

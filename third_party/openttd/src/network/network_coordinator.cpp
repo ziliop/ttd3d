@@ -105,28 +105,36 @@ public:
 class NetworkCoordinatorConnecter : public TCPConnecter {
 private:
 	uint32_t ttd3d_generation;
+	uint32_t attempt;
 
 public:
 	/**
 	 * Initiate the connecting.
 	 * @param connection_string The address of the Game Coordinator server.
 	 */
-	NetworkCoordinatorConnecter(std::string_view connection_string, uint32_t generation) : TCPConnecter(connection_string, NETWORK_COORDINATOR_SERVER_PORT), ttd3d_generation(generation) {}
+	NetworkCoordinatorConnecter(std::string_view connection_string, uint32_t generation, uint32_t attempt) : TCPConnecter(connection_string, NETWORK_COORDINATOR_SERVER_PORT), ttd3d_generation(generation), attempt(attempt) {}
 
 	void OnFailure() override
 	{
-		/* A native UI connector does not own bridge searches queued after it starts. */
-		const bool failed_ttd3d_listing = this->ttd3d_generation != 0 && _network_coordinator_client.FailPendingTTD3DListings(this->ttd3d_generation);
-		if (this->ttd3d_generation != 0 && !failed_ttd3d_listing) return;
-		_network_coordinator_client.connecting = false;
+		/* A late callback must not change the state of a newer connector. */
+		if (!_network_coordinator_client.IsCurrentConnectAttempt(this->attempt)) return;
+
+		/* Fail only the listing still owned by this connector. It may have been drained
+		 * during a host transition, with newer listings queued while this attempt ran. */
+		if (this->ttd3d_generation != 0) _network_coordinator_client.FailPendingTTD3DListings(this->ttd3d_generation);
 		if (this->ttd3d_generation == 0) _network_coordinator_client.DiscardFailedNativeListing();
 		_network_coordinator_client.CloseConnection(true);
+		if (_network_server && _settings_client.network.server_game_type != ServerGameType::Local) _network_coordinator_client.Register();
 		_network_coordinator_client.RetryPendingListings();
-		TTD3DBridge::NotifyHostedInviteCodeUnavailable();
+		if (this->ttd3d_generation == 0) TTD3DBridge::NotifyHostedInviteCodeUnavailable();
 	}
 
 	void OnConnect(SOCKET s) override
 	{
+		if (!_network_coordinator_client.IsCurrentConnectAttempt(this->attempt)) {
+			closesocket(s);
+			return;
+		}
 		assert(_network_coordinator_client.sock == INVALID_SOCKET);
 
 		_network_coordinator_client.sock = s;
@@ -478,12 +486,14 @@ void ClientNetworkCoordinatorSocketHandler::Connect()
 
 	this->connecting = true;
 	this->last_activity = std::chrono::steady_clock::now();
+	this->coordinator_connect_attempt = Ttd3dBridge::NextCoordinatorConnectorAttempt(this->coordinator_connect_attempt);
 
-	TCPConnecter::Create<NetworkCoordinatorConnecter>(NetworkCoordinatorConnectionString(), this->GetPendingTTD3DListingGeneration());
+	TCPConnecter::Create<NetworkCoordinatorConnecter>(NetworkCoordinatorConnectionString(), this->GetPendingTTD3DListingGeneration(), this->coordinator_connect_attempt);
 }
 
 NetworkRecvStatus ClientNetworkCoordinatorSocketHandler::CloseConnection(bool error)
 {
+	this->coordinator_connect_attempt = Ttd3dBridge::NextCoordinatorConnectorAttempt(this->coordinator_connect_attempt);
 	NetworkCoordinatorSocketHandler::CloseConnection(error);
 
 	this->CloseSocket();

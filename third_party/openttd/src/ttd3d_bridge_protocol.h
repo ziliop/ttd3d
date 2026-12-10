@@ -963,6 +963,16 @@ constexpr bool IsTTD3DListingConnectorFailure(uint32_t connector_generation, uin
 	return IsTTD3DMultiplayerServerSearchGeneration(connector_generation) && connector_generation == pending_generation;
 }
 
+constexpr uint32_t NextCoordinatorConnectorAttempt(uint32_t attempt)
+{
+	return ++attempt == 0 ? 1 : attempt;
+}
+
+constexpr bool IsCurrentCoordinatorConnectorAttempt(uint32_t current_attempt, uint32_t callback_attempt)
+{
+	return current_attempt != 0 && current_attempt == callback_attempt;
+}
+
 template <typename ListingQueue>
 uint32_t CurrentMultiplayerServerListingGeneration(const ListingQueue &pending)
 {
@@ -1011,6 +1021,10 @@ static_assert(!IsTTD3DMultiplayerServerSearchGeneration(0));
 static_assert(!IsTTD3DListingConnectorFailure(0, 9));
 static_assert(IsTTD3DListingConnectorFailure(9, 9));
 static_assert(!IsTTD3DListingConnectorFailure(8, 9));
+static_assert(NextCoordinatorConnectorAttempt(0) == 1);
+static_assert(NextCoordinatorConnectorAttempt(UINT32_MAX) == 1);
+static_assert(IsCurrentCoordinatorConnectorAttempt(4, 4));
+static_assert(!IsCurrentCoordinatorConnectorAttempt(5, 4));
 
 inline constexpr uint32_t MULTIPLAYER_SERVER_FLAG_REFRESHING = 1u << 0;
 inline constexpr uint32_t MULTIPLAYER_SERVER_FLAG_VERSION_COMPATIBLE = 1u << 1;
