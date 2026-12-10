@@ -26,6 +26,7 @@ public:
 private:
     TSharedRef<SWidget> BuildNativeGroupWindow();
     TSharedRef<SWidget> BuildNativeTransparencyToolbar();
+    TSharedRef<SWidget> BuildNativeTransparencyAndSignPanels();
     TSharedRef<SWidget> BuildNativeMapSignList();
     TSharedRef<SWidget> BuildNativeMapSignEditor();
     void UpdateNativeMapSignWidgets();

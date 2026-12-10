@@ -4074,19 +4074,7 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
         .VAlign(VAlign_Center)
         [ BuildNativeSubsidyWindow() ]
         + SOverlay::Slot()
-        .HAlign(HAlign_Center)
-        .VAlign(VAlign_Top)
-        .Padding(NativeTransparencyScreenPadding)
-        [ BuildNativeTransparencyToolbar() ]
-        + SOverlay::Slot()
-        .HAlign(HAlign_Left)
-        .VAlign(VAlign_Top)
-        .Padding(12.0f, 58.0f, 12.0f, 0.0f)
-        [ BuildNativeMapSignList() ]
-        + SOverlay::Slot()
-        .HAlign(HAlign_Center)
-        .VAlign(VAlign_Center)
-        [ BuildNativeMapSignEditor() ]
+        [ BuildNativeTransparencyAndSignPanels() ]
         + SOverlay::Slot()
         .HAlign(HAlign_Center)
         .VAlign(VAlign_Top)
@@ -5239,6 +5227,26 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeConstructionPalette()
             + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
             [ SNew(SScrollBox) + SScrollBox::Slot()[ CategoryItems ] ]
         ];
+}
+
+TSharedRef<SWidget> STtdHudWidget::BuildNativeTransparencyAndSignPanels()
+{
+    return SNew(SOverlay)
+        .Visibility(EVisibility::SelfHitTestInvisible)
+        + SOverlay::Slot()
+        .HAlign(HAlign_Center)
+        .VAlign(VAlign_Top)
+        .Padding(NativeTransparencyScreenPadding)
+        [ BuildNativeTransparencyToolbar() ]
+        + SOverlay::Slot()
+        .HAlign(HAlign_Left)
+        .VAlign(VAlign_Top)
+        .Padding(12.0f, 58.0f, 12.0f, 0.0f)
+        [ BuildNativeMapSignList() ]
+        + SOverlay::Slot()
+        .HAlign(HAlign_Center)
+        .VAlign(VAlign_Center)
+        [ BuildNativeMapSignEditor() ];
 }
 
 TSharedRef<SWidget> STtdHudWidget::BuildNativeTransparencyToolbar()
