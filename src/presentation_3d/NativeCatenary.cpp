@@ -84,7 +84,7 @@ void AppendWire(MeshData& mesh, std::span<const Vec3f> points, float width, Vec3
 
 template <typename Sample>
 void AppendWires(MeshData& mesh, const CatenaryProfile& profile, int segments, const Sample& surface_point,
-    bool support_at_start = false) {
+    bool detailed, bool support_at_start = false) {
     auto wire = [&](float t) { return surface_point(t) + Vec3f{0.0f, 0.0f, profile.contact_height}; };
     auto messenger = [&](float t) {
         // Between supports the messenger wire sags toward the contact wire,
@@ -101,20 +101,21 @@ void AppendWires(MeshData& mesh, const CatenaryProfile& profile, int segments, c
         messenger_points[point] = messenger(t);
     }
     AppendWire(mesh, {contact_points.data(), count}, 7.0f, kWireColor);
+    if (!detailed) return;
     AppendWire(mesh, {messenger_points.data(), count}, 5.0f, kMessengerColor);
-    for (const float t : {0.25f, 0.5f, 0.75f}) {
+    for (const float t : {1.0f / 3.0f, 2.0f / 3.0f}) {
         AppendBeam(mesh, wire(t), messenger(t), 4.0f, kMessengerColor);
     }
 }
 
-void AppendMast(MeshData& mesh, const CatenaryProfile& profile, Vec3f base, Vec3f center) {
+void AppendMast(MeshData& mesh, const CatenaryProfile& profile, Vec3f base, Vec3f center, bool detailed) {
     const Vec3f contact = center + Vec3f{0.0f, 0.0f, profile.contact_height};
-    const Vec3f arm_end = contact + Vec3f{0.0f, 0.0f, profile.messenger_clearance};
+    const Vec3f arm_end = contact + Vec3f{0.0f, 0.0f, detailed ? profile.messenger_clearance : 0.0f};
     const Vec3f top{base.x, base.y, arm_end.z + 22.0f};
     const Vec3f brace_start{base.x, base.y, contact.z - 78.0f};
     AppendBeam(mesh, base, top, 19.0f, kMastColor);
     AppendBeam(mesh, top, arm_end, 12.0f, kBracketColor);
-    AppendBeam(mesh, brace_start, arm_end, 9.0f, kBracketColor);
+    if (detailed) AppendBeam(mesh, brace_start, arm_end, 9.0f, kBracketColor);
 }
 
 Vec3f GroundPoint(const NativeRoadTileInput& tile, Vec2f local, float offset) {
@@ -137,6 +138,7 @@ void AppendNativeTileCatenary(const NativeCatenaryTile& tile, MeshData& mesh) {
     if (surface.tile_size_cm <= 0.0f) return;
     const bool flip = ((surface.tile_x ^ surface.tile_y) & 1) != 0;
 
+    bool have_rail_mast = false;
     for (uint8_t bit = 0; bit < kNativeRailPaths.size(); ++bit) {
         if ((tile.rail_track_bits & (1u << bit)) == 0) continue;
         const NativeRailPath& path = kNativeRailPaths[bit];
@@ -148,11 +150,13 @@ void AppendNativeTileCatenary(const NativeCatenaryTile& tile, MeshData& mesh) {
                 + surface.base_z_offset_cm;
             return point;
         };
-        AppendWires(mesh, profile, bit < 2 ? 4 : 8, sample);
-        if (tile.allow_rail_masts) {
+        const int segments = bit < 2 ? (tile.detailed ? 2 : 1) : (tile.detailed ? 6 : 3);
+        AppendWires(mesh, profile, segments, sample, tile.detailed);
+        if (tile.allow_rail_masts && !have_rail_mast && (tile.detailed || !flip)) {
             const Vec2f anchor = MastAnchor(path.Point(0.5f), path.Tangent(0.5f),
                 profile.mast_offset / surface.tile_size_cm, flip);
-            AppendMast(mesh, profile, GroundPoint(surface, anchor, 0.0f), sample(0.5f));
+            AppendMast(mesh, profile, GroundPoint(surface, anchor, 0.0f), sample(0.5f), tile.detailed);
+            have_rail_mast = true;
         }
     }
 
@@ -166,27 +170,27 @@ void AppendNativeTileCatenary(const NativeCatenaryTile& tile, MeshData& mesh) {
         if ((road_wires & (1u << bit)) == 0) continue;
         const NativeRoadEdgePoint edge = ResolveNativeRoadBitEdge(bit, surface.z_north, surface.z_east, surface.z_south, surface.z_west);
         auto sample = [&](float t) { return GroundPoint(surface, center + (edge.local_uv - center) * t, surface.base_z_offset_cm); };
-        AppendWires(mesh, profile, 4, sample, true);
-        if (!have_mast) {
+        AppendWires(mesh, profile, tile.detailed ? 2 : 1, sample, tile.detailed, true);
+        if (!have_mast && (tile.detailed || !flip)) {
             const Vec2f anchor = MastAnchor(center, edge.dir_xy, profile.mast_offset / surface.tile_size_cm, flip);
-            AppendMast(mesh, profile, GroundPoint(surface, anchor, 0.0f), sample(0.0f));
+            AppendMast(mesh, profile, GroundPoint(surface, anchor, 0.0f), sample(0.0f), tile.detailed);
             have_mast = true;
         }
     }
 }
 
-void AppendNativeCatenaryStraight(Vec3f start, Vec3f end, NativeOverheadKind kind, bool add_mast, MeshData& mesh) {
+void AppendNativeCatenaryStraight(Vec3f start, Vec3f end, NativeOverheadKind kind, bool add_mast, bool detailed, MeshData& mesh) {
     const Vec3f along = end - start;
     const float length = along.Length();
     if (length < 1e-3f) return;
     const CatenaryProfile profile = Profile(kind);
     auto sample = [&](float t) { return start + along * t; };
-    const int segments = std::clamp(static_cast<int>(std::ceil(length / 220.0f)), 4, 16);
-    AppendWires(mesh, profile, segments, sample);
+    const int segments = std::clamp(static_cast<int>(std::ceil(length / (detailed ? 400.0f : 900.0f))), 2, 16);
+    AppendWires(mesh, profile, segments, sample, detailed);
     if (add_mast) {
         const Vec3f middle = sample(0.5f);
         const Vec3f side = Vec3f::Cross({0.0f, 0.0f, 1.0f}, along).Normalized();
-        AppendMast(mesh, profile, middle + side * profile.mast_offset, middle);
+        AppendMast(mesh, profile, middle + side * profile.mast_offset, middle, detailed);
     }
 }
 

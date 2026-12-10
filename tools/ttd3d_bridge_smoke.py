@@ -113,7 +113,9 @@ class TileRecord(ctypes.Structure):
         ("signal_reserved", ctypes.c_uint16), ("signal_type_by_trackdir", ctypes.c_uint64),
         ("entity_id", ctypes.c_uint32),
         ("parent_id", ctypes.c_uint32),
-        ("town_catchment", ctypes.c_uint8), ("catchment_reserved", ctypes.c_uint8 * 7),
+        ("town_catchment", ctypes.c_uint8), ("rail_catenary_track_bits", ctypes.c_uint8),
+        ("road_catenary_bits", ctypes.c_uint8), ("tram_catenary_bits", ctypes.c_uint8),
+        ("catenary_flags", ctypes.c_uint8), ("catchment_reserved", ctypes.c_uint8 * 3),
     ]
 
 
@@ -1026,12 +1028,12 @@ def validate_multiplayer_lobby_snapshot(state: SharedState) -> None:
         previous_sequence = row.sequence
 
 
-MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v162.RailStationJoin"
-REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v162.RailStationJoin.RequestMutex"
-SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v162.RailStationJoin.ServerMutex"
+MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v163.Catenary"
+REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v163.Catenary.RequestMutex"
+SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v163.Catenary.ServerMutex"
 FILE_MAP_ALL_ACCESS = 0xF001F
 EXPECTED_MAGIC = 0x33445454
-EXPECTED_VERSION = 162
+EXPECTED_VERSION = 163
 SURFACE_SNOW = 0x20
 SURFACE_DESERT = 0x40
 SURFACE_RAINFOREST = 0x80
@@ -1063,6 +1065,8 @@ def main() -> int:
     parser.add_argument("--new-game-only", action="store_true", help="Run only native new-game settings and validation checks.")
     parser.add_argument("--canal-only", action="store_true", help="Run the native canal quote, diagonal build, and removal conformance case.")
     parser.add_argument("--lock-only", action="store_true", help="Run the native lock quote, slope-derived build, and removal conformance case.")
+    parser.add_argument("--catenary-only", action="store_true",
+                        help="Verify native electrified rail and tram wire routes and the electrification setting.")
     parser.add_argument("--town-industry-only", action="store_true", help="Run only native town/industry detail, Local Authority quote/action round trip, and state-restoration checks.")
     parser.add_argument("--skip-town-industry-management", action="store_true", help="Skip the town/industry management fixture while running the rest of the single-player smoke (use only when the generated map has no town-owned road fixture).")
     parser.add_argument("--intro-startup", action="store_true", help="Test native intro/menu startup and transitions; requires --new-game-only.")
@@ -1135,6 +1139,10 @@ def main() -> int:
         parser.error("--canal-only requires --mode singleplayer")
     if args.lock_only and args.mode != "singleplayer":
         parser.error("--lock-only requires --mode singleplayer")
+    if args.catenary_only and (args.mode != "singleplayer" or args.intro_startup or
+                              args.new_game_only or args.file_catalogs_only or args.lock_only or args.canal_only or
+                              args.town_industry_only):
+        parser.error("--catenary-only requires an ordinary singleplayer fixture")
     exe = args.openttd_exe.resolve(strict=True)
     runtime = exe.parent
     for folder in ("lang", "baseset"):
@@ -1143,6 +1151,8 @@ def main() -> int:
 
     if ctypes.sizeof(TileRecord) != 56 or ctypes.sizeof(VehicleRecord) != 40 or ctypes.sizeof(GroupRecord) != 136 or ctypes.sizeof(AutoReplaceRuleRecord) != 264 or ctypes.sizeof(NativeEntityRecord) != 152 or ctypes.sizeof(StationCargoRecord) != 12 or ctypes.sizeof(VehicleDetailRecord) != 600 or ctypes.sizeof(VehicleOrderRecord) != 32 or ctypes.sizeof(CompanyFinanceYearRecord) != 112 or ctypes.sizeof(MapOverviewRecord) != 12 or ctypes.sizeof(EngineRecord) != 176 or ctypes.sizeof(CargoRecord) != 132 or ctypes.sizeof(AirportRecord) != 136 or ctypes.sizeof(RailTypeRecord) != 132 or ctypes.sizeof(RefitOptionRecord) != 160:
         raise RuntimeError("Python ABI layout does not match the bridge record sizes")
+    if TileRecord.rail_catenary_track_bits.offset != 49 or TileRecord.catenary_flags.offset != 52:
+        raise RuntimeError("Python TileRecord catenary ABI offsets do not match the native protocol")
     if SharedState.tiles.offset != 59648:
         raise RuntimeError(f"Python SharedState tile offset is {SharedState.tiles.offset}, expected 59648")
 
@@ -1239,6 +1249,8 @@ RegisterGS(Ttd3dSmokeGS());
         )
         if mode_index is not None:
             config_text += f"\n[gui]\ntimetable_mode = {mode_index}\n"
+        if args.catenary_only:
+            config_text += "\n[game_creation]\nstarting_year = 2050\n\n[vehicle]\ndisable_elrails = false\n"
         host_fixture_port = None
         host_fixture_occupier = None
         host_fixture_occupier_v6 = None
@@ -3382,12 +3394,89 @@ RegisterGS(Ttd3dSmokeGS());
                     )
                 for tile in state.tiles[:state.tile_count]:
                     reserved_tracks = (tile.signal_reserved >> 8) & 0x3F
+                    if (tile.rail_catenary_track_bits & ~0x3F or tile.road_catenary_bits & ~0x0F or
+                            tile.tram_catenary_bits & ~0x0F or tile.catenary_flags & ~0x03):
+                        raise RuntimeError(f"Invalid native catenary masks at {tile.x},{tile.y}")
                     b_rail_depot = tile.tile_type == 1 and bool(tile.feature_flags & 0x08)
                     if tile.tile_type in (1, 2) and not b_rail_depot and reserved_tracks & ~tile.rail_track_bits:
                         raise RuntimeError(
                             f"Native reserved TrackBits exceed published rail geometry at "
                             f"{tile.x},{tile.y}: reserved={reserved_tracks:#04x}, tracks={tile.rail_track_bits:#04x}"
                         )
+
+            if args.catenary_only:
+                # The fixture starts a clean stock world in a year when both
+                # vanilla powered types are available. Runtime rendering does
+                # not depend on these fixture-only built-in type identifiers.
+                electric_rail = 1  # RAILTYPE_ELECTRIC
+                powered_tram = 1  # ROADTYPE_TRAM
+                request_snapshot(0, 0)
+                if state.native_starting_year != 2050 or not state.company_valid:
+                    raise RuntimeError("Catenary fixture expected a local company in the deterministic 2050 world")
+                if not any(row.type == electric_rail and row.flags & 0x02 for row in state.rail_types[:state.rail_type_count]):
+                    raise RuntimeError("Vanilla electric rail is unavailable in the catenary fixture")
+                if not any(row.type == powered_tram and row.flags & 0x06 == 0x06 for row in state.road_types[:state.road_type_count]):
+                    raise RuntimeError("Vanilla powered tram is unavailable in the catenary fixture")
+
+                available = {(tile.x, tile.y) for tile in state.tiles[:state.tile_count]
+                             if tile.tile_type == 0 and tile.slope == 0 and tile.owner == 16}
+                selected: dict[str, tuple[int, int]] = {}
+
+                def build_catenary_fixture(label: str, kind: int, argument: int, dx: int = 0, dy: int = 0) -> None:
+                    for x, y in sorted(available):
+                        positions = {(x + i * dx, y + i * dy) for i in range(3)}
+                        if not positions <= available:
+                            continue
+                        result, _, _, _ = request_command(kind, argument, x, y, x + 2 * dx, y + 2 * dy)
+                        if result == 1:
+                            available.difference_update(positions)
+                            selected[label] = (x + dx, y + dy)
+                            return
+                    raise RuntimeError(f"Could not build the {label} catenary fixture")
+
+                build_catenary_fixture("electric rail", 2, (electric_rail << 8) | 5)  # Track::Right
+                build_catenary_fixture("conventional rail", 2, 2)  # Track::Upper
+                build_catenary_fixture("road", 4, 0, dx=1)
+                build_catenary_fixture("tram", 4, (powered_tram << 8) | 1, dy=1)
+
+                def catenary_state() -> dict[str, tuple[tuple[int, ...], tuple[int, ...]]]:
+                    request_snapshot(0, 0)
+                    tiles = {(tile.x, tile.y): tile for tile in state.tiles[:state.tile_count]}
+                    records = {}
+                    for label, point in selected.items():
+                        tile = tiles[point]
+                        geometry = (tile.tile_type, tile.rail_type, tile.rail_track_bits,
+                                    tile.road_type, tile.road_bits, tile.signal_reserved & 0x0F)
+                        wires = (tile.rail_catenary_track_bits, tile.road_catenary_bits,
+                                 tile.tram_catenary_bits, tile.catenary_flags)
+                        records[label] = (geometry, wires)
+                    return records
+
+                before = catenary_state()
+                expected_wires = {"electric rail": (1 << 5, 0, 0, 0), "conventional rail": (0, 0, 0, 0),
+                                  "road": (0, 0, 0, 0), "tram": (0, 0, 0x05, 0)}
+                for label, expected in expected_wires.items():
+                    if before[label][1] != expected:
+                        raise RuntimeError(f"{label} actual wire masks {before[label][1]} do not match {expected}")
+                if (before["electric rail"][0][1:3] != (electric_rail, 1 << 5) or
+                        before["conventional rail"][0][1:3] != (0, 1 << 2) or
+                        before["road"][0][3:5] != (0, 0x0A) or before["tram"][0][5] != 0x05):
+                    raise RuntimeError(f"The catenary fixture did not build the expected track directions: {before}")
+
+                result, error, _, _ = request_command(67, 4, 1, 0, setting_name="vehicle.disable_elrails")
+                if result != 1:
+                    raise RuntimeError(f"Native Disable Electrified Railways setting change failed: {result}/{error}")
+                disabled = catenary_state()
+                for label, (geometry, masks) in before.items():
+                    if label == "electric rail":
+                        masks = (0, 0, 0, 0)
+                    if disabled[label] != (geometry, masks):
+                        raise RuntimeError(f"Disabling electric rail changed the wrong geometry/masks: {label} {before[label]} -> {disabled[label]}")
+                result, error, _, _ = request_command(67, 4, 0, 0, setting_name="vehicle.disable_elrails")
+                if result != 1 or catenary_state() != before:
+                    raise RuntimeError(f"Restoring electric rail did not restore only the wire routes: {result}/{error}")
+                print(f"PASS: native catenary route masks match electric rail/the powered tram, not conventional rail/road, and only electric rail wires follow the electrification setting. Tiles={selected}")
+                return 0
 
             if args.mode == "singleplayer" and state.company_valid:
                 original_company_name = bytes(state.native_company_name).split(b"\0", 1)[0].decode("utf-8")

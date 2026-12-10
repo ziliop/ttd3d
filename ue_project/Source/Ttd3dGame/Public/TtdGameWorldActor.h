@@ -67,6 +67,18 @@ public:
     TObjectPtr<UProceduralMeshComponent> BridgeTrackMeshComponent;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UProceduralMeshComponent> CatenaryMeshComponent;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UProceduralMeshComponent> BridgeRoadCatenaryMeshComponent;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UProceduralMeshComponent> LowBridgeRailCatenaryMeshComponent;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UProceduralMeshComponent> LowBridgeRoadCatenaryMeshComponent;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
     TObjectPtr<UInstancedStaticMeshComponent> LocomotiveInstances;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
@@ -768,6 +780,11 @@ private:
     ttd3d::presentation::MeshData NativeStructureMesh{};
     ttd3d::presentation::MeshData NativeBridgeSpanMesh{};
     ttd3d::presentation::MeshData NativeBridgeTrackMesh{};
+    ttd3d::presentation::MeshData NativeCatenaryMesh{};
+    ttd3d::presentation::MeshData NativeBridgeRoadCatenaryMesh{};
+    ttd3d::presentation::MeshData NativeLowBridgeRailCatenaryMesh{};
+    ttd3d::presentation::MeshData NativeLowBridgeRoadCatenaryMesh{};
+    bool bNativeCatenaryDetailed = true;
     std::vector<ttd3d::presentation::TrainVisualState> CachedTrainPoses{};
     std::vector<ttd3d::presentation::PropInstanceData> CachedProps{};
 

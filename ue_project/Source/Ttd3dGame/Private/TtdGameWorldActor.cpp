@@ -19,6 +19,7 @@
 #include "HAL/PlatformMisc.h"
 
 #include <array>
+#include <bit>
 #include <cstring>
 #include <span>
 #include "Misc/Crc.h"
@@ -38,6 +39,7 @@
 #include "presentation_3d/NativeRoadSurface.hpp"
 #include "presentation_3d/NativeRailPath.hpp"
 #include "presentation_3d/NativeBridgeSpan.hpp"
+#include "presentation_3d/NativeCatenary.hpp"
 #include "presentation_3d/NativeTerrainAppearance.hpp"
 #include "presentation_3d/NativeVehiclePresentation.hpp"
 #include "presentation_3d/TownBuildingModels.hpp"
@@ -52,6 +54,11 @@ namespace
 {
 constexpr TCHAR NativeTransparencySection[] = TEXT("TTD3D.NativeTransparency");
 const FName TransparentMaterialSlot(TEXT("AboveGround"));
+
+ttd3d::presentation::Vec3f CatenaryPosition(const FVector& Position)
+{
+    return {static_cast<float>(Position.X), static_cast<float>(Position.Y), static_cast<float>(Position.Z)};
+}
 
 bool HasExpectedOpenTTDBridgeMarker(const FString& Executable)
 {
@@ -661,7 +668,7 @@ ATtdGameWorldActor::ATtdGameWorldActor()
     StructureMeshComponent->SetupAttachment(RootComponent);
     StructureMeshComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
-    auto MakeBridgeMesh = [this](const TCHAR* Name)
+    auto MakeSceneLayer = [this](const TCHAR* Name)
     {
         UProceduralMeshComponent* Component = CreateDefaultSubobject<UProceduralMeshComponent>(Name);
         Component->SetupAttachment(RootComponent);
@@ -669,8 +676,14 @@ ATtdGameWorldActor::ATtdGameWorldActor()
         Component->SetCanEverAffectNavigation(false);
         return Component;
     };
-    BridgeSpanMeshComponent = MakeBridgeMesh(TEXT("NativeBridgeSpan"));
-    BridgeTrackMeshComponent = MakeBridgeMesh(TEXT("NativeBridgeTrack"));
+    BridgeSpanMeshComponent = MakeSceneLayer(TEXT("NativeBridgeSpan"));
+    BridgeTrackMeshComponent = MakeSceneLayer(TEXT("NativeBridgeTrack"));
+    CatenaryMeshComponent = MakeSceneLayer(TEXT("NativeCatenary"));
+    BridgeRoadCatenaryMeshComponent = MakeSceneLayer(TEXT("NativeBridgeRoadCatenary"));
+    LowBridgeRailCatenaryMeshComponent = MakeSceneLayer(TEXT("NativeLowBridgeRailCatenary"));
+    LowBridgeRoadCatenaryMeshComponent = MakeSceneLayer(TEXT("NativeLowBridgeRoadCatenary"));
+    LowBridgeRailCatenaryMeshComponent->SetVisibility(false);
+    LowBridgeRoadCatenaryMeshComponent->SetVisibility(false);
 
     auto make_ism = [&](const TCHAR* Name) -> UInstancedStaticMeshComponent*
     {
@@ -4426,6 +4439,12 @@ void ATtdGameWorldActor::SetupProceduralVisuals()
     if (BuildingMat && StructureMeshComponent) StructureMeshComponent->SetMaterial(0, BuildingMat);
     if (BuildingMat && BridgeSpanMeshComponent) BridgeSpanMeshComponent->SetMaterial(0, BuildingMat);
     if (RoadMat && BridgeTrackMeshComponent) BridgeTrackMeshComponent->SetMaterial(0, RoadMat);
+    if (BuildingMat)
+    {
+        for (UProceduralMeshComponent* Component : {CatenaryMeshComponent.Get(), BridgeRoadCatenaryMeshComponent.Get(),
+            LowBridgeRailCatenaryMeshComponent.Get(), LowBridgeRoadCatenaryMeshComponent.Get()})
+            Component->SetMaterial(0, BuildingMat);
+    }
 
     NativeSolidMaterials.Reset();
     auto bind_proc = [&](UInstancedStaticMeshComponent* Comp, const ttd3d::presentation::MeshData& Data,
@@ -4608,14 +4627,18 @@ void ATtdGameWorldActor::ApplyNativeTransparency()
 {
     bNativeTransparencyAppliedInGame = IsNativeOpenTTDViewActive() && !IsNativeMainMenu();
 
-    auto ApplyMesh = [this](ETtdTransparencyCategory Category, UMeshComponent* Component, int32 AboveGroundIndex = INDEX_NONE)
+    auto GetMode = [this](ETtdTransparencyCategory Category)
+    {
+        return bNativeTransparencyAppliedInGame ? NativeTransparency.GetVisibility(Category) : ETtdSceneVisibility::Solid;
+    };
+    auto ApplyMesh = [this, &GetMode](ETtdTransparencyCategory Category, UMeshComponent* Component,
+        int32 AboveGroundIndex = INDEX_NONE, bool bLayerVisible = true)
     {
         if (!Component) return;
-        const ETtdSceneVisibility Mode = bNativeTransparencyAppliedInGame ? NativeTransparency.GetVisibility(Category)
-            : ETtdSceneVisibility::Solid;
+        const ETtdSceneVisibility Mode = GetMode(Category);
         const bool bSeparateGround = AboveGroundIndex != INDEX_NONE;
         const int32 MaterialIndex = bSeparateGround ? AboveGroundIndex : 0;
-        const bool bVisible = bSeparateGround || Mode != ETtdSceneVisibility::Hidden;
+        const bool bVisible = bLayerVisible && (bSeparateGround || Mode != ETtdSceneVisibility::Hidden);
         if (Component->IsVisible() != bVisible) Component->SetVisibility(bVisible);
 
         const auto& SolidMaterial = NativeSolidMaterials.FindOrAdd(Component, Component->GetMaterial(MaterialIndex));
@@ -4643,6 +4666,20 @@ void ATtdGameWorldActor::ApplyNativeTransparency()
 
     ApplyMesh(ETtdTransparencyCategory::Bridges, BridgeSpanMeshComponent.Get());
     ApplyMesh(ETtdTransparencyCategory::Bridges, BridgeTrackMeshComponent.Get());
+
+    // Classic rail wires on a bridge are independent of deck transparency.
+    // Road/tram wires on an invisible span disappear with its decking.
+    const ETtdSceneVisibility BridgeMode = GetMode(ETtdTransparencyCategory::Bridges);
+    const ETtdSceneVisibility WireMode = GetMode(ETtdTransparencyCategory::Catenary);
+    auto ApplyCatenary = [&](UProceduralMeshComponent* Component, ETtdCatenaryLayer Layer)
+    {
+        ApplyMesh(ETtdTransparencyCategory::Catenary, Component, INDEX_NONE,
+            IsTtdCatenaryLayerVisible(Layer, WireMode, BridgeMode));
+    };
+    ApplyCatenary(CatenaryMeshComponent.Get(), ETtdCatenaryLayer::General);
+    ApplyCatenary(BridgeRoadCatenaryMeshComponent.Get(), ETtdCatenaryLayer::ElevatedRoad);
+    ApplyCatenary(LowBridgeRailCatenaryMeshComponent.Get(), ETtdCatenaryLayer::LowBridgeRail);
+    ApplyCatenary(LowBridgeRoadCatenaryMeshComponent.Get(), ETtdCatenaryLayer::LowBridgeRoad);
 
     for (UInstancedStaticMeshComponent* Component : NativeTreeVariantInstances)
         Apply(ETtdTransparencyCategory::Trees, Component);
@@ -4688,6 +4725,21 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
     NativeStructureMesh.Clear();
     NativeBridgeSpanMesh.Clear();
     NativeBridgeTrackMesh.Clear();
+    NativeCatenaryMesh.Clear();
+    NativeBridgeRoadCatenaryMesh.Clear();
+    NativeLowBridgeRailCatenaryMesh.Clear();
+    NativeLowBridgeRoadCatenaryMesh.Clear();
+
+    // Retain every native wire route in dense regions, with simpler geometry.
+    // Separate entry/exit thresholds avoid redrawing every pole at the boundary.
+    int32 WirePieces = 0;
+    for (const Ttd3dBridge::TileRecord& Tile : NativeOpenTTDSnapshot.Tiles)
+    {
+        WirePieces += std::popcount(Tile.rail_catenary_track_bits) +
+            std::popcount(static_cast<uint8>(Tile.road_catenary_bits | Tile.tram_catenary_bits));
+    }
+    if (WirePieces > 4096) bNativeCatenaryDetailed = false;
+    else if (WirePieces < 3072) bNativeCatenaryDetailed = true;
 
     TSet<FIntPoint> NativeAuthorityZoneTiles;
     if (NativeTownAuthorityZoneTownId != UINT32_MAX && IsNativeEntityDirectoryComplete())
@@ -5023,6 +5075,11 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
                 const float HeadDistance = FVector::Dist2D(StartCenter, EndCenter);
                 const uint32 BridgeType = FMath::Min(Tile.parent_id, 12u);
                 const bool bRailBridge = ((Tile.reserved >> 2) & 0x03) == 0;
+                const bool bPoweredRail = bRailBridge &&
+                    (Tile.rail_catenary_track_bits & OtherEnd->rail_catenary_track_bits) != 0;
+                const uint8 RoadCatenary = Tile.road_catenary_bits & OtherEnd->road_catenary_bits;
+                const uint8 TramCatenary = Tile.tram_catenary_bits & OtherEnd->tram_catenary_bits;
+                const bool bPoweredRoad = !bRailBridge && (RoadCatenary | TramCatenary) != 0;
                 const float DeckWidth = TileSize * (bRailBridge ? 0.66f : 0.76f);
                 const float DeckThickness = bRailBridge ? 58.0f : 40.0f;
                 const FLinearColor DeckColor = BridgeType == 0 ? FLinearColor(0.28f, 0.22f, 0.15f, 1.0f)
@@ -5049,6 +5106,38 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
                     {
                         AppendNativeBox(DeckMesh, Mid + FVector(0.0f, 0.0f, DeckThickness + 48.0f) + Across * (EdgeOffset * Side),
                             bAlongX ? FVector(Length, 20.0f, 18.0f) : FVector(20.0f, Length, 18.0f), EdgeColor, WorldUVScale);
+                    }
+
+                    if (bPoweredRail || bPoweredRoad)
+                    {
+                        const float FlatDeck = DeckZ + DeckThickness;
+                        float StartHeight = FlatDeck;
+                        float EndHeight = FlatDeck;
+                        if (Section.range.begin_cm < 0.0f)
+                        {
+                            StartHeight = 0.5f * (ZN + (bAlongX ? ZE : ZW)) + CenterZOffset;
+                        }
+                        if (Section.range.end_cm > HeadDistance)
+                        {
+                            const float FarCorner = HeightZ(bAlongX ? OtherEnd->corner_west_height : OtherEnd->corner_east_height);
+                            EndHeight = 0.5f * (FarCorner + HeightZ(OtherEnd->corner_south_height)) + CenterZOffset;
+                        }
+
+                        auto& WireMesh = bPoweredRoad && Section.is_middle ? NativeBridgeRoadCatenaryMesh : NativeCatenaryMesh;
+                        const auto Kind = bPoweredRail ? ttd3d::presentation::NativeOverheadKind::Rail
+                            : ttd3d::presentation::NativeOverheadKind::Road;
+                        const int32 Runs = FMath::Max(1, FMath::CeilToInt(Length / (TileSize * 2.0f)));
+                        FVector Previous = StartCenter + Along * Section.range.begin_cm;
+                        Previous.Z = StartHeight;
+                        for (int32 Run = 1; Run <= Runs; ++Run)
+                        {
+                            const float Alpha = static_cast<float>(Run) / Runs;
+                            FVector Next = StartCenter + Along * (Section.range.begin_cm + Length * Alpha);
+                            Next.Z = FMath::Lerp(StartHeight, EndHeight, Alpha);
+                            ttd3d::presentation::AppendNativeCatenaryStraight(CatenaryPosition(Previous), CatenaryPosition(Next),
+                                Kind, true, bNativeCatenaryDetailed, WireMesh);
+                            Previous = Next;
+                        }
                     }
 
                     if (!bRailBridge) continue;
@@ -5173,6 +5262,17 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
                 const FLinearColor Asphalt(0.16f, 0.17f, 0.17f, 1.0f);
                 FVector Previous = Outside;
                 float PreviousZ = EdgeHeight + CenterZOffset;
+                const bool bPowered = bRailTunnel ? Tile.rail_catenary_track_bits != 0
+                    : (Tile.road_catenary_bits | Tile.tram_catenary_bits) != 0;
+                if (bPowered)
+                {
+                    FVector WireStart = Outside;
+                    WireStart.Z = PreviousZ;
+                    const auto Kind = bRailTunnel ? ttd3d::presentation::NativeOverheadKind::Rail
+                        : ttd3d::presentation::NativeOverheadKind::Road;
+                    ttd3d::presentation::AppendNativeCatenaryStraight(CatenaryPosition(WireStart), CatenaryPosition(Center),
+                        Kind, true, bNativeCatenaryDetailed, NativeCatenaryMesh);
+                }
                 constexpr int32 ApproachSegments = 5;
                 for (int32 Segment = 1; Segment <= ApproachSegments; ++Segment)
                 {
@@ -5222,8 +5322,11 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
                 ZN, ZE, ZS, ZW, CenterZOffset, 300.0f, WorldUVScale, BallastColor);
 
         }
-        if (Tile.road_bits != 0 || ((Tile.feature_flags & ttd3d::presentation::kNativeRoadFeatureTram) != 0 &&
-            (Tile.signal_reserved & 0x0Fu) != 0))
+        const bool bHasRoad = Tile.road_bits != 0 || ((Tile.feature_flags & ttd3d::presentation::kNativeRoadFeatureTram) != 0 &&
+            (Tile.signal_reserved & 0x0Fu) != 0);
+        const bool bHasGroundCatenary = Tile.tile_type != 9 &&
+            (Tile.rail_catenary_track_bits | Tile.road_catenary_bits | Tile.tram_catenary_bits) != 0;
+        if (bHasRoad || bHasGroundCatenary)
         {
             static_assert(ttd3d::presentation::kNativeSurfaceSnow == Ttd3dBridge::SurfaceSnow);
             static_assert(ttd3d::presentation::kNativeSurfaceDesert == Ttd3dBridge::SurfaceDesert);
@@ -5245,7 +5348,31 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
             RoadInput.feature_flags = Tile.feature_flags;
             RoadInput.is_town_owned = (Tile.parent_id & Ttd3dBridge::ROAD_PARENT_TOWN_OWNED_FLAG) != 0;
 
-            ttd3d::presentation::AppendNativeRoadTileSurface(RoadInput, NativeRoadMesh, &NativeTrackMesh);
+            if (bHasRoad)
+                ttd3d::presentation::AppendNativeRoadTileSurface(RoadInput, NativeRoadMesh, &NativeTrackMesh);
+            if (bHasGroundCatenary)
+            {
+                ttd3d::presentation::NativeCatenaryTile Catenary{};
+                Catenary.surface = RoadInput;
+                Catenary.rail_track_bits = Tile.rail_catenary_track_bits;
+                Catenary.road_bits = Tile.road_catenary_bits;
+                Catenary.tram_bits = Tile.tram_catenary_bits;
+                Catenary.allow_rail_masts = (Tile.catenary_flags & Ttd3dBridge::CATENARY_NO_RAIL_MASTS) == 0;
+                Catenary.detailed = bNativeCatenaryDetailed;
+                if ((Tile.catenary_flags & Ttd3dBridge::CATENARY_UNDER_LOW_BRIDGE) == 0)
+                {
+                    ttd3d::presentation::AppendNativeTileCatenary(Catenary, NativeCatenaryMesh);
+                }
+                else
+                {
+                    auto RailCatenary = Catenary;
+                    RailCatenary.road_bits = 0;
+                    RailCatenary.tram_bits = 0;
+                    Catenary.rail_track_bits = 0;
+                    ttd3d::presentation::AppendNativeTileCatenary(RailCatenary, NativeLowBridgeRailCatenaryMesh);
+                    ttd3d::presentation::AppendNativeTileCatenary(Catenary, NativeLowBridgeRoadCatenaryMesh);
+                }
+            }
         }
 
     }
@@ -5850,6 +5977,10 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
     UploadMeshToProcComp(StructureMeshComponent, NativeStructureMesh, false);
     UploadMeshToProcComp(BridgeSpanMeshComponent, NativeBridgeSpanMesh, false);
     UploadMeshToProcComp(BridgeTrackMeshComponent, NativeBridgeTrackMesh, false);
+    UploadMeshToProcComp(CatenaryMeshComponent, NativeCatenaryMesh, false);
+    UploadMeshToProcComp(BridgeRoadCatenaryMeshComponent, NativeBridgeRoadCatenaryMesh, false);
+    UploadMeshToProcComp(LowBridgeRailCatenaryMeshComponent, NativeLowBridgeRailCatenaryMesh, false);
+    UploadMeshToProcComp(LowBridgeRoadCatenaryMeshComponent, NativeLowBridgeRoadCatenaryMesh, false);
     RebuildNativeOverviewTerrain();
     for (UInstancedStaticMeshComponent* Component : NativeInstances)
     {

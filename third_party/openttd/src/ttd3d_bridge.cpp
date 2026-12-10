@@ -45,6 +45,7 @@ extern void TTD3DSetScenarioEditorRandomLand(bool random_land);
 #include "tree_cmd.h"
 #include "table/tree_land.h"
 #include "rail_cmd.h"
+#include "elrail_func.h"
 #include "engine_func.h"
 #include "engine_base.h"
 #include "engine_type.h"
@@ -78,6 +79,7 @@ extern void TTD3DSetScenarioEditorRandomLand(bool random_land);
 #include "tunnelbridge_cmd.h"
 #include "tunnelbridge_map.h"
 #include "bridge.h"
+#include "bridge_map.h"
 #include "object_cmd.h"
 #include "object_map.h"
 #include "object_base.h"
@@ -88,6 +90,7 @@ extern void TTD3DSetScenarioEditorRandomLand(bool random_land);
 #include "network/network_content.h"
 #include "landscape_cmd.h"
 #include "newgrf_station.h"
+#include "newgrf_roadstop.h"
 #include "newgrf_airport.h"
 #include "window_func.h"
 #include "openttd.h"
@@ -4536,6 +4539,55 @@ void MaybeRefreshMultiplayerServerListing() noexcept
 	_network_coordinator_client.GetListing(multiplayer_server_generation);
 }
 
+void PublishTileCatenary(TileIndex index, Ttd3dBridge::TileRecord &out)
+{
+	const Tile tile(index);
+	const TileType type = GetTileType(index);
+	if (type != TileType::Railway && type != TileType::Road &&
+			type != TileType::Station && type != TileType::TunnelBridge) return;
+
+	out.rail_catenary_track_bits = GetNativeRailCatenaryTracks(index).base();
+	if (out.rail_catenary_track_bits != 0 && HasStationTileRail(index) && !CanStationTileHavePylons(tile)) {
+		out.catenary_flags |= Ttd3dBridge::CATENARY_NO_RAIL_MASTS;
+	}
+
+	RoadBits road{};
+	RoadBits tram{};
+	if (IsNormalRoadTile(tile)) {
+		road = GetRoadBits(tile, RoadTramType::Road);
+		tram = GetRoadBits(tile, RoadTramType::Tram);
+	} else if (IsLevelCrossingTile(tile)) {
+		road = tram = GetCrossingRoadBits(tile);
+	} else if (IsAnyRoadStopTile(tile)) {
+		const RoadStopSpec *spec = GetRoadStopSpec(index);
+		if (spec != nullptr && spec->flags.Test(RoadStopSpecFlag::NoCatenary)) return;
+		road = tram = IsDriveThroughStopTile(tile)
+			? AxisToRoadBits(GetDriveThroughStopAxis(tile))
+			: RoadBits{DiagDirToRoadBits(GetBayRoadStopDir(tile))};
+	} else if (type == TileType::TunnelBridge && GetTunnelBridgeTransportType(tile) == TransportType::Road) {
+		const DiagDirection direction = GetTunnelBridgeDirection(tile);
+		/* Only the visible approach belongs to a tunnel head. Bridge heads
+		 * retain the axis so the renderer can join the elevated span. */
+		road = tram = IsTunnel(tile) ? RoadBits{DiagDirToRoadBits(ReverseDiagDir(direction))}
+			: AxisToRoadBits(DiagDirToAxis(direction));
+	}
+
+	const auto catenary_edges = [index](RoadType road_type, RoadBits bits) -> uint8_t {
+		return road_type != INVALID_ROADTYPE && HasRoadCatenary(road_type)
+			? GetNativeRoadCatenaryEdges(index, bits).base() : 0;
+	};
+	if (road.Any()) out.road_catenary_bits = catenary_edges(GetRoadTypeRoad(tile), road);
+	if (tram.Any()) out.tram_catenary_bits = catenary_edges(GetRoadTypeTram(tile), tram);
+
+	/* Preserve directions independently of the helper's UI preferences.
+	 * The 3D client applies its own rail and road visibility rules. */
+	const bool has_wires = (out.rail_catenary_track_bits | out.road_catenary_bits | out.tram_catenary_bits) != 0;
+	if (has_wires && type != TileType::TunnelBridge && IsBridgeAbove(index) &&
+			GetBridgeHeight(GetNorthernBridgeEnd(index)) <= GetTileMaxZ(index) + 1) {
+		out.catenary_flags |= Ttd3dBridge::CATENARY_UNDER_LOW_BRIDGE;
+	}
+}
+
 void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 {
 	shared_state->industry_type_count = 0;
@@ -4633,6 +4685,7 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 			Tile tile(tile_index);
 			Ttd3dBridge::TileRecord &out = shared_state->tiles[tile_count++];
 			std::memset(&out, 0, sizeof(out));
+			PublishTileCatenary(tile_index, out);
 			out.x = static_cast<uint16_t>(x + static_cast<int32_t>(dx));
 			out.y = static_cast<uint16_t>(y + static_cast<int32_t>(dy));
 			const TileType tile_type = GetTileType(tile_index);
