@@ -912,7 +912,8 @@ bool FTtdOpenTTDClient::RequestSimpleCommand(Ttd3dBridge::RequestKind Kind, uint
 #endif
 }
 
-bool FTtdOpenTTDClient::RequestCoordinateCommand(Ttd3dBridge::RequestKind Kind, int32 X, int32 Y, uint32 Argument)
+bool FTtdOpenTTDClient::RequestCoordinateCommand(Ttd3dBridge::RequestKind Kind, int32 X, int32 Y, uint32 Argument,
+	uint32 ExpectedMapGeneration)
 {
 #if !PLATFORM_WINDOWS
 	return false;
@@ -924,6 +925,7 @@ bool FTtdOpenTTDClient::RequestCoordinateCommand(Ttd3dBridge::RequestKind Kind, 
 	SharedState->request_width = 0;
 	SharedState->request_height = 0;
 	SharedState->request_argument = Argument;
+	SharedState->request_expected_map_generation = ExpectedMapGeneration;
 	FMemory::Memzero(SharedState->request_filename, sizeof(SharedState->request_filename));
 	SharedState->request_kind = static_cast<uint32>(Kind);
 	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
@@ -1150,6 +1152,47 @@ bool FTtdOpenTTDClient::RequestRailStationJoinCandidates(int32 StartX, int32 Sta
 	OutstandingSequence = Sequence;
 	OutstandingSinceSeconds = FPlatformTime::Seconds();
 	OutstandingKind = Ttd3dBridge::RequestKind::QueryRailStationJoinCandidates;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::RequestMapSignPage(uint32 Cursor, uint32 Revision, uint32 ExpectedMapGeneration)
+{
+	if (Cursor > UINT16_MAX || ExpectedMapGeneration == 0) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::ListMapSigns, static_cast<int32>(Cursor),
+		Ttd3dBridge::MAX_MAP_SIGN_PAGE_RECORDS, Revision, ExpectedMapGeneration);
+}
+
+bool FTtdOpenTTDClient::RequestPlaceMapSign(int32 X, int32 Y, uint32 ExpectedMapGeneration)
+{
+	return ExpectedMapGeneration != 0 &&
+		RequestCoordinateCommand(Ttd3dBridge::RequestKind::PlaceMapSign, X, Y, 0, ExpectedMapGeneration);
+}
+
+bool FTtdOpenTTDClient::RequestRenameMapSign(uint32 SignId, const FString& Name, uint8 Colour, uint32 Revision,
+	uint32 ExpectedMapGeneration)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || SignId > UINT16_MAX || Revision == 0 || ExpectedMapGeneration == 0) return false;
+	const FTCHARToUTF8 Utf8Name(*Name);
+	const int32 NameLength = Utf8Name.Length();
+	if (NameLength >= static_cast<int32>(Ttd3dBridge::MAX_MAP_SIGN_NAME_BYTES) ||
+		std::memchr(Utf8Name.Get(), 0, NameLength) != nullptr || !AcquireRequestMutex()) return false;
+
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = static_cast<int32>(SignId);
+	SharedState->request_y = Colour;
+	SharedState->request_argument = Revision;
+	SharedState->request_expected_map_generation = ExpectedMapGeneration;
+	FMemory::Memzero(SharedState->request_filename, sizeof(SharedState->request_filename));
+	if (NameLength > 0) FMemory::Memcpy(SharedState->request_filename, Utf8Name.Get(), NameLength);
+	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::RenameMapSign);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Ttd3dBridge::RequestKind::RenameMapSign;
 	return true;
 #endif
 }
@@ -2315,6 +2358,7 @@ bool FTtdOpenTTDClient::TryConsume(FTtdOpenTTDRegionSnapshot& OutSnapshot)
 	Snapshot.MapWidth = SharedState->map_width;
 	Snapshot.MapHeight = SharedState->map_height;
 	Snapshot.MapGeneration = SharedState->map_generation;
+	Snapshot.MapSignRevision = SharedState->sign_revision;
 	Snapshot.CalendarYear = SharedState->calendar_year;
 	Snapshot.CalendarMonth = SharedState->calendar_month;
 	Snapshot.CalendarDay = SharedState->calendar_day;
@@ -2880,6 +2924,13 @@ bool FTtdOpenTTDClient::TryConsumeCommand(FTtdOpenTTDCommandResult& OutResult)
 	OutResult.bSucceeded = SharedState->command_result != 0;
 	OutResult.Sequence = OutstandingSequence;
 	OutResult.Kind = OutstandingKind;
+	if (OutstandingKind == Ttd3dBridge::RequestKind::PlaceMapSign || OutstandingKind == Ttd3dBridge::RequestKind::RenameMapSign)
+	{
+		OutResult.MapGeneration = SharedState->map_generation;
+		OutResult.MapSignRevision = SharedState->sign_revision;
+		OutResult.TargetEntityId = OutstandingKind == Ttd3dBridge::RequestKind::PlaceMapSign
+			? SharedState->command_sign_id : static_cast<uint32>(SharedState->request_x);
+	}
 	if (OutstandingKind == Ttd3dBridge::RequestKind::SetNativeGameOption && SharedState->request_argument == 5) {
 		const size_t NameLength = strnlen(SharedState->request_game_option_name, sizeof(SharedState->request_game_option_name));
 		if (NameLength < sizeof(SharedState->request_game_option_name)) {
@@ -3053,6 +3104,37 @@ bool FTtdOpenTTDClient::TryConsumeRailStationJoinCandidates(bool& bOutPlacementV
 	if (SharedState->entity_count > 0) FMemory::Memcpy(OutCandidates.GetData(), SharedState->entities,
 		SharedState->entity_count * sizeof(Ttd3dBridge::NativeEntityRecord));
 	OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None; ReleaseRequestMutex();
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::TryConsumeMapSignPage(FTtdOpenTTDMapSignPage& OutPage)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence == 0 || OutstandingKind != Ttd3dBridge::RequestKind::ListMapSigns) return false;
+	if (!IsConnected()) { Disconnect(); return false; }
+	const int32 Response = std::atomic_ref<int32>(SharedState->response_sequence).load(std::memory_order_acquire);
+	if (Response != OutstandingSequence && FPlatformTime::Seconds() - OutstandingSinceSeconds <= 5.0) return false;
+
+	OutPage = {};
+	if (Response == OutstandingSequence)
+	{
+		OutPage.MapGeneration = SharedState->map_generation;
+		OutPage.Revision = SharedState->sign_revision;
+		OutPage.NextCursor = SharedState->sign_next_cursor;
+		OutPage.bValid = SharedState->status == static_cast<uint32>(Ttd3dBridge::Status::MapSignsReady) &&
+			SharedState->sign_count <= Ttd3dBridge::MAX_MAP_SIGN_PAGE_RECORDS && OutPage.Revision != 0 &&
+			OutPage.MapGeneration == SharedState->request_expected_map_generation &&
+			(OutPage.NextCursor == Ttd3dBridge::MAP_SIGN_NONE ||
+				(SharedState->sign_count != 0 && OutPage.NextCursor > static_cast<uint32>(SharedState->request_x)));
+		if (OutPage.bValid) OutPage.Records.Append(SharedState->signs, SharedState->sign_count);
+	}
+	OutstandingSequence = 0;
+	OutstandingKind = Ttd3dBridge::RequestKind::None;
+	OutstandingSinceSeconds = 0.0;
+	ReleaseRequestMutex();
 	return true;
 #endif
 }

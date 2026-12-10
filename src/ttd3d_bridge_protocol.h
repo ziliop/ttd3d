@@ -23,11 +23,11 @@ static_assert(IsCurrentMultiplayerAttempt(1, 1));
 static_assert(!IsCurrentMultiplayerAttempt(1, 2));
 static_assert(!IsCurrentMultiplayerAttempt(0, 0));
 
-inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v163.CatenaryMapFence";
-inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v163.CatenaryMapFence.RequestMutex";
-inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v163.CatenaryMapFence.ServerMutex";
+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v164.MapSigns";
+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v164.MapSigns.RequestMutex";
+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v164.MapSigns.ServerMutex";
 inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-inline constexpr uint32_t VERSION = 163;
+inline constexpr uint32_t VERSION = 164;
 /** request_argument bit used by native build requests that should only quote QueryCost. */
 inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
 /** BuildRailStation: ctrl/distant-join placement permits selected adjacent join semantics. */
@@ -167,6 +167,7 @@ enum class Status : uint32_t {
 	ScriptCatalogReady = 21,
 	ScriptSettingsReady = 22,
 	RailStationJoinCandidatesReady = 23,
+	MapSignsReady = 24,
 };
 
 enum class RequestKind : uint32_t {
@@ -306,6 +307,9 @@ enum class RequestKind : uint32_t {
 	ExpandTown = 133,
 	DeleteTown = 134,
 	QueryRailStationJoinCandidates = 135,
+	ListMapSigns = 136,
+	PlaceMapSign = 137,
+	RenameMapSign = 138,
 };
 
 enum class TownCatchmentHighlight : uint8_t {
@@ -1122,6 +1126,25 @@ inline constexpr uint32_t MAX_NEWGRF_PARAMETERS = 128;
 inline constexpr uint32_t MAX_COMPANY_NAME_BYTES = 128;
 inline constexpr uint32_t MAX_PRESIDENT_NAME_BYTES = 128;
 
+inline constexpr uint32_t MAX_MAP_SIGN_PAGE_RECORDS = 512;
+inline constexpr uint32_t MAX_MAP_SIGN_NAME_BYTES = 128;
+inline constexpr uint32_t MAP_SIGN_NONE = UINT32_MAX;
+inline constexpr uint8_t MAP_SIGN_EDITABLE = 1u << 0;
+inline constexpr uint8_t MAP_SIGN_DEFAULT_NAME = 1u << 1;
+inline constexpr uint8_t MAP_SIGN_DEITY = 1u << 2;
+
+struct MapSignRecord {
+	uint32_t id;
+	int32_t x;
+	int32_t y;
+	int32_t z;
+	uint8_t owner;
+	uint8_t colour;
+	uint8_t flags;
+	uint8_t reserved;
+	char name[MAX_MAP_SIGN_NAME_BYTES]; // Localized default or complete native UTF-8 name.
+};
+
 struct SharedState {
 	uint32_t magic;
 	uint32_t version;
@@ -1380,7 +1403,12 @@ struct SharedState {
 	char multiplayer_host_error[128]; // UTF-8 host-start diagnostic.
 	MultiplayerHostConfigRecord request_host_config;
 	char request_host_password[MAX_MULTIPLAYER_HOST_PASSWORD_BYTES]; // UTF-8, cleared by OpenTTD after submission.
-	uint32_t request_expected_map_generation; // Picker-origin station requests; zero opts out for ordinary construction.
+	uint32_t request_expected_map_generation; // Picker-origin station requests and map sign operations.
+	uint32_t sign_revision; // Nonzero version of the native sign directory associated with this response.
+	uint32_t sign_count;
+	uint32_t sign_next_cursor; // Next ordered directory offset, or MAP_SIGN_NONE.
+	uint32_t command_sign_id; // Native ID returned by PlaceMapSign, or MAP_SIGN_NONE.
+	MapSignRecord signs[MAX_MAP_SIGN_PAGE_RECORDS];
 };
 
 static_assert(sizeof(TileRecord) == 56);
@@ -1442,7 +1470,10 @@ static_assert(offsetof(SharedState, vehicle_details) == 3250392);
 static_assert(offsetof(SharedState, groups) == 13080800);
 static_assert(offsetof(SharedState, engine_count) == 18495728);
 static_assert(offsetof(SharedState, request_expected_map_generation) == 29214072);
-static_assert(sizeof(SharedState) == 29214080);
+static_assert(sizeof(MapSignRecord) == 148);
+static_assert(offsetof(SharedState, sign_revision) == 29214076);
+static_assert(offsetof(SharedState, signs) == 29214092);
+static_assert(sizeof(SharedState) == 29289872);
 
 } // namespace Ttd3dBridge
 

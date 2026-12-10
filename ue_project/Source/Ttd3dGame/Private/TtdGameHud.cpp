@@ -10,7 +10,8 @@ void ATtdGameHud::DrawPillSign(
     const FString& Label,
     const FLinearColor& BgColor,
     const FLinearColor& BorderColor,
-    const FLinearColor& TextColor)
+    const FLinearColor& TextColor,
+    FBox2D* HitArea)
 {
     if (!Canvas || !GEngine)
     {
@@ -42,11 +43,54 @@ void ATtdGameHud::DrawPillSign(
     DrawRect(BorderColor, X - 1.0f, Y - 1.0f, BoxW + 2.0f, BoxH + 2.0f);
     DrawRect(BgColor, X, Y, BoxW, BoxH);
     DrawText(Label, TextColor, X + PadX, Y + PadY, Font, 1.0f, false);
+    if (HitArea) *HitArea = FBox2D(FVector2D(X, Y), FVector2D(X + BoxW, Y + BoxH));
+}
+
+void ATtdGameHud::DrawNativeMapSigns(const ATtdGameWorldActor& WorldActor)
+{
+    if (WorldActor.IsNativeMainMenu()) return;
+    const ETtdSceneVisibility Mode = WorldActor.GetNativeTransparency().GetVisibility(ETtdTransparencyCategory::Signs);
+    if (Mode == ETtdSceneVisibility::Hidden) return;
+
+    static const FColor Colours[] = {
+        FColor(64, 85, 162), FColor(160, 198, 133), FColor(197, 107, 141), FColor(218, 182, 67),
+        FColor(187, 57, 52), FColor(103, 170, 215), FColor(83, 159, 82), FColor(45, 103, 67),
+        FColor(57, 114, 200), FColor(224, 196, 136), FColor(165, 133, 181), FColor(123, 72, 155),
+        FColor(221, 128, 59), FColor(133, 88, 57), FColor(143, 150, 157), FColor::White,
+    };
+    constexpr float NativeHeightUnitsPerLevel = 8.0f;
+    const auto& Scale = WorldActor.GetWorldScaleConfig();
+    const float Horizontal = Scale.tile_size_cm / Ttd3dBridge::WORLD_UNITS_PER_TILE;
+    const float Vertical = Scale.height_step_cm / NativeHeightUnitsPerLevel;
+    const float Alpha = Mode == ETtdSceneVisibility::Translucent ? 0.34f : 0.92f;
+
+    for (const auto& Sign : WorldActor.GetNativeMapSigns())
+    {
+        const FVector Position(Sign.x * Horizontal, Sign.y * Horizontal, Sign.z * Vertical + 540.0f);
+        const FLinearColor Tint = FLinearColor::FromSRGBColor(Colours[FMath::Min<int32>(Sign.colour, UE_ARRAY_COUNT(Colours) - 1)]);
+        const bool bDeity = (Sign.flags & Ttd3dBridge::MAP_SIGN_DEITY) != 0;
+        const FLinearColor Fill = bDeity ? FLinearColor::Transparent
+            : FLinearColor(Tint.R * 0.44f, Tint.G * 0.44f, Tint.B * 0.44f, Alpha);
+        const FLinearColor Border = bDeity ? FLinearColor::Transparent : FLinearColor(Tint.R, Tint.G, Tint.B, Alpha);
+        FBox2D HitArea(ForceInit);
+        DrawPillSign(Position, UTF8_TO_TCHAR(Sign.name), Fill, Border, bDeity ? Tint : FLinearColor::White, &HitArea);
+        if (HitArea.bIsValid) NativeMapSignHitAreas.Emplace(Sign.id, HitArea);
+    }
+}
+
+uint32 ATtdGameHud::FindNativeMapSignAt(FVector2D ScreenPoint) const
+{
+    for (int32 Index = NativeMapSignHitAreas.Num() - 1; Index >= 0; --Index)
+    {
+        if (NativeMapSignHitAreas[Index].Value.IsInside(ScreenPoint)) return NativeMapSignHitAreas[Index].Key;
+    }
+    return Ttd3dBridge::MAP_SIGN_NONE;
 }
 
 void ATtdGameHud::DrawHUD()
 {
     Super::DrawHUD();
+    NativeMapSignHitAreas.Reset();
 
     ATtdPlayerController* PC = Cast<ATtdPlayerController>(GetOwningPlayerController());
     ATtdGameWorldActor* WA = PC ? PC->GetWorldActor() : nullptr;
@@ -56,6 +100,7 @@ void ATtdGameHud::DrawHUD()
     }
     if (WA && WA->IsNativeOpenTTDViewActive())
     {
+        DrawNativeMapSigns(*WA);
         UFont* Font = GEngine ? GEngine->GetSmallFont() : nullptr;
         if (Font)
         {
