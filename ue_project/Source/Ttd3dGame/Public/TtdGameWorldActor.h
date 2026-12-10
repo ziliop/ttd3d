@@ -526,6 +526,8 @@ public:
     bool RequestNativeIndustryDetail(uint32 IndustryId, bool bForceRefresh = false);
     bool RequestNativeTownAction(uint32 TownId, uint8 Action, bool bQuoteOnly = false);
     bool RequestNativeTownRename(uint32 TownId, const FString& Name);
+    FString GetNativeTownRenameDisplayName(uint32 TownId) const;
+    bool IsNativeTownRenamePending(uint32 TownId) const;
     void SetNativeTownAuthorityZone(uint32 TownId, bool bVisible);
     bool IsNativeTownAuthorityZoneVisible(uint32 TownId) const { return NativeTownAuthorityZoneTownId == TownId; }
     const Ttd3dBridge::TownDetailRecord* GetNativeTownDetail(uint32 TownId) const;
@@ -583,6 +585,7 @@ private:
         TFunction<bool()> Submit;
         FString FailureMessage;
         float WaitedSeconds = 0.0f;
+        uint32 TownRenameId = UINT32_MAX;
     };
 
     struct FNativeVehiclePresentation
@@ -596,9 +599,9 @@ private:
     };
 
     bool QueueNativeAction(TFunction<bool()>&& Submit, const FString& SuccessMessage,
-        const FString& FailureMessage = TEXT("OpenTTD could not accept the queued action."));
+        const FString& FailureMessage = TEXT("OpenTTD could not accept the queued action."), uint32 TownRenameId = UINT32_MAX);
     bool SubmitOrQueueNativeAction(TFunction<bool()>&& Submit, const FString& SuccessMessage,
-        const FString& FailureMessage);
+        const FString& FailureMessage, uint32 TownRenameId = UINT32_MAX);
     bool DispatchPendingNativeAction(float DeltaTime);
     void InvalidateNativeOpenTTDSession(const FString& Reason);
 
@@ -675,6 +678,8 @@ private:
     uint32 NativeTownDetailId = UINT32_MAX;
     uint32 NativeTownDetailRequestedId = UINT32_MAX;
     bool bNativeTownDetailPending = false;
+    TMap<uint32, FString> NativeTownRenamePendingNames;
+    TSet<uint32> NativeTownRenameAwaitingReadbackIds;
     Ttd3dBridge::IndustryDetailRecord NativeIndustryDetail{};
     uint32 NativeIndustryDetailId = UINT32_MAX;
     uint32 NativeIndustryDetailRequestedId = UINT32_MAX;

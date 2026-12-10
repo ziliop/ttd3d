@@ -1057,6 +1057,16 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             {
                 NativeTownDetail = Detail;
                 NativeTownDetailId = Detail.town_id;
+                if (NativeTownRenameAwaitingReadbackIds.Contains(Detail.town_id))
+                {
+                    const FString* PendingName = NativeTownRenamePendingNames.Find(Detail.town_id);
+                    const FString NativeName = UTF8_TO_TCHAR(Detail.name);
+                    if (PendingName && (PendingName->IsEmpty() || *PendingName == NativeName))
+                    {
+                        NativeTownRenamePendingNames.Remove(Detail.town_id);
+                        NativeTownRenameAwaitingReadbackIds.Remove(Detail.town_id);
+                    }
+                }
                 if (NativeTownAuthorityZoneTownId == Detail.town_id && IsNativeEntityDirectoryComplete() &&
                     NativeOpenTTDSnapshot.Tiles.Num() > 0) RebuildNativeOpenTTDWorld();
             }
@@ -1474,6 +1484,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         {
             if (CommandResult.bSucceeded)
             {
+                NativeTownRenameAwaitingReadbackIds.Add(CommandResult.TargetEntityId);
                 SetToast(TEXT("OpenTTD renamed the town."));
                 if (CommandResult.TargetEntityId != UINT32_MAX)
                     RequestNativeTownDetail(CommandResult.TargetEntityId, true);
@@ -1481,6 +1492,8 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             }
             else
             {
+                NativeTownRenamePendingNames.Remove(CommandResult.TargetEntityId);
+                NativeTownRenameAwaitingReadbackIds.Remove(CommandResult.TargetEntityId);
                 SetToast(CommandResult.ErrorMessage.IsEmpty()
                     ? TEXT("OpenTTD rejected the town name.") : CommandResult.ErrorMessage);
             }
@@ -2922,7 +2935,7 @@ bool ATtdGameWorldActor::RequestNativeRailDepot(ttd3d::sim::TileCoord Tile, uint
 }
 
 bool ATtdGameWorldActor::QueueNativeAction(TFunction<bool()>&& Submit, [[maybe_unused]] const FString& SuccessMessage,
-    const FString& FailureMessage)
+    const FString& FailureMessage, uint32 TownRenameId)
 {
     // Never carry commands across a bridge outage. A pending action belongs to
     // the session in which it was requested and must not execute after recovery.
@@ -2935,25 +2948,25 @@ bool ATtdGameWorldActor::QueueNativeAction(TFunction<bool()>&& Submit, [[maybe_u
     // SuccessMessage describes submission progress only. The authoritative
     // completion/rejection toast comes from TryConsumeCommand after OpenTTD
     // has actually executed the request, so never surface it as a result here.
-    PendingNativeActions.Add({MoveTemp(Submit), FailureMessage, 0.0f});
+    PendingNativeActions.Add({MoveTemp(Submit), FailureMessage, 0.0f, TownRenameId});
     SetToast(FString::Printf(TEXT("Queued action. Waiting for OpenTTD to finish its current request (%d queued)."),
         PendingNativeActions.Num()));
     return true;
 }
 
 bool ATtdGameWorldActor::SubmitOrQueueNativeAction(TFunction<bool()>&& Submit,
-    [[maybe_unused]] const FString& SuccessMessage, const FString& FailureMessage)
+    [[maybe_unused]] const FString& SuccessMessage, const FString& FailureMessage, uint32 TownRenameId)
 {
     if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || !NativeOpenTTDClient->IsConnected()) return false;
     if (!PendingNativeActions.IsEmpty() || NativeOpenTTDClient->HasOutstandingRequest())
-        return QueueNativeAction(MoveTemp(Submit), SuccessMessage, FailureMessage);
+        return QueueNativeAction(MoveTemp(Submit), SuccessMessage, FailureMessage, TownRenameId);
     if (Submit())
     {
         SetToast(TEXT("Request submitted to OpenTTD; waiting for its authoritative result."));
         return true;
     }
     if (NativeOpenTTDClient->HasOutstandingRequest())
-        return QueueNativeAction(MoveTemp(Submit), SuccessMessage, FailureMessage);
+        return QueueNativeAction(MoveTemp(Submit), SuccessMessage, FailureMessage, TownRenameId);
     SetToast(FailureMessage);
     return false;
 }
@@ -2968,7 +2981,10 @@ bool ATtdGameWorldActor::DispatchPendingNativeAction(float DeltaTime)
         Action.WaitedSeconds += DeltaTime;
         if (Action.WaitedSeconds > 10.0f)
         {
+            const uint32 TownRenameId = Action.TownRenameId;
             PendingNativeActions.RemoveAt(0, 1, EAllowShrinking::No);
+            if (TownRenameId != UINT32_MAX) NativeTownRenamePendingNames.Remove(TownRenameId);
+            if (TownRenameId != UINT32_MAX) NativeTownRenameAwaitingReadbackIds.Remove(TownRenameId);
             SetToast(TEXT("OpenTTD did not finish its current request; queued action expired."));
         }
         return true;
@@ -2984,7 +3000,10 @@ bool ATtdGameWorldActor::DispatchPendingNativeAction(float DeltaTime)
     if (NativeOpenTTDClient->HasOutstandingRequest()) return true;
 
     const FString FailureMessage = Action.FailureMessage;
+    const uint32 TownRenameId = Action.TownRenameId;
     PendingNativeActions.RemoveAt(0, 1, EAllowShrinking::No);
+    if (TownRenameId != UINT32_MAX) NativeTownRenamePendingNames.Remove(TownRenameId);
+    if (TownRenameId != UINT32_MAX) NativeTownRenameAwaitingReadbackIds.Remove(TownRenameId);
     SetToast(FailureMessage);
     return true;
 }
@@ -2993,6 +3012,8 @@ void ATtdGameWorldActor::InvalidateNativeOpenTTDSession(const FString& Reason)
 {
     const int32 CancelledActions = PendingNativeActions.Num();
     PendingNativeActions.Reset();
+    NativeTownRenamePendingNames.Reset();
+    NativeTownRenameAwaitingReadbackIds.Reset();
     NativeClientNameFeedback.Reset();
     bNativeClientNameFeedbackSucceeded = false;
     NativeClientNameFeedbackSequence = 0;
@@ -3628,14 +3649,30 @@ bool ATtdGameWorldActor::RequestNativeTownAction(uint32 TownId, uint8 Action, bo
 bool ATtdGameWorldActor::RequestNativeTownRename(uint32 TownId, const FString& Name)
 {
     if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || TownId > UINT16_MAX ||
-        NativeOpenTTDClient->HasOutstandingRequest()) return false;
-    if (NativeOpenTTDClient->RequestRenameTown(TownId, Name))
+        NativeOpenTTDSnapshot.NativeGameMode != 2 || NativeTownRenamePendingNames.Contains(TownId)) return false;
+    NativeTownRenamePendingNames.Add(TownId, Name);
+    if (SubmitOrQueueNativeAction(
+        [this, TownId, Name]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestRenameTown(TownId, Name); },
+        TEXT("Submitted Scenario Editor town rename."),
+        TEXT("OpenTTD could not submit the Scenario Editor town rename."), TownId))
     {
-        SetToast(TEXT("Sent town rename to OpenTTD Scenario Editor."));
         return true;
     }
-    SetToast(TEXT("OpenTTD is busy or rejected the town rename request."));
+    NativeTownRenamePendingNames.Remove(TownId);
+    NativeTownRenameAwaitingReadbackIds.Remove(TownId);
     return false;
+}
+
+FString ATtdGameWorldActor::GetNativeTownRenameDisplayName(uint32 TownId) const
+{
+    if (const FString* PendingName = NativeTownRenamePendingNames.Find(TownId)) return *PendingName;
+    if (const auto* Detail = GetNativeTownDetail(TownId)) return UTF8_TO_TCHAR(Detail->name);
+    return FString();
+}
+
+bool ATtdGameWorldActor::IsNativeTownRenamePending(uint32 TownId) const
+{
+    return NativeTownRenamePendingNames.Contains(TownId);
 }
 
 const Ttd3dBridge::TownDetailRecord* ATtdGameWorldActor::GetNativeTownDetail(uint32 TownId) const

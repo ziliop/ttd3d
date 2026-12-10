@@ -7648,15 +7648,16 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTownDetailWindow()
                                 {
                                     const auto* PC = OwnerController.Get();
                                     const auto* WA = PC ? PC->GetWorldActor() : nullptr;
-                                    const auto* Detail = (PC && WA && PC->OpenNativeTownId >= 0)
-                                        ? WA->GetNativeTownDetail(static_cast<uint32>(PC->OpenNativeTownId)) : nullptr;
-                                    return Detail ? FText::FromString(UTF8_TO_TCHAR(Detail->name)) : FText::GetEmpty();
+                                    return (PC && WA && PC->OpenNativeTownId >= 0)
+                                        ? FText::FromString(WA->GetNativeTownRenameDisplayName(static_cast<uint32>(PC->OpenNativeTownId)))
+                                        : FText::GetEmpty();
                                 })
                                 .IsEnabled_Lambda([this]()
                                 {
                                     const auto* PC = OwnerController.Get();
                                     const auto* WA = PC ? PC->GetWorldActor() : nullptr;
-                                    return PC && WA && WA->GetNativeOpenTTDSnapshot().NativeGameMode == 2 && PC->OpenNativeTownId >= 0;
+                                    return PC && WA && WA->GetNativeOpenTTDSnapshot().NativeGameMode == 2 && PC->OpenNativeTownId >= 0 &&
+                                        !WA->IsNativeTownRenamePending(static_cast<uint32>(PC->OpenNativeTownId));
                                 })
                                 .OnTextCommitted_Lambda([this](const FText& Text, ETextCommit::Type CommitType)
                                 {
