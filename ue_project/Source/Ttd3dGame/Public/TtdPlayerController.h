@@ -137,6 +137,7 @@ public:
     bool bShowRailToolbar = true;
     bool bShowRoadToolbar = false;
     bool bShowLandscapeToolbar = false;
+    bool bShowNativeTransparencyToolbar = false;
     bool bShowFinancesWindow = false;
     bool bShowNativeSubsidyWindow = false;
     bool bShowTrainListWindow = false;
@@ -225,6 +226,7 @@ public:
 protected:
     void UpdateHoverTile();
     void HandleOpenTtdHotkeys();
+    bool HandleNativeTransparencyHotkeys(ATtdGameWorldActor& WorldActor);
     void HandleLeftPressed();
     void HandleLeftReleased();
     void HandleRightClick();
