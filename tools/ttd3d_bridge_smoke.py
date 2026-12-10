@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from ctypes import wintypes
 import hashlib
 import os
@@ -4179,10 +4179,8 @@ RegisterGS(Ttd3dSmokeGS());
 
             def verify_native_quote(kind: int, argument: int, x: int, y: int,
                                     footprint: list[tuple[int, int]], label: str,
-                                    allow_rejected: bool = False,
-                                    pause_simulation: bool = False) -> int | None:
-                quote_scope = native_pause_scope() if pause_simulation else nullcontext()
-                with quote_scope:
+                                    allow_rejected: bool = False) -> int | None:
+                with native_pause_scope():
                     request_snapshot(x, y)
                     footprint_points = set(footprint)
                     # SharedState tile rows are ctypes views into the mapping;
@@ -4198,10 +4196,6 @@ RegisterGS(Ttd3dSmokeGS());
                     before_cash = state.company_money
                     before_date = (state.calendar_year, state.calendar_month, state.calendar_day)
                     result, error, cost, _ = request_command(kind, argument | (1 << 16), x, y)
-                    if result != 1 or cost <= 0 or error not in (0, 65535):
-                        if allow_rejected:
-                            return None
-                        raise RuntimeError(f"OpenTTD rejected {label} QueryCost quote: {result}/{error}/{cost}")
                     request_snapshot(x, y)
                     after_tiles = {
                         (item.x, item.y): item for item in state.tiles[:state.tile_count]
@@ -4212,14 +4206,18 @@ RegisterGS(Ttd3dSmokeGS());
                     changed = [point for point in footprint if point not in before_tiles or point not in after_tiles or
                                tile_record_fields_differ(before_tiles[point], after_tiles[point])]
                     after_date = (state.calendar_year, state.calendar_month, state.calendar_day)
-                    if pause_simulation and state.native_paused != 1:
+                    if state.native_paused != 1:
                         raise RuntimeError(f"{label} QueryCost did not remain inside the confirmed native pause")
-                    if state.company_money != before_cash or changed or (pause_simulation and after_date != before_date):
+                    if state.company_money != before_cash or changed or after_date != before_date:
                         raise RuntimeError(
                             f"{label} QueryCost changed map/cash/clock: tiles={changed[:4]}, "
                             f"cash={before_cash}->{state.company_money}, date={before_date}->{after_date}"
                         )
-                    print(f"PASS: native {label} QueryCost quote={cost} returned without map or cash changes")
+                    if result != 1 or cost <= 0 or error not in (0, 65535):
+                        if allow_rejected:
+                            return None
+                        raise RuntimeError(f"OpenTTD rejected {label} QueryCost quote: {result}/{error}/{cost}")
+                    print(f"PASS: native {label} QueryCost quote={cost} preserved map, cash, and calendar")
                     return cost
 
             def native_terrain_signature() -> tuple[tuple[int, ...], ...]:
@@ -7635,7 +7633,6 @@ RegisterGS(Ttd3dSmokeGS());
                 road_stop_tile = road_pair[0]
                 verify_native_quote(
                     30, road_stop_type, road_stop_tile[0], road_stop_tile[1], [road_stop_tile], "road stop",
-                    pause_simulation=True,
                 )
                 road_stop_result, road_stop_error, _, _ = request_command(
                     30, road_stop_type, road_stop_tile[0], road_stop_tile[1]
@@ -8192,7 +8189,7 @@ RegisterGS(Ttd3dSmokeGS());
                     footprint = [(candidate[0] + dx, candidate[1] + dy) for dx in range(4) for dy in range(3)]
                     quote_cost = verify_native_quote(
                         47, 0, candidate[0], candidate[1], footprint, "small-airport",
-                        allow_rejected=True, pause_simulation=True,
+                        allow_rejected=True,
                     )
                     if quote_cost is None:
                         continue
