@@ -1,35 +1,22 @@
 param(
-    [string]$VcpkgRoot = $env:VCPKG_ROOT
+    [string]$VcpkgRoot = $env:VCPKG_ROOT,
+    [switch]$PatchOnly
 )
 
 $ErrorActionPreference = "Stop"
 
 $workspaceRoot = Split-Path -Parent $PSScriptRoot
 $openttdSource = Join-Path $workspaceRoot "third_party\openttd"
-$openttdPatch = Join-Path $PSScriptRoot "patches\openttd-16.0-RC2-ttd3d.patch"
-$openttdRevisionFile = Join-Path $openttdSource "TTD3D_BASE_REVISION"
 
 if (-not (Test-Path -LiteralPath $openttdSource)) { throw "Vendored OpenTTD source copy not found: $openttdSource" }
-if (-not (Test-Path -LiteralPath $openttdRevisionFile)) { throw "OpenTTD base revision marker not found: $openttdRevisionFile" }
-
-$expectedOpenTTDCommit = "f6c54ba09e4c1d17eaad5fbbc0242beb0773915e"
-$actualOpenTTDCommit = (Get-Content -LiteralPath $openttdRevisionFile -Raw).Trim()
-if ($actualOpenTTDCommit -ne $expectedOpenTTDCommit) {
-    throw "Expected vendored OpenTTD 16.0-RC2 base $expectedOpenTTDCommit, found $actualOpenTTDCommit"
-}
-
-$gitCommand = Get-Command git.exe -ErrorAction SilentlyContinue
-if ($null -eq $gitCommand) { throw "Git is required to check and apply the OpenTTD integration patch." }
-if (-not (Test-Path -LiteralPath $openttdPatch)) { throw "Pinned OpenTTD integration patch not found: $openttdPatch" }
-
-# Apply the same pinned bridge patch to a clean source copy, while leaving
-# an already-patched developer checkout untouched.
-& $gitCommand.Source -C $openttdSource apply --reverse --check $openttdPatch 2>$null
-if ($LASTEXITCODE -ne 0) {
-    & $gitCommand.Source -C $openttdSource apply --check $openttdPatch
-    if ($LASTEXITCODE -ne 0) { throw "OpenTTD checkout is neither clean nor fully patched by $openttdPatch" }
-    & $gitCommand.Source -C $openttdSource apply $openttdPatch
-    if ($LASTEXITCODE -ne 0) { throw "Failed to apply the pinned TTD3D bridge patch" }
+$pythonCommand = Get-Command python.exe -ErrorAction SilentlyContinue
+if ($null -eq $pythonCommand) { throw "Python is required to validate the OpenTTD integration patch." }
+$patchValidator = Join-Path $PSScriptRoot "verify_openttd_integration_patch.py"
+& $pythonCommand.Source $patchValidator --root $workspaceRoot --source-dir "third_party/openttd" --apply-if-clean
+if ($LASTEXITCODE -ne 0) { throw "OpenTTD integration patch validation/application failed." }
+if ($PatchOnly) {
+    Write-Host "Validated OpenTTD patch state without building or staging the runtime helper."
+    return
 }
 
 # Keep the helper executable at one stable path across bridge protocol
