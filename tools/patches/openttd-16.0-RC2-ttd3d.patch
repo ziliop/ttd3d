@@ -697,7 +697,7 @@ index f392064..75ec439 100644
  			 * We do this here, because it means that the network is really closed */
 -			NetworkClientConnectGame(_settings_client.network.last_joined, COMPANY_SPECTATOR);
 +			TTD3DBridge::NotifyMultiplayerReconnectStarted();
-+			if (!NetworkClientConnectGame(_settings_client.network.last_joined, COMPANY_SPECTATOR)) {
++			if (!NetworkClientConnectGame(_settings_client.network.last_joined, COMPANY_SPECTATOR, "", TTD3DBridge::GetMultiplayerAttemptId())) {
 +				TTD3DBridge::NotifyMultiplayerReconnectFailed();
 +			}
  		}
