@@ -525,6 +525,7 @@ public:
     bool RequestNativeTownDetail(uint32 TownId, bool bForceRefresh = false);
     bool RequestNativeIndustryDetail(uint32 IndustryId, bool bForceRefresh = false);
     bool RequestNativeTownAction(uint32 TownId, uint8 Action, bool bQuoteOnly = false);
+    bool RequestNativeTownRename(uint32 TownId, const FString& Name);
     void SetNativeTownAuthorityZone(uint32 TownId, bool bVisible);
     bool IsNativeTownAuthorityZoneVisible(uint32 TownId) const { return NativeTownAuthorityZoneTownId == TownId; }
     const Ttd3dBridge::TownDetailRecord* GetNativeTownDetail(uint32 TownId) const;

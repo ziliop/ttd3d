@@ -7639,6 +7639,38 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTownDetailWindow()
                         [ SNew(STextBlock).Text(this, &STtdHudWidget::GetNativeTownDetailText).AutoWrapText(true) ]
                         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
                         [
+                            SNew(SHorizontalBox)
+                            + SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
+                            [
+                                SNew(SEditableTextBox)
+                                .HintText(FText::FromString(TEXT("Town name (blank restores generated name)")))
+                                .Text_Lambda([this]()
+                                {
+                                    const auto* PC = OwnerController.Get();
+                                    const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                                    const auto* Detail = (PC && WA && PC->OpenNativeTownId >= 0)
+                                        ? WA->GetNativeTownDetail(static_cast<uint32>(PC->OpenNativeTownId)) : nullptr;
+                                    return Detail ? FText::FromString(UTF8_TO_TCHAR(Detail->name)) : FText::GetEmpty();
+                                })
+                                .IsEnabled_Lambda([this]()
+                                {
+                                    const auto* PC = OwnerController.Get();
+                                    const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                                    return PC && WA && WA->GetNativeOpenTTDSnapshot().NativeGameMode == 2 && PC->OpenNativeTownId >= 0;
+                                })
+                                .OnTextCommitted_Lambda([this](const FText& Text, ETextCommit::Type CommitType)
+                                {
+                                    if (CommitType != ETextCommit::OnEnter) return;
+                                    if (auto* PC = OwnerController.Get())
+                                        if (auto* WA = PC->GetWorldActor(); WA && PC->OpenNativeTownId >= 0)
+                                            WA->RequestNativeTownRename(static_cast<uint32>(PC->OpenNativeTownId), Text.ToString());
+                                })
+                            ]
+                            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Scenario Editor: Enter renames; blank resets"))) ]
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
+                        [
                             SNew(SVerticalBox)
                             .Visibility_Lambda([this]()
                             {

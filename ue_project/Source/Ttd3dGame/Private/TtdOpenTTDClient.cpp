@@ -1059,6 +1059,34 @@ bool FTtdOpenTTDClient::RequestDoTownAction(uint32 TownId, uint8 Action, bool bQ
 		static_cast<int32>(TownId), 0, Arg);
 }
 
+bool FTtdOpenTTDClient::RequestRenameTown(uint32 TownId, const FString& Name)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || TownId > UINT16_MAX) return false;
+	FTCHARToUTF8 Utf8Name(*Name);
+	const int32 NameLength = Utf8Name.Length();
+	if (NameLength < 0 || NameLength >= static_cast<int32>(sizeof(SharedState->request_filename)) ||
+		std::memchr(Utf8Name.Get(), 0, NameLength) != nullptr) return false;
+	if (!AcquireRequestMutex()) return false;
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = static_cast<int32>(TownId);
+	SharedState->request_y = 0;
+	SharedState->request_width = 0;
+	SharedState->request_height = 0;
+	SharedState->request_argument = 0;
+	FMemory::Memzero(SharedState->request_filename, sizeof(SharedState->request_filename));
+	if (NameLength > 0) FMemory::Memcpy(SharedState->request_filename, Utf8Name.Get(), NameLength);
+	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::RenameTown);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Ttd3dBridge::RequestKind::RenameTown;
+	return true;
+#endif
+}
+
 bool FTtdOpenTTDClient::RequestObjectSpecs(uint32 Offset, uint32 Limit)
 {
 	if (Offset > INT32_MAX || Limit == 0 || Limit > Ttd3dBridge::MAX_OBJECT_SPECS) return false;

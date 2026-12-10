@@ -1470,6 +1470,21 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 SetToast(NativeTownActionFeedback);
             }
         }
+        else if (CommandResult.Kind == Ttd3dBridge::RequestKind::RenameTown)
+        {
+            if (CommandResult.bSucceeded)
+            {
+                SetToast(TEXT("OpenTTD renamed the town."));
+                if (CommandResult.TargetEntityId != UINT32_MAX)
+                    RequestNativeTownDetail(CommandResult.TargetEntityId, true);
+                RequestNativeEntityDirectory();
+            }
+            else
+            {
+                SetToast(CommandResult.ErrorMessage.IsEmpty()
+                    ? TEXT("OpenTTD rejected the town name.") : CommandResult.ErrorMessage);
+            }
+        }
         else if (CommandResult.bSucceeded)
         {
             if (CommandResult.Kind == Ttd3dBridge::RequestKind::ModifyNewGRFs)
@@ -3608,6 +3623,19 @@ bool ATtdGameWorldActor::RequestNativeTownAction(uint32 TownId, uint8 Action, bo
         [this, TownId, Action, bQuoteOnly]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestDoTownAction(TownId, Action, bQuoteOnly); },
         bQuoteOnly ? TEXT("Sent OpenTTD Local Authority cost quote.") : TEXT("Sent OpenTTD Local Authority action."),
         TEXT("OpenTTD is busy or rejected the Local Authority request."));
+}
+
+bool ATtdGameWorldActor::RequestNativeTownRename(uint32 TownId, const FString& Name)
+{
+    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || TownId > UINT16_MAX ||
+        NativeOpenTTDClient->HasOutstandingRequest()) return false;
+    if (NativeOpenTTDClient->RequestRenameTown(TownId, Name))
+    {
+        SetToast(TEXT("Sent town rename to OpenTTD Scenario Editor."));
+        return true;
+    }
+    SetToast(TEXT("OpenTTD is busy or rejected the town rename request."));
+    return false;
 }
 
 const Ttd3dBridge::TownDetailRecord* ATtdGameWorldActor::GetNativeTownDetail(uint32 TownId) const
