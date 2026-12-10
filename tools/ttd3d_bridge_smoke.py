@@ -452,6 +452,11 @@ class TownDetailRecord(ctypes.Structure):
         ("goal_count", ctypes.c_uint32), ("goals", TownCargoGoalRecord * 8),
         ("rating_count", ctypes.c_uint32), ("ratings", TownCompanyRatingRecord * 16),
         ("action_count", ctypes.c_uint32), ("actions", TownActionRecord * 8),
+        ("history_capture_calendar_year", ctypes.c_int32),
+        ("history_capture_economy_year", ctypes.c_int32),
+        ("history_capture_calendar_month", ctypes.c_uint8),
+        ("history_capture_economy_month", ctypes.c_uint8),
+        ("history_capture_reserved", ctypes.c_uint8 * 2),
     ]
 
 
@@ -503,6 +508,11 @@ class IndustryDetailRecord(ctypes.Structure):
         ("produced_count", ctypes.c_uint32), ("produced", IndustryProducedCargoRecord * 16),
         ("accepted_count", ctypes.c_uint32), ("accepted", IndustryAcceptedCargoRecord * 16),
         ("reserved_tail", ctypes.c_uint32),
+        ("history_capture_calendar_year", ctypes.c_int32),
+        ("history_capture_economy_year", ctypes.c_int32),
+        ("history_capture_calendar_month", ctypes.c_uint8),
+        ("history_capture_economy_month", ctypes.c_uint8),
+        ("history_capture_reserved", ctypes.c_uint8 * 2),
     ]
 
 
@@ -596,10 +606,10 @@ for _cls, _expected in (
     (TownCargoGoalRecord, 76),
     (TownCompanyRatingRecord, 132),
     (TownActionRecord, 368),
-    (TownDetailRecord, 17024),
+    (TownDetailRecord, 17040),
     (IndustryProducedCargoRecord, 692),
     (IndustryAcceptedCargoRecord, 72),
-    (IndustryDetailRecord, 12600),
+    (IndustryDetailRecord, 12612),
 ):
     if ctypes.sizeof(_cls) != _expected:
         raise RuntimeError(f"Python {_cls.__name__} ABI mismatch: {ctypes.sizeof(_cls)} != {_expected}")
@@ -631,6 +641,104 @@ def validate_cargo_history_series(row, label: str, scale: str) -> None:
         if (production[MAX_CARGO_HISTORY_MONTHS - 1] != latest_production or
                 transported[MAX_CARGO_HISTORY_MONTHS - 1] != latest_transported):
             raise RuntimeError(f"{label} newest {scale} sample disagrees with native latest-period totals")
+
+
+def validate_cargo_history_rollups(row, label: str, economy_month: int) -> None:
+    monthly_production = row.production_history
+    monthly_transported = row.transported_history
+    quarter_production = row.production_quarter_history
+    quarter_transported = row.transported_quarter_history
+    year_production = row.production_year_history
+    year_transported = row.transported_year_history
+    newest = MAX_CARGO_HISTORY_MONTHS - 1
+
+    # OpenTTD's GetHistory(HISTORY_QUARTER) averages three monthly values,
+    # aligned by the native economy month.
+    quarter_start_age = economy_month % 3
+    quarter_month_indices = [newest - quarter_start_age - i for i in range(3)]
+    if row.history_quarter_valid_mask & (1 << newest):
+        expected_production = sum(monthly_production[i] for i in quarter_month_indices) // 3
+        expected_transported = sum(monthly_transported[i] for i in quarter_month_indices) // 3
+        if quarter_production[newest] != expected_production or quarter_transported[newest] != expected_transported:
+            raise RuntimeError(f"{label} latest quarter does not match OpenTTD's monthly-history average")
+
+    # OpenTTD's GetHistory(HISTORY_YEAR) averages four quarter values,
+    # aligned by the native economy quarter.
+    year_start_age = (economy_month // 3) % 4
+    year_quarter_indices = [newest - year_start_age - i for i in range(4)]
+    if row.history_year_valid_mask & (1 << newest):
+        expected_production = sum(quarter_production[i] for i in year_quarter_indices) // 4
+        expected_transported = sum(quarter_transported[i] for i in year_quarter_indices) // 4
+        if year_production[newest] != expected_production or year_transported[newest] != expected_transported:
+            raise RuntimeError(f"{label} latest year does not match OpenTTD's quarterly-history average")
+
+
+def verify_cargo_history_validator_fixtures() -> None:
+    row = IndustryProducedCargoRecord()
+    row.history_count = 3
+    row.history_month_valid_mask = sum(1 << i for i in (20, 21, 22))
+    row.history_quarter_count = 4
+    row.history_quarter_valid_mask = sum(1 << i for i in (20, 21, 22, 23))
+    row.history_year_count = 1
+    row.history_year_valid_mask = 1 << 23
+    for index, value in ((20, 30), (21, 40), (22, 50)):
+        row.production_history[index] = value
+        row.transported_history[index] = value // 2
+    for index, value in ((20, 10), (21, 20), (22, 30), (23, 40)):
+        row.production_quarter_history[index] = value
+        row.transported_quarter_history[index] = value // 2
+    row.production_quarter_history[23] = 40
+    row.transported_quarter_history[23] = 20
+    row.production_last_quarter = 40
+    row.transported_last_quarter = 20
+    row.production_year_history[23] = 25
+    row.transported_year_history[23] = 12
+    row.production_last_year = 25
+    row.transported_last_year = 12
+
+    validate_cargo_history_series(row, "fixture cargo", "month")
+    validate_cargo_history_series(row, "fixture cargo", "quarter")
+    validate_cargo_history_series(row, "fixture cargo", "year")
+    validate_cargo_history_rollups(row, "fixture cargo", 1)
+
+    row.production_quarter_history[23] += 1
+    try:
+        validate_cargo_history_rollups(row, "fixture cargo", 1)
+    except RuntimeError:
+        pass
+    else:
+        raise RuntimeError("Cargo-history fixture failed to detect an incorrect quarterly aggregate")
+    row.production_quarter_history[23] -= 1
+
+    row.production_year_history[23] += 1
+    try:
+        validate_cargo_history_rollups(row, "fixture cargo", 1)
+    except RuntimeError:
+        pass
+    else:
+        raise RuntimeError("Cargo-history fixture failed to detect an incorrect yearly aggregate")
+    row.production_year_history[23] -= 1
+
+    row.production_history[19] = 1
+    try:
+        validate_cargo_history_series(row, "fixture cargo", "month")
+    except RuntimeError:
+        pass
+    else:
+        raise RuntimeError("Cargo-history fixture failed to detect data in an invalid history gap")
+
+
+def validate_history_capture_date(detail, label: str) -> None:
+    if (detail.history_capture_calendar_year < 0 or detail.history_capture_economy_year < 0 or
+            not 0 <= detail.history_capture_calendar_month < 12 or
+            not 0 <= detail.history_capture_economy_month < 12):
+        raise RuntimeError(
+            f"{label} has invalid history capture calendar/economy date "
+            f"{detail.history_capture_calendar_year}/{detail.history_capture_calendar_month}, "
+            f"{detail.history_capture_economy_year}/{detail.history_capture_economy_month}"
+        )
+    if any(detail.history_capture_reserved):
+        raise RuntimeError(f"{label} history capture reserved bytes must be zero")
 
 
 class SharedState(ctypes.Structure):
@@ -794,8 +902,8 @@ class SharedState(ctypes.Structure):
     ]
 
 
-if ctypes.sizeof(SharedState) != 29082968:
-    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != {29082968}")
+if ctypes.sizeof(SharedState) != 29083000:
+    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != {29083000}")
 
 
 def validate_multiplayer_lobby_snapshot(state: SharedState) -> None:
@@ -838,12 +946,12 @@ def validate_multiplayer_lobby_snapshot(state: SharedState) -> None:
         previous_sequence = row.sequence
 
 
-MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v156.TownRename"
-REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v156.TownRename.RequestMutex"
-SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v156.TownRename.ServerMutex"
+MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v157.CargoHistoryCapture"
+REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v157.CargoHistoryCapture.RequestMutex"
+SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v157.CargoHistoryCapture.ServerMutex"
 FILE_MAP_ALL_ACCESS = 0xF001F
 EXPECTED_MAGIC = 0x33445454
-EXPECTED_VERSION = 156
+EXPECTED_VERSION = 157
 SURFACE_SNOW = 0x20
 SURFACE_DESERT = 0x40
 SURFACE_RAINFOREST = 0x80
@@ -860,6 +968,8 @@ INVALID_REQUEST = 0xFFFFFFFB
 
 
 def main() -> int:
+    verify_cargo_history_validator_fixtures()
+    print("PASS: cargo-history validator fixtures cover invalid gaps and quarterly/yearly rollup failures")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("openttd_exe", type=Path, help="Built OpenTTD 16.0-RC2 executable")
     parser.add_argument(
@@ -3324,6 +3434,20 @@ RegisterGS(Ttd3dSmokeGS());
                 )
 
             def verify_town_and_industry_management() -> None:
+                history_evidence = {scale: {"valid": 0, "nonzero": 0} for scale in ("month", "quarter", "year")}
+
+                def record_history_evidence(row, scale: str) -> None:
+                    mask = getattr(row, f"history_{scale}_valid_mask")
+                    production_name = "production_history" if scale == "month" else f"production_{scale}_history"
+                    transported_name = "transported_history" if scale == "month" else f"transported_{scale}_history"
+                    production = getattr(row, production_name)
+                    transported = getattr(row, transported_name)
+                    history_evidence[scale]["valid"] += mask.bit_count()
+                    history_evidence[scale]["nonzero"] += sum(
+                        1 for index in range(MAX_CARGO_HISTORY_MONTHS)
+                        if mask & (1 << index) and (production[index] != 0 or transported[index] != 0)
+                    )
+
                 town_total, town_rows = request_entity_directory(3, 0, MAX_REGION_ENTITIES)
                 ind_total, ind_rows = request_entity_directory(2, 0, MAX_REGION_ENTITIES)
                 if town_total == 0 or not town_rows:
@@ -3336,6 +3460,7 @@ RegisterGS(Ttd3dSmokeGS());
                 town_detail = request_town_detail(sample_town.id)
                 if town_detail.valid != 1 or town_detail.town_id != sample_town.id:
                     raise RuntimeError(f"QueryTownDetail failed for valid town {sample_town.id}")
+                validate_history_capture_date(town_detail, f"Town {sample_town.id}")
                 detail_town_name = bytes(town_detail.name).split(b"\0", 1)[0].decode("utf-8")
                 if detail_town_name != sample_town_name or town_detail.population != sample_town.metric_a or town_detail.num_houses != sample_town.metric_b:
                     raise RuntimeError("QueryTownDetail summary disagrees with NativeEntityRecord")
@@ -3356,6 +3481,8 @@ RegisterGS(Ttd3dSmokeGS());
                         raise RuntimeError(f"Invalid town supplied cargo row: name={sup_name!r}, pct={sup.pct_transported_last_month}")
                     for range_name in ("month", "quarter", "year"):
                         validate_cargo_history_series(sup, f"Town {sup_name}", range_name)
+                        record_history_evidence(sup, range_name)
+                    validate_cargo_history_rollups(sup, f"Town {sup_name}", town_detail.history_capture_economy_month)
                 if town_detail.action_count != 8:
                     raise RuntimeError(f"QueryTownDetail expected 8 Local Authority actions, got {town_detail.action_count}")
                 for act_idx in range(town_detail.action_count):
@@ -3376,6 +3503,7 @@ RegisterGS(Ttd3dSmokeGS());
                     ind_detail = request_industry_detail(ind_row.id)
                     if ind_detail.valid != 1 or ind_detail.industry_id != ind_row.id:
                         raise RuntimeError(f"QueryIndustryDetail failed for {label} industry {ind_row.id}")
+                    validate_history_capture_date(ind_detail, f"Industry {ind_row.id}")
                     ind_name = bytes(ind_detail.name).split(b"\0", 1)[0].decode("utf-8")
                     ind_type_name = bytes(ind_detail.type_name).split(b"\0", 1)[0].decode("utf-8")
                     if not ind_name or not ind_type_name or ind_detail.width == 0 or ind_detail.height == 0:
@@ -3392,6 +3520,8 @@ RegisterGS(Ttd3dSmokeGS());
                             raise RuntimeError(f"Invalid produced cargo row on industry {ind_row.id}: {p_name!r}")
                         for range_name in ("month", "quarter", "year"):
                             validate_cargo_history_series(p, f"Industry {p_name}", range_name)
+                            record_history_evidence(p, range_name)
+                        validate_cargo_history_rollups(p, f"Industry {p_name}", ind_detail.history_capture_economy_month)
                         rate_sum += p.rate
                         waiting_sum += p.waiting
                         prod_mask |= 1 << p.cargo_type
@@ -3406,6 +3536,17 @@ RegisterGS(Ttd3dSmokeGS());
                         raise RuntimeError("Industry per-cargo sums disagree with NativeEntityRecord rate/waiting totals")
                     if prod_mask != ind_row.cargo_rating_mask or acc_mask != ind_row.cargo_acceptance_mask:
                         raise RuntimeError("Industry per-cargo masks disagree with NativeEntityRecord masks")
+                if args.mode == "singleplayer" and any(
+                    history_evidence[scale]["valid"] == 0 or history_evidence[scale]["nonzero"] == 0
+                    for scale in ("month", "quarter", "year")
+                ):
+                    raise RuntimeError(f"Native cargo-history fixture produced no populated monthly/quarterly/yearly sample: {history_evidence}")
+                print(
+                    "PASS: native cargo histories have " + ", ".join(
+                        f"{scale} valid={history_evidence[scale]['valid']} nonzero={history_evidence[scale]['nonzero']}"
+                        for scale in ("month", "quarter", "year")
+                    ) + "; latest quarter/year values match OpenTTD's aligned lower-scale averages"
+                )
                 invalid_ind = request_industry_detail(65000)
                 if invalid_ind.valid != 0 or invalid_ind.produced_count != 0:
                     raise RuntimeError("QueryIndustryDetail returned valid=1 for nonexistent industry 65000")
@@ -3457,6 +3598,7 @@ RegisterGS(Ttd3dSmokeGS());
                         time.sleep(0.05)
                     if state.map_generation == gen_before_restore:
                         raise TimeoutError("LoadNamed did not replace map while restoring Local Authority test state")
+                    request_snapshot(0, 0)
 
                 # 1) AdvertiseSmall is affordable with starting cash: verify quote (no mutation) + exec.
                 if (target_detail.actions[0].flags & 0x02) == 0:

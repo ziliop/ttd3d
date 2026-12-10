@@ -7278,35 +7278,45 @@ FText STtdHudWidget::GetNativeCargoHistoryPointLabel(bool bTown, uint8 CargoInde
     const auto *PC = OwnerController.Get();
     const auto *WA = PC ? PC->GetWorldActor() : nullptr;
     bool Wallclock = false;
+    int32 HistoryCaptureYear = 0;
+    uint8 HistoryCaptureMonth = 0;
+    bool bHasHistoryCaptureDate = false;
     if (PC && WA && bTown && PC->OpenNativeTownId >= 0) {
-        if (const auto *D = WA->GetNativeTownDetail(static_cast<uint32>(PC->OpenNativeTownId)))
+        if (const auto *D = WA->GetNativeTownDetail(static_cast<uint32>(PC->OpenNativeTownId))) {
             Wallclock = (D->flags & Ttd3dBridge::TOWN_DETAIL_FLAG_WALLCLOCK_UNITS) != 0;
+            HistoryCaptureYear = D->history_capture_calendar_year;
+            HistoryCaptureMonth = D->history_capture_calendar_month;
+            bHasHistoryCaptureDate = true;
+        }
     } else if (PC && WA && !bTown && PC->OpenNativeIndustryId >= 0) {
-        if (const auto *D = WA->GetNativeIndustryDetail(static_cast<uint32>(PC->OpenNativeIndustryId)))
+        if (const auto *D = WA->GetNativeIndustryDetail(static_cast<uint32>(PC->OpenNativeIndustryId))) {
             Wallclock = (D->flags & Ttd3dBridge::INDUSTRY_DETAIL_FLAG_WALLCLOCK_UNITS) != 0;
+            HistoryCaptureYear = D->history_capture_calendar_year;
+            HistoryCaptureMonth = D->history_capture_calendar_month;
+            bHasHistoryCaptureDate = true;
+        }
     }
     if (Wallclock) {
         static constexpr int32 Step[] = {1, 3, 12};
         return FText::FromString(
             FString::Printf(TEXT("%dm"), (24 - static_cast<int32>(X)) * Step[NativeCargoHistoryRange]));
     }
-    if (!WA)
+    if (!WA || !bHasHistoryCaptureDate || HistoryCaptureMonth >= 12)
         return FText::GetEmpty();
-    const auto &Cal = WA->GetNativeOpenTTDSnapshot();
     if (NativeCargoHistoryRange == 0) {
         static constexpr const TCHAR *M[] = {TEXT("Jan"), TEXT("Feb"), TEXT("Mar"), TEXT("Apr"),
                                              TEXT("May"), TEXT("Jun"), TEXT("Jul"), TEXT("Aug"),
                                              TEXT("Sep"), TEXT("Oct"), TEXT("Nov"), TEXT("Dec")};
-        const int32 N = Cal.CalendarYear * 12 + Cal.CalendarMonth - 24 + X;
+        const int32 N = HistoryCaptureYear * 12 + HistoryCaptureMonth - 24 + X;
         const int32 Y = FMath::FloorToInt(static_cast<float>(N) / 12.0f);
         return FText::FromString(FString::Printf(TEXT("%s %02d"), M[((N % 12) + 12) % 12], Y % 100));
     }
     if (NativeCargoHistoryRange == 1) {
-        const int32 N = Cal.CalendarYear * 4 + Cal.CalendarMonth / 3 - 24 + X;
+        const int32 N = HistoryCaptureYear * 4 + HistoryCaptureMonth / 3 - 24 + X;
         const int32 Y = FMath::FloorToInt(static_cast<float>(N) / 4.0f);
         return FText::FromString(FString::Printf(TEXT("Q%d %02d"), ((N % 4) + 4) % 4 + 1, Y % 100));
     }
-    return FText::AsNumber(Cal.CalendarYear - 24 + X);
+    return FText::AsNumber(HistoryCaptureYear - 24 + X);
 }
 TSharedRef<SWidget> STtdHudWidget::BuildNativeCargoHistoryCharts(bool bTown) {
     constexpr uint8 Rows = 16, Periods = 24;
