@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <string_view>
 #include "command_type.h"
+#include "signs_type.h"
 
 namespace TTD3DBridge {
 
@@ -21,6 +22,12 @@ void NotifyProcessShutdown() noexcept;
 
 /** Registered native command callback that completes the outstanding bridge response. */
 void OnCommandComplete(Commands cmd, const CommandCost &result, TileIndex tile);
+
+/** Return the native SignID after a local placement finishes. */
+void OnMapSignPlaced(Commands cmd, const CommandCost &result, SignID id);
+
+/** Invalidate a paged directory after the native sign pool changes. */
+void NotifyMapSignsChanged() noexcept;
 
 /** Complete a named load after OpenTTD has finished its native mode transition. */
 void OnLoadComplete(bool loaded, std::string_view error, std::string_view extra);

@@ -822,6 +822,14 @@ def validate_history_capture_date(detail, label: str) -> None:
         raise RuntimeError(f"{label} history capture reserved bytes must be zero")
 
 
+class MapSignRecord(ctypes.Structure):
+    _fields_ = [
+        ("id", ctypes.c_uint32), ("x", ctypes.c_int32), ("y", ctypes.c_int32), ("z", ctypes.c_int32),
+        ("owner", ctypes.c_uint8), ("colour", ctypes.c_uint8), ("flags", ctypes.c_uint8),
+        ("reserved", ctypes.c_uint8), ("name", ctypes.c_char * 128),
+    ]
+
+
 class SharedState(ctypes.Structure):
     _fields_ = [
         ("magic", ctypes.c_uint32), ("version", ctypes.c_uint32),
@@ -983,11 +991,16 @@ class SharedState(ctypes.Structure):
         ("request_host_config", MultiplayerHostConfigRecord),
         ("request_host_password", ctypes.c_char * 33),
         ("request_expected_map_generation", ctypes.c_uint32),
+        ("sign_revision", ctypes.c_uint32), ("sign_count", ctypes.c_uint32),
+        ("sign_next_cursor", ctypes.c_uint32), ("command_sign_id", ctypes.c_uint32),
+        ("signs", MapSignRecord * 512),
     ]
 
 
-if ctypes.sizeof(SharedState) != 29214080:
-    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != {29214080}")
+if ctypes.sizeof(SharedState) != 29289872:
+    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != {29289872}")
+if ctypes.sizeof(MapSignRecord) != 148 or SharedState.signs.offset != 29214092:
+    raise RuntimeError("Python map sign directory differs from the native ABI")
 if SharedState.request_expected_map_generation.offset != 29214072:
     raise RuntimeError(
         f"Python expected-map-generation request offset is {SharedState.request_expected_map_generation.offset}, "
@@ -1035,12 +1048,12 @@ def validate_multiplayer_lobby_snapshot(state: SharedState) -> None:
         previous_sequence = row.sequence
 
 
-MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v163.CatenaryMapFence"
-REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v163.CatenaryMapFence.RequestMutex"
-SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v163.CatenaryMapFence.ServerMutex"
+MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v164.MapSigns"
+REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v164.MapSigns.RequestMutex"
+SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v164.MapSigns.ServerMutex"
 FILE_MAP_ALL_ACCESS = 0xF001F
 EXPECTED_MAGIC = 0x33445454
-EXPECTED_VERSION = 163
+EXPECTED_VERSION = 164
 SURFACE_SNOW = 0x20
 SURFACE_DESERT = 0x40
 SURFACE_RAINFOREST = 0x80

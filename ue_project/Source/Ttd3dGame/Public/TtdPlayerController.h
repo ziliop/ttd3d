@@ -68,6 +68,7 @@ enum class ETtdToolMode : uint8
     ConvertRoad = 42,
     BuildIndustry = 43,
     BuildEditorObject = 44,
+    PlaceMapSign = 45,
 };
 
 UCLASS()
@@ -159,6 +160,13 @@ public:
     uint8 NativeAutoReplaceScope = 0; // 0 selected group, 1 all vehicles, 2 ungrouped vehicles.
     bool bNativeGroupFlagRecursive = false;
     bool bShowNativeMapWindow = false;
+    bool bShowNativeMapSignList = false;
+    uint32 OpenNativeMapSignId = Ttd3dBridge::MAP_SIGN_NONE;
+    uint32 NativeMapSignEditRevision = 0;
+    uint8 NativeMapSignEditColour = UINT8_MAX;
+    FString NativeMapSignEditName;
+    void OpenNativeMapSignEditor(uint32 SignId);
+    void CloseNativeMapSignEditor();
     bool bShowNativeNewsWindow = false;
     bool bShowNativeNewsAlert = false;
     uint8 NativeNewsAlertDisplayMode = 0;

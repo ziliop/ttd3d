@@ -1033,6 +1033,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         InvalidateNativeOpenTTDSession(TEXT("OpenTTD restarted; synchronizing the new game session."));
     }
     NativeSessionEpoch = ConnectedEpoch;
+    ConsumeNativeMapSigns();
 
     if (bNativeEntityDirectoryRequestPending)
     {
@@ -1528,6 +1529,11 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 SetToast(NativeTownActionFeedback);
             }
         }
+        else if (CommandResult.Kind == Ttd3dBridge::RequestKind::PlaceMapSign ||
+            CommandResult.Kind == Ttd3dBridge::RequestKind::RenameMapSign)
+        {
+            CompleteNativeMapSignCommand(CommandResult);
+        }
         else if (CommandResult.Kind == Ttd3dBridge::RequestKind::RenameTown)
         {
             if (CommandResult.bSucceeded)
@@ -1685,6 +1691,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             else if (CommandResult.Kind == Ttd3dBridge::RequestKind::ReturnToMenu ||
                 CommandResult.Kind == Ttd3dBridge::RequestKind::StopHostedGame)
             {
+                ResetNativeMapSigns();
                 ResetNativeTownIndustryDetailCache();
                 NativeMapWidth = 0;
                 NativeMapHeight = 0;
@@ -1990,6 +1997,9 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         SetToast(NativeClientNameFeedback);
     }
 
+    if (bNativeMapSignCommandPending && PendingNativeActions.IsEmpty() && !NativeOpenTTDClient->HasOutstandingRequest())
+        bNativeMapSignCommandPending = false;
+
     FTtdOpenTTDRegionSnapshot NewSnapshot;
     if (NativeOpenTTDClient->TryConsume(NewSnapshot))
     {
@@ -2012,6 +2022,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             (PreviousMapGeneration != 0 && PreviousMapGeneration != NativeMapGeneration);
         if (bMapReplaced)
         {
+            ResetNativeMapSigns();
             NativeVehiclePresentations.Reset();
             NativeVehicleInterpolationElapsed = 0.0f;
             NativeObjectSpecCatalog.Reset();
@@ -2034,6 +2045,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             bNativeOverviewReframePending = false;
             bNativeInitialOverviewAttemptLogged = false;
         }
+        LatestNativeMapSignRevision = NewSnapshot.MapSignRevision;
         NativeOpenTTDSnapshot.GameOptions = MoveTemp(NewSnapshot.GameOptions);
         NativeOpenTTDSnapshot.GameOptionsTotalCount = NewSnapshot.GameOptionsTotalCount;
         NativeOpenTTDSnapshot.bGameOptionsTruncated = NewSnapshot.bGameOptionsTruncated;
@@ -2454,6 +2466,13 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
     if (DispatchPendingNativeAction(DeltaTime)) return;
 
     NativeRequestIntervalSeconds += DeltaTime;
+
+    if (bNativeOpenTTDViewActive && !IsNativeMainMenu() && NativeMapGeneration != 0 &&
+        LatestNativeMapSignRevision != 0 && LatestNativeMapSignRevision != NativeMapSignRevision &&
+        NativeOpenTTDClient->RequestMapSignPage(NativeMapSignCursor, NativeMapSignReadRevision, NativeMapGeneration))
+    {
+        return;
+    }
 
     if (bNativeAuthorityOverviewRefreshPending && bNativeOpenTTDViewActive && NativeMapWidth > 0 && NativeMapHeight > 0 &&
         NativeRequestIntervalSeconds >= 0.1f && !NativeOpenTTDClient->HasOutstandingRequest())
@@ -3114,6 +3133,7 @@ bool ATtdGameWorldActor::DispatchPendingNativeAction(float DeltaTime)
 
 void ATtdGameWorldActor::InvalidateNativeOpenTTDSession(const FString& Reason)
 {
+    ResetNativeMapSigns();
     bNativeRuntimeStateSeen = false;
     const int32 CancelledActions = PendingNativeActions.Num();
     PendingNativeActions.Reset();

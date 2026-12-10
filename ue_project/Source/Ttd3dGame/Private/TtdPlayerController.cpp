@@ -16,6 +16,7 @@
 #include "presentation_3d/PresentationTypes.hpp"
 #include "TtdCameraPawn.h"
 #include "TtdGameWorldActor.h"
+#include "TtdGameHud.h"
 #include "TtdHudWidget.h"
 #include "Widgets/SWeakWidget.h"
 #include "Framework/Application/SlateApplication.h"
@@ -678,6 +679,8 @@ void ATtdPlayerController::CloseAllWindows()
 {
     CancelNativeRailStationJoinPicker();
     CloseNativeTownDetail();
+    CloseNativeMapSignEditor();
+    bShowNativeMapSignList = false;
     bShowNativeNewsWindow = false;
     bShowGameMenu = false;
     bShowOptionsWindow = false;
@@ -715,6 +718,28 @@ void ATtdPlayerController::CloseAllWindows()
     bShowNativeTownAuthoritySection = false;
     bDraggingTool = false;
     ToolMode = ETtdToolMode::Inspect;
+}
+
+void ATtdPlayerController::OpenNativeMapSignEditor(uint32 SignId)
+{
+    const ATtdGameWorldActor* Actor = GetWorldActor();
+    if (!Actor || bQuitConfirmationModalActive) return;
+    const auto* Sign = Actor->GetNativeMapSigns().FindByPredicate([SignId](const auto& Item) { return Item.id == SignId; });
+    if (!Sign || (Sign->flags & Ttd3dBridge::MAP_SIGN_EDITABLE) == 0) return;
+
+    OpenNativeMapSignId = SignId;
+    NativeMapSignEditRevision = Actor->GetNativeMapSignRevision();
+    NativeMapSignEditName = (Sign->flags & Ttd3dBridge::MAP_SIGN_DEFAULT_NAME) == 0
+        ? FString(UTF8_TO_TCHAR(Sign->name)) : FString();
+    NativeMapSignEditColour = UINT8_MAX;
+}
+
+void ATtdPlayerController::CloseNativeMapSignEditor()
+{
+    OpenNativeMapSignId = Ttd3dBridge::MAP_SIGN_NONE;
+    NativeMapSignEditRevision = 0;
+    NativeMapSignEditColour = UINT8_MAX;
+    NativeMapSignEditName.Reset();
 }
 
 void ATtdPlayerController::OpenNativeTownDetail(uint32 TownId, bool bJumpCamera)
@@ -1015,6 +1040,7 @@ FString ATtdPlayerController::GetEstimatedToolCostText() const
             return WorldActor && WorldActor->IsNativeOpenTTDViewActive()
                 ? TEXT("OpenTTD validates tree species, terrain and cost") : TEXT("Cost: $100");
         case ETtdToolMode::FoundTown: return TEXT("OpenTTD validates town placement and name");
+        case ETtdToolMode::PlaceMapSign: return TEXT("Click a map tile to place a sign.");
         case ETtdToolMode::BuildIndustry: return FString::Printf(TEXT("OpenTTD validates industry placement | %s"), *GetNativeIndustryLayoutLabel());
         case ETtdToolMode::BuildEditorObject: return FString::Printf(TEXT("OpenTTD validates native object footprint and view | %s"), *GetNativeEditorObjectLabel());
         case ETtdToolMode::Dynamite:   return TEXT("Cost: $200");
@@ -1075,6 +1101,7 @@ FString ATtdPlayerController::GetToolModeName() const
         case ETtdToolMode::FoundTown: return TEXT("Found Town");
         case ETtdToolMode::BuildIndustry: return FString::Printf(TEXT("Place Industry: %s (G type, L layout)"), *GetNativeIndustryLayoutLabel());
         case ETtdToolMode::BuildEditorObject: return FString::Printf(TEXT("Place Scenario Object: %s (O type, V view)"), *GetNativeEditorObjectLabel());
+        case ETtdToolMode::PlaceMapSign: return TEXT("Place Sign");
         case ETtdToolMode::PickRoadOrder: return TEXT("Click Destination (Road/Town/Station)");
         default: return TEXT("Inspect");
     }
@@ -1915,10 +1942,32 @@ void ATtdPlayerController::HandleLeftPressed()
 {
     if (bShowGameMenu) return;
     ATtdGameWorldActor* WorldActor = GetWorldActor();
-    if (!WorldActor || !bHasHoverTile) return;
+    if (!WorldActor) return;
+    if (WorldActor->IsNativeOpenTTDViewActive() && ToolMode == ETtdToolMode::Inspect)
+    {
+        if (const auto* GameHud = Cast<ATtdGameHud>(GetHUD()))
+        {
+            FVector2D Mouse;
+            if (GetMousePosition(Mouse.X, Mouse.Y))
+            {
+                const uint32 SignId = GameHud->FindNativeMapSignAt(Mouse);
+                if (SignId != Ttd3dBridge::MAP_SIGN_NONE)
+                {
+                    OpenNativeMapSignEditor(SignId);
+                    return;
+                }
+            }
+        }
+    }
+    if (!bHasHoverTile) return;
 
     if (WorldActor->IsNativeOpenTTDViewActive())
     {
+        if (ToolMode == ETtdToolMode::PlaceMapSign)
+        {
+            if (WorldActor->RequestPlaceNativeMapSign(HoveredTile)) SetToolMode(ETtdToolMode::Inspect);
+            return;
+        }
         if (ToolMode == ETtdToolMode::TunnelRail || ToolMode == ETtdToolMode::TunnelRoad)
         {
             WorldActor->RequestNativeTunnel(HoveredTile, ToolMode == ETtdToolMode::TunnelRoad, SelectedNativeRailType, SelectedNativeRoadType, IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift));
