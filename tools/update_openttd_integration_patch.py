@@ -101,13 +101,21 @@ def main() -> None:
         patch = patch[:start] + new_file_hunk(relative_path, source_path) + patch[end:]
     patch = patch.replace("\n+ \t", "\n+\t")
     openttd_marker = "diff --git a/src/openttd.cpp b/src/openttd.cpp\n"
-    section_start = patch.find(openttd_marker)
-    if section_start < 0:
+    openttd_sections = []
+    section_start = 0
+    while True:
+        section_start = patch.find(openttd_marker, section_start)
+        if section_start < 0:
+            break
+        next_section = patch.find("diff --git ", section_start + len(openttd_marker))
+        section_end = len(patch) if next_section < 0 else next_section
+        openttd_sections.append(patch[section_start:section_end])
+        section_start = section_end
+    if not openttd_sections:
         raise SystemExit("Pinned OpenTTD patch is missing src/openttd.cpp integration hunks")
-    next_section = patch.find("diff --git ", section_start + len(openttd_marker))
-    openttd_section = patch[section_start:] if next_section < 0 else patch[section_start:next_section]
+    openttd_patch_text = "\n".join(openttd_sections)
     for marker in REQUIRED_OPENTTD_PATCH_MARKERS:
-        if marker not in openttd_section:
+        if marker not in openttd_patch_text:
             raise SystemExit(f"Pinned src/openttd.cpp patch is missing required integration hook: {marker}")
     PATCH.write_text(patch, encoding="utf-8", newline="\n")
 
