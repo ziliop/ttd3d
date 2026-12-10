@@ -148,9 +148,14 @@ void ATtdGameHud::DrawNativeTownViewportLabels(ATtdGameWorldActor* WorldActor,
     };
 
     TArray<FCandidate> Candidates;
-    Candidates.Reserve(NativeTownLabelCache.Num());
+    Candidates.Reserve(FMath::Min(NativeTownLabelCache.Num(), 128));
+    const float MaxCandidateDistance = CameraPawn->SpringArm->TargetArmLength * 3.0f +
+        WorldActor->GetWorldScaleConfig().tile_size_cm;
+    const float MaxCandidateDistanceSquared = FMath::Square(MaxCandidateDistance);
+    const FVector CameraTarget = CameraPawn->GetActorLocation();
     for (const FNativeTownLabelCacheEntry& Town : NativeTownLabelCache)
     {
+        if (FVector::DistSquared2D(Town.WorldPosition, CameraTarget) > MaxCandidateDistanceSquared) continue;
         const FVector Projected = Project(Town.WorldPosition);
         if (Projected.Z <= 0.0f || Projected.X < -200.0f || Projected.X > Canvas->SizeX + 200.0f ||
             Projected.Y < -60.0f || Projected.Y > Canvas->SizeY + 60.0f) continue;
@@ -237,10 +242,12 @@ void ATtdGameHud::RebuildNativeTownViewportLabelCache(ATtdGameWorldActor* WorldA
         const uint64 AnchorTileIndex = static_cast<uint64>(Entity.tile_y) * Snapshot.MapWidth + Entity.tile_x;
         const float* GroundZ = AnchorGroundHeights.Find(AnchorTileIndex);
         if (!GroundZ) continue;
-        NativeTownLabelCache.Add({Entity.id,
-            FVector((static_cast<float>(Entity.tile_x) + 0.5f) * TileSizeCm,
-                (static_cast<float>(Entity.tile_y) + 0.5f) * TileSizeCm, *GroundZ + 720.0f),
-            FString::Printf(TEXT("%s (%u)"), *Name, Entity.metric_a)});
+        FNativeTownLabelCacheEntry CachedTown;
+        CachedTown.TownId = Entity.id;
+        CachedTown.WorldPosition = FVector((static_cast<float>(Entity.tile_x) + 0.5f) * TileSizeCm,
+            (static_cast<float>(Entity.tile_y) + 0.5f) * TileSizeCm, *GroundZ + 720.0f);
+        CachedTown.Label = FString::Printf(TEXT("%s (%u)"), *Name, Entity.metric_a);
+        NativeTownLabelCache.Add(MoveTemp(CachedTown));
     }
 }
 
@@ -258,19 +265,22 @@ void ATtdGameHud::DrawHUD()
     if (WA && WA->IsNativeOpenTTDViewActive())
     {
         DrawNativeMapSigns(*WA);
-        DrawNativeTownViewportLabels(WA, PC);
-        UFont* Font = GEngine ? GEngine->GetSmallFont() : nullptr;
-        if (Font)
+        if (!TtdNativeHudVisibility::IsNativeTitle(WA->GetNativeOpenTTDSnapshot().NativeGameMode))
         {
-            DrawText(TEXT("LIVE OpenTTD 3D viewport | 1-6: rail | B: build road | V: road axis | R: remove rail | click: inspect/build | more actions in HUD menus"),
-                FLinearColor::White, 24.0f, 20.0f, Font, 1.25f, false);
-            if (!WA->GetLastToastMessage().IsEmpty())
+            DrawNativeTownViewportLabels(WA, PC);
+            UFont* Font = GEngine ? GEngine->GetSmallFont() : nullptr;
+            if (Font)
             {
-                DrawText(WA->GetLastToastMessage(), FLinearColor(1.0f, 0.84f, 0.35f), 24.0f, 50.0f, Font, 1.1f, false);
-            }
-            if (PC && !PC->GetSelectedDescription().IsEmpty())
-            {
-                DrawText(PC->GetSelectedDescription(), FLinearColor(0.80f, 0.90f, 1.0f), 24.0f, 78.0f, Font, 1.0f, false);
+                DrawText(TEXT("LIVE OpenTTD 3D viewport | 1-6: rail | B: build road | V: road axis | R: remove rail | click: inspect/build | more actions in HUD menus"),
+                    FLinearColor::White, 24.0f, 20.0f, Font, 1.25f, false);
+                if (!WA->GetLastToastMessage().IsEmpty())
+                {
+                    DrawText(WA->GetLastToastMessage(), FLinearColor(1.0f, 0.84f, 0.35f), 24.0f, 50.0f, Font, 1.1f, false);
+                }
+                if (PC && !PC->GetSelectedDescription().IsEmpty())
+                {
+                    DrawText(PC->GetSelectedDescription(), FLinearColor(0.80f, 0.90f, 1.0f), 24.0f, 78.0f, Font, 1.0f, false);
+                }
             }
         }
         return;
