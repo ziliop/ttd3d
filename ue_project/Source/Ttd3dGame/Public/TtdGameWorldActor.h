@@ -584,6 +584,7 @@ public:
     bool CanBuildRailOnTile(ttd3d::sim::TileCoord TileA, ttd3d::sim::TileCoord TileB) const;
     bool CanBuildRoadOnTile(ttd3d::sim::TileCoord Tile) const;
     void SetToast(const FString& Msg);
+    void SetNativeConnectionToast(const FString& Msg);
 
     UMaterialInterface* GetGhostMaterial() const;
     UStaticMesh* GetPreviewMeshForTool(uint8 ToolModeIndex) const;
@@ -654,6 +655,9 @@ private:
     FProcHandle NativeOpenTTDProcessHandle;
     uint32 NativeOpenTTDProcessId = 0;
     bool bNativeQuitRequestPending = false;
+    bool bNativeQuitRequestAccepted = false;
+    uint32 NativeQuitRequestEpoch = 0;
+    bool bLastToastIsNativeConnectionStatus = false;
     FString NativeQuitFailure;
     float NativeOpenTTDWindowHideCheckSeconds = 0.0f;
     FTtdOpenTTDRegionSnapshot NativeOpenTTDSnapshot{};
@@ -863,6 +867,7 @@ private:
     float NativeConnectElapsedSeconds = 0.0f;
     float NativeOpenTTDLaunchWaitSeconds = 0.0f;
     bool bNativeOpenTTDLaunchAttempted = false;
+    bool bNativeOpenTTDConnectedOnce = false;
     bool bNativeOpenTTDLaunchTimeoutReported = false;
     float NativeRequestIntervalSeconds = 0.0f;
     float NativeMultiplayerServerPollSeconds = -1.0f;
