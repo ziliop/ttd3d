@@ -450,6 +450,7 @@ void PostMainLoop()
 
 	/* Reset windowing system, stop drivers, free used memory, ... */
 	ShutdownGame();
+	TTD3DBridge::NotifyProcessShutdown();
 }
 
 #if defined(UNIX)
@@ -812,6 +813,22 @@ void HandleExitGameRequest()
 	} else {
 		AskExitGame();
 	}
+}
+
+/**
+ * Handle an exit whose confirmation was already accepted by TTD3D.
+ * Keep OpenTTD's exit autosave and survey behavior without opening a hidden
+ * OpenTTD confirmation window in the sidecar process.
+ */
+void HandleConfirmedExitGameRequest()
+{
+	if (_game_mode == GameMode::Menu || _game_mode == GameMode::Bootstrap) {
+		_exit_game = true;
+		return;
+	}
+	if (_settings_client.gui.autosave_on_exit) DoExitSave();
+	_survey.Transmit(NetworkSurveyHandler::Reason::Exit, true);
+	_exit_game = true;
 }
 
 /**

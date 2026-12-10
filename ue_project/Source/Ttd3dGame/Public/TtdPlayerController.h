@@ -110,6 +110,7 @@ public:
 
     // Floating OpenTTD window toggles
     bool bShowGameMenu = false;
+    bool bQuitConfirmationModalActive = false;
     bool bShowNativeNewGRFManager = false;
     int32 NativeNewGRFActiveSelection = 0;
     int32 NativeNewGRFInstalledSelection = 0;

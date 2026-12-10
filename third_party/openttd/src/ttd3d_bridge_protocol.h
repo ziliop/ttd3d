@@ -13,11 +13,11 @@
 
 namespace Ttd3dBridge {
 
-inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v154.SettingsStringAudit";
-inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v154.SettingsStringAudit.RequestMutex";
-inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v154.SettingsStringAudit.ServerMutex";
+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v155.ConfirmedQuit";
+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v155.ConfirmedQuit.RequestMutex";
+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v155.ConfirmedQuit.ServerMutex";
 inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-inline constexpr uint32_t VERSION = 154;
+inline constexpr uint32_t VERSION = 155;
 /** request_argument bit used by native build requests that should only quote QueryCost. */
 inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
 inline constexpr uint32_t REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1u << 31;
@@ -284,6 +284,7 @@ enum class RequestKind : uint32_t {
 	SelectScript = 128,
 	ListScriptSettings = 129,
 	SetScriptSetting = 130,
+	ConfirmedQuit = 131,
 };
 
 inline constexpr uint32_t MAX_SCRIPT_RECORDS = 64;

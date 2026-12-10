@@ -585,6 +585,35 @@ index f392064..75ec439 100644
  #include "core/backup_type.hpp"
  #include "hotkeys.h"
  #include "newgrf.h"
+@@ -449,6 +450,7 @@
+ 	/* Reset windowing system, stop drivers, free used memory, ... */
+ 	ShutdownGame();
++	TTD3DBridge::NotifyProcessShutdown();
+ }
+ 
+ #if defined(UNIX)
+ extern void DedicatedFork();
+@@ -812,4 +813,20 @@ void HandleExitGameRequest()
+ 	} else {
+ 		AskExitGame();
+ 	}
+ }
++
++/**
++ * Handle an exit whose confirmation was already accepted by TTD3D.
++ * Keep OpenTTD's exit autosave and survey behavior without opening a hidden
++ * OpenTTD confirmation window in the sidecar process.
++ */
++void HandleConfirmedExitGameRequest()
++{
++	if (_game_mode == GameMode::Menu || _game_mode == GameMode::Bootstrap) {
++		_exit_game = true;
++		return;
++	}
++	if (_settings_client.gui.autosave_on_exit) DoExitSave();
++	_survey.Transmit(NetworkSurveyHandler::Reason::Exit, true);
++	_exit_game = true;
++}
 @@ -1025,10 +1026,14 @@ void SwitchToMode(SwitchMode new_mode)
  					MakeNewgameSettingsLive();
  					ResetGRFConfig(false);
@@ -711,12 +740,26 @@ diff --git a/src/fios_gui.cpp b/src/fios_gui.cpp
 -				if (FioCheckFileExists(_file_to_saveload.name, Subdirectory::Save)) {
 +				/* FiosMakeHeightmapName already returns the selected heightmap directory path. */
 +				if (FileExists(_file_to_saveload.name)) {
+diff --git a/src/openttd.h b/src/openttd.h
+--- a/src/openttd.h
++++ b/src/openttd.h
+@@ -90,6 +90,8 @@
+ void AskExitToGameMenu();
+ 
+ int openttd_main(std::span<std::string_view> arguments);
+ void StateGameLoop();
+ void HandleExitGameRequest();
++/** Handle a quit request after the TTD3D client already confirmed it. */
++void HandleConfirmedExitGameRequest();
+ 
+ void SwitchToMode(SwitchMode new_mode);
+ 
 diff --git a/src/ttd3d_bridge.cpp b/src/ttd3d_bridge.cpp
 new file mode 100644
-index 0000000..b299b62
+index 0000000..2bee983
 --- /dev/null
 +++ b/src/ttd3d_bridge.cpp
-@@ -0,0 +1,6697 @@
+@@ -0,0 +1,6716 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -1897,7 +1940,7 @@ index 0000000..b299b62
 +		ReleaseMutex(request_mutex_handle);
 +		return false;
 +	}
-+	uint32_t epoch = shared_state->magic == Ttd3dBridge::MAGIC ? shared_state->server_epoch + 1 : 1;
++	uint32_t epoch = shared_state->server_epoch + 1;
 +	if (epoch == 0) epoch = 1;
 +	std::memset(shared_state, 0, sizeof(*shared_state));
 +	shared_state->version = Ttd3dBridge::VERSION;
@@ -6868,6 +6911,17 @@ index 0000000..b299b62
 +			shared_state->command_error = INVALID_STRING_ID.base();
 +		}
 +		PublishCommandResponse(request_sequence);
++	} else if (kind == Ttd3dBridge::RequestKind::ConfirmedQuit) {
++		shared_state->command_result = 0;
++		shared_state->command_cost = 0;
++		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
++		shared_state->command_extra_error = INVALID_STRING_ID.base();
++		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
++		/* The TTD3D confirmation is the user's quit confirmation. Apply OpenTTD's native exit-save policy. */
++		HandleConfirmedExitGameRequest();
++		shared_state->command_result = 1;
++		shared_state->command_error = INVALID_STRING_ID.base();
++		PublishCommandResponse(request_sequence);
 +	} else if (kind == Ttd3dBridge::RequestKind::ReturnToMenu) {
 +		shared_state->command_result = 0;
 +		shared_state->command_cost = 0;
@@ -7391,12 +7445,20 @@ index 0000000..b299b62
 +	}
 +}
 +
++void NotifyProcessShutdown() noexcept
++{
++	if (shared_state == nullptr) return;
++	std::atomic_thread_fence(std::memory_order_release);
++	shared_state->magic = 0;
++}
++
 +} // namespace TTD3DBridge
 +
 +#else
 +
 +namespace TTD3DBridge {
 +void ProcessRequest() noexcept {}
++void NotifyProcessShutdown() noexcept {}
 +void NotifyMapReplaced() noexcept {}
 +void NotifyHostedServerStopped() noexcept {}
 +void NotifyHostedServerStartFailed() noexcept {}
@@ -7416,10 +7478,10 @@ index 0000000..b299b62
 +#endif
 diff --git a/src/ttd3d_bridge.h b/src/ttd3d_bridge.h
 new file mode 100644
-index 0000000..e6985b6
+index 0000000..99a9a7d
 --- /dev/null
 +++ b/src/ttd3d_bridge.h
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,72 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -7437,6 +7499,9 @@ index 0000000..e6985b6
 +
 +/** Process one pending local 3D-view request on the OpenTTD game thread. */
 +void ProcessRequest() noexcept;
++
++/** Mark the shared bridge unavailable after OpenTTD has completed shutdown. */
++void NotifyProcessShutdown() noexcept;
 +
 +/** Registered native command callback that completes the outstanding bridge response. */
 +void OnCommandComplete(Commands cmd, const CommandCost &result, TileIndex tile);
@@ -7491,10 +7556,10 @@ index 0000000..e6985b6
 +#endif // TTD3D_BRIDGE_H
 diff --git a/src/ttd3d_bridge_protocol.h b/src/ttd3d_bridge_protocol.h
 new file mode 100644
-index 0000000..dd596a2
+index 0000000..63db36f
 --- /dev/null
 +++ b/src/ttd3d_bridge_protocol.h
-@@ -0,0 +1,1312 @@
+@@ -0,0 +1,1313 @@
 +/*
 + * TTD3D/OpenTTD local snapshot protocol.
 + * This header is included by both the OpenTTD process and the Unreal client.
@@ -7510,11 +7575,11 @@ index 0000000..dd596a2
 +
 +namespace Ttd3dBridge {
 +
-+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v154.SettingsStringAudit";
-+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v154.SettingsStringAudit.RequestMutex";
-+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v154.SettingsStringAudit.ServerMutex";
++inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v155.ConfirmedQuit";
++inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v155.ConfirmedQuit.RequestMutex";
++inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v155.ConfirmedQuit.ServerMutex";
 +inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-+inline constexpr uint32_t VERSION = 154;
++inline constexpr uint32_t VERSION = 155;
 +/** request_argument bit used by native build requests that should only quote QueryCost. */
 +inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
 +inline constexpr uint32_t REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1u << 31;
@@ -7781,6 +7846,7 @@ index 0000000..dd596a2
 +	SelectScript = 128,
 +	ListScriptSettings = 129,
 +	SetScriptSetting = 130,
++	ConfirmedQuit = 131,
 +};
 +
 +inline constexpr uint32_t MAX_SCRIPT_RECORDS = 64;

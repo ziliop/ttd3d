@@ -3012,13 +3012,16 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
     ChildSlot
     [
         SNew(SOverlay)
-
         + SOverlay::Slot()
         [
-            SNew(SBox)
-            .Visibility(this, &STtdHudWidget::GetClassicHudVisibility)
+            SNew(SOverlay)
+            .IsEnabled_Lambda([this]() { return !bShowQuitConfirmation; })
+            + SOverlay::Slot()
             [
-            SNew(SVerticalBox)
+                SNew(SBox)
+                .Visibility(this, &STtdHudWidget::GetClassicHudVisibility)
+                [
+                SNew(SVerticalBox)
 
             // 1. Modern-Classic OpenTTD Top Toolbar + 2px Accent Border
             + SVerticalBox::Slot()
@@ -4811,6 +4814,7 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
         [ BuildNativeRoadTypePicker() ]
         + SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(12.0f, 108.0f, 0.0f, 0.0f)
         [ BuildNativeConstructionPalette() ]
+        ]
         + SOverlay::Slot()
         [ BuildQuitConfirmationWidget() ]
     ];
@@ -8349,20 +8353,28 @@ TSharedRef<SWidget> STtdHudWidget::BuildQuitConfirmationWidget()
                     + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 0.0f, 0.0f, 8.0f)
                     [ SNew(STextBlock).Text(FText::FromString(TEXT("Quit TTD3D?"))).ColorAndOpacity(FLinearColor(0.98f, 0.84f, 0.34f)) ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 16.0f)
-                    [ SNew(STextBlock).AutoWrapText(true).Text(FText::FromString(TEXT("The game will close with TTD3D. OpenTTD's autosave-on-exit setting controls whether an exit autosave is made."))) ]
+                    [ SNew(STextBlock).AutoWrapText(true).Text_Lambda([this]()
+                        {
+                            if (bQuitConfirmationWaitingForNative)
+                                return FText::FromString(TEXT("OpenTTD is applying its exit-save settings and closing safely..."));
+                            if (!QuitConfirmationFailure.IsEmpty()) return FText::FromString(QuitConfirmationFailure);
+                            return FText::FromString(TEXT("OpenTTD will close safely. Its gui.autosave_on_exit setting controls whether an exit autosave is made."));
+                        }) ]
                     + SVerticalBox::Slot().AutoHeight()
                     [
                         SNew(SHorizontalBox)
                         + SHorizontalBox::Slot().FillWidth(1.0f).Padding(3.0f)
                         [
                             SAssignNew(QuitConfirmationCancelButton, SButton)
+                            .IsEnabled_Lambda([this]() { return !bQuitConfirmationWaitingForNative; })
                             .HAlign(HAlign_Center)
                             .OnClicked_Lambda([this]() { return CancelQuitConfirmation(); })
                             [ SNew(STextBlock).Text(FText::FromString(TEXT("Cancel"))) ]
                         ]
                         + SHorizontalBox::Slot().FillWidth(1.0f).Padding(3.0f)
                         [
-                            SNew(SButton)
+                            SAssignNew(QuitConfirmationQuitButton, SButton)
+                            .IsEnabled_Lambda([this]() { return !bQuitConfirmationWaitingForNative; })
                             .HAlign(HAlign_Center)
                             .OnClicked_Lambda([this]() { return ConfirmQuit(); })
                             [ SNew(STextBlock).Text(FText::FromString(TEXT("Quit to Desktop"))) ]
@@ -8378,6 +8390,9 @@ TSharedRef<SWidget> STtdHudWidget::BuildQuitConfirmationWidget()
 void STtdHudWidget::ShowQuitConfirmation()
 {
     if (bShowQuitConfirmation) return;
+    bQuitConfirmationWaitingForNative = false;
+    QuitConfirmationFailure.Reset();
+    if (ATtdPlayerController* PC = OwnerController.Get()) PC->bQuitConfirmationModalActive = true;
     QuitConfirmationReturnFocusTarget = FSlateApplication::IsInitialized()
         ? FSlateApplication::Get().GetKeyboardFocusedWidget()
         : nullptr;
@@ -8387,8 +8402,10 @@ void STtdHudWidget::ShowQuitConfirmation()
 
 FReply STtdHudWidget::CancelQuitConfirmation()
 {
+    if (bQuitConfirmationWaitingForNative) return FReply::Handled();
     bShowQuitConfirmation = false;
     bQuitConfirmationHasFocus = false;
+    if (ATtdPlayerController* PC = OwnerController.Get()) PC->bQuitConfirmationModalActive = false;
     if (QuitConfirmationReturnFocusTarget.IsValid())
     {
         return FReply::Handled().SetUserFocus(QuitConfirmationReturnFocusTarget.ToSharedRef(), EFocusCause::Navigation);
@@ -8398,9 +8415,18 @@ FReply STtdHudWidget::CancelQuitConfirmation()
 
 FReply STtdHudWidget::ConfirmQuit()
 {
-    bShowQuitConfirmation = false;
-    bQuitConfirmationHasFocus = false;
-    FGenericPlatformMisc::RequestExit(false);
+    if (bQuitConfirmationWaitingForNative) return FReply::Handled();
+    ATtdPlayerController* PC = OwnerController.Get();
+    ATtdGameWorldActor* WA = PC ? PC->GetWorldActor() : nullptr;
+    if (!WA || !WA->RequestNativeQuit())
+    {
+        QuitConfirmationFailure = WA
+            ? WA->GetNativeQuitFailure()
+            : TEXT("OpenTTD is unavailable. The game was not closed.");
+        return FReply::Handled();
+    }
+    QuitConfirmationFailure.Reset();
+    bQuitConfirmationWaitingForNative = true;
     return FReply::Handled();
 }
 
@@ -8460,6 +8486,19 @@ void STtdHudWidget::Tick(const FGeometry& AllottedGeometry, double InCurrentTime
 {
     SCompoundWidget::Tick(AllottedGeometry, InCurrentTime, InDeltaTime);
 
+    if (bQuitConfirmationWaitingForNative)
+    {
+        const ATtdPlayerController* PC = OwnerController.Get();
+        const ATtdGameWorldActor* WA = PC ? PC->GetWorldActor() : nullptr;
+        if (!WA || !WA->IsNativeQuitRequestPending())
+        {
+            bQuitConfirmationWaitingForNative = false;
+            QuitConfirmationFailure = WA
+                ? WA->GetNativeQuitFailure()
+                : TEXT("OpenTTD became unavailable before it could close.");
+        }
+    }
+
     if (bShowQuitConfirmation && !bQuitConfirmationHasFocus && QuitConfirmationCancelButton.IsValid() &&
         FSlateApplication::IsInitialized())
     {
@@ -8486,8 +8525,22 @@ void STtdHudWidget::Tick(const FGeometry& AllottedGeometry, double InCurrentTime
 
 FReply STtdHudWidget::OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& InKeyEvent)
 {
-    if (bShowQuitConfirmation && InKeyEvent.GetKey() == EKeys::Escape)
-        return CancelQuitConfirmation();
+    if (bShowQuitConfirmation)
+    {
+        if (InKeyEvent.GetKey() == EKeys::Escape)
+            return bQuitConfirmationWaitingForNative ? FReply::Handled() : CancelQuitConfirmation();
+        if (InKeyEvent.GetKey() == EKeys::Tab && QuitConfirmationCancelButton.IsValid() && QuitConfirmationQuitButton.IsValid())
+        {
+            const TSharedPtr<SWidget> Focused = FSlateApplication::IsInitialized()
+                ? FSlateApplication::Get().GetKeyboardFocusedWidget()
+                : nullptr;
+            const TSharedPtr<SWidget> Target = Focused == QuitConfirmationCancelButton
+                ? StaticCastSharedPtr<SWidget>(QuitConfirmationQuitButton)
+                : StaticCastSharedPtr<SWidget>(QuitConfirmationCancelButton);
+            FSlateApplication::Get().SetKeyboardFocus(Target.ToSharedRef(), EFocusCause::Navigation);
+            return FReply::Handled();
+        }
+    }
 
     ATtdPlayerController* PC = OwnerController.Get();
     if (PC && GetNativeTitleVisibility() == EVisibility::Visible && InKeyEvent.GetKey() == EKeys::Escape)

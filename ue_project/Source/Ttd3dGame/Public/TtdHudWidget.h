@@ -238,8 +238,11 @@ private:
     bool bNativeTitleHasFocusedPage = false;
     bool bShowQuitConfirmation = false;
     bool bQuitConfirmationHasFocus = false;
+    bool bQuitConfirmationWaitingForNative = false;
+    FString QuitConfirmationFailure;
     TSharedPtr<SWidget> QuitConfirmationReturnFocusTarget;
     TSharedPtr<class SButton> QuitConfirmationCancelButton;
+    TSharedPtr<class SButton> QuitConfirmationQuitButton;
     bool StartNativeTitleNewGame();
     TSharedPtr<SWidget> FindFirstNativeTitleFocusable(const TSharedRef<SWidget>& Root) const;
     TSharedPtr<SWidget> GetNativeTitleInitialFocusTarget() const;

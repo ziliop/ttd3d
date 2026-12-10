@@ -16,6 +16,9 @@ namespace TTD3DBridge {
 /** Process one pending local 3D-view request on the OpenTTD game thread. */
 void ProcessRequest() noexcept;
 
+/** Mark the shared bridge unavailable after OpenTTD has completed shutdown. */
+void NotifyProcessShutdown() noexcept;
+
 /** Registered native command callback that completes the outstanding bridge response. */
 void OnCommandComplete(Commands cmd, const CommandCost &result, TileIndex tile);
 

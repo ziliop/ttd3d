@@ -280,6 +280,7 @@ public:
 	bool RequestFastForward(bool bEnable);
 	bool RequestQuickSave();
 	bool RequestQuickLoad();
+	bool RequestConfirmedQuit();
 	bool RequestStartNewGame(const FTtdOpenTTDNewGameOptions& Options);
 	bool RequestStartHostedNewGame(const FTtdOpenTTDNewGameOptions& Options,
 		const Ttd3dBridge::MultiplayerHostConfigRecord& HostConfig, const FString& Password);

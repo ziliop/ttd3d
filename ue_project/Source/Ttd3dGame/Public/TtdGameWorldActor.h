@@ -312,6 +312,9 @@ public:
     bool WasNativeClientNameUpdateSuccessful() const { return bNativeClientNameFeedbackSucceeded; }
     bool StartNativeScenarioEditor(const FTtdOpenTTDScenarioEditorOptions& Options);
     bool ReturnNativeToMainMenu();
+    bool RequestNativeQuit();
+    bool IsNativeQuitRequestPending() const { return bNativeQuitRequestPending; }
+    const FString& GetNativeQuitFailure() const { return NativeQuitFailure; }
     bool ConnectNativeMultiplayer(const FString& Address, const FString& ClientName, const FString& Password = FString(), bool bJoinAsSpectator = false);
     bool SubmitNativeMultiplayerPassword(const FString& Password);
     bool DisconnectNativeMultiplayer();
@@ -603,6 +606,8 @@ private:
     std::unique_ptr<FTtdOpenTTDClient> NativeOpenTTDClient;
     FProcHandle NativeOpenTTDProcessHandle;
     uint32 NativeOpenTTDProcessId = 0;
+    bool bNativeQuitRequestPending = false;
+    FString NativeQuitFailure;
     float NativeOpenTTDWindowHideCheckSeconds = 0.0f;
     FTtdOpenTTDRegionSnapshot NativeOpenTTDSnapshot{};
     FString NativeClientNameFeedback;
