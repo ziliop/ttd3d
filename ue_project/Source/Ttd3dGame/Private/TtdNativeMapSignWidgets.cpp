@@ -1,12 +1,14 @@
 #include "TtdHudWidget.h"
 
 #include "Framework/Application/SlateApplication.h"
+#include "Framework/MultiBox/MultiBoxBuilder.h"
 #include "Misc/Parse.h"
 #include "Styling/CoreStyle.h"
 #include "TtdGameWorldActor.h"
 #include "TtdPlayerController.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SCheckBox.h"
+#include "Widgets/Input/SComboButton.h"
 #include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
@@ -17,6 +19,22 @@
 
 namespace
 {
+    const FText& MapSignColourName(uint8 Index)
+    {
+        static const FText Colours[] = {
+            NSLOCTEXT("TtdMapSignColour", "DarkBlue", "Dark blue"), NSLOCTEXT("TtdMapSignColour", "PaleGreen", "Pale green"),
+            NSLOCTEXT("TtdMapSignColour", "Pink", "Pink"), NSLOCTEXT("TtdMapSignColour", "Yellow", "Yellow"),
+            NSLOCTEXT("TtdMapSignColour", "Red", "Red"), NSLOCTEXT("TtdMapSignColour", "LightBlue", "Light blue"),
+            NSLOCTEXT("TtdMapSignColour", "Green", "Green"), NSLOCTEXT("TtdMapSignColour", "DarkGreen", "Dark green"),
+            NSLOCTEXT("TtdMapSignColour", "Blue", "Blue"), NSLOCTEXT("TtdMapSignColour", "Cream", "Cream"),
+            NSLOCTEXT("TtdMapSignColour", "Mauve", "Mauve"), NSLOCTEXT("TtdMapSignColour", "Purple", "Purple"),
+            NSLOCTEXT("TtdMapSignColour", "Orange", "Orange"), NSLOCTEXT("TtdMapSignColour", "Brown", "Brown"),
+            NSLOCTEXT("TtdMapSignColour", "Grey", "Grey"), NSLOCTEXT("TtdMapSignColour", "White", "White"),
+            NSLOCTEXT("TtdMapSignColour", "Keep", "Keep current colour"),
+        };
+        return Colours[FMath::Min<int32>(Index, UE_ARRAY_COUNT(Colours) - 1)];
+    }
+
     const Ttd3dBridge::MapSignRecord* FindMapSign(const ATtdPlayerController* PC, uint32 SignId)
     {
         const ATtdGameWorldActor* World = PC ? PC->GetWorldActor() : nullptr;
@@ -206,6 +224,42 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMapSignEditor()
                     {
                         if (Commit == ETextCommit::OnEnter) ApplyNativeMapSignEdit(false);
                     })
+                ]
+                + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Left).Padding(0.0f, 0.0f, 0.0f, 6.0f)
+                [
+                    SNew(SComboButton)
+                    .Visibility_Lambda([this]()
+                    {
+                        const ATtdPlayerController* PC = OwnerController.Get();
+                        const ATtdGameWorldActor* World = PC ? PC->GetWorldActor() : nullptr;
+                        return World && World->GetNativeOpenTTDSnapshot().NativeGameMode == 2
+                            ? EVisibility::Visible : EVisibility::Collapsed;
+                    })
+                    .IsEnabled_Lambda(CanApply)
+                    .OnGetMenuContent_Lambda([this]()
+                    {
+                        FMenuBuilder Menu(true, nullptr);
+                        for (uint8 Index = 0; Index <= 16; ++Index)
+                        {
+                            Menu.AddMenuEntry(MapSignColourName(Index), FText(), FSlateIcon(), FUIAction(FExecuteAction::CreateLambda([this, Index]()
+                            {
+                                if (ATtdPlayerController* PC = OwnerController.Get())
+                                    PC->NativeMapSignEditColour = Index < 16 ? Index : UINT8_MAX;
+                            })));
+                        }
+                        return Menu.MakeWidget();
+                    })
+                    .ButtonContent()
+                    [
+                        SNew(STextBlock).Text_Lambda([this]()
+                        {
+                            const ATtdPlayerController* PC = OwnerController.Get();
+                            const auto* Sign = PC ? FindMapSign(PC, PC->OpenNativeMapSignId) : nullptr;
+                            const uint8 Colour = PC && PC->NativeMapSignEditColour != UINT8_MAX
+                                ? PC->NativeMapSignEditColour : (Sign ? Sign->colour : UINT8_MAX);
+                            return MapSignColourName(Colour);
+                        })
+                    ]
                 ]
                 + SVerticalBox::Slot().AutoHeight()
                 [
