@@ -4700,6 +4700,10 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 	shared_state->cargo_count = 0;
 	shared_state->airport_count = 0;
 	shared_state->airports_truncated = 0;
+	shared_state->rail_type_count = 0;
+	shared_state->rail_types_truncated = 0;
+	shared_state->road_type_count = 0;
+	shared_state->road_types_truncated = 0;
 	std::memset(shared_state->entities, 0, sizeof(shared_state->entities));
 	if (!fleet_only) {
 	for (uint32_t dy = 0; dy < height; ++dy) {

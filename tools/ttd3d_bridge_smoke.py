@@ -2572,6 +2572,7 @@ RegisterGS(Ttd3dSmokeGS());
 
             deadline = time.monotonic() + 30
             sequence = 0
+            initial_transport_catalogs = None
             while time.monotonic() < deadline:
                 mutex_result = kernel32.WaitForSingleObject(request_mutex, 0)
                 if mutex_result not in (0, 0x80):  # WAIT_OBJECT_0 / WAIT_ABANDONED
@@ -2600,7 +2601,19 @@ RegisterGS(Ttd3dSmokeGS());
                     kernel32.ReleaseMutex(request_mutex)
                     owns_request_mutex = False
                 if response_ready and state.status == 1 and state.tile_count == 16384:
-                    break
+                    transport_catalogs = (
+                        tuple(record.type for record in state.rail_types[:state.rail_type_count]),
+                        tuple(record.type for record in state.road_types[:state.road_type_count]),
+                    )
+                    if initial_transport_catalogs is not None:
+                        if transport_catalogs != initial_transport_catalogs:
+                            raise RuntimeError(
+                                "Consecutive region snapshots changed the rail/road type catalogs: "
+                                f"{initial_transport_catalogs} -> {transport_catalogs}"
+                            )
+                        print("PASS: consecutive native region snapshots preserve unique rail and road type catalogs")
+                        break
+                    initial_transport_catalogs = transport_catalogs
                 time.sleep(0.1)
             else:
                 raise TimeoutError(
