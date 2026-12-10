@@ -35,6 +35,7 @@
 #include "presentation_3d/FacilityModels.hpp"
 #include "presentation_3d/ProceduralModels.hpp"
 #include "presentation_3d/NativeRoadSurface.hpp"
+#include "presentation_3d/NativeRailPath.hpp"
 #include "presentation_3d/NativeBridgeSpan.hpp"
 #include "presentation_3d/NativeTerrainAppearance.hpp"
 #include "presentation_3d/NativeVehiclePresentation.hpp"
@@ -485,38 +486,18 @@ void AppendNativeRailTrack(
     float UVScale,
     const FLinearColor& Color)
 {
-    // OpenTTD TrackBits are complete pieces, not center-to-edge spokes. Map
-    // their native entry/exit edges into the Unreal tile plane; curved pieces
-    // use the corresponding tile corner as their quadratic Bezier control.
-    FVector2D P0, Control, P2;
-    switch (TrackBit)
+    using namespace ttd3d::presentation;
+    if (TrackBit >= kNativeRailPaths.size()) return;
+    const NativeRailPath& Path = kNativeRailPaths[TrackBit];
+    auto WorldPoint = [&](Vec2f Local)
     {
-        case 0: P0 = FVector2D(0.0f, 0.5f); Control = FVector2D(0.5f, 0.5f); P2 = FVector2D(1.0f, 0.5f); break; // X: W-E
-        case 1: P0 = FVector2D(0.5f, 0.0f); Control = FVector2D(0.5f, 0.5f); P2 = FVector2D(0.5f, 1.0f); break; // Y: N-S
-        case 2: P0 = FVector2D(0.0f, 0.5f); Control = FVector2D(0.0f, 0.0f); P2 = FVector2D(0.5f, 0.0f); break; // Upper: NE-NW
-        case 3: P0 = FVector2D(0.5f, 1.0f); Control = FVector2D(1.0f, 1.0f); P2 = FVector2D(1.0f, 0.5f); break; // Lower: SE-SW
-        case 4: P0 = FVector2D(1.0f, 0.5f); Control = FVector2D(1.0f, 0.0f); P2 = FVector2D(0.5f, 0.0f); break; // Left: SW-NW
-        case 5: P0 = FVector2D(0.0f, 0.5f); Control = FVector2D(0.0f, 1.0f); P2 = FVector2D(0.5f, 1.0f); break; // Right: NE-SE
-        default: return;
-    }
-
-    auto WorldPoint = [&](const FVector2D& Local)
-    {
-        const float TopZ = FMath::Lerp(ZNorth, ZWest, Local.X);
-        const float BottomZ = FMath::Lerp(ZEast, ZSouth, Local.X);
-        const float GroundZ = FMath::Lerp(TopZ, BottomZ, Local.Y);
-        return FVector(X + Local.X * TileSize, Y + Local.Y * TileSize, GroundZ + RailHeight);
+        const float GroundZ = SampleNativeRailPathZ(Local, ZNorth, ZEast, ZSouth, ZWest);
+        return FVector(X + Local.x * TileSize, Y + Local.y * TileSize, GroundZ + RailHeight);
     };
-
-    auto LocalPoint = [&](float T)
+    auto TangentAt = [&Path](float T)
     {
-        const float OneMinusT = 1.0f - T;
-        return OneMinusT * OneMinusT * P0 + 2.0f * OneMinusT * T * Control + T * T * P2;
-    };
-    auto TangentAt = [&](float T)
-    {
-        const FVector2D Tangent = 2.0f * (1.0f - T) * (Control - P0) + 2.0f * T * (P2 - Control);
-        return Tangent.GetSafeNormal();
+        const Vec2f Tangent = Path.Tangent(T);
+        return FVector2D(Tangent.x, Tangent.y).GetSafeNormal();
     };
 
     constexpr int32 RailSegments = 16;
@@ -525,7 +506,7 @@ void AppendNativeRailTrack(
     for (int32 Segment = 0; Segment <= RailSegments; ++Segment)
     {
         const float T = static_cast<float>(Segment) / static_cast<float>(RailSegments);
-        Centerline.Add(WorldPoint(LocalPoint(T)));
+        Centerline.Add(WorldPoint(Path.Point(T)));
     }
 
     // Ballast bed, sampled through the centerline so curves and slope changes
@@ -547,7 +528,7 @@ void AppendNativeRailTrack(
     for (int32 Sleeper = 0; Sleeper < SleeperCount; ++Sleeper)
     {
         const float T = (static_cast<float>(Sleeper) + 0.5f) / static_cast<float>(SleeperCount);
-        const FVector CenterPoint = WorldPoint(LocalPoint(T)) + FVector(0.0f, 0.0f, 8.0f);
+        const FVector CenterPoint = WorldPoint(Path.Point(T)) + FVector(0.0f, 0.0f, 8.0f);
         const FVector2D Tangent = TangentAt(T);
         const FVector2D Side(-Tangent.Y, Tangent.X);
         const FVector Across(Side.X * 130.0f, Side.Y * 130.0f, 0.0f);
