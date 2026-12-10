@@ -6913,6 +6913,7 @@ RegisterGS(Ttd3dSmokeGS());
                                      if item.vehicle_type == 0 and not (item.flags & 0x01)), None)
                 if train_engine is None:
                     raise RuntimeError("Native engine catalog did not publish a buildable train locomotive")
+                train_engine = EngineRecord.from_buffer_copy(train_engine)
                 train_engine_class = train_engine.reserved[0]
                 if train_engine_class > 4:
                     raise RuntimeError(f"Native train engine catalog returned invalid EngineClass {train_engine_class}")
@@ -7315,7 +7316,8 @@ RegisterGS(Ttd3dSmokeGS());
                 created_group = next((group for group in state.groups[:state.group_count] if group.id == group_id), None)
                 if created_group is None or bytes(created_group.name).split(b"\0", 1)[0] != b"TTD3D Fleet Group":
                     raise RuntimeError(f"Native group rename did not converge in the fleet snapshot: id={group_id}, name={None if created_group is None else bytes(created_group.name)!r}, groups={[(g.id, bytes(g.name).split(bytes([0]), 1)[0]) for g in state.groups[:state.group_count]]}")
-                train_engines = [engine for engine in state.engines[:state.engine_count]
+                train_engines = [EngineRecord.from_buffer_copy(engine)
+                                 for engine in state.engines[:state.engine_count]
                                  if engine.vehicle_type == 0 and bool(engine.flags & 0x01) == bool(train_engine.flags & 0x01)]
                 train_engines_by_id = {engine.id: engine for engine in train_engines}
                 autoreplace_pair = None
@@ -8200,7 +8202,8 @@ RegisterGS(Ttd3dSmokeGS());
                 if airport_site is None:
                     raise RuntimeError(f"OpenTTD rejected all candidate small-airport sites: {airport_candidates[:8]}")
                 request_snapshot(airport_site[0], airport_site[1])
-                airport_tile_records = [item for item in state.tiles[:state.tile_count]
+                airport_tile_records = [TileRecord.from_buffer_copy(item)
+                                        for item in state.tiles[:state.tile_count]
                                         if item.tile_type == 5 and item.station_type == 1]
                 request_fleet_snapshot()
                 for _ in range(16):
@@ -8220,8 +8223,9 @@ RegisterGS(Ttd3dSmokeGS());
                             48, aircraft_candidate.id, airport_tile.x, airport_tile.y
                         )
                         if buy_aircraft_result == 1:
-                            aircraft_engine = aircraft_candidate
+                            aircraft_engine = EngineRecord.from_buffer_copy(aircraft_candidate)
                             airport_site = (airport_tile.x, airport_tile.y)
+                            airport_station_id = airport_tile.entity_id
                             break
                     if buy_aircraft_result == 1:
                         break
@@ -8232,232 +8236,250 @@ RegisterGS(Ttd3dSmokeGS());
                                  if vehicle.vehicle_type == 3 and vehicle.owner == state.local_company), None)
                 if aircraft is None or aircraft.engine_id != aircraft_engine.id:
                     raise RuntimeError("Native aircraft purchase succeeded but the aircraft was absent from OpenTTD's fleet snapshot")
+                aircraft_id = aircraft.id
+                aircraft_cargo_type = aircraft.cargo_type
                 aircraft_detail = next((detail for detail in state.vehicle_details[:state.vehicle_detail_count]
-                                        if detail.id == aircraft.id), None)
-                aircraft_start_result, aircraft_start_error, _, _ = request_command(25, 0, aircraft.id, 0)
+                                        if detail.id == aircraft_id), None)
+                aircraft_start_result, aircraft_start_error, _, _ = request_command(25, 0, aircraft_id, 0)
                 if aircraft_start_result != 1:
                     raise RuntimeError(f"OpenTTD rejected starting the aircraft from its hangar: {aircraft_start_result}/{aircraft_start_error}")
                 request_fleet_snapshot()
                 aircraft_detail = next((detail for detail in state.vehicle_details[:state.vehicle_detail_count]
-                                        if detail.id == aircraft.id), None)
+                                        if detail.id == aircraft_id), None)
                 if aircraft_detail is None or aircraft_detail.state_flags & 0x01:
                     raise RuntimeError("Starting the aircraft did not clear OpenTTD's native stopped state")
-                aircraft_stop_result, aircraft_stop_error, _, _ = request_command(25, 0, aircraft.id, 0)
+                aircraft_stop_result, aircraft_stop_error, _, _ = request_command(25, 0, aircraft_id, 0)
                 if aircraft_stop_result != 1:
                     raise RuntimeError(f"OpenTTD rejected stopping the aircraft from its hangar: {aircraft_stop_result}/{aircraft_stop_error}")
                 request_fleet_snapshot()
                 aircraft_detail = next((detail for detail in state.vehicle_details[:state.vehicle_detail_count]
-                                        if detail.id == aircraft.id), None)
+                                        if detail.id == aircraft_id), None)
                 if aircraft_detail is None or not (aircraft_detail.state_flags & 0x01):
                     raise RuntimeError("Stopping the aircraft did not restore OpenTTD's native stopped state")
                 aircraft_rename_result, aircraft_rename_error, _, _ = request_command(
-                    38, 0, aircraft.id, 0, filename="TTD3D Air Test")
+                    38, 0, aircraft_id, 0, filename="TTD3D Air Test")
                 if aircraft_rename_result != 1:
                     raise RuntimeError(f"OpenTTD rejected renaming the aircraft: {aircraft_rename_result}/{aircraft_rename_error}")
                 request_fleet_snapshot()
                 aircraft_detail = next((detail for detail in state.vehicle_details[:state.vehicle_detail_count]
-                                        if detail.id == aircraft.id), None)
+                                        if detail.id == aircraft_id), None)
                 if aircraft_detail is None or bytes(aircraft_detail.name).split(bytes([0]), 1)[0].decode("utf-8") != "TTD3D Air Test":
                     raise RuntimeError("Aircraft rename succeeded but its authoritative native name did not update")
                 aircraft_reset_name_result, aircraft_reset_name_error, _, _ = request_command(
-                    38, 0, aircraft.id, 0, filename="")
+                    38, 0, aircraft_id, 0, filename="")
                 if aircraft_reset_name_result != 1:
                     raise RuntimeError(f"OpenTTD rejected resetting the aircraft name: {aircraft_reset_name_result}/{aircraft_reset_name_error}")
                 request_fleet_snapshot()
                 aircraft_detail = next((detail for detail in state.vehicle_details[:state.vehicle_detail_count]
-                                        if detail.id == aircraft.id), None)
+                                        if detail.id == aircraft_id), None)
                 if aircraft_detail is None or bytes(aircraft_detail.name).split(bytes([0]), 1)[0]:
                     raise RuntimeError("Resetting the aircraft name did not restore the default native name")
-                aircraft_refit_cargo = next((cargo for cargo in state.cargos[:state.cargo_count]
-                                              if cargo.cargo_type != aircraft.cargo_type and
-                                              aircraft_detail is not None and
-                                              (aircraft_detail.refit_mask & (1 << cargo.cargo_type))), None)
+                aircraft_refit_cargo = next((cargo.cargo_type for cargo in state.cargos[:state.cargo_count]
+                                            if cargo.cargo_type != aircraft_cargo_type and
+                                            aircraft_detail is not None and
+                                            (aircraft_detail.refit_mask & (1 << cargo.cargo_type))), None)
                 if aircraft_detail is None or aircraft_detail.refit_mask != aircraft_engine.refit_mask:
                     raise RuntimeError("Aircraft detail refit mask did not match its OpenTTD engine catalog mask")
-                aircraft_refit_options = request_refit_options(aircraft.id)
+                aircraft_refit_options = request_refit_options(aircraft_id)
                 if aircraft_refit_cargo is not None:
                     aircraft_refit_option = next((option for option in aircraft_refit_options
-                                                  if option.cargo_type == aircraft_refit_cargo.cargo_type), None)
+                                                  if option.cargo_type == aircraft_refit_cargo), None)
                     if aircraft_refit_option is None:
                         raise RuntimeError("OpenTTD aircraft refit query omitted a cargo accepted by its native mask")
                     aircraft_refit_result, aircraft_refit_error, _, _ = request_command(
-                        44, aircraft_refit_option.subtype, aircraft.id, aircraft_refit_option.cargo_type)
+                        44, aircraft_refit_option.subtype, aircraft_id, aircraft_refit_option.cargo_type)
                     if aircraft_refit_result != 1:
                         raise RuntimeError(f"OpenTTD rejected the aircraft refit in its hangar: {aircraft_refit_result}/{aircraft_refit_error}")
                     request_fleet_snapshot()
                     aircraft = next((vehicle for vehicle in state.vehicles[:state.vehicle_count]
-                                     if vehicle.id == aircraft.id), None)
-                    if aircraft is None or aircraft.cargo_type != aircraft_refit_cargo.cargo_type:
+                                     if vehicle.id == aircraft_id), None)
+                    if aircraft is None or aircraft.cargo_type != aircraft_refit_cargo:
                         raise RuntimeError("Aircraft refit command succeeded but authoritative cargo type did not update")
-                    aircraft_refit_verified = aircraft.cargo_type
+                    aircraft_cargo_type = aircraft.cargo_type
+                    aircraft_refit_verified = aircraft_cargo_type
                 else:
                     aircraft_refit_verified = "no alternate vanilla cargo"
-                airport_station_id = next(item.entity_id for item in airport_tile_records
-                                          if item.tile_type == 5 and item.station_type == 1)
+
+                def describe_aircraft_orders() -> str:
+                    observed = [(order.order_index, order.order_type, order.destination,
+                                 order.refit_cargo, order.flags)
+                                for order in state.vehicle_orders[:state.vehicle_order_count]
+                                if order.vehicle_id == aircraft_id]
+                    present = any(vehicle.id == aircraft_id for vehicle in state.vehicles[:state.vehicle_count])
+                    return (f"aircraft={aircraft_id}, engine={aircraft_engine.id}, airport={airport_station_id}, "
+                            f"present={present}, orders(index/type/destination/refit/flags)={observed}, "
+                            f"orders_truncated={state.vehicle_orders_truncated}, "
+                            f"date={(state.calendar_year, state.calendar_month, state.calendar_day)}")
+
                 aircraft_order_result, aircraft_order_error, _, _ = request_command(
-                    24, 0, aircraft.id, airport_station_id)
+                    24, 0, aircraft_id, airport_station_id)
                 if aircraft_order_result != 1:
-                    raise RuntimeError(f"OpenTTD rejected an aircraft order to its airport: {aircraft_order_result}/{aircraft_order_error}")
+                    native_error = bytes(state.command_error_text).split(b"\0", 1)[0].decode("utf-8", errors="replace")
+                    request_fleet_snapshot()
+                    raise RuntimeError(
+                        f"OpenTTD rejected an aircraft order to its airport: "
+                        f"{aircraft_order_result}/{aircraft_order_error}, {native_error!r}, {describe_aircraft_orders()}"
+                    )
                 request_fleet_snapshot()
                 aircraft_detail = next((detail for detail in state.vehicle_details[:state.vehicle_detail_count]
-                                        if detail.id == aircraft.id), None)
+                                        if detail.id == aircraft_id), None)
                 aircraft_order = next((order for order in state.vehicle_orders[:state.vehicle_order_count]
-                                       if order.vehicle_id == aircraft.id and order.destination == airport_station_id), None)
+                                       if order.vehicle_id == aircraft_id and order.destination == airport_station_id), None)
                 if aircraft_detail is None or aircraft_detail.manual_order_count != 1 or aircraft_order is None:
-                    raise RuntimeError("Aircraft airport order command succeeded but its authoritative order was not published")
+                    raise RuntimeError(f"Aircraft airport order was not published: {describe_aircraft_orders()}")
                 aircraft_load_result, aircraft_load_error, _, _ = request_command(
-                    50, 3 | (2 << 8), aircraft.id, 0)
+                    50, 3 | (2 << 8), aircraft_id, 0)
                 aircraft_unload_result, aircraft_unload_error, _, _ = request_command(
-                    50, 2 | (1 << 8), aircraft.id, 0)
+                    50, 2 | (1 << 8), aircraft_id, 0)
                 if aircraft_load_result != 1 or aircraft_unload_result != 1:
                     raise RuntimeError(f"OpenTTD rejected aircraft load/unload order settings: {aircraft_load_result}/{aircraft_load_error}, {aircraft_unload_result}/{aircraft_unload_error}")
                 request_fleet_snapshot()
                 aircraft_order = next((order for order in state.vehicle_orders[:state.vehicle_order_count]
-                                       if order.vehicle_id == aircraft.id and order.order_index == 0), None)
+                                       if order.vehicle_id == aircraft_id and order.order_index == 0), None)
                 if aircraft_order is None or aircraft_order.load_type != 2 or aircraft_order.unload_type != 1:
                     raise RuntimeError("Aircraft load/unload settings did not match their authoritative OpenTTD order state")
-                order_refit_cargo = aircraft_refit_option.cargo_type if aircraft_refit_cargo is not None else aircraft.cargo_type
-                invalid_order_refit_result, _, _, _ = request_command(52, 0xFC, aircraft.id, 0)
+                order_refit_cargo = aircraft_refit_option.cargo_type if aircraft_refit_cargo is not None else aircraft_cargo_type
+                invalid_order_refit_result, _, _, _ = request_command(52, 0xFC, aircraft_id, 0)
                 if invalid_order_refit_result != 0:
                     raise RuntimeError("Bridge accepted an invalid aircraft order-refit cargo instead of preserving OpenTTD validation")
                 aircraft_order_refit_result, aircraft_order_refit_error, _, _ = request_command(
-                    52, order_refit_cargo, aircraft.id, 0)
+                    52, order_refit_cargo, aircraft_id, 0)
                 if aircraft_order_refit_result != 1:
                     raise RuntimeError(f"OpenTTD rejected aircraft station-order refit cargo: {aircraft_order_refit_result}/{aircraft_order_refit_error}")
                 request_fleet_snapshot()
                 aircraft_order = next((order for order in state.vehicle_orders[:state.vehicle_order_count]
-                                       if order.vehicle_id == aircraft.id and order.order_index == 0), None)
+                                       if order.vehicle_id == aircraft_id and order.order_index == 0), None)
                 if aircraft_order is None or aircraft_order.refit_cargo != order_refit_cargo or not (aircraft_order.flags & 0x04):
-                    raise RuntimeError("Aircraft order cargo refit was not reflected in OpenTTD's native order record")
+                    raise RuntimeError(f"Aircraft order 0 cargo refit expected cargo {order_refit_cargo} and refit flag: {describe_aircraft_orders()}")
                 aircraft_auto_refit_result, aircraft_auto_refit_error, _, _ = request_command(
-                    52, 0xFD, aircraft.id, 0)
+                    52, 0xFD, aircraft_id, 0)
                 if aircraft_auto_refit_result != 1:
                     raise RuntimeError(f"OpenTTD rejected aircraft automatic station refit: {aircraft_auto_refit_result}/{aircraft_auto_refit_error}")
                 request_fleet_snapshot()
                 aircraft_order = next((order for order in state.vehicle_orders[:state.vehicle_order_count]
-                                       if order.vehicle_id == aircraft.id and order.order_index == 0), None)
+                                       if order.vehicle_id == aircraft_id and order.order_index == 0), None)
                 if aircraft_order is None or aircraft_order.refit_cargo != 0xFD or not (aircraft_order.flags & 0x08):
-                    raise RuntimeError("Aircraft automatic-refit order did not match OpenTTD's authoritative order record")
+                    raise RuntimeError(f"Aircraft order 0 automatic refit expected cargo 253 and auto-refit flag: {describe_aircraft_orders()}")
                 aircraft_no_refit_result, aircraft_no_refit_error, _, _ = request_command(
-                    52, 0xFE, aircraft.id, 0)
+                    52, 0xFE, aircraft_id, 0)
                 if aircraft_no_refit_result != 1:
                     raise RuntimeError(f"OpenTTD rejected clearing aircraft order refit: {aircraft_no_refit_result}/{aircraft_no_refit_error}")
                 request_fleet_snapshot()
                 aircraft_order = next((order for order in state.vehicle_orders[:state.vehicle_order_count]
-                                       if order.vehicle_id == aircraft.id and order.order_index == 0), None)
+                                       if order.vehicle_id == aircraft_id and order.order_index == 0), None)
                 if aircraft_order is None or aircraft_order.refit_cargo != 0xFE or aircraft_order.flags & 0x0C:
                     raise RuntimeError("Cleared aircraft order refit was not reflected in OpenTTD's native order record")
                 aircraft_order_refit_commands = (aircraft_order_refit_result, aircraft_auto_refit_result, aircraft_no_refit_result)
                 aircraft_wait_result, aircraft_wait_error, _, _ = request_command(
-                    51, 5 << 8, aircraft.id, 0)
+                    51, 5 << 8, aircraft_id, 0)
                 aircraft_travel_result, aircraft_travel_error, _, _ = request_command(
-                    51, 1 | (7 << 8), aircraft.id, 0)
+                    51, 1 | (7 << 8), aircraft_id, 0)
                 if aircraft_wait_result != 1 or aircraft_travel_result != 1:
                     raise RuntimeError(f"OpenTTD rejected aircraft timetable edits: {aircraft_wait_result}/{aircraft_wait_error}, {aircraft_travel_result}/{aircraft_travel_error}")
                 timetable_mode_used = state.native_timetable_mode
                 ticks_per_unit = 74 if timetable_mode_used == 0 else 37 if timetable_mode_used == 1 else 1
                 wait_for_fleet_state(lambda: any(
-                    order.vehicle_id == aircraft.id and order.order_index == 0 and
+                    order.vehicle_id == aircraft_id and order.order_index == 0 and
                     order.wait_time == 5 * ticks_per_unit and order.travel_time == 7 * ticks_per_unit and
                     (order.flags & 0x03) == 0x03
                     for order in state.vehicle_orders[:state.vehicle_order_count]), "aircraft timetable edits")
                 aircraft_order = next((order for order in state.vehicle_orders[:state.vehicle_order_count]
-                                       if order.vehicle_id == aircraft.id and order.order_index == 0), None)
+                                       if order.vehicle_id == aircraft_id and order.order_index == 0), None)
                 print(f"Timetable verification mode={timetable_mode_used}; stored wait/travel={aircraft_order.wait_time if aircraft_order else -1}/{aircraft_order.travel_time if aircraft_order else -1}; scale={ticks_per_unit}")
                 if (aircraft_order is None or aircraft_order.wait_time != 5 * ticks_per_unit or
                         aircraft_order.travel_time != 7 * ticks_per_unit or (aircraft_order.flags & 0x03) != 0x03):
                     raise RuntimeError("Aircraft timetable edits did not match OpenTTD's authoritative native units and flags")
                 aircraft_second_order_result, aircraft_second_order_error, _, _ = request_command(
-                    24, 1, aircraft.id, airport_station_id)
+                    24, 1, aircraft_id, airport_station_id)
                 if aircraft_second_order_result != 1:
                     raise RuntimeError(f"OpenTTD rejected a second aircraft airport order: {aircraft_second_order_result}/{aircraft_second_order_error}")
                 bulk_wait_result, bulk_wait_error, _, _ = request_command(
-                    88, 4 << 8, aircraft.id, 0)
+                    88, 4 << 8, aircraft_id, 0)
                 bulk_travel_result, bulk_travel_error, _, _ = request_command(
-                    88, 1 | (6 << 8), aircraft.id, 0)
+                    88, 1 | (6 << 8), aircraft_id, 0)
                 if bulk_wait_result != 1 or bulk_travel_result != 1:
                     raise RuntimeError(f"OpenTTD rejected bulk aircraft timetable edits: {bulk_wait_result}/{bulk_wait_error}, {bulk_travel_result}/{bulk_travel_error}")
                 wait_for_fleet_state(lambda: all(
-                    any(order.vehicle_id == aircraft.id and order.order_index == index and
+                    any(order.vehicle_id == aircraft_id and order.order_index == index and
                         order.wait_time == 4 * ticks_per_unit and order.travel_time == 6 * ticks_per_unit and
                         (order.flags & 0x03) == 0x03
                         for order in state.vehicle_orders[:state.vehicle_order_count])
                     for index in range(2)), "bulk aircraft timetable edits")
                 aircraft_bulk_orders = [order for order in state.vehicle_orders[:state.vehicle_order_count]
-                                         if order.vehicle_id == aircraft.id and order.order_index < 2]
+                                         if order.vehicle_id == aircraft_id and order.order_index < 2]
                 aircraft_bulk_orders.sort(key=lambda order: order.order_index)
                 if (len(aircraft_bulk_orders) != 2 or
                         any(order.wait_time != 4 * ticks_per_unit or order.travel_time != 6 * ticks_per_unit or
                             (order.flags & 0x03) != 0x03 for order in aircraft_bulk_orders)):
                     raise RuntimeError("Bulk timetable values did not converge to both native aircraft order records")
-                autofill_result, autofill_error, _, _ = request_command(89, 3, aircraft.id, 0)
+                autofill_result, autofill_error, _, _ = request_command(89, 3, aircraft_id, 0)
                 if autofill_result != 1:
                     raise RuntimeError(f"OpenTTD rejected enabling wait-preserving timetable autofill: {autofill_result}/{autofill_error}")
                 wait_for_fleet_state(lambda: any(
-                    detail.id == aircraft.id and (detail.state_flags & 0x40) != 0 and
+                    detail.id == aircraft_id and (detail.state_flags & 0x40) != 0 and
                     (detail.state_flags & 0x80) == 0
                     for detail in state.vehicle_details[:state.vehicle_detail_count]), "timetable autofill enable")
                 aircraft_detail = next((detail for detail in state.vehicle_details[:state.vehicle_detail_count]
-                                         if detail.id == aircraft.id), None)
+                                         if detail.id == aircraft_id), None)
                 if aircraft_detail is None or (aircraft_detail.state_flags & 0x40) == 0 or (aircraft_detail.state_flags & 0x80) != 0:
                     raise RuntimeError("Native timetable autofill state did not appear in the fleet snapshot")
-                stop_autofill_result, stop_autofill_error, _, _ = request_command(89, 0, aircraft.id, 0)
+                stop_autofill_result, stop_autofill_error, _, _ = request_command(89, 0, aircraft_id, 0)
                 if stop_autofill_result != 1:
                     raise RuntimeError(f"OpenTTD rejected stopping timetable autofill: {stop_autofill_result}/{stop_autofill_error}")
                 wait_for_fleet_state(lambda: any(
-                    detail.id == aircraft.id and (detail.state_flags & 0x40) == 0
+                    detail.id == aircraft_id and (detail.state_flags & 0x40) == 0
                     for detail in state.vehicle_details[:state.vehicle_detail_count]), "timetable autofill disable")
                 aircraft_detail = next((detail for detail in state.vehicle_details[:state.vehicle_detail_count]
-                                         if detail.id == aircraft.id), None)
+                                         if detail.id == aircraft_id), None)
                 if aircraft_detail is None or (aircraft_detail.state_flags & 0x40) != 0:
                     raise RuntimeError("Stopped timetable autofill remained set in the native fleet snapshot")
                 aircraft_autofill_results = (autofill_result, stop_autofill_result)
                 timetable_start_result, timetable_start_error, _, _ = request_command(
-                    91, 1 | (1 << 8) | (1 << 16), aircraft.id, 1950)
+                    91, 1 | (1 << 8) | (1 << 16), aircraft_id, 1950)
                 if timetable_start_result != 1:
                     raise RuntimeError(f"OpenTTD rejected the native shared timetable start date: {timetable_start_result}/{timetable_start_error}")
                 request_fleet_snapshot()
                 aircraft_detail = next((detail for detail in state.vehicle_details[:state.vehicle_detail_count]
-                                         if detail.id == aircraft.id), None)
+                                         if detail.id == aircraft_id), None)
                 if (aircraft_detail is None or aircraft_detail.timetable_start_year != 1950 or
                         aircraft_detail.timetable_start_month != 1 or aircraft_detail.timetable_start_day != 1 or
                         (aircraft_detail.state_flags & 0x80) != 0):
                     raise RuntimeError("Native timetable start date did not converge to February 1, 1950 or incorrectly started the timetable")
                 print("PASS: native timetable start date set and read back as 1950-02-01 with shared-order scope")
-                on_time_result, on_time_error, _, _ = request_command(90, 1, aircraft.id, 0)
+                on_time_result, on_time_error, _, _ = request_command(90, 1, aircraft_id, 0)
                 if on_time_result != 1:
                     raise RuntimeError(f"OpenTTD rejected the shared-vehicle on-time request: {on_time_result}/{on_time_error}")
                 print("PASS: OpenTTD accepted SetVehicleOnTime with shared-order scope after native timetable setup")
                 aircraft_move_result, aircraft_move_error, _, _ = request_command(
-                    35, 1 << 16, aircraft.id, 0)
+                    35, 1 << 16, aircraft_id, 0)
                 if aircraft_move_result != 1:
                     raise RuntimeError(f"OpenTTD rejected moving an aircraft order: {aircraft_move_result}/{aircraft_move_error}")
                 aircraft_delete_result, aircraft_delete_error, _, _ = request_command(
-                    36, 0, aircraft.id, 1)
+                    36, 0, aircraft_id, 1)
                 if aircraft_delete_result != 1:
                     raise RuntimeError(f"OpenTTD rejected deleting an aircraft order: {aircraft_delete_result}/{aircraft_delete_error}")
                 wait_for_fleet_state(lambda: any(
-                    detail.id == aircraft.id and detail.manual_order_count == 1
+                    detail.id == aircraft_id and detail.manual_order_count == 1
                     for detail in state.vehicle_details[:state.vehicle_detail_count]), "aircraft order deletion")
                 aircraft_detail = next((detail for detail in state.vehicle_details[:state.vehicle_detail_count]
-                                        if detail.id == aircraft.id), None)
+                                        if detail.id == aircraft_id), None)
                 if aircraft_detail is None or aircraft_detail.manual_order_count != 1:
                     raise RuntimeError("Aircraft order deletion did not update its authoritative manual-order count")
                 aircraft_clear_result, aircraft_clear_error, _, _ = request_command(
-                    27, 0, aircraft.id, 0)
+                    27, 0, aircraft_id, 0)
                 if aircraft_clear_result != 1:
                     raise RuntimeError(f"OpenTTD rejected clearing aircraft orders: {aircraft_clear_result}/{aircraft_clear_error}")
                 wait_for_fleet_state(lambda: any(
-                    detail.id == aircraft.id and detail.manual_order_count == 0
+                    detail.id == aircraft_id and detail.manual_order_count == 0
                     for detail in state.vehicle_details[:state.vehicle_detail_count]), "aircraft clear orders")
                 aircraft_detail = next((detail for detail in state.vehicle_details[:state.vehicle_detail_count]
-                                        if detail.id == aircraft.id), None)
+                                        if detail.id == aircraft_id), None)
                 if aircraft_detail is None or aircraft_detail.manual_order_count != 0:
                     raise RuntimeError("Clearing aircraft orders did not update its authoritative manual-order count")
-                sell_aircraft_result, sell_aircraft_error, _, _ = request_command(49, 0, aircraft.id, 0)
+                sell_aircraft_result, sell_aircraft_error, _, _ = request_command(49, 0, aircraft_id, 0)
                 if sell_aircraft_result != 1:
                     raise RuntimeError(f"OpenTTD rejected selling its newly purchased aircraft in the hangar: {sell_aircraft_result}/{sell_aircraft_error}")
-                wait_for_vehicle_absent(aircraft.id)
+                wait_for_vehicle_absent(aircraft_id)
                 request_snapshot(airport_site[0], airport_site[1])
                 if not any(item.tile_type == 5 and item.station_type == 1
                            for item in state.tiles[:state.tile_count]):
@@ -8641,19 +8663,21 @@ RegisterGS(Ttd3dSmokeGS());
                 native_options = dict(legal_options, number_towns=4, custom_town_number=12,
                     industry_density=6, custom_industry_number=24, average_height=3, amount_of_rivers=3,
                     terrain_type=5, custom_terrain_type=42, sea_lakes=4, custom_sea_level=12)
-                replacement_target = next((engine for engine in train_engines
-                                           if engine.id in set(request_autoreplace_candidates(train_engine.id)[0]) and
-                                           engine.id != train_engine.id), None)
-                if replacement_target is None:
+                replacement_source_engine_id = train_engine.id
+                replacement_candidates = set(request_autoreplace_candidates(replacement_source_engine_id)[0])
+                replacement_target_id = next((engine.id for engine in train_engines
+                                              if engine.id in replacement_candidates and
+                                              engine.id != replacement_source_engine_id), None)
+                if replacement_target_id is None:
                     raise RuntimeError("OpenTTD offered no compatible replacement target for the train purchase fixture")
                 scope_replace_result, scope_replace_error, _, _ = request_command(
-                    76, 0, 0xFFFD, train_engine.id, command_width=replacement_target.id)
+                    76, 0, 0xFFFD, replacement_source_engine_id, command_width=replacement_target_id)
                 if scope_replace_result != 1:
                     raise RuntimeError(f"OpenTTD rejected temporary all-vehicle autoreplace rule: {scope_replace_result}/{scope_replace_error}")
                 request_fleet_snapshot()
                 before_replacement_ids = {vehicle.id for vehicle in state.vehicles[:state.vehicle_count]}
                 replacement_purchase_result, replacement_purchase_error, _, _ = request_command(
-                    23, train_engine.id, depot_tile[0], depot_tile[1])
+                    23, replacement_source_engine_id, depot_tile[0], depot_tile[1])
                 if replacement_purchase_result != 1:
                     raise RuntimeError(f"OpenTTD rejected replacement fixture train purchase: {replacement_purchase_result}/{replacement_purchase_error}")
                 request_fleet_snapshot()
@@ -8662,44 +8686,53 @@ RegisterGS(Ttd3dSmokeGS());
                                              vehicle.role_flags & 0x01 and vehicle.id not in before_replacement_ids), None)
                 if replacement_fixture is None:
                     raise RuntimeError("Replacement fixture train was not published after purchase")
+                replacement_fixture_id = replacement_fixture.id
                 replacement_fixture_detail = next((detail for detail in state.vehicle_details[:state.vehicle_detail_count]
-                                                    if detail.id == replacement_fixture.id), None)
+                                                    if detail.id == replacement_fixture_id), None)
                 if replacement_fixture_detail is None or not (replacement_fixture_detail.state_flags & 0x10):
                     raise RuntimeError("Replacement fixture train was not reported stopped in its depot")
                 replacement_quote_result, replacement_quote_error, replacement_quote_cost, _ = request_command(
-                    108, 1 << 16, replacement_fixture.id, 0)
+                    108, 1 << 16, replacement_fixture_id, 0)
                 if replacement_quote_result != 1:
                     raise RuntimeError(f"OpenTTD rejected a replacement QueryCost preview: {replacement_quote_result}/{replacement_quote_error}")
                 request_fleet_snapshot()
                 unchanged_fixture = next((vehicle for vehicle in state.vehicles[:state.vehicle_count]
-                                          if vehicle.id == replacement_fixture.id), None)
-                if unchanged_fixture is None or unchanged_fixture.engine_id != train_engine.id:
+                                          if vehicle.id == replacement_fixture_id), None)
+                if unchanged_fixture is None or unchanged_fixture.engine_id != replacement_source_engine_id:
                     raise RuntimeError("Replacement QueryCost changed or removed the source train")
                 replacement_result, replacement_error, replacement_cost, _ = request_command(
-                    108, 0, replacement_fixture.id, 0)
+                    108, 0, replacement_fixture_id, 0)
                 if replacement_result != 1:
                     native_error = bytes(state.command_error_text).split(b"\0", 1)[0].decode("utf-8", errors="replace")
                     raise RuntimeError(f"OpenTTD rejected native in-depot autoreplace: {replacement_result}/{replacement_error}, {native_error!r}")
-                wait_for_vehicle_absent(replacement_fixture.id)
+                wait_for_vehicle_absent(replacement_fixture_id)
                 request_fleet_snapshot()
                 replacement_output = next((vehicle for vehicle in state.vehicles[:state.vehicle_count]
                                            if vehicle.owner == state.local_company and vehicle.vehicle_type == 0 and
-                                           vehicle.role_flags & 0x01 and vehicle.engine_id == replacement_target.id and
+                                           vehicle.role_flags & 0x01 and vehicle.engine_id == replacement_target_id and
                                            vehicle.id not in before_replacement_ids), None)
                 if replacement_output is None:
-                    raise RuntimeError("Native in-depot autoreplace did not publish a train with the selected replacement engine")
-                print(f"PASS: native autoreplace quote={replacement_quote_cost}; in-depot command replaced train {replacement_fixture.id} with engine {replacement_target.id} at cost={replacement_cost}")
+                    published_trains = [(vehicle.id, vehicle.engine_id)
+                                        for vehicle in state.vehicles[:state.vehicle_count]
+                                        if vehicle.owner == state.local_company and vehicle.vehicle_type == 0 and
+                                        vehicle.role_flags & 0x01]
+                    raise RuntimeError(
+                        f"Native in-depot autoreplace did not publish the selected engine: source={replacement_fixture_id}, "
+                        f"target_engine={replacement_target_id}, before_ids={sorted(before_replacement_ids)}, "
+                        f"observed_trains(id/engine)={published_trains}, vehicles_truncated={state.vehicles_truncated}"
+                    )
+                print(f"PASS: native autoreplace quote={replacement_quote_cost}; in-depot command replaced train {replacement_fixture_id} with engine {replacement_target_id} at cost={replacement_cost}")
                 before_mass_purchase_ids = {vehicle.id for vehicle in state.vehicles[:state.vehicle_count]}
                 mass_source_ids: list[int] = []
                 for _ in range(2):
                     mass_purchase_result, mass_purchase_error, _, _ = request_command(
-                        23, train_engine.id, depot_tile[0], depot_tile[1])
+                        23, replacement_source_engine_id, depot_tile[0], depot_tile[1])
                     if mass_purchase_result != 1:
                         raise RuntimeError(f"OpenTTD rejected a depot mass-replacement fixture train purchase: {mass_purchase_result}/{mass_purchase_error}")
                     request_fleet_snapshot()
                     fixture = next((vehicle for vehicle in state.vehicles[:state.vehicle_count]
                                     if vehicle.owner == state.local_company and vehicle.vehicle_type == 0 and
-                                    vehicle.role_flags & 0x01 and vehicle.engine_id == train_engine.id and
+                                    vehicle.role_flags & 0x01 and vehicle.engine_id == replacement_source_engine_id and
                                     vehicle.id not in before_mass_purchase_ids and vehicle.id not in mass_source_ids), None)
                     if fixture is None:
                         raise RuntimeError("A source train for the depot mass-replacement fixture was not published")
@@ -8710,7 +8743,7 @@ RegisterGS(Ttd3dSmokeGS());
                     mass_source_ids.append(fixture.id)
                 depot_mass_source_ids = [vehicle.id for vehicle in state.vehicles[:state.vehicle_count]
                                          if vehicle.owner == state.local_company and vehicle.vehicle_type == 0 and
-                                         vehicle.role_flags & 0x01 and vehicle.engine_id == train_engine.id and
+                                         vehicle.role_flags & 0x01 and vehicle.engine_id == replacement_source_engine_id and
                                          vehicle.x // 16 == depot_tile[0] and vehicle.y // 16 == depot_tile[1] and
                                          any(detail.id == vehicle.id and detail.state_flags & 0x10
                                              for detail in state.vehicle_details[:state.vehicle_detail_count])]
@@ -8727,31 +8760,31 @@ RegisterGS(Ttd3dSmokeGS());
                 if mass_quote_result != 1 or mass_quote_cost != sum(individual_quote_costs):
                     raise RuntimeError(f"Depot mass-autoreplace quote did not equal the individual native quotes: mass={mass_quote_result}/{mass_quote_error}/{mass_quote_cost}, individual={individual_quote_costs}")
                 request_fleet_snapshot()
-                if any(not any(vehicle.id == vehicle_id and vehicle.engine_id == train_engine.id
+                if any(not any(vehicle.id == vehicle_id and vehicle.engine_id == replacement_source_engine_id
                                for vehicle in state.vehicles[:state.vehicle_count]) for vehicle_id in depot_mass_source_ids):
                     raise RuntimeError("Depot mass-autoreplace QueryCost changed one of its source trains")
                 target_count_before_mass = sum(1 for vehicle in state.vehicles[:state.vehicle_count]
                                                if vehicle.owner == state.local_company and vehicle.vehicle_type == 0 and
-                                               vehicle.role_flags & 0x01 and vehicle.engine_id == replacement_target.id and
+                                               vehicle.role_flags & 0x01 and vehicle.engine_id == replacement_target_id and
                                                vehicle.x // 16 == depot_tile[0] and vehicle.y // 16 == depot_tile[1])
                 mass_result, mass_error, mass_cost, _ = request_command(109, 0, mass_source_ids[0], 0)
                 if mass_result != 1 or mass_cost != mass_quote_cost:
                     raise RuntimeError(f"OpenTTD depot mass-autoreplace failed or diverged from its quote: {mass_result}/{mass_error}, cost={mass_cost}, quote={mass_quote_cost}")
                 wait_for_fleet_state(
-                    lambda: all(not any(vehicle.id == vehicle_id and vehicle.engine_id == train_engine.id
+                    lambda: all(not any(vehicle.id == vehicle_id and vehicle.engine_id == replacement_source_engine_id
                                         for vehicle in state.vehicles[:state.vehicle_count])
                                 for vehicle_id in depot_mass_source_ids),
                     f"depot mass-autoreplace changed all source engines {depot_mass_source_ids}")
                 request_fleet_snapshot()
                 mass_outputs = [vehicle for vehicle in state.vehicles[:state.vehicle_count]
                                 if vehicle.owner == state.local_company and vehicle.vehicle_type == 0 and
-                                vehicle.role_flags & 0x01 and vehicle.engine_id == replacement_target.id and
+                                vehicle.role_flags & 0x01 and vehicle.engine_id == replacement_target_id and
                                 vehicle.x // 16 == depot_tile[0] and vehicle.y // 16 == depot_tile[1]]
                 if len(mass_outputs) < target_count_before_mass + len(depot_mass_source_ids):
                     raise RuntimeError(f"OpenTTD mass replacement did not publish replacements for every source: sources={depot_mass_source_ids}, target_count_before={target_count_before_mass}, outputs={[vehicle.id for vehicle in mass_outputs]}")
                 print(f"PASS: native depot mass-autoreplace quote={mass_quote_cost} matched individual quotes {individual_quote_costs}; replaced {len(depot_mass_source_ids)} trains at aggregate cost={mass_cost}")
                 remove_scope_rule_result, remove_scope_rule_error, _, _ = request_command(
-                    76, 0, 0xFFFD, train_engine.id, command_width=0xFFFF)
+                    76, 0, 0xFFFD, replacement_source_engine_id, command_width=0xFFFF)
                 if remove_scope_rule_result != 1:
                     raise RuntimeError(f"OpenTTD rejected removal of temporary autoreplace rule: {remove_scope_rule_result}/{remove_scope_rule_error}")
 
