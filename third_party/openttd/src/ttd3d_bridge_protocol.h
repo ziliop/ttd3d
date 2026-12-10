@@ -23,11 +23,11 @@ static_assert(IsCurrentMultiplayerAttempt(1, 1));
 static_assert(!IsCurrentMultiplayerAttempt(1, 2));
 static_assert(!IsCurrentMultiplayerAttempt(0, 0));
 
-inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v159.MultiplayerSearchGeneration";
-inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v159.MultiplayerSearchGeneration.RequestMutex";
-inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v159.MultiplayerSearchGeneration.ServerMutex";
+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v160.TownEditorCommands";
+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v160.TownEditorCommands.RequestMutex";
+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v160.TownEditorCommands.ServerMutex";
 inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-inline constexpr uint32_t VERSION = 159;
+inline constexpr uint32_t VERSION = 160;
 /** request_argument bit used by native build requests that should only quote QueryCost. */
 inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
 inline constexpr uint32_t REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1u << 31;
@@ -296,6 +296,8 @@ enum class RequestKind : uint32_t {
 	SetScriptSetting = 130,
 	ConfirmedQuit = 131,
 	RenameTown = 132,
+	ExpandTown = 133,
+	DeleteTown = 134,
 };
 
 inline constexpr uint32_t MAX_SCRIPT_RECORDS = 64;
