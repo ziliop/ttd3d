@@ -4630,19 +4630,30 @@ RegisterGS(Ttd3dSmokeGS());
                     if reset_detail.valid != 1 or not reset_name or reset_name == rename_probe:
                         raise RuntimeError(f"Native TownDetail did not restore a generated name: {reset_name!r}")
                     print(f"PASS: Scenario Editor RenameTown changed {generated_town_name!r} to {actual_renamed_name!r}, then blank reset restored native generated name {reset_name!r}")
-                    before_expand = request_town_detail(editor_town_id)
-                    expand_result, expand_error, _, _ = request_command(133, 0, editor_town_id, 0)
+                    disposable_town_result, disposable_town_error, _, _ = request_command(62, 0, 32, 32)
+                    if disposable_town_result != 1:
+                        raise RuntimeError(f"Could not create a disposable town for native deletion: {disposable_town_error:#x}")
+                    _, towns_after_disposable = request_entity_directory(kind=3, limit=64)
+                    disposable_town = next((row for row in towns_after_disposable
+                                            if row.kind == 3 and row.id != editor_town_id), None)
+                    if disposable_town is None:
+                        raise RuntimeError("Scenario Editor disposable town did not appear for deletion")
+                    disposable_town_id = disposable_town.id
+                    before_expand = request_town_detail(disposable_town_id)
+                    expand_result, expand_error, _, _ = request_command(133, 0, disposable_town_id, 0)
                     if expand_result != 1:
                         raise RuntimeError(f"Scenario Editor ExpandTown failed: {expand_result}/{expand_error:#x}")
-                    after_expand = request_town_detail(editor_town_id)
+                    after_expand = request_town_detail(disposable_town_id)
                     if after_expand.valid != 1 or after_expand.num_houses <= before_expand.num_houses or after_expand.population <= before_expand.population:
                         raise RuntimeError("Scenario Editor ExpandTown did not increase authoritative native town houses and population")
-                    delete_result, delete_error, _, _ = request_command(134, 0, editor_town_id, 0)
+                    delete_result, delete_error, _, _ = request_command(134, 0, disposable_town_id, 0)
                     if delete_result != 1:
                         raise RuntimeError(f"Scenario Editor DeleteTown failed for disposable town: {delete_result}/{delete_error:#x}")
-                    if request_town_detail(editor_town_id).valid != 0:
+                    if request_town_detail(disposable_town_id).valid != 0:
                         raise RuntimeError("Scenario Editor DeleteTown left the deleted town valid in native detail lookup")
-                    print("PASS: Scenario Editor ExpandTown and DeleteTown executed through native commands; deleted town detail was invalidated")
+                    if request_town_detail(editor_town_id).valid != 1:
+                        raise RuntimeError("Town retained for industry placement was unexpectedly deleted")
+                    print("PASS: Scenario Editor ExpandTown used OpenTTD's grow_amount=0 default; DeleteTown removed only the disposable town and preserved the industry fixture town")
                     request_snapshot(64, 64)
                     industry_sites = [type(tile).from_buffer_copy(tile) for tile in state.tiles[:state.tile_count]
                                       if tile.tile_type == 0 and tile.x > 2 and tile.y > 2 and
