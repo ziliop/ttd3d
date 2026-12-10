@@ -23,6 +23,13 @@ FText Ttd3dNativeHostInviteCodeStatusText(uint8 CodeState, const FString& Invite
 	}
 }
 
+uint32 Ttd3dNativeCommandTargetEntityId(Ttd3dBridge::RequestKind Kind, int32 RequestX)
+{
+	if (Kind != Ttd3dBridge::RequestKind::DoTownAction && Kind != Ttd3dBridge::RequestKind::RenameTown)
+		return UINT32_MAX;
+	return RequestX >= 0 ? static_cast<uint32>(RequestX) : UINT32_MAX;
+}
+
 static bool IsAllowedNativeGameOptionName(const FString& Name)
 {
 	static constexpr const TCHAR* Prefixes[] = {
@@ -1057,6 +1064,34 @@ bool FTtdOpenTTDClient::RequestDoTownAction(uint32 TownId, uint8 Action, bool bQ
 	const uint32 Arg = static_cast<uint32>(Action) | (bQuoteOnly ? Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY : 0u);
 	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::DoTownAction,
 		static_cast<int32>(TownId), 0, Arg);
+}
+
+bool FTtdOpenTTDClient::RequestRenameTown(uint32 TownId, const FString& Name)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || TownId > UINT16_MAX) return false;
+	FTCHARToUTF8 Utf8Name(*Name);
+	const int32 NameLength = Utf8Name.Length();
+	if (NameLength < 0 || NameLength >= static_cast<int32>(sizeof(SharedState->request_filename)) ||
+		std::memchr(Utf8Name.Get(), 0, NameLength) != nullptr) return false;
+	if (!AcquireRequestMutex()) return false;
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = static_cast<int32>(TownId);
+	SharedState->request_y = 0;
+	SharedState->request_width = 0;
+	SharedState->request_height = 0;
+	SharedState->request_argument = 0;
+	FMemory::Memzero(SharedState->request_filename, sizeof(SharedState->request_filename));
+	if (NameLength > 0) FMemory::Memcpy(SharedState->request_filename, Utf8Name.Get(), NameLength);
+	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::RenameTown);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Ttd3dBridge::RequestKind::RenameTown;
+	return true;
+#endif
 }
 
 bool FTtdOpenTTDClient::RequestObjectSpecs(uint32 Offset, uint32 Limit)
@@ -2725,9 +2760,13 @@ bool FTtdOpenTTDClient::TryConsumeCommand(FTtdOpenTTDCommandResult& OutResult)
 	if (OutstandingKind == Ttd3dBridge::RequestKind::ReplaceVehicle ||
 		OutstandingKind == Ttd3dBridge::RequestKind::ReplaceDepotVehicles)
 		OutResult.VehicleId = SharedState->request_x >= 0 ? static_cast<uint32>(SharedState->request_x) : UINT32_MAX;
+	if (OutstandingKind == Ttd3dBridge::RequestKind::DoTownAction ||
+		OutstandingKind == Ttd3dBridge::RequestKind::RenameTown)
+	{
+		OutResult.TargetEntityId = Ttd3dNativeCommandTargetEntityId(OutstandingKind, SharedState->request_x);
+	}
 	if (OutstandingKind == Ttd3dBridge::RequestKind::DoTownAction)
 	{
-		OutResult.TargetEntityId = SharedState->request_x >= 0 ? static_cast<uint32>(SharedState->request_x) : UINT32_MAX;
 		OutResult.ActionIndex = static_cast<uint8>(SharedState->request_argument & 0xFFu);
 	}
 	if (OutstandingKind == Ttd3dBridge::RequestKind::BuildCanalLine) {

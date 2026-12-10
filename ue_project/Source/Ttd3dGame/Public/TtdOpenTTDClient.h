@@ -6,6 +6,7 @@
 
 /** Format OpenTTD's host invite-code lifecycle for the multiplayer HUD. */
 FText Ttd3dNativeHostInviteCodeStatusText(uint8 CodeState, const FString& InviteCode);
+uint32 Ttd3dNativeCommandTargetEntityId(Ttd3dBridge::RequestKind Kind, int32 RequestX);
 
 struct FTtdOpenTTDNewGameOptions
 {
@@ -362,6 +363,7 @@ public:
 	bool RequestTownDetail(uint32 TownId);
 	bool RequestIndustryDetail(uint32 IndustryId);
 	bool RequestDoTownAction(uint32 TownId, uint8 Action, bool bQuoteOnly = false);
+	bool RequestRenameTown(uint32 TownId, const FString& Name);
 	bool RequestObjectSpecs(uint32 Offset = 0, uint32 Limit = Ttd3dBridge::MAX_OBJECT_SPECS);
 	bool RequestNewGRFCatalog(uint8 Kind, uint32 Offset = 0, uint32 Limit = Ttd3dBridge::MAX_NEWGRF_RECORDS);
 	bool RequestNewGRFParameters(uint32 ActiveGRFIndex, uint32 Offset = 0, uint32 Limit = Ttd3dBridge::MAX_NEWGRF_PARAMETERS);

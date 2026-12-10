@@ -194,3 +194,8 @@ Do not use the current foreground Unreal process as evidence for recent source: 
 ## Settings catalog follow-up correction
 
 The v145/v146 entries above preserve the plan as it stood at that time; their descriptor-catalog follow-up is complete. The merged catalog publishes 360 integer/boolean descriptors across game, client and company scopes, including native current/default/new-game values, localized title/help, bounded dropdown labels, native editability and authority semantics. The remaining typed-catalog gap is native string/list/key-binding handling. The current bounded string slice adds only `network.client_name`; other string descriptors (including credentials and server identity), list settings, key-binding persistence, and complete reset/apply/persistence workflows remain follow-ups.
+
+
+## v304 Scenario Editor town rename
+
+Protocol v156 adds bridge support for town rename/reset through OpenTTD RenameTown, preserving the native Deity+Server command contract. The bridge accepts the action only in the local Scenario Editor and rejects networked sessions. Unreal enables the town name field only in editor mode; successful commands refresh native town detail and the directory. Smoke verifies exact name readback, a long multibyte name whose UTF-8 detail snapshot is byte-bounded, blank reset to a generated name, normal-game rejection without mutation, and dedicated-server rejection. The UI keeps the requested value until the native detail response arrives, then displays that authoritative bounded value. Live Unreal text entry and broader editor workflows remain open.

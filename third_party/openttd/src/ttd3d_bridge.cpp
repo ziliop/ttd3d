@@ -2875,6 +2875,46 @@ void ProcessDoTownActionCommand(int32_t sequence) noexcept
 	});
 }
 
+void ProcessRenameTownCommand(int32_t sequence) noexcept
+{
+	const int32_t town_value = shared_state->request_x;
+	const char *name_end = static_cast<const char *>(std::memchr(
+		shared_state->request_filename, '\0', sizeof(shared_state->request_filename)));
+	shared_state->command_result = 0;
+	shared_state->command_cost = 0;
+	shared_state->command_error = INVALID_STRING_ID.base();
+	shared_state->command_extra_error = INVALID_STRING_ID.base();
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+	if (_networking) {
+		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+		PublishCommandResponse(sequence);
+		return;
+	}
+	if (_game_mode != GameMode::Editor || name_end == nullptr ||
+		town_value < 0 || town_value > UINT16_MAX) {
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		PublishCommandResponse(sequence);
+		return;
+	}
+	const size_t name_length = static_cast<size_t>(name_end - shared_state->request_filename);
+	if (name_length >= Ttd3dBridge::MAX_VEHICLE_NAME_BYTES) {
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		PublishCommandResponse(sequence);
+		return;
+	}
+	const TownID town_id{static_cast<uint16_t>(town_value)};
+	if (Town::GetIfValid(town_id) == nullptr) {
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		PublishCommandResponse(sequence);
+		return;
+	}
+	const std::string name(shared_state->request_filename, name_length);
+	const CommandCost estimate = Command<Commands::RenameTown>::Do(DoCommandFlag::QueryCost, town_id, name);
+	PostNativeCommand(sequence, estimate, [&](auto callback) {
+		return Command<Commands::RenameTown>::Post(callback, town_id, name);
+	});
+}
+
 void ProcessListNewGRFs(int32_t sequence) noexcept
 {
 	const uint32_t kind = static_cast<uint32_t>(std::max(shared_state->request_y, 0));
@@ -5645,6 +5685,8 @@ void ProcessRequest() noexcept
 		ProcessQueryIndustryDetail(request_sequence);
 	} else if (kind == Ttd3dBridge::RequestKind::DoTownAction) {
 		ProcessDoTownActionCommand(request_sequence);
+	} else if (kind == Ttd3dBridge::RequestKind::RenameTown) {
+		ProcessRenameTownCommand(request_sequence);
 	} else if (kind == Ttd3dBridge::RequestKind::ListObjectSpecs) {
 		CopyNativeObjectSpecs(static_cast<uint32_t>(std::max(shared_state->request_x, 0)),
 			std::clamp(shared_state->request_argument, 1u, Ttd3dBridge::MAX_OBJECT_SPECS));
