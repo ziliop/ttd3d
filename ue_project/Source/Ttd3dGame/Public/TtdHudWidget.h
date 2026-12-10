@@ -16,6 +16,7 @@ public:
     SLATE_END_ARGS()
 
     void Construct(const FArguments& InArgs);
+    virtual void Tick(const FGeometry& AllottedGeometry, double InCurrentTime, float InDeltaTime) override;
     virtual bool SupportsKeyboardFocus() const override { return true; }
     virtual FReply OnFocusReceived(const FGeometry& MyGeometry, const FFocusEvent& InFocusEvent) override;
     virtual FReply OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& InKeyEvent) override;
@@ -219,6 +220,7 @@ private:
     enum class ENativeTitlePage : uint8 { Home, NewGame, Scenario, Multiplayer, HighScores };
     mutable ENativeTitlePage NativeTitlePage = ENativeTitlePage::Home;
     TSharedPtr<class SButton> NativeTitleFirstButton;
+    bool bNativeTitleWasVisible = false;
     bool StartNativeTitleNewGame();
     TSharedPtr<class SEditableTextBox> NativeSaveNameBox;
     TSharedPtr<class SEditableTextBox> NativeMultiplayerAddressBox;

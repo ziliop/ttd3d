@@ -8200,6 +8200,20 @@ FReply STtdHudWidget::OnFocusReceived(const FGeometry& MyGeometry, const FFocusE
     return SCompoundWidget::OnFocusReceived(MyGeometry, InFocusEvent);
 }
 
+void STtdHudWidget::Tick(const FGeometry& AllottedGeometry, double InCurrentTime, float InDeltaTime)
+{
+    SCompoundWidget::Tick(AllottedGeometry, InCurrentTime, InDeltaTime);
+
+    const bool bTitleVisible = GetNativeTitleVisibility() == EVisibility::Visible;
+    if (bTitleVisible && !bNativeTitleWasVisible && NativeTitleFirstButton.IsValid() &&
+        FSlateApplication::IsInitialized())
+    {
+        FSlateApplication::Get().SetKeyboardFocus(
+            NativeTitleFirstButton.ToSharedRef(), EFocusCause::SetDirectly);
+    }
+    bNativeTitleWasVisible = bTitleVisible;
+}
+
 FReply STtdHudWidget::OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& InKeyEvent)
 {
     ATtdPlayerController* PC = OwnerController.Get();
