@@ -13,11 +13,11 @@
 
 namespace Ttd3dBridge {
 
-inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v156.TownRename";
-inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v156.TownRename.RequestMutex";
-inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v156.TownRename.ServerMutex";
+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v157.CargoHistoryCapture";
+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v157.CargoHistoryCapture.RequestMutex";
+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v157.CargoHistoryCapture.ServerMutex";
 inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-inline constexpr uint32_t VERSION = 156;
+inline constexpr uint32_t VERSION = 157;
 /** request_argument bit used by native build requests that should only quote QueryCost. */
 inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
 inline constexpr uint32_t REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1u << 31;
@@ -540,6 +540,11 @@ struct TownDetailRecord {
 	TownCompanyRatingRecord ratings[MAX_TOWN_COMPANY_RATINGS];
 	uint32_t action_count;
 	TownActionRecord actions[MAX_TOWN_ACTIONS];
+	int32_t history_capture_calendar_year;
+	int32_t history_capture_economy_year;
+	uint8_t history_capture_calendar_month;
+	uint8_t history_capture_economy_month;
+	uint8_t history_capture_reserved[2];
 };
 
 struct IndustryProducedCargoRecord {
@@ -611,6 +616,11 @@ struct IndustryDetailRecord {
 	uint32_t accepted_count;
 	IndustryAcceptedCargoRecord accepted[MAX_INDUSTRY_ACCEPTED_CARGOS];
 	uint32_t reserved_tail;
+	int32_t history_capture_calendar_year;
+	int32_t history_capture_economy_year;
+	uint8_t history_capture_calendar_month;
+	uint8_t history_capture_economy_month;
+	uint8_t history_capture_reserved[2];
 };
 
 struct StationCargoRecord {
@@ -1287,10 +1297,10 @@ static_assert(sizeof(TownSuppliedCargoRecord) == 696);
 static_assert(sizeof(TownCargoGoalRecord) == 76);
 static_assert(sizeof(TownCompanyRatingRecord) == 132);
 static_assert(sizeof(TownActionRecord) == 368);
-static_assert(sizeof(TownDetailRecord) == 17024);
+static_assert(sizeof(TownDetailRecord) == 17040);
 static_assert(sizeof(IndustryProducedCargoRecord) == 692);
 static_assert(sizeof(IndustryAcceptedCargoRecord) == 72);
-static_assert(sizeof(IndustryDetailRecord) == 12600);
+static_assert(sizeof(IndustryDetailRecord) == 12612);
 static_assert(sizeof(MultiplayerStatusRecord) == 24);
 static_assert(sizeof(MultiplayerServerRecord) == 336);
 static_assert(sizeof(ScriptRecord) == 520);
@@ -1307,7 +1317,7 @@ static_assert(offsetof(SharedState, vehicles) % alignof(VehicleRecord) == 0);
 static_assert(offsetof(SharedState, vehicle_details) == 3119320);
 static_assert(offsetof(SharedState, groups) == 12949728);
 static_assert(offsetof(SharedState, engine_count) == 18364656);
-static_assert(sizeof(SharedState) == 29082968);
+static_assert(sizeof(SharedState) == 29083000);
 
 } // namespace Ttd3dBridge
 

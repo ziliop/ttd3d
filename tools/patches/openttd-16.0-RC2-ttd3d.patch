@@ -756,10 +756,10 @@ diff --git a/src/openttd.h b/src/openttd.h
  
 diff --git a/src/ttd3d_bridge.cpp b/src/ttd3d_bridge.cpp
 new file mode 100644
-index 0000000..0ce0d28
+index 0000000..1bbcee1
 --- /dev/null
 +++ b/src/ttd3d_bridge.cpp
-@@ -0,0 +1,6758 @@
+@@ -0,0 +1,6768 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -3317,6 +3317,11 @@ index 0000000..0ce0d28
 +	out.growth_days = town->flags.Test(TownFlag::IsGrowing)
 +		? static_cast<uint32_t>(std::max(0, RoundDivSU(static_cast<int>(town->growth_rate) + 1, Ticks::DAY_TICKS)))
 +		: 0u;
++	const auto history_capture_date = TimerGameCalendar::ConvertDateToYMD(TimerGameCalendar::date);
++	out.history_capture_calendar_year = history_capture_date.year.base();
++	out.history_capture_economy_year = TimerGameEconomy::year.base();
++	out.history_capture_calendar_month = static_cast<uint8_t>(history_capture_date.month);
++	out.history_capture_economy_month = static_cast<uint8_t>(TimerGameEconomy::month);
 +	out.flags = flags;
 +	out.noise_reached = town->noise_reached;
 +	out.max_noise = town->MaxTownNoise();
@@ -3518,6 +3523,11 @@ index 0000000..0ce0d28
 +	if (industry->prod_level == PRODLEVEL_CLOSURE) out.flags |= Ttd3dBridge::INDUSTRY_ENTITY_FLAG_CLOSING;
 +	if (stockpiling) out.flags |= Ttd3dBridge::INDUSTRY_ENTITY_FLAG_STOCKPILING;
 +	if (TimerGameEconomy::UsingWallclockUnits()) out.flags |= Ttd3dBridge::INDUSTRY_DETAIL_FLAG_WALLCLOCK_UNITS;
++	const auto history_capture_date = TimerGameCalendar::ConvertDateToYMD(TimerGameCalendar::date);
++	out.history_capture_calendar_year = history_capture_date.year.base();
++	out.history_capture_economy_year = TimerGameEconomy::year.base();
++	out.history_capture_calendar_month = static_cast<uint8_t>(history_capture_date.month);
++	out.history_capture_economy_month = static_cast<uint8_t>(TimerGameEconomy::month);
 +
 +	CopyUtf8Text(out.name, industry->GetCachedName());
 +	if (spec != nullptr) {
@@ -7598,10 +7608,10 @@ index 0000000..99a9a7d
 +#endif // TTD3D_BRIDGE_H
 diff --git a/src/ttd3d_bridge_protocol.h b/src/ttd3d_bridge_protocol.h
 new file mode 100644
-index 0000000..cf24fff
+index 0000000..b84037b
 --- /dev/null
 +++ b/src/ttd3d_bridge_protocol.h
-@@ -0,0 +1,1314 @@
+@@ -0,0 +1,1324 @@
 +/*
 + * TTD3D/OpenTTD local snapshot protocol.
 + * This header is included by both the OpenTTD process and the Unreal client.
@@ -7617,11 +7627,11 @@ index 0000000..cf24fff
 +
 +namespace Ttd3dBridge {
 +
-+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v156.TownRename";
-+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v156.TownRename.RequestMutex";
-+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v156.TownRename.ServerMutex";
++inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v157.CargoHistoryCapture";
++inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v157.CargoHistoryCapture.RequestMutex";
++inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v157.CargoHistoryCapture.ServerMutex";
 +inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-+inline constexpr uint32_t VERSION = 156;
++inline constexpr uint32_t VERSION = 157;
 +/** request_argument bit used by native build requests that should only quote QueryCost. */
 +inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
 +inline constexpr uint32_t REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1u << 31;
@@ -8144,6 +8154,11 @@ index 0000000..cf24fff
 +	TownCompanyRatingRecord ratings[MAX_TOWN_COMPANY_RATINGS];
 +	uint32_t action_count;
 +	TownActionRecord actions[MAX_TOWN_ACTIONS];
++	int32_t history_capture_calendar_year;
++	int32_t history_capture_economy_year;
++	uint8_t history_capture_calendar_month;
++	uint8_t history_capture_economy_month;
++	uint8_t history_capture_reserved[2];
 +};
 +
 +struct IndustryProducedCargoRecord {
@@ -8215,6 +8230,11 @@ index 0000000..cf24fff
 +	uint32_t accepted_count;
 +	IndustryAcceptedCargoRecord accepted[MAX_INDUSTRY_ACCEPTED_CARGOS];
 +	uint32_t reserved_tail;
++	int32_t history_capture_calendar_year;
++	int32_t history_capture_economy_year;
++	uint8_t history_capture_calendar_month;
++	uint8_t history_capture_economy_month;
++	uint8_t history_capture_reserved[2];
 +};
 +
 +struct StationCargoRecord {
@@ -8891,10 +8911,10 @@ index 0000000..cf24fff
 +static_assert(sizeof(TownCargoGoalRecord) == 76);
 +static_assert(sizeof(TownCompanyRatingRecord) == 132);
 +static_assert(sizeof(TownActionRecord) == 368);
-+static_assert(sizeof(TownDetailRecord) == 17024);
++static_assert(sizeof(TownDetailRecord) == 17040);
 +static_assert(sizeof(IndustryProducedCargoRecord) == 692);
 +static_assert(sizeof(IndustryAcceptedCargoRecord) == 72);
-+static_assert(sizeof(IndustryDetailRecord) == 12600);
++static_assert(sizeof(IndustryDetailRecord) == 12612);
 +static_assert(sizeof(MultiplayerStatusRecord) == 24);
 +static_assert(sizeof(MultiplayerServerRecord) == 336);
 +static_assert(sizeof(ScriptRecord) == 520);
@@ -8911,7 +8931,7 @@ index 0000000..cf24fff
 +static_assert(offsetof(SharedState, vehicle_details) == 3119320);
 +static_assert(offsetof(SharedState, groups) == 12949728);
 +static_assert(offsetof(SharedState, engine_count) == 18364656);
-+static_assert(sizeof(SharedState) == 29082968);
++static_assert(sizeof(SharedState) == 29083000);
 +
 +} // namespace Ttd3dBridge
 +

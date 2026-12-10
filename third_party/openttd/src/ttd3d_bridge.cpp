@@ -2555,6 +2555,11 @@ void ProcessQueryTownDetail(int32_t sequence) noexcept
 	out.growth_days = town->flags.Test(TownFlag::IsGrowing)
 		? static_cast<uint32_t>(std::max(0, RoundDivSU(static_cast<int>(town->growth_rate) + 1, Ticks::DAY_TICKS)))
 		: 0u;
+	const auto history_capture_date = TimerGameCalendar::ConvertDateToYMD(TimerGameCalendar::date);
+	out.history_capture_calendar_year = history_capture_date.year.base();
+	out.history_capture_economy_year = TimerGameEconomy::year.base();
+	out.history_capture_calendar_month = static_cast<uint8_t>(history_capture_date.month);
+	out.history_capture_economy_month = static_cast<uint8_t>(TimerGameEconomy::month);
 	out.flags = flags;
 	out.noise_reached = town->noise_reached;
 	out.max_noise = town->MaxTownNoise();
@@ -2756,6 +2761,11 @@ void ProcessQueryIndustryDetail(int32_t sequence) noexcept
 	if (industry->prod_level == PRODLEVEL_CLOSURE) out.flags |= Ttd3dBridge::INDUSTRY_ENTITY_FLAG_CLOSING;
 	if (stockpiling) out.flags |= Ttd3dBridge::INDUSTRY_ENTITY_FLAG_STOCKPILING;
 	if (TimerGameEconomy::UsingWallclockUnits()) out.flags |= Ttd3dBridge::INDUSTRY_DETAIL_FLAG_WALLCLOCK_UNITS;
+	const auto history_capture_date = TimerGameCalendar::ConvertDateToYMD(TimerGameCalendar::date);
+	out.history_capture_calendar_year = history_capture_date.year.base();
+	out.history_capture_economy_year = TimerGameEconomy::year.base();
+	out.history_capture_calendar_month = static_cast<uint8_t>(history_capture_date.month);
+	out.history_capture_economy_month = static_cast<uint8_t>(TimerGameEconomy::month);
 
 	CopyUtf8Text(out.name, industry->GetCachedName());
 	if (spec != nullptr) {
