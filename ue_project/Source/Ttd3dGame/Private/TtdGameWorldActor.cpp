@@ -965,6 +965,13 @@ bool ATtdGameWorldActor::IsNativeBridgeConnected() const
     return NativeOpenTTDClient && NativeOpenTTDClient->IsConnected();
 }
 
+bool ATtdGameWorldActor::HasNativeRuntimeStateForCurrentSession() const
+{
+    return IsNativeBridgeConnected() && NativeSessionEpoch != 0 &&
+        NativeOpenTTDClient->GetConnectedServerEpoch() == NativeSessionEpoch &&
+        bNativeRuntimeStateSeen;
+}
+
 void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
 {
     if (!NativeOpenTTDClient) return;
@@ -2061,8 +2068,8 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                     TEXT("TTD3D received OpenTTD runtime state: protocol=%u epoch=%u mode=%u map=%ux%u company_valid=%d."),
                     Ttd3dBridge::VERSION, NativeSessionEpoch, NewSnapshot.NativeGameMode,
                     NewSnapshot.MapWidth, NewSnapshot.MapHeight, NewSnapshot.bCompanyValid);
-                bNativeRuntimeStateSeen = true;
             }
+            bNativeRuntimeStateSeen = true;
             if (!bNativeOpenTTDViewActive) SetNativeOpenTTDViewActive();
             RefreshNativeTransparencyMode();
             if (NewSnapshot.NativeGameMode == 0)
@@ -3113,6 +3120,7 @@ bool ATtdGameWorldActor::DispatchPendingNativeAction(float DeltaTime)
 
 void ATtdGameWorldActor::InvalidateNativeOpenTTDSession(const FString& Reason)
 {
+    bNativeRuntimeStateSeen = false;
     const int32 CancelledActions = PendingNativeActions.Num();
     PendingNativeActions.Reset();
     NativeTownRenamePendingNames.Reset();
