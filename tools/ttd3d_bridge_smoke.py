@@ -1,4 +1,4 @@
-""Start pinned OpenTTD and verify native snapshots and command authority over shared memory."""
+"""Start pinned OpenTTD and verify native snapshots and command authority over shared memory."""
 
 from __future__ import annotations
 
