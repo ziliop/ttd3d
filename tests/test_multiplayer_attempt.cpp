@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <deque>
+#include <vector>
 
 #include "ttd3d_bridge_protocol.h"
 
@@ -52,4 +53,30 @@ TEST_CASE("Ordinary coordinator failures do not complete a TTD3D search", "[nati
 	REQUIRE(Ttd3dBridge::CurrentMultiplayerServerListingGeneration(pending) == 53);
 	REQUIRE(Ttd3dBridge::PendingMultiplayerServerListingRetryCount(pending) == 1);
 	REQUIRE(Ttd3dBridge::IsTTD3DListingConnectorFailure(53, Ttd3dBridge::CurrentMultiplayerServerListingGeneration(pending)));
+}
+
+TEST_CASE("Established coordinator disconnect before listing terminator fails and drains queued listings", "[native][multiplayer][browser]")
+{
+	std::deque<uint32_t> pending{53, 0, 54};
+	std::vector<uint32_t> failed_generations;
+	// A packet batch can add rows without consuming ownership; the terminator has not arrived yet.
+	REQUIRE(Ttd3dBridge::CurrentMultiplayerServerListingGeneration(pending) == 53);
+	REQUIRE(Ttd3dBridge::PendingMultiplayerServerListingRetryCount(pending) == 3);
+
+	REQUIRE(Ttd3dBridge::ShouldFailMultiplayerListingsOnCoordinatorDisconnect(false));
+	Ttd3dBridge::FailMultiplayerServerListings(pending, [&failed_generations](uint32_t generation) {
+		failed_generations.push_back(generation);
+	});
+	REQUIRE(failed_generations == std::vector<uint32_t>{53, 54});
+	REQUIRE(pending.empty());
+
+	// Hosting connections must keep their existing reconnect path and listing state.
+	REQUIRE_FALSE(Ttd3dBridge::ShouldFailMultiplayerListingsOnCoordinatorDisconnect(true));
+	std::deque<uint32_t> server_pending{77};
+	if (Ttd3dBridge::ShouldFailMultiplayerListingsOnCoordinatorDisconnect(true)) {
+		Ttd3dBridge::FailMultiplayerServerListings(server_pending, [&failed_generations](uint32_t generation) {
+			failed_generations.push_back(generation);
+		});
+	}
+	REQUIRE(Ttd3dBridge::CurrentMultiplayerServerListingGeneration(server_pending) == 77);
 }

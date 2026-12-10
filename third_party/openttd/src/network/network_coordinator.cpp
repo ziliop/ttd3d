@@ -304,7 +304,8 @@ bool ClientNetworkCoordinatorSocketHandler::FailPendingTTD3DListings(uint32_t co
 
 void ClientNetworkCoordinatorSocketHandler::FailAllTTD3DListings()
 {
-	while (!this->ttd3d_listing_generations.empty()) this->CompleteTTD3DListing(false);
+	Ttd3dBridge::FailMultiplayerServerListings(this->ttd3d_listing_generations,
+		[](uint32_t generation) { TTD3DBridge::NotifyMultiplayerServerSearchComplete(0, generation, false); });
 }
 
 bool ClientNetworkCoordinatorSocketHandler::ReceiveGameCoordinatorConnecting(Packet &p)
@@ -847,6 +848,7 @@ void ClientNetworkCoordinatorSocketHandler::SendReceive()
 	}
 
 	if (!_network_server && std::chrono::steady_clock::now() > this->last_activity + IDLE_TIMEOUT) {
+		if (Ttd3dBridge::ShouldFailMultiplayerListingsOnCoordinatorDisconnect(_network_server)) this->FailAllTTD3DListings();
 		this->CloseConnection();
 		return;
 	}
@@ -855,9 +857,19 @@ void ClientNetworkCoordinatorSocketHandler::SendReceive()
 		if (this->ReceivePackets()) {
 			this->last_activity = std::chrono::steady_clock::now();
 		}
+		/* ReceivePacket closes the socket on EOF/reset. In client mode this is a failed listing,
+		 * while server mode still follows SendReceive's existing registration reconnect path. */
+		if (this->sock == INVALID_SOCKET && Ttd3dBridge::ShouldFailMultiplayerListingsOnCoordinatorDisconnect(_network_server)) {
+			this->FailAllTTD3DListings();
+			return;
+		}
 	}
 
 	this->SendPackets();
+	if (this->sock == INVALID_SOCKET && Ttd3dBridge::ShouldFailMultiplayerListingsOnCoordinatorDisconnect(_network_server)) {
+		this->FailAllTTD3DListings();
+		return;
+	}
 
 	for (const auto &[token, families] : this->stun_handlers) {
 		for (const auto &[family, stun_handler] : families) {

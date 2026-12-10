@@ -1300,9 +1300,9 @@ Verification: OpenTTD 16.0-RC2 Win64 Release build, focused lifecycle test (1 ca
 
 ## v159 Native multiplayer search-generation fencing
 
-The bridge mapping advances from v158 to v159 with a search-generation field. Internet and LAN callbacks carry both source and generation; stale searches cannot replace the active result state, and paging requests are rejected when their generation is no longer current. Coordinator results carry a listing generation, with native UI listings kept in FIFO order alongside TTD3D requests. A failed ordinary connector drops only its own leading native listing and retries queued work under the next request's generation.
+The bridge mapping advances from v158 to v159 with a search-generation field. Internet and LAN callbacks carry both source and generation; stale searches cannot replace the active result state, and paging requests are rejected when their generation is no longer current. Coordinator results carry a listing generation, with native UI listings kept in FIFO order alongside TTD3D requests. A failed ordinary connector drops only its own leading native listing and retries queued work under the next request's generation. An established client socket EOF/reset or idle timeout fails and drains queued listings; hosting sockets retain OpenTTD's existing reconnect path.
 
-Verification: OpenTTD 16.0-RC2 Win64 Release, Unreal `Ttd3dGame` and `Ttd3dGameEditor` Win64 Development builds, and the focused native multiplayer lifecycle/browser suite pass. Smoke CLI and ABI-layout checks pass; the integration patch applies in both directions and matches regenerated output byte-for-byte. Live coordinator/LAN query and retry acceptance remains unverified.
+Verification: OpenTTD 16.0-RC2 Win64 Release and Unreal `Ttd3dGame` / `Ttd3dGameEditor` Win64 Development builds pass. Focused native multiplayer lifecycle/browser tests pass (4 cases / 21 assertions), including disconnect-before-terminator queue draining and preserving the server reconnect queue. Smoke CLI and ABI-layout checks pass; the integration patch applies in both directions and matches regenerated output byte-for-byte. Live coordinator/LAN query and retry acceptance remains unverified.
 
 ## v305 Native cargo-history snapshot alignment and rollup conformance
 
