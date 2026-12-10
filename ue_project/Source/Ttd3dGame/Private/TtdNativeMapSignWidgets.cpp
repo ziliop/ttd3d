@@ -299,12 +299,19 @@ void STtdHudWidget::UpdateNativeMapSignWidgets()
         RefreshNativeMapSignList();
 
     const uint32 SignId = PC ? PC->OpenNativeMapSignId : Ttd3dBridge::MAP_SIGN_NONE;
-    if (SignId != FocusedNativeMapSignId && SignId != Ttd3dBridge::MAP_SIGN_NONE &&
-        !bShowQuitConfirmation && NativeMapSignNameBox.IsValid() && FSlateApplication::IsInitialized())
+    if (SignId != FocusedNativeMapSignId && !bShowQuitConfirmation &&
+        NativeMapSignNameBox.IsValid() && FSlateApplication::IsInitialized())
     {
-        FSlateApplication::Get().SetKeyboardFocus(NativeMapSignNameBox.ToSharedRef(), EFocusCause::SetDirectly);
+        if (SignId != Ttd3dBridge::MAP_SIGN_NONE)
+        {
+            FSlateApplication::Get().SetKeyboardFocus(NativeMapSignNameBox.ToSharedRef(), EFocusCause::SetDirectly);
+        }
+        else if (NativeMapSignNameBox->HasAnyUserFocusOrFocusedDescendants())
+        {
+            FSlateApplication::Get().SetKeyboardFocus(SharedThis(this), EFocusCause::SetDirectly);
+        }
+        FocusedNativeMapSignId = SignId;
     }
-    FocusedNativeMapSignId = SignId;
 }
 
 void STtdHudWidget::RefreshNativeMapSignList()
