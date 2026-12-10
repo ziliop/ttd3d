@@ -1603,6 +1603,73 @@ RegisterGS(Ttd3dSmokeGS());
                         raise RuntimeError("OpenTTD did not clear the shared host password after accepting it")
                     if not state.multiplayer_client_count:
                         raise RuntimeError("Generated-world host did not publish its local client roster")
+
+                    def wait_for_host_company(expected_company: int, action: str) -> None:
+                        deadline = time.monotonic() + 10
+                        while time.monotonic() < deadline:
+                            intro_request(64)
+                            local_rows = [row for row in state.multiplayer_clients[:state.multiplayer_client_count]
+                                          if row.flags & 1]
+                            if len(local_rows) != 1:
+                                raise RuntimeError(f"OpenTTD host roster exposed {len(local_rows)} local clients after {action}")
+                            if local_rows[0].company_id == expected_company:
+                                return
+                            time.sleep(0.1)
+                        raise TimeoutError(
+                            f"OpenTTD host did not apply {action}: expected company {expected_company:#x}, "
+                            f"actual={local_rows[0].company_id:#x}")
+
+                    local_rows = [row for row in state.multiplayer_clients[:state.multiplayer_client_count]
+                                  if row.flags & 1]
+                    if len(local_rows) != 1:
+                        raise RuntimeError(f"Generated-world host roster exposed {len(local_rows)} local clients")
+                    if local_rows[0].company_id == 0xFF:
+                        if not state.multiplayer_can_create_company:
+                            raise RuntimeError("Hosted spectator could not create a company for the local move fixture")
+                        intro_request(121)
+                        if state.command_result != 1:
+                            raise RuntimeError("OpenTTD rejected initial hosted local company creation")
+                        initial_company_deadline = time.monotonic() + 15
+                        while time.monotonic() < initial_company_deadline:
+                            intro_request(64)
+                            local_rows = [row for row in state.multiplayer_clients[:state.multiplayer_client_count]
+                                          if row.flags & 1]
+                            if len(local_rows) == 1 and local_rows[0].company_id != 0xFF:
+                                break
+                            time.sleep(0.1)
+                        else:
+                            raise TimeoutError("OpenTTD did not authoritatively assign its hosted player to a starting company")
+                    original_host_company = local_rows[0].company_id
+                    intro_request(120, argument=0xFF)
+                    if state.command_result != 1:
+                        raise RuntimeError("OpenTTD rejected the hosted local player's spectate request")
+                    wait_for_host_company(0xFF, "spectate")
+                    if not state.multiplayer_can_create_company:
+                        raise RuntimeError("Hosted spectator could not create a company for the local move fixture")
+                    intro_request(121)
+                    if state.command_result != 1:
+                        raise RuntimeError("OpenTTD rejected hosted local company creation")
+                    company_deadline = time.monotonic() + 15
+                    created_host_company = None
+                    while time.monotonic() < company_deadline:
+                        intro_request(64)
+                        local_rows = [row for row in state.multiplayer_clients[:state.multiplayer_client_count]
+                                      if row.flags & 1]
+                        if len(local_rows) == 1 and local_rows[0].company_id != 0xFF:
+                            created_host_company = local_rows[0].company_id
+                            break
+                        time.sleep(0.1)
+                    if created_host_company is None or created_host_company == original_host_company:
+                        raise TimeoutError("OpenTTD did not authoritatively assign the hosted player to its new company")
+                    intro_request(120, argument=original_host_company)
+                    if state.command_result != 1:
+                        raise RuntimeError("OpenTTD rejected the hosted local player's join request")
+                    wait_for_host_company(original_host_company, "join")
+                    intro_request(120, argument=0xFF)
+                    if state.command_result != 1:
+                        raise RuntimeError("OpenTTD rejected the hosted local player's return to spectators")
+                    wait_for_host_company(0xFF, "return to spectators")
+                    print("PASS: hosted local player moved between company and spectators through native server authority")
                     with socket.create_connection(("127.0.0.1", host_fixture_port), timeout=2):
                         pass
                     intro_request(124)
