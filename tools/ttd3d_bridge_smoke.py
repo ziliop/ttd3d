@@ -4161,21 +4161,21 @@ RegisterGS(Ttd3dSmokeGS());
                             raise RuntimeError("OpenTTD did not confirm the native pause before quote comparison")
                     yield
                 finally:
-                    if was_paused:
-                        request_snapshot()
-                        if state.native_paused != 1:
-                            raise RuntimeError("Quote check changed the caller's already-paused native game state")
-                    else:
-                        # Always send the idempotent native unpause command, even
-                        # if pause acknowledgement or the quoted assertion failed.
-                        resume_result, resume_error, _, _ = request_command(12, 0, 0, 0)
-                        if resume_result != 1:
-                            raise RuntimeError(
-                                f"Could not restore native simulation after quote check: {resume_result}/{resume_error:#x}"
-                            )
-                        request_snapshot()
-                        if state.native_paused != 0:
-                            raise RuntimeError("OpenTTD remained paused after restoring the quote check state")
+                    # Force the original state even if acquiring the pause timed
+                    # out or the quote/assertion failed partway through.
+                    restore_argument = 1 if was_paused else 0
+                    restore_result, restore_error, _, _ = request_command(12, restore_argument, 0, 0)
+                    if restore_result != 1:
+                        raise RuntimeError(
+                            "Could not restore native pause state after quote check: "
+                            f"{restore_result}/{restore_error:#x}, expected paused={int(was_paused)}"
+                        )
+                    request_snapshot()
+                    if bool(state.native_paused) != was_paused:
+                        raise RuntimeError(
+                            "OpenTTD did not restore the caller's pause state after quote check: "
+                            f"expected={int(was_paused)}, observed={state.native_paused}"
+                        )
 
             def verify_native_quote(kind: int, argument: int, x: int, y: int,
                                     footprint: list[tuple[int, int]], label: str,
