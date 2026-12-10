@@ -18,6 +18,7 @@
 #include "../settings_type.h"
 #include "../ttd3d_bridge.h"
 #include "network_internal.h"
+#include "network_gamelist.h"
 #include "network_udp.h"
 
 #include "core/udp.h"
@@ -26,6 +27,7 @@
 
 static bool _network_udp_server;         ///< Is the UDP server started?
 static uint16_t _network_udp_broadcast;    ///< Timeout for the UDP broadcasts.
+static uint32_t ttd3d_udp_search_generation = 0;
 
 /** Some information about a socket, which exists before the actual socket has been created to provide locking and the likes. */
 struct UDPSocket {
@@ -92,7 +94,8 @@ void ClientNetworkUDPSocketHandler::ReceiveServerResponse(Packet &, NetworkAddre
 {
 	Debug(Facility::Net, Severity::Notice, "Server response from {}", client_addr.GetAddressAsString());
 
-	NetworkAddServer(client_addr.GetAddressAsString(false), false, true);
+	NetworkGame *game = NetworkAddServer(client_addr.GetAddressAsString(false), false, true);
+	if (game != nullptr) game->ttd3d_search_generation = ttd3d_udp_search_generation;
 }
 
 /**
@@ -110,15 +113,19 @@ static void NetworkUDPBroadCast(NetworkUDPSocketHandler &socket)
 }
 
 /** Find all servers */
-void NetworkUDPSearchGame()
+void NetworkUDPSearchGame(uint32_t ttd3d_generation)
 {
-	/* We are still searching.. */
-	if (_network_udp_broadcast > 0) return;
+	/* We are still searching; treat a new native request as joining this LAN scan. */
+	if (_network_udp_broadcast > 0) {
+		if (ttd3d_generation != 0) ttd3d_udp_search_generation = ttd3d_generation;
+		return;
+	}
 
 	Debug(Facility::Net, Severity::Notice, "Searching server");
 
 	NetworkUDPBroadCast(*_udp_client.socket);
 	_network_udp_broadcast = 300; // Stay searching for 300 ticks
+	ttd3d_udp_search_generation = ttd3d_generation;
 }
 
 /** Initialize the whole UDP bit. */
@@ -165,7 +172,7 @@ void NetworkBackgroundUDPLoop()
 	} else {
 		_udp_client.ReceivePackets();
 		if (_network_udp_broadcast > 0 && --_network_udp_broadcast == 0) {
-			TTD3DBridge::NotifyMultiplayerServerSearchComplete(1, true);
+			TTD3DBridge::NotifyMultiplayerServerSearchComplete(1, ttd3d_udp_search_generation, true);
 		}
 	}
 }

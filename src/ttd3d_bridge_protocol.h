@@ -23,11 +23,11 @@ static_assert(IsCurrentMultiplayerAttempt(1, 1));
 static_assert(!IsCurrentMultiplayerAttempt(1, 2));
 static_assert(!IsCurrentMultiplayerAttempt(0, 0));
 
-inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v158.MultiplayerAttemptFence";
-inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v158.MultiplayerAttemptFence.RequestMutex";
-inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v158.MultiplayerAttemptFence.ServerMutex";
+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v159.MultiplayerSearchGeneration";
+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v159.MultiplayerSearchGeneration.RequestMutex";
+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v159.MultiplayerSearchGeneration.ServerMutex";
 inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-inline constexpr uint32_t VERSION = 158;
+inline constexpr uint32_t VERSION = 159;
 /** request_argument bit used by native build requests that should only quote QueryCost. */
 inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
 inline constexpr uint32_t REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1u << 31;
@@ -943,6 +943,16 @@ enum class MultiplayerServerSource : uint32_t {
 	LAN = 1,
 };
 
+constexpr bool IsCurrentMultiplayerServerSearchCompletion(uint32_t expected_source, uint32_t expected_generation,
+		uint32_t callback_source, uint32_t callback_generation)
+{
+	return expected_generation != 0 && expected_source == callback_source && expected_generation == callback_generation;
+}
+
+static_assert(IsCurrentMultiplayerServerSearchCompletion(0, 9, 0, 9));
+static_assert(!IsCurrentMultiplayerServerSearchCompletion(0, 9, 0, 8));
+static_assert(!IsCurrentMultiplayerServerSearchCompletion(1, 9, 0, 9));
+
 inline constexpr uint32_t MULTIPLAYER_SERVER_FLAG_REFRESHING = 1u << 0;
 inline constexpr uint32_t MULTIPLAYER_SERVER_FLAG_VERSION_COMPATIBLE = 1u << 1;
 inline constexpr uint32_t MULTIPLAYER_SERVER_FLAG_CONTENT_COMPATIBLE = 1u << 2;
@@ -1245,6 +1255,7 @@ struct SharedState {
 	MultiplayerStatusRecord multiplayer;
 	uint32_t multiplayer_server_state;
 	uint32_t multiplayer_server_source;
+	uint32_t multiplayer_server_generation;
 	uint32_t multiplayer_server_count;
 	uint32_t multiplayer_server_total_count;
 	uint32_t multiplayer_server_offset;
@@ -1327,7 +1338,7 @@ static_assert(offsetof(SharedState, vehicles) % alignof(VehicleRecord) == 0);
 static_assert(offsetof(SharedState, vehicle_details) == 3119320);
 static_assert(offsetof(SharedState, groups) == 12949728);
 static_assert(offsetof(SharedState, engine_count) == 18364656);
-static_assert(sizeof(SharedState) == 29083000);
+static_assert(sizeof(SharedState) == 29083008);
 
 } // namespace Ttd3dBridge
 

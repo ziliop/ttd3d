@@ -102,16 +102,19 @@ public:
 
 /** Connect to the Game Coordinator server. */
 class NetworkCoordinatorConnecter : public TCPConnecter {
+private:
+	uint32_t ttd3d_generation;
+
 public:
 	/**
 	 * Initiate the connecting.
 	 * @param connection_string The address of the Game Coordinator server.
 	 */
-	NetworkCoordinatorConnecter(std::string_view connection_string) : TCPConnecter(connection_string, NETWORK_COORDINATOR_SERVER_PORT) {}
+	NetworkCoordinatorConnecter(std::string_view connection_string, uint32_t generation) : TCPConnecter(connection_string, NETWORK_COORDINATOR_SERVER_PORT), ttd3d_generation(generation) {}
 
 	void OnFailure() override
 	{
-		TTD3DBridge::NotifyMultiplayerServerSearchComplete(0, false);
+		TTD3DBridge::NotifyMultiplayerServerSearchComplete(0, this->ttd3d_generation, false);
 		TTD3DBridge::NotifyHostedInviteCodeUnavailable();
 		_network_coordinator_client.connecting = false;
 		_network_coordinator_client.CloseConnection(true);
@@ -135,12 +138,12 @@ bool ClientNetworkCoordinatorSocketHandler::ReceiveGameCoordinatorError(Packet &
 
 	switch (error) {
 		case NetworkCoordinatorErrorType::Unknown:
-			TTD3DBridge::NotifyMultiplayerServerSearchComplete(0, false);
+			TTD3DBridge::NotifyMultiplayerServerSearchComplete(0, this->ttd3d_listing_generation, false);
 			this->CloseConnection();
 			return false;
 
 		case NetworkCoordinatorErrorType::RegistrationFailed:
-			TTD3DBridge::NotifyMultiplayerServerSearchComplete(0, false);
+			TTD3DBridge::NotifyMultiplayerServerSearchComplete(0, this->ttd3d_listing_generation, false);
 			TTD3DBridge::NotifyHostedInviteCodeUnavailable();
 			ShowErrorMessage(GetEncodedString(STR_NETWORK_ERROR_COORDINATOR_REGISTRATION_FAILED), {}, WarningLevel::Error);
 
@@ -166,7 +169,7 @@ bool ClientNetworkCoordinatorSocketHandler::ReceiveGameCoordinatorError(Packet &
 		}
 
 		case NetworkCoordinatorErrorType::ReuseOfInviteCode:
-			TTD3DBridge::NotifyMultiplayerServerSearchComplete(0, false);
+			TTD3DBridge::NotifyMultiplayerServerSearchComplete(0, this->ttd3d_listing_generation, false);
 			TTD3DBridge::NotifyHostedInviteCodeUnavailable();
 			ShowErrorMessage(GetEncodedString(STR_NETWORK_ERROR_COORDINATOR_REUSE_OF_INVITE_CODE), {}, WarningLevel::Error);
 
@@ -177,7 +180,7 @@ bool ClientNetworkCoordinatorSocketHandler::ReceiveGameCoordinatorError(Packet &
 			return false;
 
 		default:
-			TTD3DBridge::NotifyMultiplayerServerSearchComplete(0, false);
+			TTD3DBridge::NotifyMultiplayerServerSearchComplete(0, this->ttd3d_listing_generation, false);
 			TTD3DBridge::NotifyHostedInviteCodeUnavailable();
 			Debug(Facility::Net, Severity::Critical, "Invalid error type {} received from Game Coordinator", error);
 			this->CloseConnection();
@@ -253,7 +256,7 @@ bool ClientNetworkCoordinatorSocketHandler::ReceiveGameCoordinatorListing(Packet
 	/* End of list; we can now remove all expired items from the list. */
 	if (servers == 0) {
 		NetworkGameListRemoveExpired();
-		TTD3DBridge::NotifyMultiplayerServerSearchComplete(0, true);
+		TTD3DBridge::NotifyMultiplayerServerSearchComplete(0, this->ttd3d_listing_generation, true);
 		return true;
 	}
 
@@ -262,6 +265,7 @@ bool ClientNetworkCoordinatorSocketHandler::ReceiveGameCoordinatorListing(Packet
 
 		/* Now we know the connection string, we can add it to our list. */
 		NetworkGame *item = NetworkGameListAddItem(connection_string);
+		item->ttd3d_search_generation = this->ttd3d_listing_generation;
 
 		/* Clear any existing GRFConfig chain. */
 		ClearGRFConfigList(item->info.grfconfig);
@@ -450,7 +454,7 @@ void ClientNetworkCoordinatorSocketHandler::Connect()
 	this->connecting = true;
 	this->last_activity = std::chrono::steady_clock::now();
 
-	TCPConnecter::Create<NetworkCoordinatorConnecter>(NetworkCoordinatorConnectionString());
+	TCPConnecter::Create<NetworkCoordinatorConnecter>(NetworkCoordinatorConnectionString(), this->ttd3d_listing_generation);
 }
 
 NetworkRecvStatus ClientNetworkCoordinatorSocketHandler::CloseConnection(bool error)
@@ -518,8 +522,9 @@ void ClientNetworkCoordinatorSocketHandler::SendServerUpdate()
 /**
  * Request a listing of all public servers.
  */
-void ClientNetworkCoordinatorSocketHandler::GetListing()
+void ClientNetworkCoordinatorSocketHandler::GetListing(uint32_t generation)
 {
+	this->ttd3d_listing_generation = generation;
 	this->Connect();
 
 	_network_game_list_version++;

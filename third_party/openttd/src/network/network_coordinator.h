@@ -60,7 +60,8 @@ private:
 	std::map<std::string, std::unique_ptr<ClientNetworkTurnSocketHandler>, std::less<>> turn_handlers; ///< Pending TURN handler (if any), stored by token.
 	std::shared_ptr<TCPConnecter> game_connecter{}; ///< Pending connecter to the game server.
 
-	uint32_t newgrf_lookup_table_cursor = 0; ///< Last received cursor for the #GameInfoNewGRFLookupTable updates.
+	uint32_t newgrf_lookup_table_cursor = 0;
+	uint32_t ttd3d_listing_generation = 0; ///< TTD3D identity for the active listing request.
 	GameInfoNewGRFLookupTable newgrf_lookup_table; ///< Table to look up NewGRFs in the GC_LISTING packets.
 
 protected:
@@ -99,7 +100,8 @@ public:
 
 	void Register();
 	void SendServerUpdate();
-	void GetListing();
+	void GetListing(uint32_t generation = 0);
+	uint32_t GetTTD3DListingGeneration() const { return this->ttd3d_listing_generation; }
 
 	void ConnectToServer(std::string_view invite_code, TCPServerConnecter *connecter);
 	void StartTurnConnection(std::string_view token);
