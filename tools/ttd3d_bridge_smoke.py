@@ -1816,14 +1816,20 @@ RegisterGS(Ttd3dSmokeGS());
                     if state.command_result != 1:
                         raise RuntimeError("OpenTTD rejected the hosted local player's join request")
                     wait_for_host_company(original_host_company, "join")
+                    intro_request(136, y=512, expected_map_generation=host_sign_generation)
+                    joined_sign = next((row for row in state.signs[:state.sign_count] if row.id == hosted_sign_id), None)
+                    joined_sign_revision = int(state.sign_revision)
+                    if state.status != 24 or joined_sign is None or not joined_sign.flags & 1:
+                        raise RuntimeError("Hosted company did not receive the existing sign with its edit permission")
                     intro_request(120, argument=0xFF)
                     if state.command_result != 1:
                         raise RuntimeError("OpenTTD rejected the hosted local player's return to spectators")
                     wait_for_host_company(0xFF, "return to spectators")
                     intro_request(136, y=512, expected_map_generation=host_sign_generation)
                     sign = next((row for row in state.signs[:state.sign_count] if row.id == hosted_sign_id), None)
-                    if state.status != 24 or sign is None or sign.flags & 1 or sign.owner != created_host_company or sign.name != b"Hosted sign":
-                        raise RuntimeError("Hosted spectator did not receive the renamed sign and reassigned company owner in read-only form")
+                    if (state.status != 24 or state.sign_revision == joined_sign_revision or sign is None or sign.flags & 1 or
+                            sign.owner != created_host_company or sign.name != b"Hosted sign"):
+                        raise RuntimeError("Hosted spectator did not invalidate the editable sign listing after a role change")
                     intro_request(138, x=hosted_sign_id, y=255, filename="Spectator", argument=state.sign_revision,
                                   expected_map_generation=host_sign_generation)
                     if state.status != 4 or state.command_result != 0 or state.command_error != INVALID_REQUEST:

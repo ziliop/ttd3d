@@ -157,6 +157,7 @@ HANDLE server_mutex_handle = nullptr;
 Ttd3dBridge::SharedState *shared_state = nullptr;
 uint32_t map_generation = 0;
 uint32_t map_sign_revision = 1;
+CompanyID map_sign_view_company = INVALID_OWNER;
 int32_t active_command_sequence = 0;
 int32_t active_load_sequence = 0;
 GRFConfigList staged_newgame_grfs;
@@ -5704,6 +5705,11 @@ void ProcessRequest() noexcept
 	}
 	shared_state->map_generation = map_generation;
 	if (request_sequence == 0 || request_sequence == response_sequence) return;
+	// A role change can alter editability with no change to the sign pool.
+	if (map_sign_view_company != _local_company) {
+		map_sign_view_company = _local_company;
+		NotifyMapSignsChanged();
+	}
 	shared_state->sign_revision = map_sign_revision;
 	const auto kind = static_cast<Ttd3dBridge::RequestKind>(shared_state->request_kind);
 	if (kind == Ttd3dBridge::RequestKind::ListMapSigns) {
