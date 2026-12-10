@@ -1127,10 +1127,8 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeNewsPanel()
         ];
 }
 
-const TArray<int32>& STtdHudWidget::GetNativeMultiplayerServerRows(const FTtdOpenTTDRegionSnapshot& Snapshot) const
+const TArray<int32>& STtdHudWidget::GetNativeMultiplayerServerRows(const FTtdOpenTTDRegionSnapshot& Snapshot, const FString& Filter) const
 {
-    const FString Filter = NativeMultiplayerFilterBox.IsValid()
-        ? NativeMultiplayerFilterBox->GetText().ToString().TrimStartAndEnd() : FString();
     const uint32 Crc = Snapshot.MultiplayerServers.IsEmpty() ? 0 : FCrc::MemCrc32(
         Snapshot.MultiplayerServers.GetData(), Snapshot.MultiplayerServers.Num() * sizeof(Ttd3dBridge::MultiplayerServerRecord));
     if (Crc == NativeMultiplayerServerRowsCrc && Snapshot.MultiplayerServerOffset == NativeMultiplayerServerRowsOffset &&
@@ -1231,13 +1229,23 @@ FText STtdHudWidget::GetNativeMultiplayerServerSortLabel() const
 
 TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
 {
-    const auto GetSnapshot = [this]() -> const FTtdOpenTTDRegionSnapshot*
+    const TSharedRef<FNativeMultiplayerWidgetControls> Controls = MakeShared<FNativeMultiplayerWidgetControls>();
+    TSharedPtr<SEditableTextBox> AddressBox;
+    TSharedPtr<SEditableTextBox> ClientNameBox;
+    TSharedPtr<SEditableTextBox> PasswordBox;
+    TSharedPtr<SEditableTextBox> ChallengePasswordBox;
+    TSharedPtr<SEditableTextBox> HostNameBox;
+    TSharedPtr<SEditableTextBox> HostPasswordBox;
+    TSharedPtr<SEditableTextBox> FilterBox;
+    TSharedPtr<SEditableTextBox> ChatBox;
+    TSharedPtr<SEditableTextBox> ChatRecipientBox;
+    const auto GetSnapshot = [this, Controls]() -> const FTtdOpenTTDRegionSnapshot*
     {
         const auto* PC = OwnerController.Get();
         const auto* WA = PC ? PC->GetWorldActor() : nullptr;
         return WA && PC->IsNativeOpenTTDViewportMode() ? &WA->GetNativeOpenTTDSnapshot() : nullptr;
     };
-    const auto BuildNewGameOptions = [this]()
+    const auto BuildNewGameOptions = [this, Controls]()
     {
         FTtdOpenTTDNewGameOptions Options;
         Options.MapX = NativeNewGameMapX;
@@ -1265,12 +1273,12 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
         Options.FreeformEdges = bNativeNewGameFreeformEdges ? 1 : 0;
         return Options;
     };
-    const auto IsJoinInProgress = [](Ttd3dBridge::MultiplayerJoinState State)
+    const auto IsJoinInProgress = [Controls](Ttd3dBridge::MultiplayerJoinState State)
     {
         return State >= Ttd3dBridge::MultiplayerJoinState::Connecting &&
             State <= Ttd3dBridge::MultiplayerJoinState::RegisteringCompany;
     };
-    const auto IsNativeClientDisconnected = [this, GetSnapshot, IsJoinInProgress]()
+    const auto IsNativeClientDisconnected = [this, GetSnapshot, IsJoinInProgress, Controls]()
     {
         const auto* Snapshot = GetSnapshot();
         if (!Snapshot) return EVisibility::Collapsed;
@@ -1280,24 +1288,24 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
         return !Snapshot->bNativeNetworking && bCanRetry && !IsJoinInProgress(State)
             ? EVisibility::Visible : EVisibility::Collapsed;
     };
-    const auto IsNativeHostedServer = [GetSnapshot]()
+    const auto IsNativeHostedServer = [GetSnapshot, Controls]()
     {
         const auto* Snapshot = GetSnapshot();
         return Snapshot && Snapshot->bNativeNetworking && Snapshot->bNativeNetworkServer
             ? EVisibility::Visible : EVisibility::Collapsed;
     };
-    const auto IsNativeHostStartAvailable = [GetSnapshot, IsNativeClientDisconnected]()
+    const auto IsNativeHostStartAvailable = [GetSnapshot, IsNativeClientDisconnected, Controls]()
     {
         const auto* Snapshot = GetSnapshot();
         return Snapshot && Snapshot->NativeGameMode == 0 && IsNativeClientDisconnected() == EVisibility::Visible
             ? EVisibility::Visible : EVisibility::Collapsed;
     };
-    const auto IsNativeHostSetupVisible = [this, IsNativeHostStartAvailable]()
+    const auto IsNativeHostSetupVisible = [this, IsNativeHostStartAvailable, Controls]()
     {
         return IsNativeHostStartAvailable() == EVisibility::Visible && bShowNativeHostSetup
             ? EVisibility::Visible : EVisibility::Collapsed;
     };
-    const auto GetStatusText = [this, GetSnapshot]() -> FText
+    const auto GetStatusText = [this, GetSnapshot, Controls]() -> FText
     {
         const auto* Snapshot = GetSnapshot();
         if (!Snapshot) return FText::GetEmpty();
@@ -1363,30 +1371,30 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                 : FText::GetEmpty();
         }
     };
-    const auto GetSelectedServer = [this, GetSnapshot]() -> const Ttd3dBridge::MultiplayerServerRecord*
+    const auto GetSelectedServer = [this, GetSnapshot, Controls]() -> const Ttd3dBridge::MultiplayerServerRecord*
     {
         const auto* Snapshot = GetSnapshot();
-        if (!Snapshot || NativeMultiplayerSelectedServerAddress.IsEmpty()) return nullptr;
+        if (!Snapshot || Controls->SelectedServerAddress.IsEmpty()) return nullptr;
         for (const auto& Server : Snapshot->MultiplayerServers)
         {
-            if (NativeMultiplayerRecordString(Server.address, sizeof(Server.address)) == NativeMultiplayerSelectedServerAddress)
+            if (NativeMultiplayerRecordString(Server.address, sizeof(Server.address)) == Controls->SelectedServerAddress)
                 return &Server;
         }
         return nullptr;
     };
-    const auto GetVisibleServerRows = [this, GetSnapshot]() -> const TArray<int32>*
+    const auto GetVisibleServerRows = [this, GetSnapshot, Controls]() -> const TArray<int32>*
     {
         const auto* Snapshot = GetSnapshot();
-        return Snapshot ? &GetNativeMultiplayerServerRows(*Snapshot) : nullptr;
+        return Snapshot ? &GetNativeMultiplayerServerRows(*Snapshot, Controls->FilterBox != nullptr ? Controls->FilterBox->GetText().ToString().TrimStartAndEnd() : FString()) : nullptr;
     };
-    const auto GetJoinEnabled = [this, GetSnapshot, GetSelectedServer]()
+    const auto GetJoinEnabled = [this, GetSnapshot, GetSelectedServer, Controls]()
     {
         const auto* Snapshot = GetSnapshot();
         if (!Snapshot || Snapshot->bNativeNetworking || bNativeMultiplayerJoinQueued) return false;
         const auto State = static_cast<Ttd3dBridge::MultiplayerJoinState>(Snapshot->Multiplayer.state);
         if (State >= Ttd3dBridge::MultiplayerJoinState::Connecting &&
             State <= Ttd3dBridge::MultiplayerJoinState::RegisteringCompany) return false;
-        if (!NativeMultiplayerSelectedServerAddress.IsEmpty())
+        if (!Controls->SelectedServerAddress.IsEmpty())
         {
             const auto* Server = GetSelectedServer();
             if (!Server || Server->status != static_cast<uint32>(Ttd3dBridge::MultiplayerServerStatus::Online) ||
@@ -1394,22 +1402,22 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                 (Server->flags & Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_CONTENT_COMPATIBLE) == 0 ||
                 (Server->clients_max != 0 && Server->clients_on >= Server->clients_max)) return false;
         }
-        return NativeMultiplayerAddressBox.IsValid() && !NativeMultiplayerAddressBox->GetText().IsEmpty() &&
-            NativeMultiplayerClientNameBox.IsValid() && !NativeMultiplayerClientNameBox->GetText().IsEmpty();
+        return Controls->AddressBox != nullptr && !Controls->AddressBox->GetText().IsEmpty() &&
+            Controls->ClientNameBox != nullptr && !Controls->ClientNameBox->GetText().IsEmpty();
     };
-    const auto GetFilteredServerCount = [GetVisibleServerRows]()
+    const auto GetFilteredServerCount = [GetVisibleServerRows, Controls]()
     {
         const auto* Rows = GetVisibleServerRows();
         return Rows ? Rows->Num() : 0;
     };
-    const auto ClearServerSelection = [this]()
+    const auto ClearServerSelection = [this, Controls]()
     {
-        if (NativeMultiplayerAddressBox.IsValid() &&
-            NativeMultiplayerAddressBox->GetText().ToString() == NativeMultiplayerSelectedServerAddress)
-            NativeMultiplayerAddressBox->SetText(FText::GetEmpty());
-        NativeMultiplayerSelectedServerAddress.Reset();
+        if (Controls->AddressBox != nullptr &&
+            Controls->AddressBox->GetText().ToString() == Controls->SelectedServerAddress)
+            Controls->AddressBox->SetText(FText::GetEmpty());
+        Controls->SelectedServerAddress.Reset();
     };
-    const auto GetServerRowText = [this, GetSnapshot](int32 Index, bool bDetails)
+    const auto GetServerRowText = [this, GetSnapshot, Controls](int32 Index, bool bDetails)
     {
         const auto* Snapshot = GetSnapshot();
         if (!Snapshot || !Snapshot->MultiplayerServers.IsValidIndex(Index)) return FText::GetEmpty();
@@ -1443,7 +1451,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                 (Server.flags & Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_PASSWORD) != 0 ? TEXT(" | password required") : TEXT(""),
                 *DateText, *TickText, *Compatibility));
         }
-        const FString SelectedPrefix = Address == NativeMultiplayerSelectedServerAddress ? TEXT("Selected  ") : TEXT("");
+        const FString SelectedPrefix = Address == Controls->SelectedServerAddress ? TEXT("Selected  ") : TEXT("");
         const FString Password = (Server.flags & Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_PASSWORD) != 0 ? TEXT(" | password") : TEXT("");
         const FString Dedicated = (Server.flags & Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_DEDICATED) != 0 ? TEXT(" | dedicated") : TEXT("");
         const FString Refreshing = (Server.flags & Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_REFRESHING) != 0 ? TEXT(" | checking") : TEXT("");
@@ -1457,35 +1465,35 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
         ServerRows->AddSlot().AutoHeight().Padding(0.0f, 1.0f)
         [
             SNew(SButton)
-            .Visibility_Lambda([GetVisibleServerRows, RowIndex]()
+            .Visibility_Lambda([GetVisibleServerRows, RowIndex, Controls]()
             {
                 const auto* Rows = GetVisibleServerRows();
                 return Rows && Rows->IsValidIndex(RowIndex)
                     ? EVisibility::Visible : EVisibility::Collapsed;
             })
-            .OnClicked_Lambda([this, GetSnapshot, GetVisibleServerRows, RowIndex]()
+            .OnClicked_Lambda([this, GetSnapshot, GetVisibleServerRows, RowIndex, Controls]()
             {
                 const auto* Snapshot = GetSnapshot();
                 const auto* Rows = GetVisibleServerRows();
                 if (Snapshot && Rows && Rows->IsValidIndex(RowIndex) &&
-                    Snapshot->MultiplayerServers.IsValidIndex((*Rows)[RowIndex]) && NativeMultiplayerAddressBox.IsValid())
+                    Snapshot->MultiplayerServers.IsValidIndex((*Rows)[RowIndex]) && Controls->AddressBox != nullptr)
                 {
                     const FString Address = NativeMultiplayerRecordString(
                         Snapshot->MultiplayerServers[(*Rows)[RowIndex]].address,
                         sizeof(Snapshot->MultiplayerServers[(*Rows)[RowIndex]].address));
-                    NativeMultiplayerAddressBox->SetText(FText::FromString(Address));
-                    NativeMultiplayerSelectedServerAddress = Address;
+                    Controls->AddressBox->SetText(FText::FromString(Address));
+                    Controls->SelectedServerAddress = Address;
                 }
                 return FReply::Handled();
             })
-            [ SNew(STextBlock).AutoWrapText(true).Text_Lambda([GetServerRowText, GetVisibleServerRows, RowIndex]()
+            [ SNew(STextBlock).AutoWrapText(true).Text_Lambda([GetServerRowText, GetVisibleServerRows, RowIndex, Controls]()
                 {
                     const auto* Rows = GetVisibleServerRows();
                     return Rows && Rows->IsValidIndex(RowIndex) ? GetServerRowText((*Rows)[RowIndex], false) : FText::GetEmpty();
                 }) ]
         ];
     }
-    const auto IsNativeLobbyConnected = [GetSnapshot]()
+    const auto IsNativeLobbyConnected = [GetSnapshot, Controls]()
     {
         const auto* Snapshot = GetSnapshot();
         return Snapshot && Snapshot->Multiplayer.state == static_cast<uint32>(Ttd3dBridge::MultiplayerJoinState::Connected)
@@ -1497,7 +1505,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
         LobbyCompanyRows->AddSlot().AutoHeight().Padding(0.0f, 1.0f)
         [ SNew(SHorizontalBox)
             + SHorizontalBox::Slot().FillWidth(1.0f)
-            [ SNew(STextBlock).Text_Lambda([GetSnapshot, Row]()
+            [ SNew(STextBlock).Text_Lambda([GetSnapshot, Row, Controls]()
                 {
                     const auto* S = GetSnapshot();
                     if (!S || !S->MultiplayerCompanies.IsValidIndex(Row)) return FText::GetEmpty();
@@ -1508,18 +1516,18 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                 }) ]
             + SHorizontalBox::Slot().AutoWidth()
             [ SNew(SButton)
-                .Visibility_Lambda([GetSnapshot, Row, IsNativeLobbyConnected]()
+                .Visibility_Lambda([GetSnapshot, Row, IsNativeLobbyConnected, Controls]()
                 {
                     const auto* S = GetSnapshot();
                     return IsNativeLobbyConnected() == EVisibility::Visible && S && S->MultiplayerCompanies.IsValidIndex(Row)
                         ? EVisibility::Visible : EVisibility::Collapsed;
                 })
-                .IsEnabled_Lambda([GetSnapshot, Row]()
+                .IsEnabled_Lambda([GetSnapshot, Row, Controls]()
                 {
                     const auto* S = GetSnapshot();
                     return S && S->MultiplayerCompanies.IsValidIndex(Row) && (S->MultiplayerCompanies[Row].flags & Ttd3dBridge::MULTIPLAYER_COMPANY_FLAG_CAN_JOIN) != 0;
                 })
-                .OnClicked_Lambda([this, GetSnapshot, Row]()
+                .OnClicked_Lambda([this, GetSnapshot, Row, Controls]()
                 {
                     const auto* S = GetSnapshot();
                     if (S && S->MultiplayerCompanies.IsValidIndex(Row))
@@ -1532,13 +1540,13 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
     for (int32 Row = 0; Row < static_cast<int32>(Ttd3dBridge::MAX_MULTIPLAYER_CLIENTS); ++Row)
     {
         LobbyClientRows->AddSlot().AutoHeight().Padding(0.0f, 1.0f)
-        [ SNew(STextBlock).Visibility_Lambda([GetSnapshot, Row, IsNativeLobbyConnected]()
+        [ SNew(STextBlock).Visibility_Lambda([GetSnapshot, Row, IsNativeLobbyConnected, Controls]()
             {
                 const auto* S = GetSnapshot();
                 return IsNativeLobbyConnected() == EVisibility::Visible && S && S->MultiplayerClients.IsValidIndex(Row)
                     ? EVisibility::Visible : EVisibility::Collapsed;
             })
-            .Text_Lambda([GetSnapshot, Row]()
+            .Text_Lambda([GetSnapshot, Row, Controls]()
             {
                 const auto* S = GetSnapshot();
                 if (!S || !S->MultiplayerClients.IsValidIndex(Row)) return FText::GetEmpty();
@@ -1553,13 +1561,13 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
     for (int32 Row = 0; Row < static_cast<int32>(Ttd3dBridge::MAX_MULTIPLAYER_CHAT_MESSAGES); ++Row)
     {
         LobbyChatRows->AddSlot().AutoHeight().Padding(0.0f, 1.0f)
-        [ SNew(STextBlock).AutoWrapText(true).Visibility_Lambda([GetSnapshot, Row, IsNativeLobbyConnected]()
+        [ SNew(STextBlock).AutoWrapText(true).Visibility_Lambda([GetSnapshot, Row, IsNativeLobbyConnected, Controls]()
             {
                 const auto* S = GetSnapshot();
                 return IsNativeLobbyConnected() == EVisibility::Visible && S && S->MultiplayerChat.IsValidIndex(Row)
                     ? EVisibility::Visible : EVisibility::Collapsed;
             })
-            .ColorAndOpacity_Lambda([GetSnapshot, Row]()
+            .ColorAndOpacity_Lambda([GetSnapshot, Row, Controls]()
             {
                 const auto* S = GetSnapshot();
                 if (!S || !S->MultiplayerChat.IsValidIndex(Row)) return FLinearColor::White;
@@ -1574,51 +1582,51 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                 const uint32 NativeColour = S->MultiplayerChat[Row].colour & 0xFFu;
                 return NativeColour < UE_ARRAY_COUNT(Colors) ? Colors[NativeColour] : FLinearColor::White;
             })
-            .Text_Lambda([GetSnapshot, Row]()
+            .Text_Lambda([GetSnapshot, Row, Controls]()
             {
                 const auto* S = GetSnapshot();
                 return S && S->MultiplayerChat.IsValidIndex(Row)
                     ? FText::FromString(NativeMultiplayerRecordString(S->MultiplayerChat[Row].message, sizeof(S->MultiplayerChat[Row].message))) : FText::GetEmpty();
             }) ];
     }
-    return SNew(SVerticalBox)
+    TSharedRef<SWidget> Widget = SNew(SVerticalBox)
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
-        [ SNew(STextBlock).Visibility_Lambda([GetSnapshot]()
+        [ SNew(STextBlock).Visibility_Lambda([GetSnapshot, Controls]()
             { const auto* S = GetSnapshot(); return S && S->NativeHostState == 3 ? EVisibility::Visible : EVisibility::Collapsed; })
             .AutoWrapText(true)
             .ColorAndOpacity(FLinearColor(1.0f, 0.35f, 0.25f, 1.0f))
-            .Text_Lambda([GetSnapshot]()
+            .Text_Lambda([GetSnapshot, Controls]()
             { const auto* S = GetSnapshot(); return FText::FromString(S && !S->NativeHostError.IsEmpty() ? S->NativeHostError : TEXT("OpenTTD could not start hosting.")); }) ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
         [ SNew(STextBlock).AutoWrapText(true)
             .Visibility_Lambda(IsNativeHostedServer)
             .Text(FText::FromString(TEXT("Hosting an OpenTTD multiplayer game. Open this menu to stop hosting."))) ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
-        [ SNew(SHorizontalBox).Visibility_Lambda([GetSnapshot, IsNativeHostedServer]()
+        [ SNew(SHorizontalBox).Visibility_Lambda([GetSnapshot, IsNativeHostedServer, Controls]()
             { const auto* S = GetSnapshot(); return IsNativeHostedServer() == EVisibility::Visible && S && S->NativeHostVisibility == 2 ? EVisibility::Visible : EVisibility::Collapsed; })
             + SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
-            [ SNew(STextBlock).AutoWrapText(true).Text_Lambda([GetSnapshot]()
+            [ SNew(STextBlock).AutoWrapText(true).Text_Lambda([GetSnapshot, Controls]()
                 { const auto* S = GetSnapshot(); return Ttd3dNativeHostInviteCodeStatusText(S ? S->NativeHostInviteCodeState : 0, S ? S->NativeHostInviteCode : FString()); }) ]
             + SHorizontalBox::Slot().AutoWidth()
-            [ SNew(SButton).Visibility_Lambda([GetSnapshot]()
+            [ SNew(SButton).Visibility_Lambda([GetSnapshot, Controls]()
                 { const auto* S = GetSnapshot(); return S && S->NativeHostInviteCodeState == 2 ? EVisibility::Visible : EVisibility::Collapsed; })
-                .OnClicked_Lambda([GetSnapshot]()
+                .OnClicked_Lambda([GetSnapshot, Controls]()
                 { if (const auto* S = GetSnapshot(); S && S->NativeHostInviteCodeState == 2) FPlatformApplicationMisc::ClipboardCopy(*S->NativeHostInviteCode); return FReply::Handled(); })
                 [ SNew(STextBlock).Text(FText::FromString(TEXT("Copy invite code"))) ] ] ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
         [ SNew(SHorizontalBox).Visibility_Lambda(IsNativeHostedServer)
             + SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 5.0f, 0.0f)
-            [ SNew(SButton).OnClicked_Lambda([this]() { bConfirmStopNativeHost = !bConfirmStopNativeHost; return FReply::Handled(); })
-                [ SNew(STextBlock).Text_Lambda([this]() { return FText::FromString(bConfirmStopNativeHost ? TEXT("Cancel Stop") : TEXT("Stop Hosting")); }) ] ]
+            [ SNew(SButton).OnClicked_Lambda([this, Controls]() { bConfirmStopNativeHost = !bConfirmStopNativeHost; return FReply::Handled(); })
+                [ SNew(STextBlock).Text_Lambda([this, Controls]() { return FText::FromString(bConfirmStopNativeHost ? TEXT("Cancel Stop") : TEXT("Stop Hosting")); }) ] ]
             + SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
-            [ SNew(STextBlock).Visibility_Lambda([this, IsNativeHostedServer]()
+            [ SNew(STextBlock).Visibility_Lambda([this, IsNativeHostedServer, Controls]()
                 { return IsNativeHostedServer() == EVisibility::Visible && bConfirmStopNativeHost ? EVisibility::Visible : EVisibility::Collapsed; })
                 .AutoWrapText(true)
                 .Text(FText::FromString(TEXT("Stopping returns to the menu and discards unsaved changes. Save first if you need this world."))) ]
             + SHorizontalBox::Slot().AutoWidth()
-            [ SNew(SButton).Visibility_Lambda([this, IsNativeHostedServer]()
+            [ SNew(SButton).Visibility_Lambda([this, IsNativeHostedServer, Controls]()
                 { return IsNativeHostedServer() == EVisibility::Visible && bConfirmStopNativeHost ? EVisibility::Visible : EVisibility::Collapsed; })
-                .OnClicked_Lambda([this]()
+                .OnClicked_Lambda([this, Controls]()
                 {
                     if (ATtdPlayerController* PC = OwnerController.Get())
                         if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA && WA->StopNativeMultiplayerHost())
@@ -1631,26 +1639,26 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
         + SVerticalBox::Slot().AutoHeight()
         [ SNew(SHorizontalBox).Visibility_Lambda(IsNativeClientDisconnected)
             + SHorizontalBox::Slot().FillWidth(1.0f).Padding(0.0f, 0.0f, 6.0f, 0.0f)
-            [ SAssignNew(NativeMultiplayerAddressBox, SEditableTextBox)
+            [ SAssignNew(AddressBox, SEditableTextBox)
                 .Text(FText::FromString(TEXT("localhost:3979")))
-                .OnTextChanged_Lambda([this](const FText&) { NativeMultiplayerSelectedServerAddress.Reset(); })
+                .OnTextChanged_Lambda([this, Controls](const FText&) { Controls->SelectedServerAddress.Reset(); })
                 .HintText(FText::FromString(TEXT("Server address or host:port"))) ]
             + SHorizontalBox::Slot().AutoWidth()
             [ SNew(SButton)
                 .ButtonColorAndOpacity(FLinearColor(0.15f, 0.38f, 0.52f, 1.0f))
                 .IsEnabled_Lambda(GetJoinEnabled)
-                .OnClicked_Lambda([this, GetSnapshot]() -> FReply
+                .OnClicked_Lambda([this, GetSnapshot, Controls]() -> FReply
                 {
                     if (ATtdPlayerController* PC = OwnerController.Get())
                     {
-                        if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA && NativeMultiplayerAddressBox.IsValid())
+                        if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA && Controls->AddressBox != nullptr)
                         {
                             const auto* Snapshot = GetSnapshot();
                             NativeMultiplayerPendingAttemptId = Snapshot ? Snapshot->Multiplayer.attempt_id : 0;
                             bNativeMultiplayerJoinQueued = WA->ConnectNativeMultiplayer(
-                                NativeMultiplayerAddressBox->GetText().ToString(),
-                                NativeMultiplayerClientNameBox.IsValid() ? NativeMultiplayerClientNameBox->GetText().ToString() : FString(),
-                                NativeMultiplayerPasswordBox.IsValid() ? NativeMultiplayerPasswordBox->GetText().ToString() : FString(),
+                                Controls->AddressBox->GetText().ToString(),
+                                Controls->ClientNameBox != nullptr ? Controls->ClientNameBox->GetText().ToString() : FString(),
+                                Controls->PasswordBox != nullptr ? Controls->PasswordBox->GetText().ToString() : FString(),
                                 bNativeJoinAsSpectator);
                         }
                     }
@@ -1660,32 +1668,32 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
         ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
         [ SNew(SButton).Visibility_Lambda(IsNativeHostStartAvailable)
-            .OnClicked_Lambda([this]()
+            .OnClicked_Lambda([this, Controls]()
             {
                 bShowNativeHostSetup = !bShowNativeHostSetup;
                 bConfirmStopNativeHost = false;
-                if (!bShowNativeHostSetup && NativeMultiplayerHostPasswordBox.IsValid())
-                    NativeMultiplayerHostPasswordBox->SetText(FText::GetEmpty());
+                if (!bShowNativeHostSetup && Controls->HostPasswordBox != nullptr)
+                    Controls->HostPasswordBox->SetText(FText::GetEmpty());
                 return FReply::Handled();
             })
-            [ SNew(STextBlock).Text_Lambda([this]() { return FText::FromString(bShowNativeHostSetup ? TEXT("Cancel Host Setup") : TEXT("Host a New Multiplayer World")); }) ] ]
+            [ SNew(STextBlock).Text_Lambda([this, Controls]() { return FText::FromString(bShowNativeHostSetup ? TEXT("Cancel Host Setup") : TEXT("Host a New Multiplayer World")); }) ] ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
         [ SNew(STextBlock).AutoWrapText(true)
             .Visibility_Lambda(IsNativeHostSetupVisible)
             .Text(FText::FromString(TEXT("Hosting generates a new world using the settings above. Save-game, scenario, and heightmap hosting are not available here yet."))) ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
-        [ SAssignNew(NativeMultiplayerHostNameBox, SEditableTextBox)
+        [ SAssignNew(HostNameBox, SEditableTextBox)
             .Visibility_Lambda(IsNativeHostSetupVisible)
             .Text(FText::FromString(TEXT("TTD3D OpenTTD Server")))
-            .OnTextChanged_Lambda([this](const FText&) { NativeMultiplayerHostValidationError.Reset(); })
+            .OnTextChanged_Lambda([this, Controls](const FText&) { NativeMultiplayerHostValidationError.Reset(); })
             .HintText(FText::FromString(TEXT("Server name (up to 79 UTF-8 bytes)"))) ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
         [ SNew(SHorizontalBox).Visibility_Lambda(IsNativeHostSetupVisible)
             + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 5.0f, 0.0f)
             [ SNew(STextBlock).Text(FText::FromString(TEXT("Visibility"))) ]
             + SHorizontalBox::Slot().FillWidth(1.0f)
-            [ SNew(SButton).OnClicked_Lambda([this]() { NativeMultiplayerHostVisibility = (NativeMultiplayerHostVisibility + 1) % 3; return FReply::Handled(); })
-                [ SNew(STextBlock).Text_Lambda([this]()
+            [ SNew(SButton).OnClicked_Lambda([this, Controls]() { NativeMultiplayerHostVisibility = (NativeMultiplayerHostVisibility + 1) % 3; return FReply::Handled(); })
+                [ SNew(STextBlock).Text_Lambda([this, Controls]()
                     {
                         static const TCHAR* Names[] = { TEXT("Local (LAN only)"), TEXT("Public"), TEXT("Invite only") };
                         return FText::FromString(Names[FMath::Min<uint8>(NativeMultiplayerHostVisibility, 2)]);
@@ -1693,46 +1701,46 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
         [ SNew(SHorizontalBox).Visibility_Lambda(IsNativeHostSetupVisible)
             + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 5.0f, 0.0f)
-            [ SNew(STextBlock).Text_Lambda([this]() { return FText::FromString(FString::Printf(TEXT("Maximum clients: %u"), NativeMultiplayerHostMaxClients)); }) ]
+            [ SNew(STextBlock).Text_Lambda([this, Controls]() { return FText::FromString(FString::Printf(TEXT("Maximum clients: %u"), NativeMultiplayerHostMaxClients)); }) ]
             + SHorizontalBox::Slot().AutoWidth().Padding(2.0f, 0.0f)
-            [ SNew(SButton).IsEnabled_Lambda([this]() { return NativeMultiplayerHostMaxClients > 2; })
-                .OnClicked_Lambda([this]() { NativeMultiplayerHostMaxClients = FMath::Max<uint32>(2, NativeMultiplayerHostMaxClients - 1); return FReply::Handled(); })
+            [ SNew(SButton).IsEnabled_Lambda([this, Controls]() { return NativeMultiplayerHostMaxClients > 2; })
+                .OnClicked_Lambda([this, Controls]() { NativeMultiplayerHostMaxClients = FMath::Max<uint32>(2, NativeMultiplayerHostMaxClients - 1); return FReply::Handled(); })
                 [ SNew(STextBlock).Text(FText::FromString(TEXT("-"))) ] ]
             + SHorizontalBox::Slot().AutoWidth()
-            [ SNew(SButton).IsEnabled_Lambda([this]() { return NativeMultiplayerHostMaxClients < 255; })
-                .OnClicked_Lambda([this]() { NativeMultiplayerHostMaxClients = FMath::Min<uint32>(255, NativeMultiplayerHostMaxClients + 1); return FReply::Handled(); })
+            [ SNew(SButton).IsEnabled_Lambda([this, Controls]() { return NativeMultiplayerHostMaxClients < 255; })
+                .OnClicked_Lambda([this, Controls]() { NativeMultiplayerHostMaxClients = FMath::Min<uint32>(255, NativeMultiplayerHostMaxClients + 1); return FReply::Handled(); })
                 [ SNew(STextBlock).Text(FText::FromString(TEXT("+"))) ] ] ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
         [ SNew(SHorizontalBox).Visibility_Lambda(IsNativeHostSetupVisible)
             + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 5.0f, 0.0f)
-            [ SNew(STextBlock).Text_Lambda([this]() { return FText::FromString(FString::Printf(TEXT("Maximum companies: %u"), NativeMultiplayerHostMaxCompanies)); }) ]
+            [ SNew(STextBlock).Text_Lambda([this, Controls]() { return FText::FromString(FString::Printf(TEXT("Maximum companies: %u"), NativeMultiplayerHostMaxCompanies)); }) ]
             + SHorizontalBox::Slot().AutoWidth().Padding(2.0f, 0.0f)
-            [ SNew(SButton).IsEnabled_Lambda([this]() { return NativeMultiplayerHostMaxCompanies > 1; })
-                .OnClicked_Lambda([this]() { NativeMultiplayerHostMaxCompanies = FMath::Max<uint32>(1, NativeMultiplayerHostMaxCompanies - 1); return FReply::Handled(); })
+            [ SNew(SButton).IsEnabled_Lambda([this, Controls]() { return NativeMultiplayerHostMaxCompanies > 1; })
+                .OnClicked_Lambda([this, Controls]() { NativeMultiplayerHostMaxCompanies = FMath::Max<uint32>(1, NativeMultiplayerHostMaxCompanies - 1); return FReply::Handled(); })
                 [ SNew(STextBlock).Text(FText::FromString(TEXT("-"))) ] ]
             + SHorizontalBox::Slot().AutoWidth()
-            [ SNew(SButton).IsEnabled_Lambda([this]() { return NativeMultiplayerHostMaxCompanies < 15; })
-                .OnClicked_Lambda([this]() { NativeMultiplayerHostMaxCompanies = FMath::Min<uint32>(15, NativeMultiplayerHostMaxCompanies + 1); return FReply::Handled(); })
+            [ SNew(SButton).IsEnabled_Lambda([this, Controls]() { return NativeMultiplayerHostMaxCompanies < 15; })
+                .OnClicked_Lambda([this, Controls]() { NativeMultiplayerHostMaxCompanies = FMath::Min<uint32>(15, NativeMultiplayerHostMaxCompanies + 1); return FReply::Handled(); })
                 [ SNew(STextBlock).Text(FText::FromString(TEXT("+"))) ] ] ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
-        [ SAssignNew(NativeMultiplayerHostPasswordBox, SEditableTextBox)
+        [ SAssignNew(HostPasswordBox, SEditableTextBox)
             .Visibility_Lambda(IsNativeHostSetupVisible)
             .IsPassword(true)
-            .OnTextChanged_Lambda([this](const FText&) { NativeMultiplayerHostValidationError.Reset(); })
+            .OnTextChanged_Lambda([this, Controls](const FText&) { NativeMultiplayerHostValidationError.Reset(); })
             .HintText(FText::FromString(TEXT("Optional alphanumeric server password (up to 32 characters)"))) ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 1.0f)
         [ SNew(STextBlock).AutoWrapText(true)
-            .Visibility_Lambda([this, IsNativeHostSetupVisible]()
+            .Visibility_Lambda([this, IsNativeHostSetupVisible, Controls]()
             { return IsNativeHostSetupVisible() == EVisibility::Visible && !NativeMultiplayerHostValidationError.IsEmpty() ? EVisibility::Visible : EVisibility::Collapsed; })
             .ColorAndOpacity(FLinearColor(1.0f, 0.42f, 0.36f))
-            .Text_Lambda([this]() { return FText::FromString(NativeMultiplayerHostValidationError); }) ]
+            .Text_Lambda([this, Controls]() { return FText::FromString(NativeMultiplayerHostValidationError); }) ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
         [ SNew(SButton).Visibility_Lambda(IsNativeHostSetupVisible)
-            .OnClicked_Lambda([this, BuildNewGameOptions]()
+            .OnClicked_Lambda([this, BuildNewGameOptions, Controls]()
             {
                 NativeMultiplayerHostValidationError.Reset();
-                if (!NativeMultiplayerHostNameBox.IsValid() || !NativeMultiplayerHostPasswordBox.IsValid()) return FReply::Handled();
-                const FString ServerName = NativeMultiplayerHostNameBox->GetText().ToString().TrimStartAndEnd();
+                if (Controls->HostNameBox == nullptr || Controls->HostPasswordBox == nullptr) return FReply::Handled();
+                const FString ServerName = Controls->HostNameBox->GetText().ToString().TrimStartAndEnd();
                 FTCHARToUTF8 ServerNameUtf8(*ServerName);
                 if (ServerNameUtf8.Length() <= 0)
                 {
@@ -1749,7 +1757,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                 HostConfig.max_clients = NativeMultiplayerHostMaxClients;
                 HostConfig.max_companies = NativeMultiplayerHostMaxCompanies;
                 FMemory::Memcpy(HostConfig.server_name, ServerNameUtf8.Get(), ServerNameUtf8.Length());
-                const FString Password = NativeMultiplayerHostPasswordBox->GetText().ToString();
+                const FString Password = Controls->HostPasswordBox->GetText().ToString();
                 FTCHARToUTF8 PasswordUtf8(*Password);
                 if (PasswordUtf8.Length() >= Ttd3dBridge::MAX_MULTIPLAYER_HOST_PASSWORD_BYTES)
                 {
@@ -1771,7 +1779,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                     if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA &&
                         WA->StartNativeMultiplayerHost(BuildNewGameOptions(), HostConfig, Password))
                     {
-                        NativeMultiplayerHostPasswordBox->SetText(FText::GetEmpty());
+                        Controls->HostPasswordBox->SetText(FText::GetEmpty());
                         bShowNativeHostSetup = false;
                         PC->bShowGameMenu = false;
                     }
@@ -1785,11 +1793,11 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
         [ SNew(SHorizontalBox)
             .Visibility_Lambda(IsNativeClientDisconnected)
             + SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 4.0f, 0.0f)
-            [ SNew(SButton).IsEnabled_Lambda([GetSnapshot]()
+            [ SNew(SButton).IsEnabled_Lambda([GetSnapshot, Controls]()
                 {
                     const auto* S = GetSnapshot();
                     return S && S->MultiplayerServerSearchState != static_cast<uint32>(Ttd3dBridge::MultiplayerServerSearchState::Searching);
-                }).OnClicked_Lambda([this, ClearServerSelection]()
+                }).OnClicked_Lambda([this, ClearServerSelection, Controls]()
                 {
                     ClearServerSelection();
                     if (ATtdPlayerController* PC = OwnerController.Get())
@@ -1797,11 +1805,11 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                     return FReply::Handled();
                 })[ SNew(STextBlock).Text(FText::FromString(TEXT("Refresh Internet"))) ] ]
             + SHorizontalBox::Slot().AutoWidth()
-            [ SNew(SButton).IsEnabled_Lambda([GetSnapshot]()
+            [ SNew(SButton).IsEnabled_Lambda([GetSnapshot, Controls]()
                 {
                     const auto* S = GetSnapshot();
                     return S && S->MultiplayerServerSearchState != static_cast<uint32>(Ttd3dBridge::MultiplayerServerSearchState::Searching);
-                }).OnClicked_Lambda([this, ClearServerSelection]()
+                }).OnClicked_Lambda([this, ClearServerSelection, Controls]()
                 {
                     ClearServerSelection();
                     if (ATtdPlayerController* PC = OwnerController.Get())
@@ -1811,7 +1819,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
         [ SNew(STextBlock)
             .Visibility_Lambda(IsNativeClientDisconnected)
-            .Text_Lambda([GetSnapshot, GetFilteredServerCount]()
+            .Text_Lambda([GetSnapshot, GetFilteredServerCount, Controls]()
             {
                 const auto* Snapshot = GetSnapshot();
                 if (!Snapshot) return FText::GetEmpty();
@@ -1834,11 +1842,11 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
         [ SNew(SHorizontalBox)
             .Visibility_Lambda(IsNativeClientDisconnected)
             + SHorizontalBox::Slot().FillWidth(1.0f).Padding(0.0f, 0.0f, 4.0f, 0.0f)
-            [ SAssignNew(NativeMultiplayerFilterBox, SEditableTextBox)
+            [ SAssignNew(FilterBox, SEditableTextBox)
                 .HintText(FText::FromString(TEXT("Filter this page by server name, address or version"))) ]
             + SHorizontalBox::Slot().AutoWidth()
-            [ SNew(SButton).OnClicked_Lambda([this]() { CycleNativeMultiplayerServerSort(); return FReply::Handled(); })
-                [ SNew(STextBlock).Text_Lambda([this]() { return GetNativeMultiplayerServerSortLabel(); }) ] ] ]
+            [ SNew(SButton).OnClicked_Lambda([this, Controls]() { CycleNativeMultiplayerServerSort(); return FReply::Handled(); })
+                [ SNew(STextBlock).Text_Lambda([this, Controls]() { return GetNativeMultiplayerServerSortLabel(); }) ] ] ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
         [ SNew(SBox).HeightOverride(170.0f)
             .Visibility_Lambda(IsNativeClientDisconnected)
@@ -1846,13 +1854,13 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
         [ SNew(STextBlock)
             .AutoWrapText(true)
-            .Visibility_Lambda([GetSnapshot, IsNativeClientDisconnected]()
+            .Visibility_Lambda([GetSnapshot, IsNativeClientDisconnected, Controls]()
             {
                 const auto* Snapshot = GetSnapshot();
                 return IsNativeClientDisconnected() == EVisibility::Visible && Snapshot &&
                     Snapshot->MultiplayerServers.Num() > 0 ? EVisibility::Visible : EVisibility::Collapsed;
             })
-            .Text_Lambda([GetSnapshot, GetSelectedServer, GetServerRowText]()
+            .Text_Lambda([GetSnapshot, GetSelectedServer, GetServerRowText, Controls]()
             {
                 const auto* Selected = GetSelectedServer();
                 if (!Selected) return FText::FromString(TEXT("Select a server to see its details."));
@@ -1864,17 +1872,17 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
             }) ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
         [ SNew(SButton)
-            .Visibility_Lambda([GetSelectedServer, IsNativeClientDisconnected]()
+            .Visibility_Lambda([GetSelectedServer, IsNativeClientDisconnected, Controls]()
             {
                 return IsNativeClientDisconnected() == EVisibility::Visible && GetSelectedServer()
                     ? EVisibility::Visible : EVisibility::Collapsed;
             })
-            .IsEnabled_Lambda([GetSelectedServer]()
+            .IsEnabled_Lambda([GetSelectedServer, Controls]()
             {
                 const auto* Server = GetSelectedServer();
                 return Server && (Server->flags & Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_REFRESHING) == 0;
             })
-            .OnClicked_Lambda([this, GetSelectedServer]()
+            .OnClicked_Lambda([this, GetSelectedServer, Controls]()
             {
                 const auto* Server = GetSelectedServer();
                 if (!Server) return FReply::Handled();
@@ -1883,7 +1891,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                     if (ATtdGameWorldActor* WA = PC->GetWorldActor()) WA->RequestNativeMultiplayerServerRefresh(Address);
                 return FReply::Handled();
             })
-            [ SNew(STextBlock).Text_Lambda([GetSelectedServer]()
+            [ SNew(STextBlock).Text_Lambda([GetSelectedServer, Controls]()
                 {
                     const auto* Server = GetSelectedServer();
                     return FText::FromString(Server && (Server->flags & Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_REFRESHING) != 0
@@ -1894,13 +1902,13 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
             .Visibility_Lambda(IsNativeClientDisconnected)
             + SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 4.0f, 0.0f)
             [ SNew(SButton)
-                .IsEnabled_Lambda([GetSnapshot]()
+                .IsEnabled_Lambda([GetSnapshot, Controls]()
                 {
                     const auto* S = GetSnapshot();
                     return S && S->MultiplayerServerSearchState != static_cast<uint32>(Ttd3dBridge::MultiplayerServerSearchState::Searching) &&
                         S->MultiplayerServerOffset >= Ttd3dBridge::MAX_MULTIPLAYER_SERVER_RECORDS;
                 })
-                .OnClicked_Lambda([this, GetSnapshot, ClearServerSelection]()
+                .OnClicked_Lambda([this, GetSnapshot, ClearServerSelection, Controls]()
                 {
                     const auto* Snapshot = GetSnapshot();
                     if (Snapshot && Snapshot->MultiplayerServerOffset >= Ttd3dBridge::MAX_MULTIPLAYER_SERVER_RECORDS)
@@ -1914,13 +1922,13 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                 })[ SNew(STextBlock).Text(FText::FromString(TEXT("Previous page"))) ] ]
             + SHorizontalBox::Slot().AutoWidth()
             [ SNew(SButton)
-                .IsEnabled_Lambda([GetSnapshot]()
+                .IsEnabled_Lambda([GetSnapshot, Controls]()
                 {
                     const auto* S = GetSnapshot();
                     return S && S->MultiplayerServerSearchState != static_cast<uint32>(Ttd3dBridge::MultiplayerServerSearchState::Searching) &&
                         S->MultiplayerServerOffset + S->MultiplayerServers.Num() < S->MultiplayerServerTotalCount;
                 })
-                .OnClicked_Lambda([this, GetSnapshot, ClearServerSelection]()
+                .OnClicked_Lambda([this, GetSnapshot, ClearServerSelection, Controls]()
                 {
                     const auto* Snapshot = GetSnapshot();
                     if (Snapshot && Snapshot->MultiplayerServerOffset + Snapshot->MultiplayerServers.Num() < Snapshot->MultiplayerServerTotalCount)
@@ -1933,7 +1941,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                     return FReply::Handled();
                 })[ SNew(STextBlock).Text(FText::FromString(TEXT("Next page"))) ] ] ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
-        [ SAssignNew(NativeMultiplayerClientNameBox, SEditableTextBox)
+        [ SAssignNew(ClientNameBox, SEditableTextBox)
             .Visibility_Lambda(IsNativeClientDisconnected)
             .Text(FText::FromString(FPlatformProcess::UserName()))
             .HintText(FText::FromString(TEXT("Player name for multiplayer"))) ]
@@ -1942,13 +1950,13 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
             SNew(SHorizontalBox)
             .Visibility_Lambda(IsNativeClientDisconnected)
             + SHorizontalBox::Slot().FillWidth(1.0f).Padding(0.0f, 0.0f, 8.0f, 0.0f)
-            [ SAssignNew(NativeMultiplayerPasswordBox, SEditableTextBox)
+            [ SAssignNew(PasswordBox, SEditableTextBox)
                 .IsPassword(true)
                 .HintText(FText::FromString(TEXT("Server password (optional)"))) ]
             + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
             [ SNew(SCheckBox)
-                .IsChecked_Lambda([this]() { return bNativeJoinAsSpectator ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
-                .OnCheckStateChanged_Lambda([this](ECheckBoxState State) { bNativeJoinAsSpectator = State == ECheckBoxState::Checked; })
+                .IsChecked_Lambda([this, Controls]() { return bNativeJoinAsSpectator ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+                .OnCheckStateChanged_Lambda([this, Controls](ECheckBoxState State) { bNativeJoinAsSpectator = State == ECheckBoxState::Checked; })
                 [ SNew(STextBlock).Text(FText::FromString(TEXT("Join as spectator"))) ] ]
         ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
@@ -1958,41 +1966,41 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
         [ SNew(SHorizontalBox).Visibility_Lambda(IsNativeLobbyConnected)
             + SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 6.0f, 0.0f)
             [ SNew(SButton).Visibility_Lambda(IsNativeLobbyConnected)
-                .IsEnabled_Lambda([GetSnapshot]() { const auto* S = GetSnapshot(); return S && S->bMultiplayerCanCreateCompany; })
-                .OnClicked_Lambda([this]()
+                .IsEnabled_Lambda([GetSnapshot, Controls]() { const auto* S = GetSnapshot(); return S && S->bMultiplayerCanCreateCompany; })
+                .OnClicked_Lambda([this, Controls]()
                 {
                     if (ATtdPlayerController* PC = OwnerController.Get())
                         if (ATtdGameWorldActor* WA = PC->GetWorldActor()) WA->RequestCreateNativeMultiplayerCompany();
                     return FReply::Handled();
                 })[ SNew(STextBlock).Text(FText::FromString(TEXT("New Company"))) ] ]
             + SHorizontalBox::Slot().AutoWidth().Padding(5.0f, 0.0f)
-            [ SNew(SButton).OnClicked_Lambda([this]()
+            [ SNew(SButton).OnClicked_Lambda([this, Controls]()
                 {
                     if (ATtdPlayerController* PC = OwnerController.Get())
                         if (ATtdGameWorldActor* WA = PC->GetWorldActor()) WA->RequestMoveNativeMultiplayerCompany(0xFF);
                     return FReply::Handled();
                 })[ SNew(STextBlock).Text(FText::FromString(TEXT("Spectate"))) ] ]
             + SHorizontalBox::Slot().AutoWidth()
-            [ SNew(SButton).OnClicked_Lambda([this]() { NativeMultiplayerChatDestination = (NativeMultiplayerChatDestination + 1) % 3; return FReply::Handled(); })
-                [ SNew(STextBlock).Text_Lambda([this]()
+            [ SNew(SButton).OnClicked_Lambda([this, Controls]() { Controls->ChatDestination = (Controls->ChatDestination + 1) % 3; return FReply::Handled(); })
+                [ SNew(STextBlock).Text_Lambda([this, Controls]()
                     {
                         const TCHAR* Labels[] = { TEXT("All"), TEXT("Team"), TEXT("Direct") };
-                return FText::FromString(FString::Printf(TEXT("Chat: %s"), Labels[FMath::Min<uint8>(NativeMultiplayerChatDestination, 2)]));
+                return FText::FromString(FString::Printf(TEXT("Chat: %s"), Labels[FMath::Min<uint8>(Controls->ChatDestination, 2)]));
                     }) ] ]
             + SHorizontalBox::Slot().AutoWidth().Padding(6.0f, 0.0f)
-            [ SAssignNew(NativeMultiplayerChatRecipientBox, SEditableTextBox)
-                .Visibility_Lambda([this, IsNativeLobbyConnected]() { return IsNativeLobbyConnected() == EVisibility::Visible && NativeMultiplayerChatDestination == 2 ? EVisibility::Visible : EVisibility::Collapsed; })
+            [ SAssignNew(ChatRecipientBox, SEditableTextBox)
+                .Visibility_Lambda([this, IsNativeLobbyConnected, Controls]() { return IsNativeLobbyConnected() == EVisibility::Visible && Controls->ChatDestination == 2 ? EVisibility::Visible : EVisibility::Collapsed; })
                 .HintText(FText::FromString(TEXT("Client ID"))) ] ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
         [ SNew(SHorizontalBox).Visibility_Lambda(IsNativeLobbyConnected)
             + SHorizontalBox::Slot().FillWidth(1.0f).Padding(0.0f, 0.0f, 5.0f, 0.0f)
-            [ SAssignNew(NativeMultiplayerChatBox, SEditableTextBox).HintText(FText::FromString(TEXT("Type a message"))) ]
+            [ SAssignNew(ChatBox, SEditableTextBox).HintText(FText::FromString(TEXT("Type a message"))) ]
             + SHorizontalBox::Slot().AutoWidth()
-            [ SNew(SButton).IsEnabled_Lambda([this]() { return NativeMultiplayerChatBox.IsValid() && !NativeMultiplayerChatBox->GetText().IsEmpty(); })
-                .OnClicked_Lambda([this, GetSnapshot]()
+            [ SNew(SButton).IsEnabled_Lambda([this, Controls]() { return Controls->ChatBox != nullptr && !Controls->ChatBox->GetText().IsEmpty(); })
+                .OnClicked_Lambda([this, GetSnapshot, Controls]()
                 {
                     uint32 Recipient = 0;
-                    if (NativeMultiplayerChatDestination == Ttd3dBridge::MULTIPLAYER_CHAT_DESTINATION_TEAM)
+                    if (Controls->ChatDestination == Ttd3dBridge::MULTIPLAYER_CHAT_DESTINATION_TEAM)
                     {
                         const auto* S = GetSnapshot();
                         const Ttd3dBridge::MultiplayerClientRecord* Local = nullptr;
@@ -2002,10 +2010,10 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                             (Local->flags & Ttd3dBridge::MULTIPLAYER_CLIENT_FLAG_SPECTATOR) != 0) return FReply::Handled();
                         Recipient = Local->company_id;
                     }
-                    else if (NativeMultiplayerChatDestination == Ttd3dBridge::MULTIPLAYER_CHAT_DESTINATION_CLIENT)
+                    else if (Controls->ChatDestination == Ttd3dBridge::MULTIPLAYER_CHAT_DESTINATION_CLIENT)
                     {
-                        if (!NativeMultiplayerChatRecipientBox.IsValid()) return FReply::Handled();
-                        const FString RecipientText = NativeMultiplayerChatRecipientBox->GetText().ToString();
+                        if (Controls->ChatRecipientBox == nullptr) return FReply::Handled();
+                        const FString RecipientText = Controls->ChatRecipientBox->GetText().ToString();
                         if (!RecipientText.IsNumeric()) return FReply::Handled();
                         const uint64 ParsedRecipient = FCString::Strtoui64(*RecipientText, nullptr, 10);
                         if (ParsedRecipient > MAX_uint32) return FReply::Handled();
@@ -2016,10 +2024,10 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                         if (!bKnownClient) return FReply::Handled();
                     }
                     if (ATtdPlayerController* PC = OwnerController.Get())
-                        if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA && NativeMultiplayerChatBox.IsValid())
+                        if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA && Controls->ChatBox != nullptr)
                         {
-                            const bool bAccepted = WA->RequestSendNativeMultiplayerChat(NativeMultiplayerChatDestination, Recipient, NativeMultiplayerChatBox->GetText().ToString());
-                            if (bAccepted && NativeMultiplayerChatBox.IsValid()) NativeMultiplayerChatBox->SetText(FText::GetEmpty());
+                            const bool bAccepted = WA->RequestSendNativeMultiplayerChat(Controls->ChatDestination, Recipient, Controls->ChatBox->GetText().ToString());
+                            if (bAccepted && Controls->ChatBox != nullptr) Controls->ChatBox->SetText(FText::GetEmpty());
                         }
                     return FReply::Handled();
                 })[ SNew(STextBlock).Text(FText::FromString(TEXT("Send"))) ] ] ]
@@ -2037,9 +2045,9 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
         [ SNew(SBox).HeightOverride(100.0f).Visibility_Lambda(IsNativeLobbyConnected)
             [ SNew(SScrollBox) + SScrollBox::Slot()[ LobbyClientRows ] ] ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
-        [ SAssignNew(NativeMultiplayerChallengePasswordBox, SEditableTextBox)
+        [ SAssignNew(ChallengePasswordBox, SEditableTextBox)
             .IsPassword(true)
-            .Visibility_Lambda([GetSnapshot]()
+            .Visibility_Lambda([GetSnapshot, Controls]()
             {
                 const auto* Snapshot = GetSnapshot();
                 return Snapshot && Snapshot->Multiplayer.state == static_cast<uint32>(Ttd3dBridge::MultiplayerJoinState::PasswordRequired)
@@ -2048,28 +2056,28 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
             .HintText(FText::FromString(TEXT("Server password"))) ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
         [ SNew(SButton)
-            .Visibility_Lambda([GetSnapshot]()
+            .Visibility_Lambda([GetSnapshot, Controls]()
             {
                 const auto* Snapshot = GetSnapshot();
                 return Snapshot && Snapshot->Multiplayer.state == static_cast<uint32>(Ttd3dBridge::MultiplayerJoinState::PasswordRequired)
                     ? EVisibility::Visible : EVisibility::Collapsed;
             })
-            .IsEnabled_Lambda([this, GetSnapshot]()
+            .IsEnabled_Lambda([this, GetSnapshot, Controls]()
             {
                 const auto* Snapshot = GetSnapshot();
                 return Snapshot && Snapshot->Multiplayer.state == static_cast<uint32>(Ttd3dBridge::MultiplayerJoinState::PasswordRequired) &&
-                    !bNativeMultiplayerPasswordSubmitQueued && NativeMultiplayerChallengePasswordBox.IsValid() &&
-                    !NativeMultiplayerChallengePasswordBox->GetText().IsEmpty();
+                    !bNativeMultiplayerPasswordSubmitQueued && Controls->ChallengePasswordBox != nullptr &&
+                    !Controls->ChallengePasswordBox->GetText().IsEmpty();
             })
-            .OnClicked_Lambda([this]() -> FReply
+            .OnClicked_Lambda([this, Controls]() -> FReply
             {
                 if (ATtdPlayerController* PC = OwnerController.Get())
                 {
-                    if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA && NativeMultiplayerChallengePasswordBox.IsValid())
+                    if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA && Controls->ChallengePasswordBox != nullptr)
                     {
-                        const FString Password = NativeMultiplayerChallengePasswordBox->GetText().ToString();
+                        const FString Password = Controls->ChallengePasswordBox->GetText().ToString();
                         bNativeMultiplayerPasswordSubmitQueued = WA->SubmitNativeMultiplayerPassword(Password);
-                        if (bNativeMultiplayerPasswordSubmitQueued) NativeMultiplayerChallengePasswordBox->SetText(FText::GetEmpty());
+                        if (bNativeMultiplayerPasswordSubmitQueued) Controls->ChallengePasswordBox->SetText(FText::GetEmpty());
                     }
                 }
                 return FReply::Handled();
@@ -2078,7 +2086,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
         [ SNew(STextBlock)
             .AutoWrapText(true)
-            .Visibility_Lambda([this, GetSnapshot]()
+            .Visibility_Lambda([this, GetSnapshot, Controls]()
             {
                 const auto* Snapshot = GetSnapshot();
                 if (!Snapshot) return EVisibility::Collapsed;
@@ -2089,13 +2097,13 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
             .Text_Lambda(GetStatusText) ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
         [ SNew(SProgressBar)
-            .Visibility_Lambda([GetSnapshot]()
+            .Visibility_Lambda([GetSnapshot, Controls]()
             {
                 const auto* Snapshot = GetSnapshot();
                 return Snapshot && Snapshot->Multiplayer.state == static_cast<uint32>(Ttd3dBridge::MultiplayerJoinState::DownloadingMap)
                     ? EVisibility::Visible : EVisibility::Collapsed;
             })
-            .Percent_Lambda([GetSnapshot]()
+            .Percent_Lambda([GetSnapshot, Controls]()
             {
                 const auto* Snapshot = GetSnapshot();
                 if (!Snapshot || Snapshot->Multiplayer.bytes_total == 0) return 0.0f;
@@ -2104,7 +2112,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
             }) ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
         [ SNew(SButton)
-            .Visibility_Lambda([this, GetSnapshot, IsJoinInProgress]()
+            .Visibility_Lambda([this, GetSnapshot, IsJoinInProgress, Controls]()
             {
                 const auto* Snapshot = GetSnapshot();
                 if (!Snapshot) return EVisibility::Collapsed;
@@ -2114,13 +2122,13 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                 return bJoinCanBeCancelled || State == Ttd3dBridge::MultiplayerJoinState::Connected
                     ? EVisibility::Visible : EVisibility::Collapsed;
             })
-            .OnClicked_Lambda([this]() -> FReply
+            .OnClicked_Lambda([this, Controls]() -> FReply
             {
                 if (ATtdPlayerController* PC = OwnerController.Get())
                     if (ATtdGameWorldActor* WA = PC->GetWorldActor()) WA->DisconnectNativeMultiplayer();
                 return FReply::Handled();
             })
-            [ SNew(STextBlock).Text_Lambda([this, GetSnapshot, IsJoinInProgress]()
+            [ SNew(STextBlock).Text_Lambda([this, GetSnapshot, IsJoinInProgress, Controls]()
             {
                 const auto* Snapshot = GetSnapshot();
                 if (!Snapshot) return FText::FromString(TEXT("Disconnect Multiplayer"));
@@ -2129,6 +2137,17 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                     ? FText::FromString(TEXT("Cancel Connection"))
                     : FText::FromString(TEXT("Disconnect Multiplayer"));
             }) ] ];
+    Controls->AddressBox = AddressBox.Get();
+    Controls->ClientNameBox = ClientNameBox.Get();
+    Controls->PasswordBox = PasswordBox.Get();
+    Controls->ChallengePasswordBox = ChallengePasswordBox.Get();
+    Controls->HostNameBox = HostNameBox.Get();
+    Controls->HostPasswordBox = HostPasswordBox.Get();
+    Controls->FilterBox = FilterBox.Get();
+    Controls->ChatBox = ChatBox.Get();
+    Controls->ChatRecipientBox = ChatRecipientBox.Get();
+    return Widget;
+
 }
 
 TSharedRef<SWidget> STtdHudWidget::BuildNativeSubsidyWindow()
@@ -8090,7 +8109,11 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTitleLauncher()
             if (ATtdPlayerController* PC = OwnerController.Get()) PC->bShowHighScoreTable = false;
             NativeTitlePage = ENativeTitlePage::Home;
             if (NativeTitleFirstButton.IsValid())
+            {
+                NativeTitleLastFocusedPage = NativeTitlePage;
+                bNativeTitleHasFocusedPage = true;
                 return FReply::Handled().SetUserFocus(NativeTitleFirstButton.ToSharedRef(), EFocusCause::Navigation);
+            }
             return FReply::Handled();
         })[ SNew(STextBlock).Text(FText::FromString(TEXT("Back to Title"))) ];
     };
@@ -8112,7 +8135,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTitleLauncher()
                     + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 0.0f, 0.0f, 14.0f)
                     [ SNew(STextBlock).Text(FText::FromString(TEXT("OpenTTD 16  |  Choose a game"))).ColorAndOpacity(FLinearColor(0.76f, 0.84f, 0.88f)) ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 8.0f)
-                    [ SNew(SVerticalBox).Visibility_Lambda([this]() { return NativeTitlePage == ENativeTitlePage::Home ? EVisibility::Visible : EVisibility::Collapsed; })
+                    [ SAssignNew(NativeTitleHomeBox, SVerticalBox).Visibility_Lambda([this]() { return NativeTitlePage == ENativeTitlePage::Home ? EVisibility::Visible : EVisibility::Collapsed; })
                         + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ SAssignNew(NativeTitleFirstButton, SButton).OnClicked_Lambda([this]() -> FReply { InitializeNativeNewGameWorldOptions(); NativeTitlePage = ENativeTitlePage::NewGame; return FReply::Handled(); })[ SNew(STextBlock).Text(FText::FromString(TEXT("New Game Setup"))) ] ]
                         + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Play Scenario..."), [](ATtdPlayerController* PC) { PC->OpenNativeFileDialog(1); }) ]
                         + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Play Heightmap..."), [](ATtdPlayerController* PC) { PC->OpenNativeFileDialog(2); }) ]
@@ -8126,22 +8149,22 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTitleLauncher()
                         + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Help & OpenTTD Manual"), [](ATtdPlayerController*) { FPlatformProcess::LaunchURL(TEXT("https://wiki.openttd.org/en/Manual/"), nullptr, nullptr); }) ]
                         + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Quit to Desktop"), [](ATtdPlayerController*) { FGenericPlatformMisc::RequestExit(false); }) ] ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
-                    [ SNew(SVerticalBox).Visibility_Lambda([this]() { return NativeTitlePage == ENativeTitlePage::NewGame ? EVisibility::Visible : EVisibility::Collapsed; })
+                    [ SAssignNew(NativeTitleNewGameBox, SVerticalBox).Visibility_Lambda([this]() { return NativeTitlePage == ENativeTitlePage::NewGame ? EVisibility::Visible : EVisibility::Collapsed; })
                         + SVerticalBox::Slot().AutoHeight()[ SNew(STextBlock).Text(FText::FromString(TEXT("New Game Settings"))) ]
                         + SVerticalBox::Slot().AutoHeight().MaxHeight(410.0f)[ SNew(SScrollBox) + SScrollBox::Slot()[ BuildNativeNewGameSettingsWidget() ] ]
                         + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Start New Game"), [this](ATtdPlayerController*) { StartNativeTitleNewGame(); }) ]
                         + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ BackButton() ] ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
-                    [ SNew(SVerticalBox).Visibility_Lambda([this]() { return NativeTitlePage == ENativeTitlePage::Scenario ? EVisibility::Visible : EVisibility::Collapsed; })
+                    [ SAssignNew(NativeTitleScenarioBox, SVerticalBox).Visibility_Lambda([this]() { return NativeTitlePage == ENativeTitlePage::Scenario ? EVisibility::Visible : EVisibility::Collapsed; })
                         + SVerticalBox::Slot().AutoHeight()[ BuildNativeScenarioHeightmapButtons() ]
                         + SVerticalBox::Slot().AutoHeight().MaxHeight(330.0f)[ SNew(SScrollBox) + SScrollBox::Slot()[ BuildNativeScenarioSetupWidget() ] ]
                         + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ BackButton() ] ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
-                    [ SNew(SVerticalBox).Visibility_Lambda([this]() { return NativeTitlePage == ENativeTitlePage::Multiplayer ? EVisibility::Visible : EVisibility::Collapsed; })
+                    [ SAssignNew(NativeTitleMultiplayerBox, SVerticalBox).Visibility_Lambda([this]() { return NativeTitlePage == ENativeTitlePage::Multiplayer ? EVisibility::Visible : EVisibility::Collapsed; })
                         + SVerticalBox::Slot().AutoHeight().MaxHeight(520.0f)[ SNew(SScrollBox) + SScrollBox::Slot()[ BuildNativeMultiplayerWidget() ] ]
                         + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ BackButton() ] ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
-                    [ SNew(SVerticalBox).Visibility_Lambda([this]() { return NativeTitlePage == ENativeTitlePage::HighScores ? EVisibility::Visible : EVisibility::Collapsed; })
+                    [ SAssignNew(NativeTitleHighScoresBox, SVerticalBox).Visibility_Lambda([this]() { return NativeTitlePage == ENativeTitlePage::HighScores ? EVisibility::Visible : EVisibility::Collapsed; })
                         + SVerticalBox::Slot().AutoHeight()[ SNew(STextBlock).Text(this, &STtdHudWidget::GetMenuSubtitleText).AutoWrapText(true) ]
                         + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (ATtdPlayerController* PC = OwnerController.Get()) PC->NativeHighScoreProfile = PC->NativeHighScoreProfile > 0 ? PC->NativeHighScoreProfile - 1 : 3; return FReply::Handled(); })[ SNew(STextBlock).Text_Lambda([this]() { const ATtdPlayerController* PC = OwnerController.Get(); return FText::FromString(PC ? FString::Printf(TEXT("Change profile (current: %u)"), PC->NativeHighScoreProfile) : TEXT("Change profile")); }) ] ]
                         + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ BackButton() ] ]
@@ -8195,9 +8218,54 @@ bool STtdHudWidget::StartNativeTitleNewGame()
 
 FReply STtdHudWidget::OnFocusReceived(const FGeometry& MyGeometry, const FFocusEvent& InFocusEvent)
 {
-    if (NativeTitleFirstButton.IsValid())
-        return FReply::Handled().SetUserFocus(NativeTitleFirstButton.ToSharedRef(), EFocusCause::SetDirectly);
+    if (GetNativeTitleVisibility() == EVisibility::Visible)
+    {
+        const TSharedPtr<SWidget> Target = GetNativeTitleInitialFocusTarget();
+        if (Target.IsValid())
+        {
+            NativeTitleLastFocusedPage = NativeTitlePage;
+            bNativeTitleHasFocusedPage = true;
+            return FReply::Handled().SetUserFocus(Target.ToSharedRef(), EFocusCause::SetDirectly);
+        }
+    }
     return SCompoundWidget::OnFocusReceived(MyGeometry, InFocusEvent);
+}
+
+TSharedPtr<SWidget> STtdHudWidget::FindFirstNativeTitleFocusable(const TSharedRef<SWidget>& Root) const
+{
+    if (Root->GetVisibility() != EVisibility::Visible || !Root->IsEnabled()) return nullptr;
+
+    if (const FChildren* Children = Root->GetChildren())
+    {
+        for (int32 ChildIndex = 0; ChildIndex < Children->Num(); ++ChildIndex)
+        {
+            SWidget& Child = *const_cast<SWidget*>(&Children->GetChildAt(ChildIndex).Get());
+            const TSharedPtr<SWidget> Target = FindFirstNativeTitleFocusable(Child.AsShared());
+            if (Target.IsValid()) return Target;
+        }
+    }
+
+    return Root->SupportsKeyboardFocus() ? TSharedPtr<SWidget>(Root) : nullptr;
+}
+
+TSharedPtr<SWidget> STtdHudWidget::GetNativeTitleInitialFocusTarget() const
+{
+    TSharedPtr<SVerticalBox> PageBox;
+    switch (NativeTitlePage)
+    {
+    case ENativeTitlePage::Home: PageBox = NativeTitleHomeBox; break;
+    case ENativeTitlePage::NewGame: PageBox = NativeTitleNewGameBox; break;
+    case ENativeTitlePage::Scenario: PageBox = NativeTitleScenarioBox; break;
+    case ENativeTitlePage::Multiplayer: PageBox = NativeTitleMultiplayerBox; break;
+    case ENativeTitlePage::HighScores: PageBox = NativeTitleHighScoresBox; break;
+    }
+
+    if (PageBox.IsValid())
+    {
+        const TSharedPtr<SWidget> Target = FindFirstNativeTitleFocusable(PageBox.ToSharedRef());
+        if (Target.IsValid()) return Target;
+    }
+    return NativeTitleFirstButton;
 }
 
 void STtdHudWidget::Tick(const FGeometry& AllottedGeometry, double InCurrentTime, float InDeltaTime)
@@ -8205,12 +8273,19 @@ void STtdHudWidget::Tick(const FGeometry& AllottedGeometry, double InCurrentTime
     SCompoundWidget::Tick(AllottedGeometry, InCurrentTime, InDeltaTime);
 
     const bool bTitleVisible = GetNativeTitleVisibility() == EVisibility::Visible;
-    if (bTitleVisible && !bNativeTitleWasVisible && NativeTitleFirstButton.IsValid() &&
+    const bool bPageChanged = NativeTitlePage != NativeTitleLastFocusedPage;
+    if (bTitleVisible && (!bNativeTitleWasVisible || !bNativeTitleHasFocusedPage || bPageChanged) &&
         FSlateApplication::IsInitialized())
     {
-        FSlateApplication::Get().SetKeyboardFocus(
-            NativeTitleFirstButton.ToSharedRef(), EFocusCause::SetDirectly);
+        const TSharedPtr<SWidget> Target = GetNativeTitleInitialFocusTarget();
+        if (Target.IsValid())
+        {
+            FSlateApplication::Get().SetKeyboardFocus(Target.ToSharedRef(), EFocusCause::SetDirectly);
+            NativeTitleLastFocusedPage = NativeTitlePage;
+            bNativeTitleHasFocusedPage = true;
+        }
     }
+    if (!bTitleVisible) bNativeTitleHasFocusedPage = false;
     bNativeTitleWasVisible = bTitleVisible;
 }
 
@@ -8224,7 +8299,11 @@ FReply STtdHudWidget::OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& In
             PC->bShowHighScoreTable = false;
             NativeTitlePage = ENativeTitlePage::Home;
             if (NativeTitleFirstButton.IsValid())
+            {
+                NativeTitleLastFocusedPage = NativeTitlePage;
+                bNativeTitleHasFocusedPage = true;
                 return FReply::Handled().SetUserFocus(NativeTitleFirstButton.ToSharedRef(), EFocusCause::Navigation);
+            }
         }
         return FReply::Handled();
     }
