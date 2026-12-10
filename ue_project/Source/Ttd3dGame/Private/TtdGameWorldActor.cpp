@@ -4828,6 +4828,7 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
     TMap<FIntPoint, FLinearColor> GroundColorByTile;
     TMap<FIntPoint, uint8> TileTypeByTile;
     TMap<FIntPoint, const Ttd3dBridge::TileRecord*> NativeTileByCoordinate;
+    TMap<FIntPoint, FLinearColor> NativeSeaCornerColorByCoordinate;
     GroundColorByTile.Reserve(NativeOpenTTDSnapshot.Tiles.Num());
     TileTypeByTile.Reserve(NativeOpenTTDSnapshot.Tiles.Num());
     NativeTileByCoordinate.Reserve(NativeOpenTTDSnapshot.Tiles.Num());
@@ -4863,6 +4864,31 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
             }
         }
         return Samples > 0 ? ColorSum / static_cast<float>(Samples) : FallbackColor;
+    };
+    auto NativeSeaCornerColor = [&NativeTileByCoordinate, &NativeSeaCornerColorByCoordinate](int32 CornerX, int32 CornerY)
+    {
+        const FIntPoint Corner(CornerX, CornerY);
+        if (const FLinearColor* Cached = NativeSeaCornerColorByCoordinate.Find(Corner)) return *Cached;
+
+        ttd3d::presentation::NativeWaterCornerTopology Topology{};
+        std::size_t SampleIndex = 0;
+        for (int32 OffsetY = -3; OffsetY <= 2; ++OffsetY)
+        {
+            for (int32 OffsetX = -3; OffsetX <= 2; ++OffsetX, ++SampleIndex)
+            {
+                const Ttd3dBridge::TileRecord* const* Sample = NativeTileByCoordinate.Find(
+                    FIntPoint(CornerX + OffsetX, CornerY + OffsetY));
+                if (Sample == nullptr) continue;
+                Topology[SampleIndex] = {true, (*Sample)->tile_type};
+            }
+        }
+        const float Influence = ttd3d::presentation::NativeSeaShoreInfluence(Topology);
+        // A restrained teal shallowing tint; topology only controls its blend.
+        const FLinearColor ShallowSea(0.055f, 0.205f, 0.30f, 1.0f);
+        const FLinearColor DeepSea(0.035f, 0.16f, 0.32f, 1.0f);
+        const FLinearColor Color = FLinearColor::Lerp(DeepSea, ShallowSea, Influence * 0.55f);
+        NativeSeaCornerColorByCoordinate.Add(Corner, Color);
+        return Color;
     };
     for (const Ttd3dBridge::TileRecord& Tile : NativeOpenTTDSnapshot.Tiles)
     {
@@ -4916,11 +4942,21 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
             ? BlendedTerrainCornerColor(Tile.x + 1, Tile.y + 1, GroundColor) : GroundColor;
         const FLinearColor EastColor = bBlendGroundTint && !bInAuthorityZone && !bTownCatchmentVisible
             ? BlendedTerrainCornerColor(Tile.x, Tile.y + 1, GroundColor) : GroundColor;
+        const bool bEligibleSeaWater = ttd3d::presentation::IsNativeEligibleSeaWater(Tile.tile_type, Tile.reserved);
+        const bool bTintSeaCorners = bEligibleSeaWater && !bInAuthorityZone && !bTownCatchmentVisible;
+        const FLinearColor NorthSurfaceColor = bTintSeaCorners ? NativeSeaCornerColor(Tile.x, Tile.y)
+            : (Tile.tile_type == 6 ? GroundColor : NorthColor);
+        const FLinearColor WestSurfaceColor = bTintSeaCorners ? NativeSeaCornerColor(Tile.x + 1, Tile.y)
+            : (Tile.tile_type == 6 ? GroundColor : WestColor);
+        const FLinearColor SouthSurfaceColor = bTintSeaCorners ? NativeSeaCornerColor(Tile.x + 1, Tile.y + 1)
+            : (Tile.tile_type == 6 ? GroundColor : SouthColor);
+        const FLinearColor EastSurfaceColor = bTintSeaCorners ? NativeSeaCornerColor(Tile.x, Tile.y + 1)
+            : (Tile.tile_type == 6 ? GroundColor : EastColor);
         ttd3d::presentation::MeshData& SurfaceMesh = Tile.tile_type == 6 ? NativeWaterMesh : NativeTerrainMesh;
         AppendNativeTriangle(SurfaceMesh, North, West, South,
-            NorthColor, WestColor, SouthColor, TerrainUVScale);
+            NorthSurfaceColor, WestSurfaceColor, SouthSurfaceColor, TerrainUVScale);
         AppendNativeTriangle(SurfaceMesh, North, South, East,
-            NorthColor, SouthColor, EastColor, TerrainUVScale);
+            NorthSurfaceColor, SouthSurfaceColor, EastSurfaceColor, TerrainUVScale);
         if (bTownCatchmentVisible)
         {
             // The edge shows service status over the authority zone tint and
