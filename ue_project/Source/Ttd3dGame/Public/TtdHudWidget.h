@@ -16,12 +16,17 @@ public:
     SLATE_END_ARGS()
 
     void Construct(const FArguments& InArgs);
+    virtual void Tick(const FGeometry& AllottedGeometry, double InCurrentTime, float InDeltaTime) override;
+    virtual bool SupportsKeyboardFocus() const override { return true; }
+    virtual FReply OnFocusReceived(const FGeometry& MyGeometry, const FFocusEvent& InFocusEvent) override;
+    virtual FReply OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& InKeyEvent) override;
 
 private:
     TSharedRef<SWidget> BuildNativeGroupWindow();
     TSharedRef<SWidget> BuildNativeAutoReplaceControls();
     TSharedRef<SWidget> BuildNativeMultiplayerWidget();
-    const TArray<int32>& GetNativeMultiplayerServerRows(const FTtdOpenTTDRegionSnapshot& Snapshot) const;
+    TSharedRef<SWidget> BuildNativeTitleLauncher();
+    const TArray<int32>& GetNativeMultiplayerServerRows(const FTtdOpenTTDRegionSnapshot& Snapshot, const FString& Filter) const;
     void CycleNativeMultiplayerServerSort();
     FText GetNativeMultiplayerServerSortLabel() const;
     TSharedRef<SWidget> BuildNativeMapOverviewPanel();
@@ -121,6 +126,7 @@ private:
     FText GetNativeStatusText() const;
     FText GetNativeFinancesText() const;
     EVisibility GetGameMenuVisibility() const;
+    EVisibility GetNativeTitleVisibility() const;
     EVisibility GetOptionsVisibility() const;
     EVisibility GetTownListVisibility() const;
     EVisibility GetIndustryListVisibility() const;
@@ -211,17 +217,35 @@ private:
     FSlateColor GetToggleColor(bool bActive) const;
 
     TWeakObjectPtr<ATtdPlayerController> OwnerController;
+    enum class ENativeTitlePage : uint8 { Home, NewGame, Scenario, Multiplayer, HighScores };
+    mutable ENativeTitlePage NativeTitlePage = ENativeTitlePage::Home;
+    ENativeTitlePage NativeTitleLastFocusedPage = ENativeTitlePage::Home;
+    TSharedPtr<class SButton> NativeTitleFirstButton;
+    TSharedPtr<SVerticalBox> NativeTitleHomeBox;
+    TSharedPtr<SVerticalBox> NativeTitleNewGameBox;
+    TSharedPtr<SVerticalBox> NativeTitleScenarioBox;
+    TSharedPtr<SVerticalBox> NativeTitleMultiplayerBox;
+    TSharedPtr<SVerticalBox> NativeTitleHighScoresBox;
+    bool bNativeTitleWasVisible = false;
+    bool bNativeTitleHasFocusedPage = false;
+    bool StartNativeTitleNewGame();
+    TSharedPtr<SWidget> FindFirstNativeTitleFocusable(const TSharedRef<SWidget>& Root) const;
+    TSharedPtr<SWidget> GetNativeTitleInitialFocusTarget() const;
+    struct FNativeMultiplayerWidgetControls
+    {
+        class SEditableTextBox* AddressBox = nullptr;
+        class SEditableTextBox* ClientNameBox = nullptr;
+        class SEditableTextBox* PasswordBox = nullptr;
+        class SEditableTextBox* ChallengePasswordBox = nullptr;
+        class SEditableTextBox* HostNameBox = nullptr;
+        class SEditableTextBox* HostPasswordBox = nullptr;
+        class SEditableTextBox* FilterBox = nullptr;
+        class SEditableTextBox* ChatBox = nullptr;
+        class SEditableTextBox* ChatRecipientBox = nullptr;
+        FString SelectedServerAddress;
+        uint8 ChatDestination = 0;
+    };
     TSharedPtr<class SEditableTextBox> NativeSaveNameBox;
-    TSharedPtr<class SEditableTextBox> NativeMultiplayerAddressBox;
-    TSharedPtr<class SEditableTextBox> NativeMultiplayerClientNameBox;
-    TSharedPtr<class SEditableTextBox> NativeMultiplayerPasswordBox;
-    TSharedPtr<class SEditableTextBox> NativeMultiplayerChallengePasswordBox;
-    TSharedPtr<class SEditableTextBox> NativeMultiplayerFilterBox;
-    TSharedPtr<class SEditableTextBox> NativeMultiplayerChatBox;
-    TSharedPtr<class SEditableTextBox> NativeMultiplayerChatRecipientBox;
-    TSharedPtr<class SEditableTextBox> NativeMultiplayerHostNameBox;
-    TSharedPtr<class SEditableTextBox> NativeMultiplayerHostPasswordBox;
-    FString NativeMultiplayerSelectedServerAddress;
     int32 NativeMultiplayerServerSortMode = 5;
     mutable uint32 NativeMultiplayerServerRowsCrc = UINT32_MAX;
     mutable uint32 NativeMultiplayerServerRowsOffset = UINT32_MAX;
@@ -237,7 +261,6 @@ private:
     uint32 NativeMultiplayerHostMaxClients = 15;
     uint32 NativeMultiplayerHostMaxCompanies = 8;
     FString NativeMultiplayerHostValidationError;
-    uint8 NativeMultiplayerChatDestination = 0; // 0 All, 1 Team, 2 Direct.
     uint32 NativeMultiplayerPendingAttemptId = 0;
     TSharedPtr<class SEditableTextBox> NativeEntityDirectorySearchBox;
     mutable TArray<Ttd3dBridge::NativeEntityRecord> NativeEntityDirectoryCache;

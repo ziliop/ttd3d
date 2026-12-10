@@ -38,11 +38,6 @@ void ATtdPlayerController::BeginPlay()
     Super::BeginPlay();
 
     bShowMouseCursor = true;
-    FInputModeGameAndUI InputMode;
-    InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
-    InputMode.SetHideCursorDuringCapture(false);
-    SetInputMode(InputMode);
-
     if (UWorld* World = GetWorld())
     {
         UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
@@ -143,6 +138,15 @@ void ATtdPlayerController::BeginPlay()
         GEngine->GameViewport->AddViewportWidgetContent(
             SNew(SWeakWidget).PossiblyNullContent(HudWidget.ToSharedRef()),
             10);
+    }
+
+    if (HudWidget.IsValid())
+    {
+        FInputModeGameAndUI InputMode;
+        InputMode.SetWidgetToFocus(HudWidget.ToSharedRef());
+        InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+        InputMode.SetHideCursorDuringCapture(false);
+        SetInputMode(InputMode);
     }
 
     if (ATtdGameWorldActor* WA = GetWorldActor())
@@ -1495,7 +1499,23 @@ void ATtdPlayerController::HandleOpenTtdHotkeys()
         if (WasInputKeyJustPressed(EKeys::R)) ToggleRemoveMode();
         if (WasInputKeyJustPressed(EKeys::Escape))
         {
-            if (bDraggingTool || ToolMode != ETtdToolMode::Inspect)
+            if (bShowNativeSaveLoadWindow)
+            {
+                bShowNativeSaveLoadWindow = false;
+            }
+            else if (bShowOptionsWindow)
+            {
+                bShowOptionsWindow = false;
+            }
+            else if (bShowNativeNewGRFManager)
+            {
+                bShowNativeNewGRFManager = false;
+            }
+            else if (ATtdGameWorldActor* World = GetWorldActor(); World && World->IsNativeMainMenu())
+            {
+                bShowGameMenu = false;
+            }
+            else if (bDraggingTool || ToolMode != ETtdToolMode::Inspect)
             {
                 bDraggingTool = false;
                 SetToolMode(ETtdToolMode::Inspect);
