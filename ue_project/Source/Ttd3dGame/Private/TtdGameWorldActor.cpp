@@ -1339,15 +1339,17 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
 
     uint32 MultiplayerServerState = 0;
     uint32 MultiplayerServerSource = 0;
+    uint32 MultiplayerServerGeneration = 0;
     uint32 MultiplayerServerTotalCount = 0;
     uint32 MultiplayerServerOffset = 0;
     bool bMultiplayerServersTruncated = false;
     TArray<Ttd3dBridge::MultiplayerServerRecord> MultiplayerServers;
-    if (NativeOpenTTDClient->TryConsumeMultiplayerServers(MultiplayerServerState, MultiplayerServerSource,
+    if (NativeOpenTTDClient->TryConsumeMultiplayerServers(MultiplayerServerState, MultiplayerServerSource, MultiplayerServerGeneration,
         MultiplayerServerTotalCount, MultiplayerServerOffset, bMultiplayerServersTruncated, MultiplayerServers))
     {
         NativeOpenTTDSnapshot.MultiplayerServerSearchState = MultiplayerServerState;
         NativeOpenTTDSnapshot.MultiplayerServerSource = MultiplayerServerSource;
+        NativeOpenTTDSnapshot.MultiplayerServerGeneration = MultiplayerServerGeneration;
         NativeOpenTTDSnapshot.MultiplayerServerTotalCount = MultiplayerServerTotalCount;
         NativeOpenTTDSnapshot.MultiplayerServerOffset = MultiplayerServerOffset;
         NativeOpenTTDSnapshot.bMultiplayerServersTruncated = bMultiplayerServersTruncated;
@@ -6537,13 +6539,18 @@ bool ATtdGameWorldActor::RequestSendNativeMultiplayerChat(uint32 DestinationType
 bool ATtdGameWorldActor::RequestNativeMultiplayerServerSearch(bool bInternet)
 {
     if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || NativeOpenTTDClient->HasOutstandingRequest() ||
-        !PendingNativeActions.IsEmpty()) return false;
+        !PendingNativeActions.IsEmpty() || NativeOpenTTDSnapshot.MultiplayerServerSearchState ==
+            static_cast<uint32>(Ttd3dBridge::MultiplayerServerSearchState::Searching)) return false;
     if (!NativeOpenTTDClient->RequestSearchMultiplayerServers(bInternet)) return false;
     NativeOpenTTDSnapshot.MultiplayerServerSource = bInternet
         ? static_cast<uint32>(Ttd3dBridge::MultiplayerServerSource::Internet)
         : static_cast<uint32>(Ttd3dBridge::MultiplayerServerSource::LAN);
     NativeOpenTTDSnapshot.MultiplayerServerSearchState =
         static_cast<uint32>(Ttd3dBridge::MultiplayerServerSearchState::Searching);
+    NativeOpenTTDSnapshot.MultiplayerServers.Reset();
+    NativeOpenTTDSnapshot.MultiplayerServerTotalCount = 0;
+    NativeOpenTTDSnapshot.MultiplayerServerOffset = 0;
+    NativeOpenTTDSnapshot.bMultiplayerServersTruncated = false;
     NativeMultiplayerServerPollSeconds = -1.0f;
     return true;
 }

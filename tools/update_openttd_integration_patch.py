@@ -47,6 +47,11 @@ OPENTTD_SOURCE_PATCH = (
     "+\t\t\t\tCloseWindowById(WindowClass::SaveLoad, 0);\n"
     "+\t\t\t}\n"
 )
+REQUIRED_OPENTTD_PATCH_MARKERS = (
+    "TTD3DBridge::NotifyProcessShutdown();",
+    "void HandleConfirmedExitGameRequest()",
+    "if (!MakeHeightmapScreenshot(_file_to_saveload.name))",
+)
 
 
 def new_file_hunk(relative_path: str, source_path: Path) -> str:
@@ -80,17 +85,11 @@ def main() -> None:
         bridge_marker = "diff --git a/src/ttd3d_bridge.cpp b/src/ttd3d_bridge.cpp\n"
         insertion = patch.index(bridge_marker)
         patch = patch[:insertion] + UPSTREAM_SOURCE_PATCH + patch[insertion:]
-    # Keep the existing src/openttd.cpp integration hooks intact. The focused
-    # save failure change lives in its own later diff section, which can be
-    # regenerated without replacing any of the bridge hooks above it.
-    openttd_marker = "diff --git a/src/openttd.cpp b/src/openttd.cpp\n"
+    # Keep all existing src/openttd.cpp integration hunks intact. Replacing
+    # the entire file diff with this focused screenshot hunk drops other TTD3D
+    # hooks such as confirmed quit and shutdown notification.
     heightmap_failure_marker = "if (!MakeHeightmapScreenshot(_file_to_saveload.name))"
-    if heightmap_failure_marker in patch:
-        start = patch.rfind(openttd_marker)
-        next_section = patch.find("diff --git ", start + len(openttd_marker))
-        end = len(patch) if next_section < 0 else next_section
-        patch = patch[:start] + OPENTTD_SOURCE_PATCH + patch[end:]
-    else:
+    if heightmap_failure_marker not in patch:
         patch = patch.rstrip() + "\n" + OPENTTD_SOURCE_PATCH
     for relative_path, source_path in FILES.items():
         marker = f"diff --git a/{relative_path} b/{relative_path}\n"
@@ -101,6 +100,23 @@ def main() -> None:
         end = len(patch) if next_section < 0 else next_section
         patch = patch[:start] + new_file_hunk(relative_path, source_path) + patch[end:]
     patch = patch.replace("\n+ \t", "\n+\t")
+    openttd_marker = "diff --git a/src/openttd.cpp b/src/openttd.cpp\n"
+    openttd_sections = []
+    section_start = 0
+    while True:
+        section_start = patch.find(openttd_marker, section_start)
+        if section_start < 0:
+            break
+        next_section = patch.find("diff --git ", section_start + len(openttd_marker))
+        section_end = len(patch) if next_section < 0 else next_section
+        openttd_sections.append(patch[section_start:section_end])
+        section_start = section_end
+    if not openttd_sections:
+        raise SystemExit("Pinned OpenTTD patch is missing src/openttd.cpp integration hunks")
+    openttd_patch_text = "\n".join(openttd_sections)
+    for marker in REQUIRED_OPENTTD_PATCH_MARKERS:
+        if marker not in openttd_patch_text:
+            raise SystemExit(f"Pinned src/openttd.cpp patch is missing required integration hook: {marker}")
     PATCH.write_text(patch, encoding="utf-8", newline="\n")
 
 

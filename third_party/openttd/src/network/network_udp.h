@@ -11,7 +11,7 @@
 #define NETWORK_UDP_H
 
 void NetworkUDPInitialize();
-void NetworkUDPSearchGame();
+void NetworkUDPSearchGame(uint32_t ttd3d_generation = 0);
 void NetworkUDPClose();
 void NetworkUDPServerListen();
 void NetworkBackgroundUDPLoop();

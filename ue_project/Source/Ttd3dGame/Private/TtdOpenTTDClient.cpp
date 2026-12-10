@@ -1212,7 +1212,9 @@ bool FTtdOpenTTDClient::RequestSetScriptSetting(bool bGameScript, uint8 CompanyS
 
 bool FTtdOpenTTDClient::RequestSearchMultiplayerServers(bool bInternet)
 {
-	return RequestSimpleCommand(Ttd3dBridge::RequestKind::SearchMultiplayerServers, bInternet ? 0u : 1u);
+	if (!RequestSimpleCommand(Ttd3dBridge::RequestKind::SearchMultiplayerServers, bInternet ? 0u : 1u)) return false;
+	MultiplayerServerSearchGeneration = static_cast<uint32>(OutstandingSequence);
+	return true;
 }
 
 bool FTtdOpenTTDClient::RequestQueryMultiplayerServers(uint32 Offset, uint32 Limit)
@@ -1223,8 +1225,9 @@ bool FTtdOpenTTDClient::RequestQueryMultiplayerServers(uint32 Offset, uint32 Lim
 	if (SharedState == nullptr || OutstandingSequence != 0 || Offset > INT32_MAX || Limit == 0 ||
 		Limit > Ttd3dBridge::MAX_MULTIPLAYER_SERVER_RECORDS || !AcquireRequestMutex()) return false;
 	const int32 Sequence = AllocateSequence();
+	MultiplayerServerSearchGeneration = SharedState->multiplayer_server_generation;
 	SharedState->request_x = static_cast<int32>(Offset);
-	SharedState->request_y = 0;
+	SharedState->request_y = static_cast<int32>(MultiplayerServerSearchGeneration);
 	SharedState->request_width = Limit;
 	SharedState->request_height = 0;
 	SharedState->request_argument = 0;
@@ -2247,6 +2250,7 @@ bool FTtdOpenTTDClient::TryConsume(FTtdOpenTTDRegionSnapshot& OutSnapshot)
 	Snapshot.MultiplayerChatNextSequence = SharedState->multiplayer_chat_next_sequence;
 	Snapshot.MultiplayerServerSearchState = SharedState->multiplayer_server_state;
 	Snapshot.MultiplayerServerSource = SharedState->multiplayer_server_source;
+	Snapshot.MultiplayerServerGeneration = SharedState->multiplayer_server_generation;
 	Snapshot.MultiplayerServerTotalCount = SharedState->multiplayer_server_total_count;
 	Snapshot.MultiplayerServerOffset = SharedState->multiplayer_server_offset;
 	Snapshot.bMultiplayerServersTruncated = SharedState->multiplayer_servers_truncated != 0;
@@ -3097,7 +3101,7 @@ bool FTtdOpenTTDClient::TryConsumeNewGRFContent(uint32& OutState, uint32& OutTot
 #endif
 }
 
-bool FTtdOpenTTDClient::TryConsumeMultiplayerServers(uint32& OutSearchState, uint32& OutSource, uint32& OutTotalCount,
+bool FTtdOpenTTDClient::TryConsumeMultiplayerServers(uint32& OutSearchState, uint32& OutSource, uint32& OutGeneration, uint32& OutTotalCount,
 	uint32& OutOffset, bool& bOutTruncated, TArray<Ttd3dBridge::MultiplayerServerRecord>& OutRecords)
 {
 #if !PLATFORM_WINDOWS
@@ -3129,6 +3133,12 @@ bool FTtdOpenTTDClient::TryConsumeMultiplayerServers(uint32& OutSearchState, uin
 	const bool bRefreshRejected = OutstandingKind == Ttd3dBridge::RequestKind::RefreshMultiplayerServer && !bCommandSucceeded;
 	OutSearchState = SharedState->multiplayer_server_state;
 	OutSource = SharedState->multiplayer_server_source;
+	OutGeneration = SharedState->multiplayer_server_generation;
+	if ((OutstandingKind == Ttd3dBridge::RequestKind::QueryMultiplayerServers && OutGeneration != MultiplayerServerSearchGeneration) ||
+		(OutstandingKind == Ttd3dBridge::RequestKind::SearchMultiplayerServers && SharedState->command_result != 1)) {
+		OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None;
+		OutstandingSinceSeconds = 0.0; ReleaseRequestMutex(); return false;
+	}
 	OutTotalCount = SharedState->multiplayer_server_total_count;
 	OutOffset = SharedState->multiplayer_server_offset;
 	bOutTruncated = SharedState->multiplayer_servers_truncated != 0;

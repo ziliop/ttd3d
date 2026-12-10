@@ -98,6 +98,7 @@ struct FTtdOpenTTDRegionSnapshot
 	uint32 MultiplayerChatNextSequence = 0;
 	uint32 MultiplayerServerSearchState = 0;
 	uint32 MultiplayerServerSource = 0;
+	uint32 MultiplayerServerGeneration = 0;
 	uint32 MultiplayerServerTotalCount = 0;
 	uint32 MultiplayerServerOffset = 0;
 	bool bMultiplayerServersTruncated = false;
@@ -432,7 +433,7 @@ public:
 	bool TryConsumeNewGRFContent(uint32& OutState, uint32& OutTotalCount, uint32& OutOffset,
 		uint32& OutDownloadTotalFiles, uint32& OutDownloadCompletedFiles, uint64& OutDownloadTotalBytes,
 		uint64& OutDownloadedBytes, bool& bOutTruncated, TArray<Ttd3dBridge::NewGRFContentRecord>& OutRecords);
-	bool TryConsumeMultiplayerServers(uint32& OutSearchState, uint32& OutSource, uint32& OutTotalCount,
+	bool TryConsumeMultiplayerServers(uint32& OutSearchState, uint32& OutSource, uint32& OutGeneration, uint32& OutTotalCount,
 		uint32& OutOffset, bool& bOutTruncated, TArray<Ttd3dBridge::MultiplayerServerRecord>& OutRecords);
 
 	/** Consume the result of a completed native command. */
@@ -459,4 +460,5 @@ private:
 	double OutstandingSinceSeconds = 0.0;
 	bool bOwnsRequestMutex = false;
 	Ttd3dBridge::RequestKind OutstandingKind = Ttd3dBridge::RequestKind::None;
+	uint32 MultiplayerServerSearchGeneration = 0;
 };

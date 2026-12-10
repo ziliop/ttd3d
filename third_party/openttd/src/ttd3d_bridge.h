@@ -50,7 +50,7 @@ void NotifyMultiplayerPasswordSubmitted() noexcept;
 void CancelMultiplayerPasswordRequest() noexcept;
 
 /** Complete the currently active server-list search (internet or LAN). */
-void NotifyMultiplayerServerSearchComplete(uint32_t source, bool success) noexcept;
+void NotifyMultiplayerServerSearchComplete(uint32_t source, uint32_t generation, bool success) noexcept;
 
 /** Reply to the current native authentication password challenge. */
 bool SubmitMultiplayerPassword(std::string_view password);

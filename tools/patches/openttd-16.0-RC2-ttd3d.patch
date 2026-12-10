@@ -491,66 +491,288 @@ index 3978a3b..97dcf26 100644
  	bool is_cancelled = false; ///< Whether the download has been cancelled
  	std::chrono::steady_clock::time_point last_activity = std::chrono::steady_clock::now(); ///< The last time there was network activity
 diff --git a/src/network/network_coordinator.cpp b/src/network/network_coordinator.cpp
-index fc4787e..d1ea2fa 100644
 --- a/src/network/network_coordinator.cpp
 +++ b/src/network/network_coordinator.cpp
-@@ -23,6 +23,7 @@
+@@ -23,6 +23,8 @@
  #include "network_server.h"
  #include "network_stun.h"
  #include "table/strings.h"
 +#include "../ttd3d_bridge.h"
++#include "../ttd3d_bridge_protocol.h"
  
  #include "../safeguards.h"
  
-@@ -110,6 +111,8 @@ public:
+@@ -101,21 +103,38 @@
+ 
+ /** Connect to the Game Coordinator server. */
+ class NetworkCoordinatorConnecter : public TCPConnecter {
++private:
++	uint32_t ttd3d_generation;
++	uint32_t attempt;
++
+ public:
+ 	/**
+ 	 * Initiate the connecting.
+ 	 * @param connection_string The address of the Game Coordinator server.
+ 	 */
+-	NetworkCoordinatorConnecter(std::string_view connection_string) : TCPConnecter(connection_string, NETWORK_COORDINATOR_SERVER_PORT) {}
++	NetworkCoordinatorConnecter(std::string_view connection_string, uint32_t generation, uint32_t attempt) : TCPConnecter(connection_string, NETWORK_COORDINATOR_SERVER_PORT), ttd3d_generation(generation), attempt(attempt) {}
  
  	void OnFailure() override
  	{
-+		TTD3DBridge::NotifyMultiplayerServerSearchComplete(0, false);
-+		TTD3DBridge::NotifyHostedInviteCodeUnavailable();
- 		_network_coordinator_client.connecting = false;
+-		_network_coordinator_client.connecting = false;
++		/* A late callback must not change the state of a newer connector. */
++		if (!_network_coordinator_client.IsCurrentConnectAttempt(this->attempt)) return;
++
++		/* Fail only the listing still owned by this connector. It may have been drained
++		 * during a host transition, with newer listings queued while this attempt ran. */
++		if (this->ttd3d_generation != 0) _network_coordinator_client.FailPendingTTD3DListings(this->ttd3d_generation);
++		if (this->ttd3d_generation == 0) _network_coordinator_client.DiscardFailedNativeListing();
  		_network_coordinator_client.CloseConnection(true);
++		if (_network_server && _settings_client.network.server_game_type != ServerGameType::Local) _network_coordinator_client.Register();
++		_network_coordinator_client.RetryPendingListings();
++		if (this->ttd3d_generation == 0) TTD3DBridge::NotifyHostedInviteCodeUnavailable();
  	}
-@@ -132,10 +135,13 @@ bool ClientNetworkCoordinatorSocketHandler::ReceiveGameCoordinatorError(Packet &
+ 
+ 	void OnConnect(SOCKET s) override
+ 	{
++		if (!_network_coordinator_client.IsCurrentConnectAttempt(this->attempt)) {
++			closesocket(s);
++			return;
++		}
+ 		assert(_network_coordinator_client.sock == INVALID_SOCKET);
+ 
+ 		_network_coordinator_client.sock = s;
+@@ -132,10 +151,13 @@
  
  	switch (error) {
  		case NetworkCoordinatorErrorType::Unknown:
-+			TTD3DBridge::NotifyMultiplayerServerSearchComplete(0, false);
++			this->FailAllTTD3DListings();
  			this->CloseConnection();
  			return false;
  
  		case NetworkCoordinatorErrorType::RegistrationFailed:
-+			TTD3DBridge::NotifyMultiplayerServerSearchComplete(0, false);
++			this->FailAllTTD3DListings();
 +			TTD3DBridge::NotifyHostedInviteCodeUnavailable();
  			ShowErrorMessage(GetEncodedString(STR_NETWORK_ERROR_COORDINATOR_REGISTRATION_FAILED), {}, WarningLevel::Error);
  
  			/* To prevent that we constantly try to reconnect, switch to local game. */
-@@ -160,6 +166,8 @@ bool ClientNetworkCoordinatorSocketHandler::ReceiveGameCoordinatorError(Packet &
+@@ -160,6 +182,8 @@
  		}
  
  		case NetworkCoordinatorErrorType::ReuseOfInviteCode:
-+			TTD3DBridge::NotifyMultiplayerServerSearchComplete(0, false);
++			this->FailAllTTD3DListings();
 +			TTD3DBridge::NotifyHostedInviteCodeUnavailable();
  			ShowErrorMessage(GetEncodedString(STR_NETWORK_ERROR_COORDINATOR_REUSE_OF_INVITE_CODE), {}, WarningLevel::Error);
  
  			/* To prevent that we constantly battle for the same invite-code, switch to local game. */
-@@ -169,6 +177,8 @@ bool ClientNetworkCoordinatorSocketHandler::ReceiveGameCoordinatorError(Packet &
+@@ -169,6 +193,8 @@
  			return false;
  
  		default:
-+			TTD3DBridge::NotifyMultiplayerServerSearchComplete(0, false);
++			this->FailAllTTD3DListings();
 +			TTD3DBridge::NotifyHostedInviteCodeUnavailable();
  			Debug(Facility::Net, Severity::Critical, "Invalid error type {} received from Game Coordinator", error);
  			this->CloseConnection();
  			return false;
-@@ -243,6 +253,7 @@ bool ClientNetworkCoordinatorSocketHandler::ReceiveGameCoordinatorListing(Packet
+@@ -238,11 +264,13 @@
+ bool ClientNetworkCoordinatorSocketHandler::ReceiveGameCoordinatorListing(Packet &p)
+ {
+ 	uint8_t servers = p.Recv_uint16();
++	const uint32_t generation = this->GetPendingTTD3DListingGeneration();
+ 	Debug(Facility::Net, Severity::Trace3, "Coordinator::ReceiveGameCoordinatorListing({})", servers);
+ 
  	/* End of list; we can now remove all expired items from the list. */
  	if (servers == 0) {
  		NetworkGameListRemoveExpired();
-+		TTD3DBridge::NotifyMultiplayerServerSearchComplete(0, true);
++		this->CompleteTTD3DListing(true);
  		return true;
  	}
  
+@@ -251,6 +279,7 @@
+ 
+ 		/* Now we know the connection string, we can add it to our list. */
+ 		NetworkGame *item = NetworkGameListAddItem(connection_string);
++		item->ttd3d_search_generation = generation;
+ 
+ 		/* Clear any existing GRFConfig chain. */
+ 		ClearGRFConfigList(item->info.grfconfig);
+@@ -268,6 +297,25 @@
+ 	return true;
+ }
+ 
++void ClientNetworkCoordinatorSocketHandler::CompleteTTD3DListing(bool success)
++{
++	const uint32_t generation = Ttd3dBridge::ConsumeMultiplayerServerListingGeneration(this->ttd3d_listing_generations);
++	if (Ttd3dBridge::IsTTD3DMultiplayerServerSearchGeneration(generation)) TTD3DBridge::NotifyMultiplayerServerSearchComplete(0, generation, success);
++}
++
++bool ClientNetworkCoordinatorSocketHandler::FailPendingTTD3DListings(uint32_t connector_generation)
++{
++	if (!Ttd3dBridge::IsTTD3DListingConnectorFailure(connector_generation, this->GetPendingTTD3DListingGeneration())) return false;
++	this->CompleteTTD3DListing(false);
++	return true;
++}
++
++void ClientNetworkCoordinatorSocketHandler::FailAllTTD3DListings()
++{
++	Ttd3dBridge::FailMultiplayerServerListings(this->ttd3d_listing_generations,
++		[](uint32_t generation) { TTD3DBridge::NotifyMultiplayerServerSearchComplete(0, generation, false); });
++}
++
+ bool ClientNetworkCoordinatorSocketHandler::ReceiveGameCoordinatorConnecting(Packet &p)
+ {
+ 	std::string token = p.Recv_string(NETWORK_TOKEN_LENGTH);
+@@ -438,12 +486,14 @@
+ 
+ 	this->connecting = true;
+ 	this->last_activity = std::chrono::steady_clock::now();
+-
+-	TCPConnecter::Create<NetworkCoordinatorConnecter>(NetworkCoordinatorConnectionString());
++	this->coordinator_connect_attempt = Ttd3dBridge::NextCoordinatorConnectorAttempt(this->coordinator_connect_attempt);
++
++	TCPConnecter::Create<NetworkCoordinatorConnecter>(NetworkCoordinatorConnectionString(), this->GetPendingTTD3DListingGeneration(), this->coordinator_connect_attempt);
+ }
+ 
+ NetworkRecvStatus ClientNetworkCoordinatorSocketHandler::CloseConnection(bool error)
+ {
++	this->coordinator_connect_attempt = Ttd3dBridge::NextCoordinatorConnectorAttempt(this->coordinator_connect_attempt);
+ 	NetworkCoordinatorSocketHandler::CloseConnection(error);
+ 
+ 	this->CloseSocket();
+@@ -507,11 +557,30 @@
+ /**
+  * Request a listing of all public servers.
+  */
+-void ClientNetworkCoordinatorSocketHandler::GetListing()
+-{
++void ClientNetworkCoordinatorSocketHandler::GetListing(uint32_t generation)
++{
++	this->ttd3d_listing_generations.push_back(generation);
++	this->SendListingRequest();
++
++	_network_game_list_version++;
++}
++
++void ClientNetworkCoordinatorSocketHandler::RetryPendingListings()
++{
++	const size_t pending_count = Ttd3dBridge::PendingMultiplayerServerListingRetryCount(this->ttd3d_listing_generations);
++	if (pending_count == 0) return;
+ 	this->Connect();
+-
+-	_network_game_list_version++;
++	for (size_t i = 0; i < pending_count; i++) this->SendListingRequest();
++}
++
++void ClientNetworkCoordinatorSocketHandler::DiscardFailedNativeListing()
++{
++	Ttd3dBridge::ConsumeFailedNativeMultiplayerServerListing(this->ttd3d_listing_generations);
++}
++
++void ClientNetworkCoordinatorSocketHandler::SendListingRequest()
++{
++	this->Connect();
+ 
+ 	auto p = std::make_unique<Packet>(this, PacketCoordinatorType::ClientListing);
+ 	p->Send_uint8(NETWORK_COORDINATOR_VERSION);
+@@ -742,6 +811,8 @@
+ {
+ 	/* Private games are not listed via the Game Coordinator. */
+ 	if (_network_server && _settings_client.network.server_game_type == ServerGameType::Local) {
++		/* Any search queued before switching to a private host has no coordinator listing to complete it. */
++		this->FailAllTTD3DListings();
+ 		if (this->sock != INVALID_SOCKET) {
+ 			this->CloseConnection();
+ 		}
+@@ -755,7 +826,7 @@
+ 		static std::chrono::steady_clock::time_point last_attempt = {};
+ 
+ 		/* Don't auto-reconnect when we are not a server. */
+-		if (!_network_server) return;
++		if (!Ttd3dBridge::ShouldReconnectGameCoordinator(_network_server)) return;
+ 		/* Don't reconnect if we are connecting. */
+ 		if (this->connecting) return;
+ 		/* Throttle how often we try to reconnect. */
+@@ -789,6 +860,7 @@
+ 	}
+ 
+ 	if (!_network_server && std::chrono::steady_clock::now() > this->last_activity + IDLE_TIMEOUT) {
++		this->FailAllTTD3DListings();
+ 		this->CloseConnection();
+ 		return;
+ 	}
+@@ -797,9 +869,19 @@
+ 		if (this->ReceivePackets()) {
+ 			this->last_activity = std::chrono::steady_clock::now();
+ 		}
++		/* ReceivePacket closes the socket on EOF/reset. Fail outstanding searches, but leave the
++		 * invalid socket visible so a hosted server follows SendReceive's reconnect path next tick. */
++		if (this->sock == INVALID_SOCKET) {
++			this->FailAllTTD3DListings();
++			return;
++		}
+ 	}
+ 
+ 	this->SendPackets();
++	if (this->sock == INVALID_SOCKET) {
++		this->FailAllTTD3DListings();
++		return;
++	}
+ 
+ 	for (const auto &[token, families] : this->stun_handlers) {
+ 		for (const auto &[family, stun_handler] : families) {
+diff --git a/src/network/network_coordinator.h b/src/network/network_coordinator.h
+--- a/src/network/network_coordinator.h
++++ b/src/network/network_coordinator.h
+@@ -10,10 +10,13 @@
+ #ifndef NETWORK_COORDINATOR_H
+ #define NETWORK_COORDINATOR_H
+ 
++#include <deque>
++
+ #include "core/network_game_info.h"
+ #include "core/tcp_coordinator.h"
+ #include "network_stun.h"
+ #include "network_turn.h"
++#include "../ttd3d_bridge_protocol.h"
+ 
+ /**
+  * Game Coordinator communication.
+@@ -60,7 +63,9 @@
+ 	std::map<std::string, std::unique_ptr<ClientNetworkTurnSocketHandler>, std::less<>> turn_handlers; ///< Pending TURN handler (if any), stored by token.
+ 	std::shared_ptr<TCPConnecter> game_connecter{}; ///< Pending connecter to the game server.
+ 
+-	uint32_t newgrf_lookup_table_cursor = 0; ///< Last received cursor for the #GameInfoNewGRFLookupTable updates.
++	uint32_t newgrf_lookup_table_cursor = 0;
++	uint32_t coordinator_connect_attempt = 0; ///< Identity of the active or most recent coordinator connector.
++	std::deque<uint32_t> ttd3d_listing_generations; ///< TTD3D identity for each ordered coordinator listing reply.
+ 	GameInfoNewGRFLookupTable newgrf_lookup_table; ///< Table to look up NewGRFs in the GC_LISTING packets.
+ 
+ protected:
+@@ -81,6 +86,7 @@
+ 
+ 	std::chrono::steady_clock::time_point last_activity;  ///< The last time there was network activity.
+ 	bool connecting; ///< Are we connecting to the Game Coordinator?
++	bool IsCurrentConnectAttempt(uint32_t attempt) const { return Ttd3dBridge::IsCurrentCoordinatorConnectorAttempt(this->coordinator_connect_attempt, attempt); }
+ 
+ 	ClientNetworkCoordinatorSocketHandler() : connecting(false) {}
+ 
+@@ -99,7 +105,14 @@
+ 
+ 	void Register();
+ 	void SendServerUpdate();
+-	void GetListing();
++	void GetListing(uint32_t generation = 0);
++	void RetryPendingListings();
++	void DiscardFailedNativeListing();
++	void SendListingRequest();
++	uint32_t GetPendingTTD3DListingGeneration() const { return this->ttd3d_listing_generations.empty() ? 0u : this->ttd3d_listing_generations.front(); }
++	void CompleteTTD3DListing(bool success);
++	bool FailPendingTTD3DListings(uint32_t connector_generation);
++	void FailAllTTD3DListings();
+ 
+ 	void ConnectToServer(std::string_view invite_code, TCPServerConnecter *connecter);
+ 	void StartTurnConnection(std::string_view token);
 diff --git a/src/network/network_udp.cpp b/src/network/network_udp.cpp
 index ef8a94f..e18f457 100644
 --- a/src/network/network_udp.cpp
@@ -756,10 +978,10 @@ diff --git a/src/openttd.h b/src/openttd.h
  
 diff --git a/src/ttd3d_bridge.cpp b/src/ttd3d_bridge.cpp
 new file mode 100644
-index 0000000..99bb096
+index 0000000..1163761
 --- /dev/null
 +++ b/src/ttd3d_bridge.cpp
-@@ -0,0 +1,6789 @@
+@@ -0,0 +1,6802 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -931,6 +1153,7 @@ index 0000000..99bb096
 +bool multiplayer_reconnect_scheduled = false;
 +uint32_t multiplayer_server_search_state = static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSearchState::Idle);
 +uint32_t multiplayer_server_source = static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSource::Internet);
++uint32_t multiplayer_server_generation = 0;
 +std::chrono::steady_clock::time_point multiplayer_server_next_refresh{};
 +std::array<Ttd3dBridge::MultiplayerChatRecord, Ttd3dBridge::MAX_MULTIPLAYER_CHAT_MESSAGES> multiplayer_chat_history{};
 +uint32_t multiplayer_chat_count = 0;
@@ -5107,10 +5330,16 @@ index 0000000..99bb096
 +{
 +	if (shared_state == nullptr) return;
 +	limit = std::clamp(limit, 1u, Ttd3dBridge::MAX_MULTIPLAYER_SERVER_RECORDS);
++	std::vector<const NetworkGame *> current_search_games;
++	current_search_games.reserve(_network_game_list.size());
++	for (const auto &game : _network_game_list) {
++		if (game->ttd3d_search_generation == multiplayer_server_generation) current_search_games.push_back(game.get());
++	}
 +	const uint32_t total = static_cast<uint32_t>(std::min<size_t>(
-+		_network_game_list.size(), std::numeric_limits<uint32_t>::max()));
++		current_search_games.size(), std::numeric_limits<uint32_t>::max()));
 +	shared_state->multiplayer_server_state = multiplayer_server_search_state;
 +	shared_state->multiplayer_server_source = multiplayer_server_source;
++	shared_state->multiplayer_server_generation = multiplayer_server_generation;
 +	shared_state->multiplayer_server_total_count = total;
 +	shared_state->multiplayer_server_offset = offset;
 +	shared_state->multiplayer_server_count = 0;
@@ -5120,7 +5349,7 @@ index 0000000..99bb096
 +	if (offset >= total) return;
 +	const uint32_t end = offset + std::min<uint32_t>(limit, total - offset);
 +	for (uint32_t index = offset; index < end; ++index) {
-+		const NetworkGame &game = *_network_game_list[index];
++		const NetworkGame &game = *current_search_games[index];
 +		auto &record = shared_state->multiplayer_servers[shared_state->multiplayer_server_count++];
 +		record.status = to_underlying(game.status);
 +		if (game.refreshing) record.flags |= Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_REFRESHING;
@@ -5157,8 +5386,10 @@ index 0000000..99bb096
 +		std::chrono::steady_clock::now() < multiplayer_server_next_refresh) return;
 +
 +	multiplayer_server_search_state = static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSearchState::Searching);
-+	if (shared_state != nullptr) shared_state->multiplayer_server_state = multiplayer_server_search_state;
-+	_network_coordinator_client.GetListing();
++	if (++multiplayer_server_generation == 0) ++multiplayer_server_generation;
++	if (shared_state != nullptr) { shared_state->multiplayer_server_state = multiplayer_server_search_state; shared_state->multiplayer_server_generation = multiplayer_server_generation; }
++	CopyMultiplayerServerPage(0, Ttd3dBridge::MAX_MULTIPLAYER_SERVER_RECORDS);
++	_network_coordinator_client.GetListing(multiplayer_server_generation);
 +}
 +
 +void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
@@ -5884,17 +6115,17 @@ index 0000000..99bb096
 +	PopulateMultiplayerStatus();
 +}
 +
-+void NotifyMultiplayerServerSearchComplete(uint32_t source, bool success) noexcept
++void NotifyMultiplayerServerSearchComplete(uint32_t source, uint32_t generation, bool success) noexcept
 +{
 +	if (multiplayer_server_search_state != static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSearchState::Searching) ||
-+		multiplayer_server_source != source) return;
++		!Ttd3dBridge::IsCurrentMultiplayerServerSearchCompletion(multiplayer_server_source, multiplayer_server_generation, source, generation)) return;
 +	multiplayer_server_search_state = static_cast<uint32_t>(success
 +		? Ttd3dBridge::MultiplayerServerSearchState::Ready
 +		: Ttd3dBridge::MultiplayerServerSearchState::Failed);
 +	multiplayer_server_next_refresh = source == static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSource::Internet)
 +		? std::chrono::steady_clock::now() + std::chrono::seconds(30)
 +		: std::chrono::steady_clock::time_point{};
-+	if (shared_state != nullptr) shared_state->multiplayer_server_state = multiplayer_server_search_state;
++	if (shared_state != nullptr) { shared_state->multiplayer_server_state = multiplayer_server_search_state; shared_state->multiplayer_server_generation = multiplayer_server_generation; }
 +}
 +
 +void NetworkCommandComplete(Commands cmd, const CommandCost &result, TileIndex tile)
@@ -6494,14 +6725,17 @@ index 0000000..99bb096
 +		shared_state->command_extra_error = INVALID_STRING_ID.base();
 +		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
 +		const uint32_t source = shared_state->request_argument;
-+		if (source <= static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSource::LAN)) {
++		if (source <= static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSource::LAN) &&
++			multiplayer_server_search_state != static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSearchState::Searching)) {
++			if (++multiplayer_server_generation == 0) ++multiplayer_server_generation;
 +			multiplayer_server_source = source;
 +			multiplayer_server_next_refresh = {};
 +			multiplayer_server_search_state = static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSearchState::Searching);
++			shared_state->multiplayer_server_generation = multiplayer_server_generation;
 +			if (source == static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSource::Internet)) {
-+				_network_coordinator_client.GetListing();
++				_network_coordinator_client.GetListing(multiplayer_server_generation);
 +			} else {
-+				NetworkUDPSearchGame();
++				NetworkUDPSearchGame(multiplayer_server_generation);
 +			}
 +			CopyMultiplayerServerPage(0, Ttd3dBridge::MAX_MULTIPLAYER_SERVER_RECORDS);
 +			shared_state->command_result = 1;
@@ -6516,7 +6750,8 @@ index 0000000..99bb096
 +		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
 +		shared_state->command_extra_error = INVALID_STRING_ID.base();
 +		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
-+		if (requested_offset >= 0 && static_cast<uint64_t>(requested_offset) <= _network_game_list.size() &&
++		if (shared_state->request_y >= 0 && static_cast<uint32_t>(shared_state->request_y) == multiplayer_server_generation &&
++			requested_offset >= 0 && static_cast<uint64_t>(requested_offset) <= _network_game_list.size() &&
 +			requested_limit > 0 &&
 +			requested_limit <= Ttd3dBridge::MAX_MULTIPLAYER_SERVER_RECORDS) {
 +			CopyMultiplayerServerPage(static_cast<uint32_t>(requested_offset), requested_limit);
@@ -7543,7 +7778,7 @@ index 0000000..99bb096
 +void NotifyMultiplayerPasswordRequired(uint32_t) noexcept {}
 +uint32_t GetMultiplayerAttemptId() noexcept { return 0; }
 +void NotifyMultiplayerPasswordSubmitted() noexcept {}
-+void NotifyMultiplayerServerSearchComplete(uint32_t, bool) noexcept {}
++void NotifyMultiplayerServerSearchComplete(uint32_t, uint32_t, bool) noexcept {}
 +void OnCommandComplete(Commands, const CommandCost &, TileIndex) {}
 +void OnLoadComplete(bool, std::string_view, std::string_view) {}
 +} // namespace TTD3DBridge
@@ -7551,7 +7786,7 @@ index 0000000..99bb096
 +#endif
 diff --git a/src/ttd3d_bridge.h b/src/ttd3d_bridge.h
 new file mode 100644
-index 0000000..f3f0fb8
+index 0000000..c4eb0ff
 --- /dev/null
 +++ b/src/ttd3d_bridge.h
 @@ -0,0 +1,75 @@
@@ -7607,7 +7842,7 @@ index 0000000..f3f0fb8
 +void CancelMultiplayerPasswordRequest() noexcept;
 +
 +/** Complete the currently active server-list search (internet or LAN). */
-+void NotifyMultiplayerServerSearchComplete(uint32_t source, bool success) noexcept;
++void NotifyMultiplayerServerSearchComplete(uint32_t source, uint32_t generation, bool success) noexcept;
 +
 +/** Reply to the current native authentication password challenge. */
 +bool SubmitMultiplayerPassword(std::string_view password);
@@ -7632,10 +7867,10 @@ index 0000000..f3f0fb8
 +#endif // TTD3D_BRIDGE_H
 diff --git a/src/ttd3d_bridge_protocol.h b/src/ttd3d_bridge_protocol.h
 new file mode 100644
-index 0000000..93015c4
+index 0000000..ac49665
 --- /dev/null
 +++ b/src/ttd3d_bridge_protocol.h
-@@ -0,0 +1,1334 @@
+@@ -0,0 +1,1418 @@
 +/*
 + * TTD3D/OpenTTD local snapshot protocol.
 + * This header is included by both the OpenTTD process and the Unreal client.
@@ -7661,11 +7896,11 @@ index 0000000..93015c4
 +static_assert(!IsCurrentMultiplayerAttempt(1, 2));
 +static_assert(!IsCurrentMultiplayerAttempt(0, 0));
 +
-+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v158.MultiplayerAttemptFence";
-+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v158.MultiplayerAttemptFence.RequestMutex";
-+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v158.MultiplayerAttemptFence.ServerMutex";
++inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v159.MultiplayerSearchGeneration";
++inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v159.MultiplayerSearchGeneration.RequestMutex";
++inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v159.MultiplayerSearchGeneration.ServerMutex";
 +inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-+inline constexpr uint32_t VERSION = 158;
++inline constexpr uint32_t VERSION = 159;
 +/** request_argument bit used by native build requests that should only quote QueryCost. */
 +inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
 +inline constexpr uint32_t REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1u << 31;
@@ -8581,6 +8816,89 @@ index 0000000..93015c4
 +	LAN = 1,
 +};
 +
++constexpr bool IsCurrentMultiplayerServerSearchCompletion(uint32_t expected_source, uint32_t expected_generation,
++		uint32_t callback_source, uint32_t callback_generation)
++{
++	return expected_generation != 0 && expected_source == callback_source && expected_generation == callback_generation;
++}
++
++static_assert(IsCurrentMultiplayerServerSearchCompletion(0, 9, 0, 9));
++static_assert(!IsCurrentMultiplayerServerSearchCompletion(0, 9, 0, 8));
++static_assert(!IsCurrentMultiplayerServerSearchCompletion(1, 9, 0, 9));
++
++constexpr bool IsTTD3DMultiplayerServerSearchGeneration(uint32_t generation)
++{
++	return generation != 0;
++}
++
++constexpr bool IsTTD3DListingConnectorFailure(uint32_t connector_generation, uint32_t pending_generation)
++{
++	return IsTTD3DMultiplayerServerSearchGeneration(connector_generation) && connector_generation == pending_generation;
++}
++
++constexpr uint32_t NextCoordinatorConnectorAttempt(uint32_t attempt)
++{
++	return ++attempt == 0 ? 1 : attempt;
++}
++
++constexpr bool IsCurrentCoordinatorConnectorAttempt(uint32_t current_attempt, uint32_t callback_attempt)
++{
++	return current_attempt != 0 && current_attempt == callback_attempt;
++}
++
++template <typename ListingQueue>
++uint32_t CurrentMultiplayerServerListingGeneration(const ListingQueue &pending)
++{
++	return pending.empty() ? 0u : pending.front();
++}
++
++template <typename ListingQueue>
++uint32_t ConsumeMultiplayerServerListingGeneration(ListingQueue &pending)
++{
++	if (pending.empty()) return 0;
++	const uint32_t generation = pending.front();
++	pending.pop_front();
++	return generation;
++}
++
++template <typename ListingQueue>
++size_t PendingMultiplayerServerListingRetryCount(const ListingQueue &pending)
++{
++	return pending.size();
++}
++
++template <typename ListingQueue>
++bool ConsumeFailedNativeMultiplayerServerListing(ListingQueue &pending)
++{
++	if (pending.empty() || IsTTD3DMultiplayerServerSearchGeneration(pending.front())) return false;
++	pending.pop_front();
++	return true;
++}
++
++constexpr bool ShouldReconnectGameCoordinator(bool is_server)
++{
++	return is_server;
++}
++
++template <typename ListingQueue, typename OnTTD3DFailure>
++void FailMultiplayerServerListings(ListingQueue &pending, OnTTD3DFailure on_failure)
++{
++	while (!pending.empty()) {
++		const uint32_t generation = ConsumeMultiplayerServerListingGeneration(pending);
++		if (IsTTD3DMultiplayerServerSearchGeneration(generation)) on_failure(generation);
++	}
++}
++
++static_assert(IsTTD3DMultiplayerServerSearchGeneration(9));
++static_assert(!IsTTD3DMultiplayerServerSearchGeneration(0));
++static_assert(!IsTTD3DListingConnectorFailure(0, 9));
++static_assert(IsTTD3DListingConnectorFailure(9, 9));
++static_assert(!IsTTD3DListingConnectorFailure(8, 9));
++static_assert(NextCoordinatorConnectorAttempt(0) == 1);
++static_assert(NextCoordinatorConnectorAttempt(UINT32_MAX) == 1);
++static_assert(IsCurrentCoordinatorConnectorAttempt(4, 4));
++static_assert(!IsCurrentCoordinatorConnectorAttempt(5, 4));
++
 +inline constexpr uint32_t MULTIPLAYER_SERVER_FLAG_REFRESHING = 1u << 0;
 +inline constexpr uint32_t MULTIPLAYER_SERVER_FLAG_VERSION_COMPATIBLE = 1u << 1;
 +inline constexpr uint32_t MULTIPLAYER_SERVER_FLAG_CONTENT_COMPATIBLE = 1u << 2;
@@ -8883,6 +9201,7 @@ index 0000000..93015c4
 +	MultiplayerStatusRecord multiplayer;
 +	uint32_t multiplayer_server_state;
 +	uint32_t multiplayer_server_source;
++	uint32_t multiplayer_server_generation;
 +	uint32_t multiplayer_server_count;
 +	uint32_t multiplayer_server_total_count;
 +	uint32_t multiplayer_server_offset;
