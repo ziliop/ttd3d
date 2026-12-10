@@ -70,6 +70,7 @@ extern void TTD3DSetScenarioEditorRandomLand(bool random_land);
 #include "roadveh.h"
 #include "station_map.h"
 #include "station_cmd.h"
+#include "station_gui.h"
 #include "waypoint_cmd.h"
 #include "water_cmd.h"
 #include "ship_cmd.h"
@@ -1428,18 +1429,58 @@ void ProcessSignalTrackCommand(int32_t sequence, bool remove) noexcept
 	PublishCommandResponse(sequence);
 }
 
-void ProcessRailStationCommand(int32_t sequence, bool remove) noexcept
+struct RailStationBridgeGeometry {
+	TileIndex start = INVALID_TILE;
+	TileIndex end = INVALID_TILE;
+	TileArea area{};
+	Axis axis = Axis::X;
+	uint8_t track_count = 0;
+	uint8_t length = 0;
+	uint8_t rail_type = 0;
+	bool quote_only = false;
+	bool adjacent = false;
+};
+
+bool TryDecodeRailStationBridgeGeometry(RailStationBridgeGeometry &out) noexcept
 {
 	const int32_t start_x = shared_state->request_x;
 	const int32_t start_y = shared_state->request_y;
+	if (shared_state->request_width > INT32_MAX || shared_state->request_height > INT32_MAX) return false;
 	const int32_t end_x = static_cast<int32_t>(shared_state->request_width);
 	const int32_t end_y = static_cast<int32_t>(shared_state->request_height);
-	const uint32_t packed_argument = shared_state->request_argument;
-	const uint32_t request_argument = packed_argument & 0xFFu;
-	const uint32_t rail_type_value = (packed_argument >> 8) & 0xFFu;
-	const bool quote_only = (packed_argument & Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY) != 0;
-	const uint32_t axis_value = request_argument & 1u;
-	const uint32_t track_count = request_argument >> 1;
+	if (Map::SizeX() == 0 || Map::SizeY() == 0 || start_x < 0 || start_y < 0 || end_x < 0 || end_y < 0 ||
+		static_cast<uint32_t>(start_x) >= Map::SizeX() || static_cast<uint32_t>(end_x) >= Map::SizeX() ||
+		static_cast<uint32_t>(start_y) >= Map::SizeY() || static_cast<uint32_t>(end_y) >= Map::SizeY()) return false;
+	const uint32_t packed = shared_state->request_argument;
+	const uint32_t packed_shape = packed & 0xFFu;
+	const uint32_t axis = packed_shape & 1u;
+	const uint32_t tracks = packed_shape >> 1;
+	if (axis > 1 || tracks == 0 || tracks > 64) return false;
+	const int32_t dx = std::abs(end_x - start_x) + 1;
+	const int32_t dy = std::abs(end_y - start_y) + 1;
+	const int32_t length = axis == 0 ? dx : dy;
+	const int32_t width = axis == 0 ? dy : dx;
+	const uint32_t rail_type = (packed >> 8) & 0xFFu;
+	if (width != static_cast<int32_t>(tracks) || length < 1 || length > 64 || rail_type >= RAILTYPE_END) return false;
+	const TileIndex start = TileXY(static_cast<uint32_t>(std::min(start_x, end_x)), static_cast<uint32_t>(std::min(start_y, end_y)));
+	const TileIndex end = TileXY(static_cast<uint32_t>(std::max(start_x, end_x)), static_cast<uint32_t>(std::max(start_y, end_y)));
+	out.start = start;
+	out.end = end;
+	out.area = TileArea(start, end);
+	out.axis = axis == 0 ? Axis::X : Axis::Y;
+	out.track_count = static_cast<uint8_t>(tracks);
+	out.length = static_cast<uint8_t>(length);
+	out.rail_type = static_cast<uint8_t>(rail_type);
+	out.quote_only = (packed & Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY) != 0;
+	out.adjacent = (packed & Ttd3dBridge::REQUEST_FLAG_JOIN_ADJACENT) != 0;
+	return true;
+}
+
+void ProcessRailStationCommand(int32_t sequence, bool remove) noexcept
+{
+	RailStationBridgeGeometry geometry;
+	const bool valid_geometry = TryDecodeRailStationBridgeGeometry(geometry);
+	const uint32_t requested_station_id = shared_state->request_station_id;
 	shared_state->command_result = 0;
 	shared_state->command_cost = 0;
 	shared_state->command_error = INVALID_STRING_ID.base();
@@ -1451,22 +1492,33 @@ void ProcessRailStationCommand(int32_t sequence, bool remove) noexcept
 		return;
 	}
 
-	const bool valid_axis = axis_value < 2;
-	const int32_t length = axis_value == 0 ? std::abs(end_x - start_x) + 1 : std::abs(end_y - start_y) + 1;
-	const int32_t width = axis_value == 0 ? std::abs(end_y - start_y) + 1 : std::abs(end_x - start_x) + 1;
-	const bool valid_rectangle = width == static_cast<int32_t>(track_count);
-	if (Map::SizeX() != 0 && Map::SizeY() != 0 && valid_axis && track_count > 0 && track_count <= 64 && valid_rectangle && length <= 64 && rail_type_value < RAILTYPE_END &&
-		start_x >= 0 && start_y >= 0 && end_x >= 0 && end_y >= 0 &&
-		static_cast<uint32_t>(start_x) < Map::SizeX() && static_cast<uint32_t>(end_x) < Map::SizeX() &&
-		static_cast<uint32_t>(start_y) < Map::SizeY() && static_cast<uint32_t>(end_y) < Map::SizeY()) {
-		const TileIndex start = TileXY(static_cast<uint32_t>(std::min(start_x, end_x)), static_cast<uint32_t>(std::min(start_y, end_y)));
-		const TileIndex end = TileXY(static_cast<uint32_t>(std::max(start_x, end_x)), static_cast<uint32_t>(std::max(start_y, end_y)));
-		const Axis axis = axis_value == 0 ? Axis::X : Axis::Y;
+	const bool picker_origin = !remove &&
+		(((shared_state->request_argument & Ttd3dBridge::REQUEST_FLAG_JOIN_ADJACENT) != 0) || requested_station_id != UINT32_MAX);
+	const uint32_t expected_map_generation = shared_state->request_expected_map_generation;
+	if (picker_origin && (expected_map_generation == 0 || expected_map_generation != map_generation)) {
+		shared_state->command_error = Ttd3dBridge::RAIL_STATION_MAP_CHANGED;
+		PublishCommandResponse(sequence);
+		return;
+	}
+
+	const bool explicit_station_id = requested_station_id < UINT16_MAX &&
+		Station::GetIfValid(StationID{static_cast<uint16_t>(requested_station_id)}) != nullptr;
+	const bool valid_join_target = requested_station_id == UINT32_MAX ||
+		requested_station_id == Ttd3dBridge::RAIL_STATION_JOIN_CREATE_NEW || explicit_station_id;
+	if (!valid_join_target) {
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		PublishCommandResponse(sequence);
+		return;
+	}
+	if (valid_geometry) {
+		const StationID station_to_join = !remove && requested_station_id == Ttd3dBridge::RAIL_STATION_JOIN_CREATE_NEW
+			? NEW_STATION
+			: (!remove && requested_station_id < UINT16_MAX ? StationID{static_cast<uint16_t>(requested_station_id)} : StationID::Invalid());
 		CommandCost estimate = remove
-			? Command<Commands::RemoveFromRailStation>::Do(DoCommandFlag::QueryCost, start, end, false)
-			: Command<Commands::BuildRailStation>::Do(DoCommandFlag::QueryCost, start, RailType{static_cast<uint8_t>(rail_type_value)}, axis,
-				static_cast<uint8_t>(track_count), static_cast<uint8_t>(length), STAT_CLASS_DFLT, 0, StationID::Invalid(), false);
-		if (quote_only && !remove) {
+			? Command<Commands::RemoveFromRailStation>::Do(DoCommandFlag::QueryCost, geometry.start, geometry.end, false)
+			: Command<Commands::BuildRailStation>::Do(DoCommandFlag::QueryCost, geometry.start, RailType{geometry.rail_type}, geometry.axis,
+				geometry.track_count, geometry.length, STAT_CLASS_DFLT, 0, station_to_join, geometry.adjacent);
+		if (geometry.quote_only && !remove) {
 			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
 			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
 			if (estimate.Failed()) { shared_state->command_error = estimate.GetErrorMessage().base(); shared_state->command_extra_error = estimate.GetExtraErrorMessage().base(); }
@@ -1476,9 +1528,9 @@ void ProcessRailStationCommand(int32_t sequence, bool remove) noexcept
 		}
 		PostNativeCommand(sequence, estimate, [&](auto callback) {
 			return remove
-				? Command<Commands::RemoveFromRailStation>::Post(callback, start, end, false)
-				: Command<Commands::BuildRailStation>::Post(callback, start, RailType{static_cast<uint8_t>(rail_type_value)}, axis, static_cast<uint8_t>(track_count),
-					static_cast<uint8_t>(length), STAT_CLASS_DFLT, 0, StationID::Invalid(), false);
+				? Command<Commands::RemoveFromRailStation>::Post(callback, geometry.start, geometry.end, false)
+				: Command<Commands::BuildRailStation>::Post(callback, geometry.start, RailType{geometry.rail_type}, geometry.axis,
+					geometry.track_count, geometry.length, STAT_CLASS_DFLT, 0, station_to_join, geometry.adjacent);
 		});
 		return;
 	}
@@ -2518,6 +2570,61 @@ void ProcessListEntities(int32_t sequence) noexcept
 			station->GetCachedName(), accepted, rated, TileX(station->xy), TileY(station->xy));
 	}
 	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::EntityDirectoryReady);
+	PublishCommandResponse(sequence);
+}
+
+void ProcessQueryRailStationJoinCandidates(int32_t sequence) noexcept
+{
+	shared_state->entity_count = 0;
+	shared_state->entity_directory_total_count = 0;
+	shared_state->entity_directory_offset = 0;
+	shared_state->command_result = 0;
+	shared_state->command_cost = 0;
+	shared_state->command_error = INVALID_STRING_ID.base();
+	shared_state->command_extra_error = INVALID_STRING_ID.base();
+	std::memset(shared_state->entities, 0, sizeof(shared_state->entities));
+	const uint32_t expected_map_generation = shared_state->request_expected_map_generation;
+	if (expected_map_generation == 0 || expected_map_generation != map_generation) {
+		shared_state->command_error = Ttd3dBridge::RAIL_STATION_MAP_CHANGED;
+		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::RailStationJoinCandidatesReady);
+		PublishCommandResponse(sequence);
+		return;
+	}
+	RailStationBridgeGeometry geometry;
+	const bool valid_geometry = TryDecodeRailStationBridgeGeometry(geometry);
+	if (_settings_game.station.distant_join_stations && valid_geometry && geometry.adjacent &&
+		_game_mode == GameMode::Normal && Company::IsValidID(_local_company)) {
+		const CommandCost estimate = Command<Commands::BuildRailStation>::Do(DoCommandFlag::QueryCost,
+			geometry.area.tile, RailType{geometry.rail_type}, geometry.axis, geometry.track_count,
+			geometry.length, STAT_CLASS_DFLT, 0, StationID::Invalid(), geometry.adjacent);
+		shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
+		shared_state->command_error = estimate.GetErrorMessage().base();
+		shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
+		if (!estimate.Succeeded()) {
+			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+			shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::RailStationJoinCandidatesReady);
+			PublishCommandResponse(sequence);
+			return;
+		}
+		shared_state->command_result = 1;
+		for (StationID id : QueryRailStationJoinCandidates(geometry.area)) {
+			const Station *station = Station::Get(id);
+			if (shared_state->entity_count >= Ttd3dBridge::MAX_REGION_ENTITIES) break;
+			auto &record = shared_state->entities[shared_state->entity_count++];
+			record.id = id.base();
+			record.parent_id = station->town != nullptr ? station->town->index.base() : UINT32_MAX;
+			record.metric_a = station->facilities.base();
+			record.kind = static_cast<uint8_t>(Ttd3dBridge::EntityKind::Station);
+			record.owner = station->owner.base();
+			record.tile_x = TileX(station->xy);
+			record.tile_y = TileY(station->xy);
+			const std::string_view name = station->GetCachedName();
+			const size_t length = std::min(name.size(), sizeof(record.name) - 1);
+			std::memcpy(record.name, name.data(), length);
+			++shared_state->entity_directory_total_count;
+		}
+	}
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::RailStationJoinCandidatesReady);
 	PublishCommandResponse(sequence);
 }
 
@@ -5769,6 +5876,8 @@ void ProcessRequest() noexcept
 		ProcessReplaceDepotVehiclesCommand(request_sequence);
 	} else if (kind == Ttd3dBridge::RequestKind::ListEntities) {
 		ProcessListEntities(request_sequence);
+	} else if (kind == Ttd3dBridge::RequestKind::QueryRailStationJoinCandidates) {
+		ProcessQueryRailStationJoinCandidates(request_sequence);
 	} else if (kind == Ttd3dBridge::RequestKind::QueryTownDetail) {
 		ProcessQueryTownDetail(request_sequence);
 	} else if (kind == Ttd3dBridge::RequestKind::QueryIndustryDetail) {
