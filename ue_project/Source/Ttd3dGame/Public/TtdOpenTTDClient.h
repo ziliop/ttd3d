@@ -317,7 +317,7 @@ public:
 	bool RequestSignal(int32 X, int32 Y, uint8 Track, uint8 SignalType, uint8 SignalVariant, bool bRemove, bool bQuoteOnly = false);
 	bool RequestSignalLine(int32 StartX, int32 StartY, int32 EndX, int32 EndY,
 		uint8 Track, uint8 SignalType, uint8 SignalVariant, bool bAutofill, bool bRemove, bool bQuoteOnly = false);
-	bool RequestRailStation(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 Axis, uint8 TrackCount, bool bRemove, uint8 RailType = 0, bool bQuoteOnly = false, uint32 JoinStationId = UINT32_MAX, bool bAdjacent = false);
+	bool RequestRailStation(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 Axis, uint8 TrackCount, bool bRemove, uint8 RailType = 0, bool bQuoteOnly = false, uint32 JoinStationId = UINT32_MAX, bool bAdjacent = false, uint32 ExpectedMapGeneration = 0);
 	bool RequestBuildRailWaypoint(int32 X, int32 Y, uint8 Axis, uint8 TrackCount = 1, bool bQuoteOnly = false);
 	bool RequestQueryRailWaypointCost(int32 X, int32 Y, uint8 Axis, uint8 TrackCount = 1);
 	bool RequestRemoveRailWaypoint(int32 X, int32 Y, uint8 Axis = 0, uint8 TrackCount = 1);
@@ -363,7 +363,7 @@ public:
 	bool RequestReplaceDepotVehicles(uint32 VehicleId, bool bQuoteOnly);
 	bool RequestEntityDirectory(uint8 Kind, uint32 Offset = 0, uint32 Limit = Ttd3dBridge::MAX_REGION_ENTITIES);
 	bool RequestRailStationJoinCandidates(int32 StartX, int32 StartY, int32 EndX, int32 EndY,
-		uint8 Axis, uint8 TrackCount, uint8 RailType);
+		uint8 Axis, uint8 TrackCount, uint8 RailType, uint32 ExpectedMapGeneration);
 	bool RequestTownDetail(uint32 TownId);
 	bool RequestIndustryDetail(uint32 IndustryId);
 	bool RequestDoTownAction(uint32 TownId, uint8 Action, bool bQuoteOnly = false);
@@ -427,7 +427,7 @@ public:
 	bool TryConsumeAutoReplaceCandidates(uint32& OutFromEngineId, FString& OutFromEngineName,
 		TArray<uint16>& OutCandidates, bool& bOutTruncated);
 	bool TryConsumeEntityDirectory(uint32& OutTotalCount, uint32& OutOffset, TArray<Ttd3dBridge::NativeEntityRecord>& OutEntities);
-	bool TryConsumeRailStationJoinCandidates(bool& bOutPlacementValid,
+	bool TryConsumeRailStationJoinCandidates(bool& bOutPlacementValid, bool& bOutMapChanged,
 		TArray<Ttd3dBridge::NativeEntityRecord>& OutCandidates);
 	bool TryConsumeTownDetail(Ttd3dBridge::TownDetailRecord& OutDetail);
 	bool TryConsumeIndustryDetail(Ttd3dBridge::IndustryDetailRecord& OutDetail);

@@ -221,7 +221,7 @@ public:
         ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 Axis, uint8 TrackCount,
         bool bQuoteOnly, uint8 RailType);
     void ShowNativeRailStationJoinPicker(bool bPlacementValid,
-        const TArray<Ttd3dBridge::NativeEntityRecord>& Candidates);
+        const TArray<Ttd3dBridge::NativeEntityRecord>& Candidates, bool bMapChanged = false);
 
 protected:
     void UpdateHoverTile();

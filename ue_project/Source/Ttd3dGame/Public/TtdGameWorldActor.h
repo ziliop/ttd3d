@@ -458,8 +458,8 @@ public:
         uint8 Track, uint8 SignalType, uint8 SignalVariant, bool bAutofill, bool bRemoveMode, bool bQuoteOnly = false);
     bool RequestNativePause(bool bPause);
     bool RequestNativeFastForward(bool bEnable);
-    bool RequestNativeRailStation(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 Axis, uint8 TrackCount, bool bRemoveMode, uint8 RailType = 0, bool bQuoteOnly = false, uint32 JoinStationId = UINT32_MAX, bool bAdjacent = false, bool bQueueWhenBusy = true, bool bUseExactRailType = false);
-    bool RequestNativeRailStationJoinCandidates(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 Axis, uint8 TrackCount, uint8 RailType);
+    bool RequestNativeRailStation(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 Axis, uint8 TrackCount, bool bRemoveMode, uint8 RailType = 0, bool bQuoteOnly = false, uint32 JoinStationId = UINT32_MAX, bool bAdjacent = false, bool bQueueWhenBusy = true, bool bUseExactRailType = false, uint32 ExpectedMapGeneration = 0);
+    bool RequestNativeRailStationJoinCandidates(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 Axis, uint8 TrackCount, uint8 RailType, uint32 ExpectedMapGeneration);
     bool RequestNativeRailWaypoint(ttd3d::sim::TileCoord Tile, uint8 Axis, uint8 TrackCount = 1, bool bRemoveMode = false, bool bQuoteOnly = false);
     bool RequestNativeRailWaypointPreview(ttd3d::sim::TileCoord Tile, uint8 Axis, uint8 TrackCount);
     bool GetNativeRailWaypointPreview(ttd3d::sim::TileCoord Tile, uint8 Axis, uint8 TrackCount, int64& OutCost, bool& bOutPending) const;

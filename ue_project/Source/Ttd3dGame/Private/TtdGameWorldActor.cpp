@@ -1310,11 +1310,14 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
     }
 
     bool bStationJoinPlacementValid = false;
+    bool bStationJoinMapChanged = false;
     TArray<Ttd3dBridge::NativeEntityRecord> StationJoinCandidates;
-    if (NativeOpenTTDClient->TryConsumeRailStationJoinCandidates(bStationJoinPlacementValid, StationJoinCandidates))
+    if (NativeOpenTTDClient->TryConsumeRailStationJoinCandidates(bStationJoinPlacementValid,
+        bStationJoinMapChanged, StationJoinCandidates))
     {
         if (ATtdPlayerController* PC = Cast<ATtdPlayerController>(GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr))
-            PC->ShowNativeRailStationJoinPicker(bStationJoinPlacementValid, StationJoinCandidates);
+            PC->ShowNativeRailStationJoinPicker(bStationJoinPlacementValid, StationJoinCandidates,
+                bStationJoinMapChanged);
     }
 
     TArray<FTtdOpenTTDSavegame> UpdatedSavegames;
@@ -1914,6 +1917,12 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         else if (CommandResult.ErrorStringId == Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED)
         {
             SetToast(TEXT("Direct bridge commands are disabled in network games; commands must use OpenTTD network authority."));
+        }
+        else if (CommandResult.ErrorStringId == Ttd3dBridge::RAIL_STATION_MAP_CHANGED &&
+            (CommandResult.Kind == Ttd3dBridge::RequestKind::BuildRailStation ||
+             CommandResult.Kind == Ttd3dBridge::RequestKind::RemoveRailStation))
+        {
+            SetToast(TEXT("The map changed while choosing a station. Retry the station build."));
         }
         else if (CommandResult.ErrorStringId == Ttd3dBridge::SAVE_OVERWRITE_CONFIRM_REQUIRED)
         {
@@ -4016,7 +4025,7 @@ bool ATtdGameWorldActor::RequestNativeFastForward(bool bEnable)
         bEnable ? TEXT("Enabling OpenTTD fast forward...") : TEXT("Restoring OpenTTD normal speed..."),
         TEXT("OpenTTD is busy; try changing game speed again."));
 }
-bool ATtdGameWorldActor::RequestNativeRailStation(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 Axis, uint8 TrackCount, bool bRemoveMode, uint8 RailType, bool bQuoteOnly, uint32 JoinStationId, bool bAdjacent, bool bQueueWhenBusy, bool bUseExactRailType)
+bool ATtdGameWorldActor::RequestNativeRailStation(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 Axis, uint8 TrackCount, bool bRemoveMode, uint8 RailType, bool bQuoteOnly, uint32 JoinStationId, bool bAdjacent, bool bQueueWhenBusy, bool bUseExactRailType, uint32 ExpectedMapGeneration)
 {
     if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient) return false;
     if (!bUseExactRailType) RailType = GetNativeRailTypeForBuild(RailType);
@@ -4027,7 +4036,7 @@ bool ATtdGameWorldActor::RequestNativeRailStation(ttd3d::sim::TileCoord Start, t
         SetToast(TEXT("Rail station rectangle must be up to 64 tiles long and wide."));
         return false;
     }
-    if (!PendingNativeActions.IsEmpty() || !NativeOpenTTDClient->RequestRailStation(Start.x, Start.y, End.x, End.y, Axis, TrackCount, bRemoveMode, RailType, bQuoteOnly, JoinStationId, bAdjacent))
+    if (!PendingNativeActions.IsEmpty() || !NativeOpenTTDClient->RequestRailStation(Start.x, Start.y, End.x, End.y, Axis, TrackCount, bRemoveMode, RailType, bQuoteOnly, JoinStationId, bAdjacent, ExpectedMapGeneration))
     {
         if (!bQueueWhenBusy)
         {
@@ -4037,7 +4046,7 @@ bool ATtdGameWorldActor::RequestNativeRailStation(ttd3d::sim::TileCoord Start, t
         const FString SuccessMessage = FString::Printf(TEXT("Sent native %s request (%u platform%s, %d tiles)."),
             bQuoteOnly ? TEXT("rail station cost quote") : bRemoveMode ? TEXT("rail station removal") : TEXT("rail station construction"), TrackCount,
             TrackCount == 1 ? TEXT("") : TEXT("s"), Length);
-        if (QueueNativeAction([this, Start, End, Axis, TrackCount, bRemoveMode, RailType, bQuoteOnly, JoinStationId, bAdjacent]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestRailStation(Start.x, Start.y, End.x, End.y, Axis, TrackCount, bRemoveMode, RailType, bQuoteOnly, JoinStationId, bAdjacent); },
+        if (QueueNativeAction([this, Start, End, Axis, TrackCount, bRemoveMode, RailType, bQuoteOnly, JoinStationId, bAdjacent, ExpectedMapGeneration]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestRailStation(Start.x, Start.y, End.x, End.y, Axis, TrackCount, bRemoveMode, RailType, bQuoteOnly, JoinStationId, bAdjacent, ExpectedMapGeneration); },
                 SuccessMessage)) return true;
         SetToast(TEXT("OpenTTD is processing another request; try the station action again shortly."));
         return false;
@@ -4049,10 +4058,11 @@ bool ATtdGameWorldActor::RequestNativeRailStation(ttd3d::sim::TileCoord Start, t
 }
 
 bool ATtdGameWorldActor::RequestNativeRailStationJoinCandidates(ttd3d::sim::TileCoord Start,
-    ttd3d::sim::TileCoord End, uint8 Axis, uint8 TrackCount, uint8 RailType)
+    ttd3d::sim::TileCoord End, uint8 Axis, uint8 TrackCount, uint8 RailType, uint32 ExpectedMapGeneration)
 {
     return bNativeOpenTTDViewActive && NativeOpenTTDClient &&
-        NativeOpenTTDClient->RequestRailStationJoinCandidates(Start.x, Start.y, End.x, End.y, Axis, TrackCount, RailType);
+        NativeOpenTTDClient->RequestRailStationJoinCandidates(Start.x, Start.y, End.x, End.y, Axis, TrackCount,
+            RailType, ExpectedMapGeneration);
 }
 
 uint32 ATtdGameWorldActor::GetNativeOpenTTDServerEpoch() const

@@ -440,7 +440,7 @@ bool ATtdPlayerController::BeginNativeRailStationJoinPicker(ATtdGameWorldActor* 
     NativeRailStationJoinRequestStartedSeconds = FPlatformTime::Seconds();
     bNativeRailStationJoinPickerPending = true;
     if (WorldActor->RequestNativeRailStationJoinCandidates(Start, End, Axis, TrackCount,
-        NativeRailStationJoinRailType))
+        NativeRailStationJoinRailType, NativeRailStationJoinMapGeneration))
     {
         WorldActor->SetToast(TEXT("Checking native rail station join choices..."));
         return true;
@@ -451,7 +451,7 @@ bool ATtdPlayerController::BeginNativeRailStationJoinPicker(ATtdGameWorldActor* 
 }
 
 void ATtdPlayerController::ShowNativeRailStationJoinPicker(bool bPlacementValid,
-    const TArray<Ttd3dBridge::NativeEntityRecord>& Candidates)
+    const TArray<Ttd3dBridge::NativeEntityRecord>& Candidates, bool bMapChanged)
 {
     if (!bNativeRailStationJoinPickerPending) return;
     ATtdGameWorldActor* ExpectedWorld = NativeRailStationJoinPickerWorld.Get();
@@ -470,12 +470,20 @@ void ATtdPlayerController::ShowNativeRailStationJoinPicker(bool bPlacementValid,
         return;
     }
 
+    if (bMapChanged)
+    {
+        ResetPicker();
+        ExpectedWorld->SetToast(TEXT("The map changed while choosing a station. Retry the station build."));
+        return;
+    }
+
     if (!bPlacementValid || !FSlateApplication::IsInitialized())
     {
         ResetPicker();
         ExpectedWorld->RequestNativeRailStation(NativeRailStationJoinStart, NativeRailStationJoinEnd,
             NativeRailStationJoinAxis, NativeRailStationJoinTrackCount, false, NativeRailStationJoinRailType,
-            bNativeRailStationJoinQuoteOnly, UINT32_MAX, true, false, true);
+            bNativeRailStationJoinQuoteOnly, UINT32_MAX, true, false, true,
+            NativeRailStationJoinMapGeneration);
         return;
     }
 
@@ -518,7 +526,8 @@ void ATtdPlayerController::ShowNativeRailStationJoinPicker(bool bPlacementValid,
                     Controller->NativeRailStationJoinPickerWorld.Reset();
                     Controller->NativeRailStationJoinPickerWindow.Reset();
                     World->RequestNativeRailStation(BuildStart, BuildEnd, BuildAxis,
-                        BuildTrackCount, false, BuildRailType, bBuildQuoteOnly, StationId, true, false, true);
+                        BuildTrackCount, false, BuildRailType, bBuildQuoteOnly, StationId, true, false, true,
+                        BuildMapGeneration);
                 }
                 if (TSharedPtr<SWindow> Window = WeakPickerWindow.Pin()) Window->RequestDestroyWindow();
                 return FReply::Handled();
