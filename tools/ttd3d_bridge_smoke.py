@@ -117,6 +117,22 @@ class TileRecord(ctypes.Structure):
     ]
 
 
+def tile_record_fields_differ(before: TileRecord, after: TileRecord,
+                              excluded: tuple[str, ...] = ("x", "y", "town_catchment")) -> bool:
+    """Compare native tile fields by value, including ctypes array fields."""
+    for field, _ in TileRecord._fields_:
+        if field in excluded:
+            continue
+        before_value = getattr(before, field)
+        after_value = getattr(after, field)
+        if isinstance(before_value, ctypes.Array):
+            before_value = bytes(before_value)
+            after_value = bytes(after_value)
+        if before_value != after_value:
+            return True
+    return False
+
+
 def validate_native_town_catchment(tiles, town_id: int, local_company: int) -> tuple[int, int, int, int]:
     house_count = 0
     served_count = 0
@@ -3975,10 +3991,8 @@ RegisterGS(Ttd3dSmokeGS());
                     raise RuntimeError(f"OpenTTD rejected {label} QueryCost quote: {result}/{error}/{cost}")
                 request_snapshot(x, y)
                 after_tiles = {(item.x, item.y): item for item in state.tiles[:state.tile_count]}
-                fields = tuple(name for name, _ in TileRecord._fields_ if name not in ("x", "y"))
                 changed = [point for point in footprint if point not in before_tiles or point not in after_tiles or
-                           any(getattr(before_tiles[point], field) != getattr(after_tiles[point], field)
-                               for field in fields)]
+                           tile_record_fields_differ(before_tiles[point], after_tiles[point])]
                 if state.company_money != before_cash or changed:
                     raise RuntimeError(f"{label} QueryCost changed map/cash: tiles={changed[:4]}, cash={before_cash}->{state.company_money}")
                 print(f"PASS: native {label} QueryCost quote={cost} returned without map or cash changes")
@@ -6369,11 +6383,10 @@ RegisterGS(Ttd3dSmokeGS());
                 request_snapshot()
                 station_quote_tiles_after = {(item.x, item.y): item for item in state.tiles[:state.tile_count]}
                 station_footprint = station_rectangle
-                station_fields = tuple(name for name, _ in TileRecord._fields_ if name not in ("x", "y"))
                 if state.company_money != station_quote_cash_before or any(
                     (tile := station_quote_tiles_before.get(point)) is None or
                     (after := station_quote_tiles_after.get(point)) is None or
-                    any(getattr(tile, field) != getattr(after, field) for field in station_fields)
+                    tile_record_fields_differ(tile, after)
                     for point in station_footprint
                 ):
                     raise RuntimeError("Rail station QueryCost quote changed its footprint or company cash")
@@ -7772,11 +7785,9 @@ RegisterGS(Ttd3dSmokeGS());
                     request_snapshot(candidate[0], candidate[1])
                     airport_quote_after = {(item.x, item.y): item for item in state.tiles[:state.tile_count]}
                     footprint = [(candidate[0] + dx, candidate[1] + dy) for dx in range(4) for dy in range(3)]
-                    tile_fields = tuple(name for name, _ in TileRecord._fields_ if name not in ("x", "y"))
                     changed = [point for point in footprint
-                               if point not in airport_quote_before or point not in airport_quote_after or any(
-                                   getattr(airport_quote_before[point], field) != getattr(airport_quote_after[point], field)
-                                   for field in tile_fields)]
+                               if point not in airport_quote_before or point not in airport_quote_after or
+                               tile_record_fields_differ(airport_quote_before[point], airport_quote_after[point])]
                     if state.company_money != airport_cash_before or changed:
                         raise RuntimeError(f"Airport QueryCost quote changed footprint/cash: changed={changed[:4]}, cash={airport_cash_before}->{state.company_money}")
                     airport_result, airport_error, _, _ = request_command(47, 0, candidate[0], candidate[1])
@@ -8652,11 +8663,9 @@ RegisterGS(Ttd3dSmokeGS());
                         bridge_span = [(x, y)
                                        for x in range(min(start[0], end[0]), max(start[0], end[0]) + 1)
                                        for y in range(min(start[1], end[1]), max(start[1], end[1]) + 1)]
-                        tile_fields = tuple(name for name, _ in TileRecord._fields_ if name not in ("x", "y"))
                         changed_positions = [position for position in bridge_span
-                                             if (position not in quoted_tiles or any(
-                                                 getattr(current_tiles[position], field) != getattr(quoted_tiles[position], field)
-                                                 for field in tile_fields))]
+                                             if position not in quoted_tiles or
+                                             tile_record_fields_differ(current_tiles[position], quoted_tiles[position])]
                         if changed_positions:
                             raise RuntimeError(f"Native {label} bridge quote changed map tiles {changed_positions[:4]}")
                         if state.company_money != cash_before_quote:
