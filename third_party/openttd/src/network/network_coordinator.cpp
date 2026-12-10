@@ -801,6 +801,8 @@ void ClientNetworkCoordinatorSocketHandler::SendReceive()
 {
 	/* Private games are not listed via the Game Coordinator. */
 	if (_network_server && _settings_client.network.server_game_type == ServerGameType::Local) {
+		/* Any search queued before switching to a private host has no coordinator listing to complete it. */
+		this->FailAllTTD3DListings();
 		if (this->sock != INVALID_SOCKET) {
 			this->CloseConnection();
 		}
@@ -814,7 +816,7 @@ void ClientNetworkCoordinatorSocketHandler::SendReceive()
 		static std::chrono::steady_clock::time_point last_attempt = {};
 
 		/* Don't auto-reconnect when we are not a server. */
-		if (!_network_server) return;
+		if (!Ttd3dBridge::ShouldReconnectGameCoordinator(_network_server)) return;
 		/* Don't reconnect if we are connecting. */
 		if (this->connecting) return;
 		/* Throttle how often we try to reconnect. */
@@ -848,7 +850,7 @@ void ClientNetworkCoordinatorSocketHandler::SendReceive()
 	}
 
 	if (!_network_server && std::chrono::steady_clock::now() > this->last_activity + IDLE_TIMEOUT) {
-		if (Ttd3dBridge::ShouldFailMultiplayerListingsOnCoordinatorDisconnect(_network_server)) this->FailAllTTD3DListings();
+		this->FailAllTTD3DListings();
 		this->CloseConnection();
 		return;
 	}
@@ -857,16 +859,16 @@ void ClientNetworkCoordinatorSocketHandler::SendReceive()
 		if (this->ReceivePackets()) {
 			this->last_activity = std::chrono::steady_clock::now();
 		}
-		/* ReceivePacket closes the socket on EOF/reset. In client mode this is a failed listing,
-		 * while server mode still follows SendReceive's existing registration reconnect path. */
-		if (this->sock == INVALID_SOCKET && Ttd3dBridge::ShouldFailMultiplayerListingsOnCoordinatorDisconnect(_network_server)) {
+		/* ReceivePacket closes the socket on EOF/reset. Fail outstanding searches, but leave the
+		 * invalid socket visible so a hosted server follows SendReceive's reconnect path next tick. */
+		if (this->sock == INVALID_SOCKET) {
 			this->FailAllTTD3DListings();
 			return;
 		}
 	}
 
 	this->SendPackets();
-	if (this->sock == INVALID_SOCKET && Ttd3dBridge::ShouldFailMultiplayerListingsOnCoordinatorDisconnect(_network_server)) {
+	if (this->sock == INVALID_SOCKET) {
 		this->FailAllTTD3DListings();
 		return;
 	}

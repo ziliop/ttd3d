@@ -55,28 +55,34 @@ TEST_CASE("Ordinary coordinator failures do not complete a TTD3D search", "[nati
 	REQUIRE(Ttd3dBridge::IsTTD3DListingConnectorFailure(53, Ttd3dBridge::CurrentMultiplayerServerListingGeneration(pending)));
 }
 
-TEST_CASE("Established coordinator disconnect before listing terminator fails and drains queued listings", "[native][multiplayer][browser]")
+TEST_CASE("Established coordinator disconnect before listing terminator drains listings after host transition", "[native][multiplayer][browser]")
 {
 	std::deque<uint32_t> pending{53, 0, 54};
 	std::vector<uint32_t> failed_generations;
-	// A packet batch can add rows without consuming ownership; the terminator has not arrived yet.
+	// A search can be queued before TTD3D switches into host mode. A packet batch can add rows
+	// without consuming ownership; if the coordinator disconnects before the terminator, neither
+	// the bridge search nor queued native refresh may remain in the FIFO while the host reconnects.
 	REQUIRE(Ttd3dBridge::CurrentMultiplayerServerListingGeneration(pending) == 53);
 	REQUIRE(Ttd3dBridge::PendingMultiplayerServerListingRetryCount(pending) == 3);
 
-	REQUIRE(Ttd3dBridge::ShouldFailMultiplayerListingsOnCoordinatorDisconnect(false));
 	Ttd3dBridge::FailMultiplayerServerListings(pending, [&failed_generations](uint32_t generation) {
 		failed_generations.push_back(generation);
 	});
 	REQUIRE(failed_generations == std::vector<uint32_t>{53, 54});
 	REQUIRE(pending.empty());
+	REQUIRE(Ttd3dBridge::ShouldReconnectGameCoordinator(true));
+	REQUIRE_FALSE(Ttd3dBridge::ShouldReconnectGameCoordinator(false));
+}
 
-	// Hosting connections must keep their existing reconnect path and listing state.
-	REQUIRE_FALSE(Ttd3dBridge::ShouldFailMultiplayerListingsOnCoordinatorDisconnect(true));
-	std::deque<uint32_t> server_pending{77};
-	if (Ttd3dBridge::ShouldFailMultiplayerListingsOnCoordinatorDisconnect(true)) {
-		Ttd3dBridge::FailMultiplayerServerListings(server_pending, [&failed_generations](uint32_t generation) {
-			failed_generations.push_back(generation);
-		});
-	}
-	REQUIRE(Ttd3dBridge::CurrentMultiplayerServerListingGeneration(server_pending) == 77);
+TEST_CASE("Coordinator disconnect drains an active bridge listing without blocking host reconnect", "[native][multiplayer][browser]")
+{
+	std::deque<uint32_t> pending{77};
+	std::vector<uint32_t> failed_generations;
+	Ttd3dBridge::FailMultiplayerServerListings(pending, [&failed_generations](uint32_t generation) {
+		failed_generations.push_back(generation);
+	});
+
+	REQUIRE(failed_generations == std::vector<uint32_t>{77});
+	REQUIRE(pending.empty());
+	REQUIRE(Ttd3dBridge::ShouldReconnectGameCoordinator(true));
 }

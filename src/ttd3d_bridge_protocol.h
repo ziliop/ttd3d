@@ -992,9 +992,9 @@ bool ConsumeFailedNativeMultiplayerServerListing(ListingQueue &pending)
 	return true;
 }
 
-constexpr bool ShouldFailMultiplayerListingsOnCoordinatorDisconnect(bool is_server)
+constexpr bool ShouldReconnectGameCoordinator(bool is_server)
 {
-	return !is_server;
+	return is_server;
 }
 
 template <typename ListingQueue, typename OnTTD3DFailure>
@@ -1011,8 +1011,6 @@ static_assert(!IsTTD3DMultiplayerServerSearchGeneration(0));
 static_assert(!IsTTD3DListingConnectorFailure(0, 9));
 static_assert(IsTTD3DListingConnectorFailure(9, 9));
 static_assert(!IsTTD3DListingConnectorFailure(8, 9));
-static_assert(ShouldFailMultiplayerListingsOnCoordinatorDisconnect(false));
-static_assert(!ShouldFailMultiplayerListingsOnCoordinatorDisconnect(true));
 
 inline constexpr uint32_t MULTIPLAYER_SERVER_FLAG_REFRESHING = 1u << 0;
 inline constexpr uint32_t MULTIPLAYER_SERVER_FLAG_VERSION_COMPATIBLE = 1u << 1;
