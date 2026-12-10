@@ -43,28 +43,28 @@ TEST_CASE("Native terrain variation has coherent non-grid spatial structure", "[
 
 TEST_CASE("Native sea shore influence uses only known nearby land topology", "[presentation_3d][water][appearance]") {
     NativeWaterCornerTopology topology{};
-    for (auto& sample : topology) sample = {true, 6, 0}; // Known sea everywhere.
+    for (auto& sample : topology) sample = {true, 6}; // Known water everywhere.
     const float OpenSea = NativeSeaShoreInfluence(topology);
     CHECK(OpenSea == 0.0f);
 
     // Row-major [-3..2] neighborhood: center tile (offset 0,0) touches corner.
-    topology[3 * 6 + 3] = {true, 0, 0};
+    topology[3 * 6 + 3] = {true, 0};
     const float AdjacentLand = NativeSeaShoreInfluence(topology);
     CHECK(AdjacentLand == 1.0f);
     CHECK(AdjacentLand > OpenSea);
 
-    topology[3 * 6 + 3] = {true, 6, 0};
-    topology[3 * 6 + 5] = {true, 0, 0}; // Two tiles away from the corner.
+    topology[3 * 6 + 3] = {true, 6};
+    topology[3 * 6 + 5] = {true, 0}; // Two tiles away from the corner.
     const float DistantLand = NativeSeaShoreInfluence(topology);
     CHECK(DistantLand > 0.0f);
     CHECK(DistantLand < AdjacentLand);
 
-    topology[3 * 6 + 5] = {true, 7, 0}; // Void is not land.
+    topology[3 * 6 + 5] = {true, 7}; // Void is not land.
     CHECK(NativeSeaShoreInfluence(topology) == 0.0f);
-    topology[3 * 6 + 5] = {false, 0, 0}; // Missing sample is not land either.
+    topology[3 * 6 + 5] = {}; // Missing sample is not land either.
     CHECK(NativeSeaShoreInfluence(topology) == 0.0f);
 
-    topology[3 * 6 + 5] = {true, 6, 1u << 3u}; // River water is not land.
+    topology[3 * 6 + 5] = {true, 6}; // Water class is irrelevant to land detection.
     CHECK(NativeSeaShoreInfluence(topology) == 0.0f);
 }
 
