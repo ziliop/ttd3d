@@ -189,7 +189,7 @@ int32 FTtdOpenTTDClient::AllocateSequence()
 	return Sequence;
 }
 
-bool FTtdOpenTTDClient::RequestRegion(int32 X, int32 Y, uint32 Width, uint32 Height)
+bool FTtdOpenTTDClient::RequestRegion(int32 X, int32 Y, uint32 Width, uint32 Height, uint32 TownCatchmentId)
 {
 #if !PLATFORM_WINDOWS
 	return false;
@@ -209,7 +209,9 @@ bool FTtdOpenTTDClient::RequestRegion(int32 X, int32 Y, uint32 Width, uint32 Hei
 	SharedState->request_y = Y;
 	SharedState->request_width = Width;
 	SharedState->request_height = Height;
-	SharedState->request_argument = 0;
+	SharedState->request_argument = TownCatchmentId <= UINT16_MAX
+		? Ttd3dBridge::REQUEST_FLAG_TOWN_CATCHMENT | TownCatchmentId : 0;
+	OutstandingTownCatchmentId = TownCatchmentId;
 	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::RegionSnapshot);
 	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
 	OutstandingSequence = Sequence;
@@ -232,6 +234,7 @@ bool FTtdOpenTTDClient::RequestFleetSnapshot()
 	SharedState->request_height = 0;
 	SharedState->request_argument = 0;
 	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::FleetSnapshot);
+	OutstandingTownCatchmentId = UINT32_MAX;
 	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
 	OutstandingSequence = Sequence;
 	OutstandingSinceSeconds = FPlatformTime::Seconds();
@@ -2185,6 +2188,8 @@ bool FTtdOpenTTDClient::TryConsume(FTtdOpenTTDRegionSnapshot& OutSnapshot)
 
 	FTtdOpenTTDRegionSnapshot Snapshot;
 	Snapshot.Status = static_cast<Ttd3dBridge::Status>(SharedState->status);
+	Snapshot.TownCatchmentId = OutstandingKind == Ttd3dBridge::RequestKind::RegionSnapshot
+		? OutstandingTownCatchmentId : UINT32_MAX;
 	if (Snapshot.Status != Ttd3dBridge::Status::Ready && Snapshot.Status != Ttd3dBridge::Status::FleetReady &&
 		Snapshot.Status != Ttd3dBridge::Status::MapOverviewReady &&
 		Snapshot.Status != Ttd3dBridge::Status::RuntimeStateReady)
@@ -2478,6 +2483,7 @@ bool FTtdOpenTTDClient::TryConsume(FTtdOpenTTDRegionSnapshot& OutSnapshot)
 	OutSnapshot = MoveTemp(Snapshot);
 	OutstandingSequence = 0;
 	OutstandingKind = Ttd3dBridge::RequestKind::None;
+	OutstandingTownCatchmentId = UINT32_MAX;
 	ReleaseRequestMutex();
 	return true;
 #endif

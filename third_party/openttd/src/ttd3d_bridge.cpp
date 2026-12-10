@@ -4523,6 +4523,10 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 		PublishUnavailable(Ttd3dBridge::Status::InvalidRequest, sequence);
 		return;
 	}
+	const Town *catchment_town = nullptr;
+	if ((shared_state->request_argument & Ttd3dBridge::REQUEST_FLAG_TOWN_CATCHMENT) != 0 && _game_mode != GameMode::Menu) {
+		catchment_town = Town::GetIfValid(TownID{static_cast<uint16_t>(shared_state->request_argument & 0xFFFFu)});
+	}
 
 	uint32_t tile_count = 0;
 	shared_state->entity_count = 0;
@@ -4777,6 +4781,22 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 				if (const Object *object = Object::GetByTile(tile_index); object != nullptr) {
 					out.parent_id = object->location.tile.base();
 					out.reserved = object->view;
+				}
+			}
+			if (catchment_town != nullptr) {
+				if (tile_type == TileType::House && GetTownIndex(tile) == catchment_town->index) {
+					const bool served = std::ranges::any_of(catchment_town->stations_near, [tile_index](const Station *station) {
+						return station->owner == _local_company && station->TileIsInCatchment(tile_index);
+					});
+					out.town_catchment = static_cast<uint8_t>(served
+						? Ttd3dBridge::TownCatchmentHighlight::ServedHouse
+						: Ttd3dBridge::TownCatchmentHighlight::UnservedHouse);
+				} else if (tile_type == TileType::Station) {
+					const StationID station_id = GetStationIndex(tile_index);
+					const bool nearby_owned_station = std::ranges::any_of(catchment_town->stations_near, [station_id](const Station *station) {
+						return station->index == station_id && station->owner == _local_company;
+					});
+					if (nearby_owned_station) out.town_catchment = static_cast<uint8_t>(Ttd3dBridge::TownCatchmentHighlight::OwnedStation);
 				}
 			}
 			/* The upper signal_reserved byte is available on every tile and keeps

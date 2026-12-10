@@ -489,6 +489,7 @@ void ATtdPlayerController::SetToolMode(ETtdToolMode Mode)
 
 void ATtdPlayerController::CloseAllWindows()
 {
+    CloseNativeTownDetail();
     bShowNativeNewsWindow = false;
     bShowGameMenu = false;
     bShowOptionsWindow = false;
@@ -522,7 +523,6 @@ void ATtdPlayerController::CloseAllWindows()
     bNativeGroupFlagRecursive = false;
     OpenRoadVehId = -1;
     OpenStationId = -1;
-    OpenNativeTownId = -1;
     OpenNativeIndustryId = -1;
     bShowNativeTownAuthoritySection = false;
     bDraggingTool = false;
@@ -533,6 +533,7 @@ void ATtdPlayerController::OpenNativeTownDetail(uint32 TownId, bool bJumpCamera)
 {
     if (TownId > UINT16_MAX) return;
     ATtdGameWorldActor* WorldActor = GetWorldActor();
+    if (OpenNativeTownId != static_cast<int32>(TownId)) CloseNativeTownDetail();
     OpenNativeTownId = static_cast<int32>(TownId);
     OpenNativeIndustryId = -1;
     OpenStationId = -1;
@@ -556,12 +557,22 @@ void ATtdPlayerController::OpenNativeTownDetail(uint32 TownId, bool bJumpCamera)
     }
 }
 
+void ATtdPlayerController::CloseNativeTownDetail()
+{
+    if (OpenNativeTownId < 0) return;
+
+    const uint32 TownId = static_cast<uint32>(OpenNativeTownId);
+    OpenNativeTownId = -1;
+    if (ATtdGameWorldActor* WorldActor = GetWorldActor())
+        WorldActor->SetNativeTownCatchment(TownId, false);
+}
+
 void ATtdPlayerController::OpenNativeIndustryDetail(uint32 IndustryId, bool bJumpCamera)
 {
     if (IndustryId > UINT16_MAX) return;
     ATtdGameWorldActor* WorldActor = GetWorldActor();
+    CloseNativeTownDetail();
     OpenNativeIndustryId = static_cast<int32>(IndustryId);
-    OpenNativeTownId = -1;
     OpenStationId = -1;
     SelectedNativeEntityKind = static_cast<uint8>(Ttd3dBridge::EntityKind::Industry);
     SelectedNativeEntityId = IndustryId;
@@ -1731,7 +1742,6 @@ void ATtdPlayerController::HandleLeftPressed()
             OpenShipId = -1;
             OpenAircraftId = -1;
             OpenStationId = -1;
-            OpenNativeTownId = -1;
             OpenNativeIndustryId = -1;
             const auto& Tiles = WorldActor->GetNativeOpenTTDSnapshot().Tiles;
             const auto* HoveredNativeTile = Tiles.FindByPredicate([this](const Ttd3dBridge::TileRecord& Tile)
@@ -1742,6 +1752,7 @@ void ATtdPlayerController::HandleLeftPressed()
                 ? HoveredNativeTile : nullptr;
             if (StationTile)
             {
+                CloseNativeTownDetail();
                 OpenStationId = static_cast<int32>(StationTile->entity_id);
                 if (const auto* Station = WorldActor->GetNativeEntityDirectory().FindByPredicate([StationTile](const auto& Entity)
                     { return Entity.kind == 1 && Entity.id == StationTile->entity_id; }))
@@ -1765,6 +1776,10 @@ void ATtdPlayerController::HandleLeftPressed()
             {
                 OpenNativeTownDetail(HoveredNativeTile->parent_id, false);
                 if (!WorldActor->IsNativeEntityDirectoryComplete()) WorldActor->RequestNativeEntityDirectory();
+            }
+            else
+            {
+                CloseNativeTownDetail();
             }
             for (const Ttd3dBridge::VehicleRecord& Vehicle : WorldActor->GetNativeOpenTTDSnapshot().Vehicles)
             {
