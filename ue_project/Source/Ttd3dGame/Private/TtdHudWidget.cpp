@@ -4069,6 +4069,11 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
         + SOverlay::Slot()
         .HAlign(HAlign_Center)
         .VAlign(VAlign_Top)
+        .Padding(12.0f)
+        [ BuildNativeTransparencyToolbar() ]
+        + SOverlay::Slot()
+        .HAlign(HAlign_Center)
+        .VAlign(VAlign_Top)
         .Padding(0.0f, 96.0f, 0.0f, 0.0f)
         [ BuildNativeNewsAlert() ]
         + SOverlay::Slot()
@@ -4096,6 +4101,19 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
             SNew(SVerticalBox)
             + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)
             [ BuildNativeGameMenuButton() ]
+            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)
+            [
+                SNew(SButton)
+                .Visibility(this, &STtdHudWidget::GetNativeHudVisibility)
+                .ToolTipText(NSLOCTEXT("TtdTransparency", "OpenTip", "Open or close the transparency toolbar (Ctrl+X)"))
+                .OnClicked_Lambda([this]()
+                {
+                    if (ATtdPlayerController* PC = OwnerController.Get())
+                        PC->bShowNativeTransparencyToolbar = !PC->bShowNativeTransparencyToolbar;
+                    return FReply::Handled();
+                })
+                [ SNew(STextBlock).Text(NSLOCTEXT("TtdTransparency", "Title", "Transparency")) ]
+            ]
             + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)
             [
                 SNew(SButton)
@@ -5203,6 +5221,143 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeConstructionPalette()
             ]
             + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
             [ SNew(SScrollBox) + SScrollBox::Slot()[ CategoryItems ] ]
+        ];
+}
+
+TSharedRef<SWidget> STtdHudWidget::BuildNativeTransparencyToolbar()
+{
+    const auto World = [this]() -> ATtdGameWorldActor*
+    {
+        const ATtdPlayerController* PC = OwnerController.Get();
+        return PC ? PC->GetWorldActor() : nullptr;
+    };
+    const FText CategoryNames[] = {
+        NSLOCTEXT("TtdTransparency", "Trees", "Trees"),
+        NSLOCTEXT("TtdTransparency", "Houses", "Town buildings"),
+        NSLOCTEXT("TtdTransparency", "Industries", "Industries"),
+        NSLOCTEXT("TtdTransparency", "Buildings", "Stations and depots"),
+        NSLOCTEXT("TtdTransparency", "Structures", "Map objects"),
+    };
+    static_assert(UE_ARRAY_COUNT(CategoryNames) == UE_ARRAY_COUNT(TtdTransparencyCategories));
+
+    const TSharedRef<SHorizontalBox> Columns = SNew(SHorizontalBox);
+    for (int32 Index = 0; Index < UE_ARRAY_COUNT(TtdTransparencyCategories); ++Index)
+    {
+        const ETtdTransparencyCategory Category = TtdTransparencyCategories[Index];
+        const int32 Shortcut = static_cast<int32>(Category) + 1;
+        Columns->AddSlot().AutoWidth().Padding(3.0f, 0.0f)
+        [
+            SNew(SVerticalBox)
+            + SVerticalBox::Slot().AutoHeight()
+            [
+                SNew(SButton)
+                .ToolTipText(FText::Format(NSLOCTEXT("TtdTransparency", "ModeTip",
+                    "Ctrl+{0} toggles transparency. Ctrl+Shift+{0} toggles invisibility. Ctrl-click locks this category against X."),
+                    FText::AsNumber(Shortcut)))
+                .OnClicked_Lambda([World, Category]()
+                {
+                    if (ATtdGameWorldActor* WA = World())
+                    {
+                        const bool bLock = FSlateApplication::Get().GetModifierKeys().IsControlDown();
+                        WA->ChangeNativeTransparency(Category, bLock ? ETtdTransparencyAction::ToggleLock
+                            : ETtdTransparencyAction::ToggleTransparency);
+                    }
+                    return FReply::Handled();
+                })
+                [
+                    SNew(STextBlock)
+                    .Text_Lambda([World, Category, Name = CategoryNames[Index]]()
+                    {
+                        const ATtdGameWorldActor* WA = World();
+                        const ETtdSceneVisibility Mode = WA ? WA->GetNativeTransparency().GetVisibility(Category)
+                            : ETtdSceneVisibility::Solid;
+                        FText State = NSLOCTEXT("TtdTransparency", "Solid", "Solid");
+                        if (Mode == ETtdSceneVisibility::Translucent)
+                            State = NSLOCTEXT("TtdTransparency", "Translucent", "Translucent");
+                        else if (Mode == ETtdSceneVisibility::Hidden)
+                            State = NSLOCTEXT("TtdTransparency", "Hidden", "Hidden");
+                        return FText::Format(NSLOCTEXT("TtdTransparency", "CategoryState", "{0}: {1}"), Name, State);
+                    })
+                ]
+            ]
+            + SVerticalBox::Slot().AutoHeight()
+            [
+                SNew(SCheckBox)
+                .IsChecked_Lambda([World, Category]()
+                {
+                    const ATtdGameWorldActor* WA = World();
+                    return WA && WA->GetNativeTransparency().IsInvisibilityPreferred(Category)
+                        ? ECheckBoxState::Checked : ECheckBoxState::Unchecked;
+                })
+                .OnCheckStateChanged_Lambda([World, Category](ECheckBoxState)
+                {
+                    if (ATtdGameWorldActor* WA = World())
+                        WA->ChangeNativeTransparency(Category, ETtdTransparencyAction::ToggleInvisibilityPreference);
+                })
+                [ SNew(STextBlock).Text(NSLOCTEXT("TtdTransparency", "PreferHidden", "Hide when toggled")) ]
+            ]
+            + SVerticalBox::Slot().AutoHeight()
+            [
+                SNew(SCheckBox)
+                .ToolTipText(NSLOCTEXT("TtdTransparency", "LockTip", "Keep this category unchanged when pressing X"))
+                .IsChecked_Lambda([World, Category]()
+                {
+                    const ATtdGameWorldActor* WA = World();
+                    return WA && WA->GetNativeTransparency().IsLocked(Category)
+                        ? ECheckBoxState::Checked : ECheckBoxState::Unchecked;
+                })
+                .OnCheckStateChanged_Lambda([World, Category](ECheckBoxState)
+                {
+                    if (ATtdGameWorldActor* WA = World())
+                        WA->ChangeNativeTransparency(Category, ETtdTransparencyAction::ToggleLock);
+                })
+                [ SNew(STextBlock).Text(NSLOCTEXT("TtdTransparency", "Lock", "Lock")) ]
+            ]
+        ];
+    }
+
+    return SNew(SBorder)
+        .Visibility_Lambda([this]()
+        {
+            const ATtdPlayerController* PC = OwnerController.Get();
+            return PC && PC->bShowNativeTransparencyToolbar ? GetNativeHudVisibility() : EVisibility::Collapsed;
+        })
+        .BorderImage(FCoreStyle::Get().GetBrush("White"))
+        .BorderBackgroundColor(FLinearColor(0.035f, 0.055f, 0.075f, 0.97f))
+        .Padding(7.0f)
+        [
+            SNew(SVerticalBox)
+            + SVerticalBox::Slot().AutoHeight().Padding(3.0f, 0.0f, 3.0f, 4.0f)
+            [
+                SNew(SHorizontalBox)
+                + SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
+                [ SNew(STextBlock).Text(NSLOCTEXT("TtdTransparency", "Title", "Transparency")) ]
+                + SHorizontalBox::Slot().AutoWidth().Padding(2.0f, 0.0f)
+                [
+                    SNew(SButton)
+                    .OnClicked_Lambda([World]()
+                    {
+                        if (ATtdGameWorldActor* WA = World()) WA->ToggleUnlockedNativeTransparency();
+                        return FReply::Handled();
+                    })
+                    [ SNew(STextBlock).Text(NSLOCTEXT("TtdTransparency", "ToggleUnlocked", "Toggle unlocked (X)")) ]
+                ]
+                + SHorizontalBox::Slot().AutoWidth().Padding(2.0f, 0.0f)
+                [
+                    SNew(SButton)
+                    .OnClicked_Lambda([this]()
+                    {
+                        if (ATtdPlayerController* PC = OwnerController.Get()) PC->bShowNativeTransparencyToolbar = false;
+                        return FReply::Handled();
+                    })
+                    [ SNew(STextBlock).Text(NSLOCTEXT("TtdTransparency", "Close", "Close")) ]
+                ]
+            ]
+            + SVerticalBox::Slot().AutoHeight()
+            [
+                SNew(SBox).MaxDesiredWidth(720.0f)
+                [ SNew(SScrollBox).Orientation(Orient_Horizontal) + SScrollBox::Slot()[Columns] ]
+            ]
         ];
 }
 
@@ -9295,7 +9450,8 @@ FText STtdHudWidget::GetRotateButtonText() const
 {
     const ATtdPlayerController* PC = OwnerController.Get();
     return FText::FromString(FString::Printf(
-        TEXT("Rotate [X]: %s"),
+        TEXT("Rotate [%s]: %s"),
+        PC && PC->IsNativeOpenTTDViewportMode() ? TEXT("Shift+X") : TEXT("X"),
         PC ? *PC->GetPlacementFacingName() : TEXT("E")));
 }
 

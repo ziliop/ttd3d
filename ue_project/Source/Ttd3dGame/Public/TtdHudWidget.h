@@ -23,6 +23,7 @@ public:
 
 private:
     TSharedRef<SWidget> BuildNativeGroupWindow();
+    TSharedRef<SWidget> BuildNativeTransparencyToolbar();
     TSharedRef<SWidget> BuildNativeAutoReplaceControls();
     TSharedRef<SWidget> BuildNativeMultiplayerWidget();
     TSharedRef<SWidget> BuildNativeTitleLauncher();

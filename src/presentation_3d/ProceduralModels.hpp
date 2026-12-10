@@ -38,7 +38,7 @@ public:
     [[nodiscard]] static MeshData BuildLocomotiveMesh(uint8_t model_id = 0);
     [[nodiscard]] static MeshData BuildWagonMesh(uint8_t cargo_slot = 1);
     [[nodiscard]] static MeshData BuildDepotMesh();
-    [[nodiscard]] static MeshData BuildStationMesh();
+    [[nodiscard]] static MeshData BuildStationMesh(MeshData* ground = nullptr);
     [[nodiscard]] static MeshData BuildWaypointMarkerMesh();
     [[nodiscard]] static MeshData BuildDockMesh();
     [[nodiscard]] static MeshData BuildAirportMesh();
@@ -54,10 +54,10 @@ public:
     [[nodiscard]] static MeshData BuildTruckMesh(uint8_t cargo_slot = 1);
     [[nodiscard]] static MeshData BuildShipMesh();
     [[nodiscard]] static MeshData BuildAircraftMesh();
-    [[nodiscard]] static MeshData BuildRoadDepotMesh();
-    [[nodiscard]] static MeshData BuildHQMesh();
-    [[nodiscard]] static MeshData BuildMapObjectMesh(uint16_t native_type);
-    [[nodiscard]] static MeshData BuildStadiumMesh();
+    [[nodiscard]] static MeshData BuildRoadDepotMesh(MeshData* ground = nullptr);
+    [[nodiscard]] static MeshData BuildHQMesh(MeshData* ground = nullptr);
+    [[nodiscard]] static MeshData BuildMapObjectMesh(uint16_t native_type, MeshData* ground = nullptr);
+    [[nodiscard]] static MeshData BuildStadiumMesh(MeshData* ground = nullptr);
     [[nodiscard]] static MeshData BuildOfficeTowerMesh();
     [[nodiscard]] static MeshData BuildChurchMesh();
     [[nodiscard]] static MeshData BuildShedPlotMesh();
@@ -67,8 +67,8 @@ public:
     [[nodiscard]] static MeshData BuildBroadleafTreeMesh(uint32_t variant = 0);
     [[nodiscard]] static MeshData BuildDyingTreeMesh(uint32_t variant = 0);
     [[nodiscard]] static MeshData BuildDeadTreeMesh(uint32_t variant = 0);
-    [[nodiscard]] static MeshData BuildBusStopMesh();
-    [[nodiscard]] static MeshData BuildTruckStopMesh();
+    [[nodiscard]] static MeshData BuildBusStopMesh(MeshData* ground = nullptr);
+    [[nodiscard]] static MeshData BuildTruckStopMesh(MeshData* ground = nullptr);
 };
 
 }  // namespace ttd3d::presentation

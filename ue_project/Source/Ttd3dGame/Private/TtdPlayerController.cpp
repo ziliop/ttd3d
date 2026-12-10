@@ -1,11 +1,14 @@
 #include "TtdPlayerController.h"
 
+#include "Algo/Find.h"
+
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/StaticMesh.h"
 #include "EngineUtils.h"
+#include "Framework/Application/SlateApplication.h"
 #include "InputCoreTypes.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
@@ -498,6 +501,7 @@ void ATtdPlayerController::CloseAllWindows()
     bShowRailToolbar = false;
     bShowRoadToolbar = false;
     bShowLandscapeToolbar = false;
+    bShowNativeTransparencyToolbar = false;
     bShowFinancesWindow = false;
     bShowNativeSubsidyWindow = false;
     bShowTrainListWindow = false;
@@ -1430,10 +1434,59 @@ void ATtdPlayerController::UpdateHoverTile()
     }
 }
 
+bool ATtdPlayerController::HandleNativeTransparencyHotkeys(ATtdGameWorldActor& WorldActor)
+{
+    if (WorldActor.IsNativeMainMenu()) return false;
+    const bool bCtrl = IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl);
+    const bool bShift = IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift);
+    const bool bAlt = IsInputKeyDown(EKeys::LeftAlt) || IsInputKeyDown(EKeys::RightAlt);
+    if (bAlt) return false;
+    if (WasInputKeyJustPressed(EKeys::X))
+    {
+        if (bShift)
+        {
+            if (!bCtrl) RotatePlacementFacing();
+        }
+        else if (bCtrl)
+        {
+            bShowNativeTransparencyToolbar = !bShowNativeTransparencyToolbar;
+        }
+        else
+        {
+            WorldActor.ToggleUnlockedNativeTransparency();
+        }
+        return true;
+    }
+    if (!bCtrl) return false;
+
+    const FKey NumberKeys[] = {EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five,
+        EKeys::Six, EKeys::Seven, EKeys::Eight, EKeys::Nine};
+    for (const ETtdTransparencyCategory Category : TtdTransparencyCategories)
+    {
+        if (WasInputKeyJustPressed(NumberKeys[static_cast<uint8>(Category)]))
+        {
+            WorldActor.ChangeNativeTransparency(Category, bShift ? ETtdTransparencyAction::ToggleInvisibility
+                : ETtdTransparencyAction::ToggleTransparency);
+            return true;
+        }
+    }
+    return false;
+}
+
 void ATtdPlayerController::HandleOpenTtdHotkeys()
 {
     if (ATtdGameWorldActor* NativeWorld = GetWorldActor(); NativeWorld && NativeWorld->IsNativeOpenTTDViewActive())
     {
+        if (FSlateApplication::IsInitialized())
+        {
+            if (const TSharedPtr<SWidget> Focused = FSlateApplication::Get().GetKeyboardFocusedWidget())
+            {
+                static const FName EditableTextTypes[] = {TEXT("SEditableText"), TEXT("SEditableTextBox"),
+                    TEXT("SMultiLineEditableText"), TEXT("SMultiLineEditableTextBox")};
+                if (Algo::Find(EditableTextTypes, Focused->GetType())) return;
+            }
+        }
+        if (HandleNativeTransparencyHotkeys(*NativeWorld)) return;
         if (!NativeWorld->GetNativeOpenTTDSnapshot().bCompanyValid && WasInputKeyJustPressed(EKeys::E))
         {
             SetToolMode(ETtdToolMode::FoundTown);
@@ -1472,12 +1525,18 @@ void ATtdPlayerController::HandleOpenTtdHotkeys()
             SelectedNativeBridgeType = static_cast<uint8>((SelectedNativeBridgeType + 1) % 13);
             NativeWorld->RequestNativeBridgeSpec(SelectedNativeBridgeType, ToolMode == ETtdToolMode::BridgeRoad);
         }
-        if (WasInputKeyJustPressed(EKeys::One)) SetToolMode(ETtdToolMode::RailNS);
-        if (WasInputKeyJustPressed(EKeys::Two)) SetToolMode(ETtdToolMode::RailNE);
-        if (WasInputKeyJustPressed(EKeys::Three)) SetToolMode(ETtdToolMode::RailEW);
-        if (WasInputKeyJustPressed(EKeys::Four)) SetToolMode(ETtdToolMode::RailNW);
-        if (WasInputKeyJustPressed(EKeys::Five)) SetToolMode(ETtdToolMode::RailLeft);
-        if (WasInputKeyJustPressed(EKeys::Six)) SetToolMode(ETtdToolMode::RailRight);
+        const bool bModifiedNumberRow = IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl) ||
+            IsInputKeyDown(EKeys::LeftAlt) || IsInputKeyDown(EKeys::RightAlt);
+        if (!bModifiedNumberRow)
+        {
+            if (WasInputKeyJustPressed(EKeys::One)) SetToolMode(ETtdToolMode::RailNS);
+            if (WasInputKeyJustPressed(EKeys::Two)) SetToolMode(ETtdToolMode::RailNE);
+            if (WasInputKeyJustPressed(EKeys::Three)) SetToolMode(ETtdToolMode::RailEW);
+            if (WasInputKeyJustPressed(EKeys::Four)) SetToolMode(ETtdToolMode::RailNW);
+            if (WasInputKeyJustPressed(EKeys::Five)) SetToolMode(ETtdToolMode::RailLeft);
+            if (WasInputKeyJustPressed(EKeys::Six)) SetToolMode(ETtdToolMode::RailRight);
+            if (WasInputKeyJustPressed(EKeys::Nine)) SetToolMode(ETtdToolMode::Station);
+        }
         if (WasInputKeyJustPressed(EKeys::A)) SetToolMode(ETtdToolMode::AutoRail);
         if (WasInputKeyJustPressed(EKeys::S))
         {
@@ -1495,7 +1554,6 @@ void ATtdPlayerController::HandleOpenTtdHotkeys()
                 SetToolMode(ETtdToolMode::Signal);
             }
         }
-        if (WasInputKeyJustPressed(EKeys::Nine)) SetToolMode(ETtdToolMode::Station);
         if (WasInputKeyJustPressed(EKeys::B)) SetToolMode(ETtdToolMode::BuildRoad);
         if (WasInputKeyJustPressed(EKeys::T) &&
             ToolMode != ETtdToolMode::BridgeRail && ToolMode != ETtdToolMode::BridgeRoad)
@@ -1536,6 +1594,10 @@ void ATtdPlayerController::HandleOpenTtdHotkeys()
             else if (bShowNativeNewGRFManager)
             {
                 bShowNativeNewGRFManager = false;
+            }
+            else if (bShowNativeTransparencyToolbar)
+            {
+                bShowNativeTransparencyToolbar = false;
             }
             else if (ATtdGameWorldActor* World = GetWorldActor(); World && World->IsNativeMainMenu())
             {
@@ -1590,7 +1652,13 @@ void ATtdPlayerController::HandleOpenTtdHotkeys()
     if (WasInputKeyJustPressed(EKeys::H)) SetToolMode(ETtdToolMode::BuildHQ);
     if (WasInputKeyJustPressed(EKeys::F)) bShowFinancesWindow = !bShowFinancesWindow;
     if (WasInputKeyJustPressed(EKeys::N)) bShowNativeNewsWindow = !bShowNativeNewsWindow;
-    if (WasInputKeyJustPressed(EKeys::X)) RotatePlacementFacing();
+    if (WasInputKeyJustPressed(EKeys::X) &&
+        !IsInputKeyDown(EKeys::LeftControl) && !IsInputKeyDown(EKeys::RightControl) &&
+        !IsInputKeyDown(EKeys::LeftAlt) && !IsInputKeyDown(EKeys::RightAlt) &&
+        !IsInputKeyDown(EKeys::LeftShift) && !IsInputKeyDown(EKeys::RightShift))
+    {
+        RotatePlacementFacing();
+    }
     if (WasInputKeyJustPressed(EKeys::Delete)) CloseAllWindows();
     if (WasInputKeyJustPressed(EKeys::Escape))
     {
