@@ -13,9 +13,9 @@
 
 namespace Ttd3dBridge {
 
-inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v153";
-inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v153.RequestMutex";
-inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v153.ServerMutex";
+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v153.ScenarioFixAudit";
+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v153.ScenarioFixAudit.RequestMutex";
+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v153.ScenarioFixAudit.ServerMutex";
 inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
 inline constexpr uint32_t VERSION = 153;
 /** request_argument bit used by native build requests that should only quote QueryCost. */
@@ -59,6 +59,14 @@ enum TileSurfaceFlag : uint8_t {
 	SurfaceDesert = 0x40,
 	SurfaceRainforest = 0x80,
 };
+/** Match OpenTTD's GetTileMaxZ(tile) > GetSnowLine() for leveled structures. */
+[[nodiscard]] inline constexpr bool IsTileAboveSnowLine(
+	uint8_t north, uint8_t east, uint8_t south, uint8_t west, int32_t snow_line) noexcept
+{
+	const auto max_height = [](uint8_t a, uint8_t b) constexpr { return a > b ? a : b; };
+	const uint8_t tile_max_z = max_height(max_height(north, east), max_height(south, west));
+	return static_cast<int32_t>(tile_max_z) > snow_line;
+}
 inline constexpr uint8_t CLEAR_GROUND_MASK = 0x07;
 inline constexpr uint8_t CLEAR_DENSITY_SHIFT = 3;
 inline constexpr uint8_t CLEAR_DENSITY_MASK = 0x18;

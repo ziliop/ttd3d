@@ -823,9 +823,9 @@ def validate_multiplayer_lobby_snapshot(state: SharedState) -> None:
         previous_sequence = row.sequence
 
 
-MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v153"
-REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v153.RequestMutex"
-SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v153.ServerMutex"
+MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v153.ScenarioFixAudit"
+REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v153.ScenarioFixAudit.RequestMutex"
+SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v153.ScenarioFixAudit.ServerMutex"
 FILE_MAP_ALL_ACCESS = 0xF001F
 EXPECTED_MAGIC = 0x33445454
 EXPECTED_VERSION = 153
@@ -3577,8 +3577,7 @@ RegisterGS(Ttd3dSmokeGS());
                 )
 
 
-            def verify_configured_scenario_generation() -> None:
-                new_game_generation = state.map_generation
+            def verify_configured_scenario_generation() -> int:
                 previous_editor_generation = state.map_generation
                 negative_flat_height_result, negative_flat_height_error, _, _ = request_command(
                     61, 0, 7, 6, command_width=0xFFFFFFFF,
@@ -3656,6 +3655,7 @@ RegisterGS(Ttd3dSmokeGS());
                 if not any(max(corners[1:]) > 0 for corners in random_signature):
                     raise RuntimeError("Random Scenario Editor generation produced only zero-height flat terrain")
                 print("PASS: Scenario Editor generated 64x128 random tropical terrain at year 1972")
+                return state.map_generation
 
             active_newgrfs = request_newgrf_catalog(0)
             installed_newgrfs = request_newgrf_catalog(1)
@@ -4928,7 +4928,7 @@ RegisterGS(Ttd3dSmokeGS());
                 clear_rows, snow_rows, desert_rows = validate_native_tile_surface_metadata(
                     state.tiles[:state.tile_count], state.native_landscape
                 )
-                verify_configured_scenario_generation()
+                new_game_generation = verify_configured_scenario_generation()
                 editor_hq_result, editor_hq_error, _, _ = request_command(54, 0, 1, 1)
                 editor_borrow_result, editor_borrow_error, _, _ = request_command(20, 0, 0, 0)
                 editor_repay_result, editor_repay_error, _, _ = request_command(21, 0, 0, 0)

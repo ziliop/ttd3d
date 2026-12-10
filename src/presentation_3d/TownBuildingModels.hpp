@@ -108,6 +108,10 @@ public:
         float tile_size_cm = kReferenceTileSizeCm) noexcept;
 
     [[nodiscard]] static MeshData BuildMesh(TownBuildingArchetype archetype);
+    /// Builds a thin overlay over exposed upward-facing surfaces of a vanilla
+    /// town-building mesh, using vertex color so native snow regions can render
+    /// roof and ledge accumulation without changing the authoritative tile.
+    [[nodiscard]] static MeshData BuildSnowCover(const MeshData& building_mesh);
     [[nodiscard]] static MeshData BuildDetachedHomeMesh();
     [[nodiscard]] static MeshData BuildTerraceMesh();
     [[nodiscard]] static MeshData BuildManorMesh();
