@@ -107,7 +107,10 @@ namespace
 class STtdNativeMapOverview final : public SLeafWidget
 {
 public:
-    SLATE_BEGIN_ARGS(STtdNativeMapOverview) {}
+    SLATE_BEGIN_ARGS(STtdNativeMapOverview)
+    {
+        _Clipping = EWidgetClipping::ClipToBounds;
+    }
         SLATE_ARGUMENT(ATtdPlayerController*, OwnerController)
     SLATE_END_ARGS()
 
