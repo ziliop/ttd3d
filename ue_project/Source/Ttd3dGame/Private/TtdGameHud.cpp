@@ -125,8 +125,7 @@ void ATtdGameHud::DrawNativeTownViewportLabels(ATtdGameWorldActor* WorldActor,
     const FTtdOpenTTDRegionSnapshot& Snapshot = WorldActor->GetNativeOpenTTDSnapshot();
     const ATtdCameraPawn* CameraPawn = Cast<ATtdCameraPawn>(PlayerController->GetPawn());
     if (!CameraPawn || !CameraPawn->SpringArm || Snapshot.MapGeneration == 0 ||
-        Snapshot.MapWidth == 0 || Snapshot.MapHeight == 0 ||
-        !TtdNativeTownViewportLabels::IsZoomVisible(CameraPawn->SpringArm->TargetArmLength)) return;
+        Snapshot.MapWidth == 0 || Snapshot.MapHeight == 0) return;
 
     const uint32 ServerEpoch = WorldActor->GetNativeOpenTTDServerEpoch();
     const uint32 RegionSnapshotSerial = WorldActor->GetNativeRegionSnapshotSerial();
