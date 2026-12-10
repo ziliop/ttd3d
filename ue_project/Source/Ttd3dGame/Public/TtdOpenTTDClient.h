@@ -271,6 +271,7 @@ public:
 	void Disconnect();
 	bool IsConnected() const;
 	uint32 GetConnectedServerEpoch() const { return IsConnected() ? ConnectedServerEpoch : 0; }
+	bool IsServerEpochPresent(uint32 ServerEpoch) const;
 	bool HasOutstandingRequest() const { return OutstandingSequence != 0; }
 	int32 GetOutstandingSequence() const { return OutstandingSequence; }
 

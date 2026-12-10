@@ -915,14 +915,15 @@ void ATtdGameWorldActor::Tick(float DeltaTime)
     {
         UpdateNativeVehiclePresentation(DeltaTime);
         UpdateNativeOpenTTDViewport(DeltaTime);
-        if (bNativeQuitRequestPending)
+        if (bNativeQuitRequestPending && bNativeQuitRequestAccepted)
         {
-            const bool bNativeProcessStopped = NativeOpenTTDProcessHandle.IsValid()
-                ? !FPlatformProcess::IsProcRunning(NativeOpenTTDProcessHandle)
-                : (!NativeOpenTTDClient || !NativeOpenTTDClient->IsConnected());
-            if (bNativeProcessStopped)
+            const bool bQuitSessionStopped = !NativeOpenTTDClient ||
+                !NativeOpenTTDClient->IsServerEpochPresent(NativeQuitRequestEpoch);
+            if (bQuitSessionStopped)
             {
                 bNativeQuitRequestPending = false;
+                bNativeQuitRequestAccepted = false;
+                NativeQuitRequestEpoch = 0;
                 FPlatformMisc::RequestExit(false);
                 return;
             }
@@ -998,6 +999,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             {
                 bNativeQuitRequestPending = false;
                 bNativeQuitRequestAccepted = false;
+                NativeQuitRequestEpoch = 0;
                 NativeQuitFailure = TEXT("OpenTTD could not complete its quit request.");
             }
         }
@@ -1012,6 +1014,11 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         {
             NativeConnectElapsedSeconds = 0.0f;
             bNativeOpenTTDConnectedOnce = true;
+            if (NativeSessionEpoch == 0 && !bNativeQuitRequestAccepted)
+            {
+                bNativeQuitRequestPending = false;
+                NativeQuitRequestEpoch = 0;
+            }
             // A session that has connected once is not auto-launched again if
             // its externally managed helper later exits. Reconnect only to a
             // helper that another action starts.
@@ -1458,6 +1465,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             {
                 bNativeQuitRequestPending = false;
                 bNativeQuitRequestAccepted = false;
+                NativeQuitRequestEpoch = 0;
                 NativeQuitFailure = TEXT("OpenTTD could not complete its quit request.");
             }
             else
@@ -3160,6 +3168,7 @@ void ATtdGameWorldActor::InvalidateNativeOpenTTDSession(const FString& Reason)
     {
         bNativeQuitRequestPending = false;
         bNativeQuitRequestAccepted = false;
+        NativeQuitRequestEpoch = 0;
         NativeQuitFailure = TEXT("The OpenTTD connection ended before confirming the quit request.");
         bQuitRequestCancelled = true;
     }
@@ -7053,14 +7062,22 @@ bool ATtdGameWorldActor::RequestNativeQuit()
         NativeQuitFailure = TEXT("OpenTTD is not connected. The game was not closed.");
         return false;
     }
+    if (NativeSessionEpoch == 0 ||
+        NativeOpenTTDClient->GetConnectedServerEpoch() != NativeSessionEpoch)
+    {
+        NativeQuitFailure = TEXT("OpenTTD's current session is not ready to quit.");
+        return false;
+    }
     if (bNativeQuitRequestPending || NativeOpenTTDClient->HasOutstandingRequest() || !PendingNativeActions.IsEmpty())
     {
         NativeQuitFailure = TEXT("OpenTTD is busy. Finish the current action before quitting.");
         return false;
     }
     bNativeQuitRequestAccepted = false;
+    NativeQuitRequestEpoch = NativeSessionEpoch;
     if (!NativeOpenTTDClient->RequestConfirmedQuit())
     {
+        NativeQuitRequestEpoch = 0;
         NativeQuitFailure = TEXT("The OpenTTD quit request could not be sent.");
         return false;
     }

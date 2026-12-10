@@ -181,6 +181,17 @@ bool FTtdOpenTTDClient::IsConnected() const
 		SharedState->server_epoch == ConnectedServerEpoch;
 }
 
+bool FTtdOpenTTDClient::IsServerEpochPresent(uint32 ServerEpoch) const
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	return ServerEpoch != 0 && SharedState != nullptr && IsServerPresent(false) &&
+		SharedState->magic == Ttd3dBridge::MAGIC && SharedState->version == Ttd3dBridge::VERSION &&
+		SharedState->server_epoch == ServerEpoch;
+#endif
+}
+
 bool FTtdOpenTTDClient::TryConsumeConfirmedQuitResultAfterServerExit(bool& bOutSucceeded)
 {
 #if !PLATFORM_WINDOWS

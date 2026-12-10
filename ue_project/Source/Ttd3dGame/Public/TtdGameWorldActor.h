@@ -647,6 +647,7 @@ private:
     uint32 NativeOpenTTDProcessId = 0;
     bool bNativeQuitRequestPending = false;
     bool bNativeQuitRequestAccepted = false;
+    uint32 NativeQuitRequestEpoch = 0;
     bool bLastToastIsNativeConnectionStatus = false;
     FString NativeQuitFailure;
     float NativeOpenTTDWindowHideCheckSeconds = 0.0f;
