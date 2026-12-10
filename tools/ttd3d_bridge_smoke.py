@@ -4184,7 +4184,17 @@ RegisterGS(Ttd3dSmokeGS());
                 quote_scope = native_pause_scope() if pause_simulation else nullcontext()
                 with quote_scope:
                     request_snapshot(x, y)
-                    before_tiles = {(item.x, item.y): item for item in state.tiles[:state.tile_count]}
+                    footprint_points = set(footprint)
+                    # SharedState tile rows are ctypes views into the mapping;
+                    # snapshot requests overwrite them in place. Freeze just the
+                    # queried footprint before asking for the post-quote snapshot.
+                    before_tiles = {
+                        (item.x, item.y): TileRecord.from_buffer_copy(
+                            ctypes.string_at(ctypes.addressof(item), ctypes.sizeof(TileRecord))
+                        )
+                        for item in state.tiles[:state.tile_count]
+                        if (item.x, item.y) in footprint_points
+                    }
                     before_cash = state.company_money
                     before_date = (state.calendar_year, state.calendar_month, state.calendar_day)
                     result, error, cost, _ = request_command(kind, argument | (1 << 16), x, y)
@@ -4193,7 +4203,10 @@ RegisterGS(Ttd3dSmokeGS());
                             return None
                         raise RuntimeError(f"OpenTTD rejected {label} QueryCost quote: {result}/{error}/{cost}")
                     request_snapshot(x, y)
-                    after_tiles = {(item.x, item.y): item for item in state.tiles[:state.tile_count]}
+                    after_tiles = {
+                        (item.x, item.y): item for item in state.tiles[:state.tile_count]
+                        if (item.x, item.y) in footprint_points
+                    }
                     # Town catchment is a read-only snapshot overlay and can refresh
                     # between quotes; it is not part of the native map footprint.
                     changed = [point for point in footprint if point not in before_tiles or point not in after_tiles or
@@ -8176,38 +8189,19 @@ RegisterGS(Ttd3dSmokeGS());
                             f"OpenTTD accepted out-of-range airport layout 255: "
                             f"result={invalid_layout_result}, error={invalid_layout_error}"
                         )
-                    with native_pause_scope():
-                        request_snapshot(candidate[0], candidate[1])
-                        airport_quote_before = {(item.x, item.y): item for item in state.tiles[:state.tile_count]}
-                        airport_cash_before = state.company_money
-                        airport_date_before = (state.calendar_year, state.calendar_month, state.calendar_day)
-                        quote_result, quote_error, quote_cost, _ = request_command(
-                            47, 1 << 16, candidate[0], candidate[1]
-                        )
-                        if quote_result != 1 or quote_cost <= 0 or quote_error not in (0, 65535):
-                            continue
-                        request_snapshot(candidate[0], candidate[1])
-                        airport_quote_after = {(item.x, item.y): item for item in state.tiles[:state.tile_count]}
-                        airport_date_after = (state.calendar_year, state.calendar_month, state.calendar_day)
-                        footprint = [(candidate[0] + dx, candidate[1] + dy) for dx in range(4) for dy in range(3)]
-                        changed = [point for point in footprint
-                                   if point not in airport_quote_before or point not in airport_quote_after or
-                                   tile_record_fields_differ(airport_quote_before[point], airport_quote_after[point])]
-                        if state.native_paused != 1:
-                            raise RuntimeError("Airport QueryCost did not remain inside the confirmed native pause")
-                        if state.company_money != airport_cash_before or changed or airport_date_after != airport_date_before:
-                            raise RuntimeError(
-                                "Airport QueryCost changed footprint, cash, or date: "
-                                f"changed={changed[:4]}, cash={airport_cash_before}->{state.company_money}, "
-                                f"date={airport_date_before}->{airport_date_after}"
-                            )
+                    footprint = [(candidate[0] + dx, candidate[1] + dy) for dx in range(4) for dy in range(3)]
+                    quote_cost = verify_native_quote(
+                        47, 0, candidate[0], candidate[1], footprint, "small-airport",
+                        allow_rejected=True, pause_simulation=True,
+                    )
+                    if quote_cost is None:
+                        continue
                     airport_result, airport_error, _, _ = request_command(47, 0, candidate[0], candidate[1])
                     if airport_result == 1:
                         airport_site = candidate
                         break
                 if airport_site is None:
                     raise RuntimeError(f"OpenTTD rejected all candidate small-airport sites: {airport_candidates[:8]}")
-                print(f"PASS: native small-airport QueryCost quote={quote_cost} returned without footprint or cash changes")
                 request_snapshot(airport_site[0], airport_site[1])
                 airport_tile_records = [item for item in state.tiles[:state.tile_count]
                                         if item.tile_type == 5 and item.station_type == 1]
