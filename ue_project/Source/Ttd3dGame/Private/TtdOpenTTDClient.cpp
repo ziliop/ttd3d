@@ -14,7 +14,7 @@
 FText Ttd3dNativeHostInviteCodeStatusText(uint8 CodeState, const FString& InviteCode)
 {
 	switch (CodeState) {
-		case 1: return FText::FromString(TEXT("Waiting for OpenTTD to assign an invite codeâ€¦"));
+		case 1: return FText::FromString(TEXT("Waiting for OpenTTD to assign an invite code…"));
 		case 2: return InviteCode.IsEmpty()
 			? FText::FromString(TEXT("OpenTTD reported an invite code but did not publish its value."))
 			: FText::FromString(FString::Printf(TEXT("Invite code: %s"), *InviteCode));
