@@ -45,6 +45,38 @@ static bool IsAllowedNativeGameOptionName(const FString& Name)
 	return false;
 }
 
+static bool IsNativeOpenTTDServerPresent()
+{
+#if PLATFORM_WINDOWS
+	// OpenTTD owns this mutex for the lifetime of its bridge. Probe it without
+	// creating or retaining a handle: any client handle would keep the named
+	// object alive after the server exits and make this check report a false positive.
+	HANDLE ServerMutex = OpenMutexA(SYNCHRONIZE, 0, Ttd3dBridge::SERVER_MUTEX_NAME);
+	if (ServerMutex == nullptr) return false;
+	CloseHandle(ServerMutex);
+	return true;
+#else
+	return false;
+#endif
+}
+
+bool FTtdOpenTTDClient::IsServerPresent(bool bForceProbe) const
+{
+#if PLATFORM_WINDOWS
+	const double Now = FPlatformTime::Seconds();
+	if (!bForceProbe && LastServerPresenceCheckSeconds >= 0.0 &&
+		Now - LastServerPresenceCheckSeconds < 0.15)
+	{
+		return bServerPresenceCached;
+	}
+	LastServerPresenceCheckSeconds = Now;
+	bServerPresenceCached = IsNativeOpenTTDServerPresent();
+	return bServerPresenceCached;
+#else
+	return false;
+#endif
+}
+
 static bool IsAllowedNativeStringGameOptionName(const FString& Name)
 {
 	/* Keep this first string slice intentionally narrow: other native strings
@@ -67,6 +99,7 @@ bool FTtdOpenTTDClient::Connect()
 		return true;
 	}
 	if (SharedState != nullptr) Disconnect();
+	if (!IsServerPresent(true)) return false;
 
 	HANDLE Handle = OpenFileMappingA(FILE_MAP_ALL_ACCESS, 0, Ttd3dBridge::SHARED_MEMORY_NAME);
 	if (Handle == nullptr)
@@ -136,13 +169,60 @@ void FTtdOpenTTDClient::Disconnect()
 	OutstandingKind = Ttd3dBridge::RequestKind::None;
 	ConnectedServerEpoch = 0;
 	OutstandingSinceSeconds = 0.0;
+	LastServerPresenceCheckSeconds = -1.0;
+	bServerPresenceCached = false;
 }
 
 bool FTtdOpenTTDClient::IsConnected() const
 {
-	return SharedState != nullptr && SharedState->magic == Ttd3dBridge::MAGIC &&
+	return SharedState != nullptr && IsServerPresent(false) &&
+		SharedState->magic == Ttd3dBridge::MAGIC &&
 		SharedState->version == Ttd3dBridge::VERSION && ConnectedServerEpoch != 0 &&
 		SharedState->server_epoch == ConnectedServerEpoch;
+}
+
+bool FTtdOpenTTDClient::IsServerEpochPresent(uint32 ServerEpoch) const
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	return ServerEpoch != 0 && SharedState != nullptr && IsServerPresent(false) &&
+		SharedState->magic == Ttd3dBridge::MAGIC && SharedState->version == Ttd3dBridge::VERSION &&
+		SharedState->server_epoch == ServerEpoch;
+#endif
+}
+
+bool FTtdOpenTTDClient::TryConsumeConfirmedQuitResultAfterServerExit(bool& bOutSucceeded)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence == 0 ||
+		OutstandingKind != Ttd3dBridge::RequestKind::ConfirmedQuit || IsServerPresent(true) ||
+		SharedState->magic != Ttd3dBridge::MAGIC || SharedState->version != Ttd3dBridge::VERSION ||
+		ConnectedServerEpoch == 0 || SharedState->server_epoch != ConnectedServerEpoch ||
+		SharedState->request_kind != static_cast<uint32>(Ttd3dBridge::RequestKind::ConfirmedQuit) ||
+		std::atomic_ref<int32>(SharedState->request_sequence).load(std::memory_order_acquire) != OutstandingSequence)
+	{
+		return false;
+	}
+	const int32 ResponseSequence = std::atomic_ref<int32>(SharedState->response_sequence).load(std::memory_order_acquire);
+	if (ResponseSequence != OutstandingSequence ||
+		SharedState->status != static_cast<uint32>(Ttd3dBridge::Status::CommandComplete))
+	{
+		return false;
+	}
+	bOutSucceeded = SharedState->command_result != 0;
+	if (std::atomic_ref<int32>(SharedState->response_sequence).load(std::memory_order_acquire) != ResponseSequence)
+	{
+		return false;
+	}
+	OutstandingSequence = 0;
+	OutstandingKind = Ttd3dBridge::RequestKind::None;
+	OutstandingSinceSeconds = 0.0;
+	ReleaseRequestMutex();
+	return true;
+#endif
 }
 
 bool FTtdOpenTTDClient::AcquireRequestMutex()
