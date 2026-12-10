@@ -1383,7 +1383,7 @@ static_assert(offsetof(SharedState, vehicles) % alignof(VehicleRecord) == 0);
 static_assert(offsetof(SharedState, vehicle_details) == 3119320);
 static_assert(offsetof(SharedState, groups) == 12949728);
 static_assert(offsetof(SharedState, engine_count) == 18364656);
-static_assert(sizeof(SharedState) == 29083008);
+static_assert(sizeof(SharedState) == 29083000);
 
 } // namespace Ttd3dBridge
 

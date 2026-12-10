@@ -24,6 +24,7 @@
 #include "network_stun.h"
 #include "table/strings.h"
 #include "../ttd3d_bridge.h"
+#include "../ttd3d_bridge_protocol.h"
 
 #include "../safeguards.h"
 

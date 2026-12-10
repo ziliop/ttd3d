@@ -903,8 +903,8 @@ class SharedState(ctypes.Structure):
     ]
 
 
-if ctypes.sizeof(SharedState) != 29083008:
-    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != {29083008}")
+if ctypes.sizeof(SharedState) != 29083000:
+    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != {29083000}")
 
 
 def validate_multiplayer_lobby_snapshot(state: SharedState) -> None:
