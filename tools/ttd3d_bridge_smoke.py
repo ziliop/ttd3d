@@ -3504,7 +3504,7 @@ RegisterGS(Ttd3dSmokeGS());
                 commands = (
                     (2, 0, single_rail_tile, "rail track"),
                     (79, 0, single_rail_tile, "rail waypoint"),
-                    (10, 0, station_anchor, "rail station"),
+                    (10, 1 << 1, station_anchor, "one-track rail station"),
                 )
                 for command, argument, point, label in commands:
                     result, error, _, _ = request_command(command, argument, *point)
@@ -3542,8 +3542,14 @@ RegisterGS(Ttd3dSmokeGS());
                     labels.append(label)
                 station, waypoint = labels
                 station_name, waypoint_name = bytes(station.name).decode("utf-8"), bytes(waypoint.name).decode("utf-8")
-                if not station_name or station_name == waypoint_name or not waypoint_name.endswith(" Waypoint"):
-                    raise RuntimeError(f"Unexpected localized default label names: {station_name!r}, {waypoint_name!r}")
+                _, towns = request_entity_directory(3)
+                waypoint_town = next((row for row in towns if row.id == waypoint.parent_id), None)
+                expected_waypoint_name = f"{bytes(waypoint_town.name).decode('utf-8')} Waypoint" if waypoint_town else None
+                if not station_name or station_name == waypoint_name or waypoint_name != expected_waypoint_name:
+                    raise RuntimeError(
+                        f"Unexpected localized default labels: station={station_name!r}, "
+                        f"waypoint={waypoint_name!r}, expected waypoint={expected_waypoint_name!r}"
+                    )
 
                 station_total, stations = request_entity_directory(1)
                 directory_station = next((row for row in stations if row.id == station.id), None)
