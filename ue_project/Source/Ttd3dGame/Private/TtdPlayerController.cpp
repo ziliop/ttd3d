@@ -486,6 +486,11 @@ void ATtdPlayerController::SetToolMode(ETtdToolMode Mode)
 
 void ATtdPlayerController::CloseAllWindows()
 {
+    if (ATtdGameWorldActor* WorldActor = GetWorldActor(); WorldActor && OpenNativeTownId >= 0 &&
+        WorldActor->IsNativeTownCatchmentVisible(static_cast<uint32>(OpenNativeTownId)))
+    {
+        WorldActor->SetNativeTownCatchment(static_cast<uint32>(OpenNativeTownId), false);
+    }
     bShowNativeNewsWindow = false;
     bShowGameMenu = false;
     bShowOptionsWindow = false;
@@ -529,6 +534,11 @@ void ATtdPlayerController::OpenNativeTownDetail(uint32 TownId, bool bJumpCamera)
 {
     if (TownId > UINT16_MAX) return;
     ATtdGameWorldActor* WorldActor = GetWorldActor();
+    if (WorldActor && OpenNativeTownId >= 0 && OpenNativeTownId != static_cast<int32>(TownId) &&
+        WorldActor->IsNativeTownCatchmentVisible(static_cast<uint32>(OpenNativeTownId)))
+    {
+        WorldActor->SetNativeTownCatchment(static_cast<uint32>(OpenNativeTownId), false);
+    }
     OpenNativeTownId = static_cast<int32>(TownId);
     OpenNativeIndustryId = -1;
     OpenStationId = -1;

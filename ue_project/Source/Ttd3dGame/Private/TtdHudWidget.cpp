@@ -7552,6 +7552,36 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTownDetailWindow()
                         {
                             const auto* PC = OwnerController.Get();
                             const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                            return PC && WA && PC->OpenNativeTownId >= 0;
+                        })
+                        .OnClicked_Lambda([this]() -> FReply
+                        {
+                            if (auto* PC = OwnerController.Get())
+                            {
+                                if (auto* WA = PC->GetWorldActor(); WA && PC->OpenNativeTownId >= 0)
+                                {
+                                    const uint32 TownId = static_cast<uint32>(PC->OpenNativeTownId);
+                                    WA->SetNativeTownCatchment(TownId, !WA->IsNativeTownCatchmentVisible(TownId));
+                                }
+                            }
+                            return FReply::Handled();
+                        })
+                        [ SNew(STextBlock).Text_Lambda([this]()
+                            {
+                                const auto* PC = OwnerController.Get();
+                                const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                                const bool bVisible = PC && WA && PC->OpenNativeTownId >= 0 &&
+                                    WA->IsNativeTownCatchmentVisible(static_cast<uint32>(PC->OpenNativeTownId));
+                                return FText::FromString(bVisible ? TEXT("Hide Catchment") : TEXT("Catchment"));
+                            }) ]
+                    ]
+                    + SHorizontalBox::Slot().AutoWidth().Padding(2.0f, 0.0f)
+                    [
+                        SNew(SButton)
+                        .IsEnabled_Lambda([this]()
+                        {
+                            const auto* PC = OwnerController.Get();
+                            const auto* WA = PC ? PC->GetWorldActor() : nullptr;
                             return PC && WA && PC->OpenNativeTownId >= 0 &&
                                 WA->GetNativeTownDetail(static_cast<uint32>(PC->OpenNativeTownId)) &&
                                 WA->IsNativeEntityDirectoryComplete();
@@ -7634,7 +7664,13 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTownDetailWindow()
                         SNew(SButton)
                         .OnClicked_Lambda([this]() -> FReply
                         {
-                            if (auto* PC = OwnerController.Get()) PC->OpenNativeTownId = -1;
+                            if (auto* PC = OwnerController.Get())
+                            {
+                                if (auto* WA = PC->GetWorldActor(); WA && PC->OpenNativeTownId >= 0 &&
+                                    WA->IsNativeTownCatchmentVisible(static_cast<uint32>(PC->OpenNativeTownId)))
+                                    WA->SetNativeTownCatchment(static_cast<uint32>(PC->OpenNativeTownId), false);
+                                PC->OpenNativeTownId = -1;
+                            }
                             return FReply::Handled();
                         })
                         [ SNew(STextBlock).Text(FText::FromString(TEXT("X"))) ]

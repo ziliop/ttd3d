@@ -20,6 +20,11 @@ MAX_REGION_ENTITIES = 8192
 MAP_OVERVIEW_SIDE = 256
 MAP_OVERVIEW_CELLS = MAP_OVERVIEW_SIDE * MAP_OVERVIEW_SIDE
 REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1 << 31
+REQUEST_FLAG_TOWN_CATCHMENT = 1 << 30
+TOWN_CATCHMENT_NONE = 0
+TOWN_CATCHMENT_OWNED_STATION = 1
+TOWN_CATCHMENT_SERVED_HOUSE = 2
+TOWN_CATCHMENT_UNSERVED_HOUSE = 3
 ROAD_PARENT_HAS_TOWN_FLAG = 1 << 30
 ROAD_PARENT_TOWN_OWNED_FLAG = 1 << 31
 ROAD_PARENT_TOWN_ID_MASK = 0xFFFF
@@ -108,7 +113,64 @@ class TileRecord(ctypes.Structure):
         ("signal_reserved", ctypes.c_uint16), ("signal_type_by_trackdir", ctypes.c_uint64),
         ("entity_id", ctypes.c_uint32),
         ("parent_id", ctypes.c_uint32),
+        ("town_catchment", ctypes.c_uint8), ("catchment_reserved", ctypes.c_uint8 * 7),
     ]
+
+
+def validate_native_town_catchment(tiles, town_id: int, local_company: int) -> tuple[int, int, int, int]:
+    house_count = 0
+    served_count = 0
+    unserved_count = 0
+    owned_station_count = 0
+    for tile in tiles:
+        highlight = int(tile.town_catchment)
+        if highlight not in (TOWN_CATCHMENT_NONE, TOWN_CATCHMENT_OWNED_STATION,
+                             TOWN_CATCHMENT_SERVED_HOUSE, TOWN_CATCHMENT_UNSERVED_HOUSE):
+            raise RuntimeError(f"Tile {tile.x},{tile.y} has invalid native town catchment value {highlight}")
+        if any(tile.catchment_reserved):
+            raise RuntimeError(f"Tile {tile.x},{tile.y} has nonzero town catchment reserved bytes")
+        if tile.tile_type == 3 and tile.parent_id == town_id:
+            house_count += 1
+            if highlight not in (TOWN_CATCHMENT_SERVED_HOUSE, TOWN_CATCHMENT_UNSERVED_HOUSE):
+                raise RuntimeError(f"Selected town house {tile.x},{tile.y} has no served/unserved catchment status")
+            served_count += highlight == TOWN_CATCHMENT_SERVED_HOUSE
+            unserved_count += highlight == TOWN_CATCHMENT_UNSERVED_HOUSE
+        elif highlight in (TOWN_CATCHMENT_SERVED_HOUSE, TOWN_CATCHMENT_UNSERVED_HOUSE):
+            raise RuntimeError(f"Catchment house highlight escaped selected town at {tile.x},{tile.y}")
+        if highlight == TOWN_CATCHMENT_OWNED_STATION:
+            if tile.tile_type != 5 or tile.owner != local_company:
+                raise RuntimeError(f"Catchment station highlight is not a local-company station tile at {tile.x},{tile.y}")
+            owned_station_count += 1
+    if house_count == 0:
+        raise RuntimeError(f"Town catchment snapshot contains no houses for selected town {town_id}")
+    return house_count, served_count, unserved_count, owned_station_count
+
+
+def _validate_town_catchment_fixtures() -> None:
+    house_served = TileRecord()
+    house_served.tile_type = 3
+    house_served.parent_id = 7
+    house_served.town_catchment = TOWN_CATCHMENT_SERVED_HOUSE
+    house_unserved = TileRecord()
+    house_unserved.tile_type = 3
+    house_unserved.parent_id = 7
+    house_unserved.town_catchment = TOWN_CATCHMENT_UNSERVED_HOUSE
+    station = TileRecord()
+    station.tile_type = 5
+    station.owner = 2
+    station.town_catchment = TOWN_CATCHMENT_OWNED_STATION
+    if validate_native_town_catchment((house_served, house_unserved, station), 7, 2) != (2, 1, 1, 1):
+        raise RuntimeError("Town catchment fixture did not count served/unserved houses and owned station tiles")
+    house_unserved.parent_id = 8
+    try:
+        validate_native_town_catchment((house_served, house_unserved), 7, 2)
+    except RuntimeError:
+        pass
+    else:
+        raise RuntimeError("Town catchment fixture did not detect a highlight outside the selected town")
+
+
+_validate_town_catchment_fixtures()
 
 
 def validate_native_tile_surface_metadata(tiles, landscape: int) -> tuple[int, int, int]:
@@ -903,8 +965,8 @@ class SharedState(ctypes.Structure):
     ]
 
 
-if ctypes.sizeof(SharedState) != 29083000:
-    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != {29083000}")
+if ctypes.sizeof(SharedState) != 29214072:
+    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != {29214072}")
 
 
 def validate_multiplayer_lobby_snapshot(state: SharedState) -> None:
@@ -947,12 +1009,12 @@ def validate_multiplayer_lobby_snapshot(state: SharedState) -> None:
         previous_sequence = row.sequence
 
 
-MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v160.TownEditorCommands"
-REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v160.TownEditorCommands.RequestMutex"
-SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v160.TownEditorCommands.ServerMutex"
+MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v161.TownCatchmentOverlay"
+REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v161.TownCatchmentOverlay.RequestMutex"
+SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v161.TownCatchmentOverlay.ServerMutex"
 FILE_MAP_ALL_ACCESS = 0xF001F
 EXPECTED_MAGIC = 0x33445454
-EXPECTED_VERSION = 160
+EXPECTED_VERSION = 161
 SURFACE_SNOW = 0x20
 SURFACE_DESERT = 0x40
 SURFACE_RAINFOREST = 0x80
@@ -1061,7 +1123,7 @@ def main() -> int:
         if not (runtime / folder).is_dir():
             parser.error(f"{runtime} is missing {folder}; stage matching OpenTTD data beside the executable")
 
-    if ctypes.sizeof(TileRecord) != 48 or ctypes.sizeof(VehicleRecord) != 40 or ctypes.sizeof(GroupRecord) != 136 or ctypes.sizeof(AutoReplaceRuleRecord) != 264 or ctypes.sizeof(NativeEntityRecord) != 152 or ctypes.sizeof(StationCargoRecord) != 12 or ctypes.sizeof(VehicleDetailRecord) != 600 or ctypes.sizeof(VehicleOrderRecord) != 32 or ctypes.sizeof(CompanyFinanceYearRecord) != 112 or ctypes.sizeof(MapOverviewRecord) != 12 or ctypes.sizeof(EngineRecord) != 176 or ctypes.sizeof(CargoRecord) != 132 or ctypes.sizeof(AirportRecord) != 136 or ctypes.sizeof(RailTypeRecord) != 132 or ctypes.sizeof(RefitOptionRecord) != 160:
+    if ctypes.sizeof(TileRecord) != 56 or ctypes.sizeof(VehicleRecord) != 40 or ctypes.sizeof(GroupRecord) != 136 or ctypes.sizeof(AutoReplaceRuleRecord) != 264 or ctypes.sizeof(NativeEntityRecord) != 152 or ctypes.sizeof(StationCargoRecord) != 12 or ctypes.sizeof(VehicleDetailRecord) != 600 or ctypes.sizeof(VehicleOrderRecord) != 32 or ctypes.sizeof(CompanyFinanceYearRecord) != 112 or ctypes.sizeof(MapOverviewRecord) != 12 or ctypes.sizeof(EngineRecord) != 176 or ctypes.sizeof(CargoRecord) != 132 or ctypes.sizeof(AirportRecord) != 136 or ctypes.sizeof(RailTypeRecord) != 132 or ctypes.sizeof(RefitOptionRecord) != 160:
         raise RuntimeError("Python ABI layout does not match the bridge record sizes")
     if SharedState.tiles.offset != 59648:
         raise RuntimeError(f"Python SharedState tile offset is {SharedState.tiles.offset}, expected 59648")
@@ -3261,7 +3323,8 @@ RegisterGS(Ttd3dSmokeGS());
             def file_entry_matches(name: str, expected_name: str) -> bool:
                 return name == expected_name or name.endswith("\\" + expected_name) or Path(name).name == expected_name
 
-            def request_snapshot(x: int = 1, y: int = 1, max_region_side: int = 128) -> None:
+            def request_snapshot(x: int = 1, y: int = 1, max_region_side: int = 128,
+                                 town_catchment_town_id: int | None = None) -> None:
                 nonlocal sequence, owns_request_mutex
                 # During map generation, the published dimensions still describe
                 # the old world. A 128x128 request can therefore be out of bounds
@@ -3280,7 +3343,8 @@ RegisterGS(Ttd3dSmokeGS());
                 state.request_y = y
                 state.request_width = region_width
                 state.request_height = region_height
-                state.request_argument = 0
+                state.request_argument = (REQUEST_FLAG_TOWN_CATCHMENT | town_catchment_town_id
+                                          if town_catchment_town_id is not None else 0)
                 state.request_kind = 1
                 kernel32.FlushProcessWriteBuffers()
                 state.request_sequence = sequence
@@ -3692,6 +3756,46 @@ RegisterGS(Ttd3dSmokeGS());
 
                 if not state.company_valid:
                     raise RuntimeError("Singleplayer town/industry management check expected a valid local company")
+
+                # Verify derived catchment semantics in an ordinary company game. Scenario
+                # Editor towns do not have a dependable local station owner, so they cannot
+                # prove the white/blue/red classification. Build a real bus stop on a road
+                # belonging to a large generated town, then require all three native classes.
+                catchment_town = max(town_rows, key=lambda row: row.metric_b)
+                catchment_detail = request_town_detail(catchment_town.id)
+                if catchment_detail.valid != 1 or catchment_detail.num_houses < 2:
+                    raise RuntimeError("Native catchment fixture needs a generated town with at least two houses")
+                catchment_x = max(0, min(catchment_detail.tile_x - 64, state.map_width - min(128, state.map_width)))
+                catchment_y = max(0, min(catchment_detail.tile_y - 64, state.map_height - min(128, state.map_height)))
+                request_snapshot(catchment_x, catchment_y)
+                town_roads = [tile for tile in state.tiles[:state.tile_count]
+                              if tile.tile_type == 2 and (tile.parent_id & ROAD_PARENT_HAS_TOWN_FLAG)
+                              and (tile.parent_id & ~ROAD_PARENT_HAS_TOWN_FLAG) == catchment_town.id]
+                station_tile = None
+                for road in town_roads:
+                    for direction in range(4):
+                        arg = (direction << 1) | (1 << 16)
+                        quoted, quote_error, _, _ = request_command(30, arg, road.x, road.y)
+                        if quoted == 1 and quote_error in (0, 65535):
+                            built, build_error, _, _ = request_command(30, direction << 1, road.x, road.y)
+                            if built == 1 and build_error in (0, 65535):
+                                station_tile = (road.x, road.y)
+                                break
+                    if station_tile is not None:
+                        break
+                if station_tile is None:
+                    raise RuntimeError(f"Could not build a local-owned bus stop on {len(town_roads)} roads belonging to town {catchment_town.id}")
+                request_snapshot(catchment_x, catchment_y, town_catchment_town_id=catchment_town.id)
+                catchment_counts = validate_native_town_catchment(
+                    state.tiles[:state.tile_count], catchment_town.id, state.local_company)
+                if catchment_counts[1] <= 0 or catchment_counts[2] <= 0 or catchment_counts[3] <= 0:
+                    raise RuntimeError(
+                        "Native owned-station catchment fixture must include served and unserved houses "
+                        f"and owned station tiles; town={catchment_town.id}, counts={catchment_counts}, "
+                        f"station={station_tile}")
+                print(f"PASS: owned native bus stop at {station_tile} classified houses "
+                      f"total/served/unserved={catchment_counts[:3]} and "
+                      f"owned station tiles={catchment_counts[3]}")
 
                 original_town_name = bytes(town_detail.name).split(b"\0", 1)[0].decode("utf-8")
                 normal_rename_result, normal_rename_error, _, _ = request_command(

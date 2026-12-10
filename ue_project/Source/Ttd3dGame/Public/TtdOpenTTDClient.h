@@ -51,6 +51,7 @@ struct FTtdOpenTTDScenarioEditorOptions
 struct FTtdOpenTTDRegionSnapshot
 {
 	Ttd3dBridge::Status Status = Ttd3dBridge::Status::Unavailable;
+	uint32 TownCatchmentId = UINT32_MAX;
 	uint32 MapWidth = 0;
 	uint32 MapHeight = 0;
 	uint32 MapGeneration = 0;
@@ -274,7 +275,7 @@ public:
 	int32 GetOutstandingSequence() const { return OutstandingSequence; }
 
 	/** Submit one bounded tile-region request. Only one request may be in flight. */
-	bool RequestRegion(int32 X, int32 Y, uint32 Width, uint32 Height);
+	bool RequestRegion(int32 X, int32 Y, uint32 Width, uint32 Height, uint32 TownCatchmentId = UINT32_MAX);
 	bool RequestFleetSnapshot();
 	bool RequestMapOverview(uint32 AuthorityTownId = UINT32_MAX);
 	bool RequestRuntimeState();
@@ -463,4 +464,5 @@ private:
 	bool bOwnsRequestMutex = false;
 	Ttd3dBridge::RequestKind OutstandingKind = Ttd3dBridge::RequestKind::None;
 	uint32 MultiplayerServerSearchGeneration = 0;
+	uint32 OutstandingTownCatchmentId = UINT32_MAX;
 };

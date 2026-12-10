@@ -1505,6 +1505,8 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             {
                 if (CommandResult.Kind == Ttd3dBridge::RequestKind::DeleteTown)
                 {
+                    if (IsNativeTownCatchmentVisible(CommandResult.TargetEntityId))
+                        SetNativeTownCatchment(CommandResult.TargetEntityId, false);
                     NativeTownRenamePendingNames.Remove(CommandResult.TargetEntityId);
                     NativeTownRenameAwaitingReadbackIds.Remove(CommandResult.TargetEntityId);
                     SetNativeTownAuthorityZone(CommandResult.TargetEntityId, false);
@@ -1938,6 +1940,14 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
     FTtdOpenTTDRegionSnapshot NewSnapshot;
     if (NativeOpenTTDClient->TryConsume(NewSnapshot))
     {
+        if (NewSnapshot.Tiles.Num() > 0 && NewSnapshot.TownCatchmentId != NativeTownCatchmentTownId)
+        {
+            // A town was toggled while this request was in flight. Do not let
+            // the old highlight generation re-enter the chunk cache.
+            NewSnapshot.Tiles.Reset();
+            NewSnapshot.Entities.Reset();
+            NativeRequestIntervalSeconds = 1.0f;
+        }
         const uint32 PreviousMapWidth = NativeMapWidth;
         const uint32 PreviousMapHeight = NativeMapHeight;
         const uint32 PreviousMapGeneration = NativeMapGeneration;
@@ -2622,7 +2632,7 @@ bool ATtdGameWorldActor::TryLaunchNativeOpenTTD()
 bool ATtdGameWorldActor::RequestNativeOpenTTDRegion(int32 X, int32 Y, uint32 Width, uint32 Height)
 {
     if (!NativeOpenTTDClient || !NativeOpenTTDClient->IsConnected()) return false;
-    if (!NativeOpenTTDClient->RequestRegion(X, Y, Width, Height)) return false;
+    if (!NativeOpenTTDClient->RequestRegion(X, Y, Width, Height, NativeTownCatchmentTownId)) return false;
     NativeRegionX = X;
     NativeRegionY = Y;
     NativeRegionWidth = Width;
@@ -3592,6 +3602,7 @@ bool ATtdGameWorldActor::RequestNativeAutoReplaceCandidates(uint16 FromEngineId)
 void ATtdGameWorldActor::ResetNativeTownIndustryDetailCache()
 {
     NativeTownAuthorityZoneTownId = UINT32_MAX;
+    NativeTownCatchmentTownId = UINT32_MAX;
     NativeMapOverviewAuthorityTownId = UINT32_MAX;
     bNativeAuthorityOverviewRefreshPending = false;
     bNativeMapOverviewRequestTracked = false;
@@ -3624,6 +3635,8 @@ void ATtdGameWorldActor::SetNativeTownAuthorityZone(uint32 TownId, bool bVisible
     if (bVisible)
     {
         if (NativeTownAuthorityZoneTownId == TownId) return;
+        if (NativeTownCatchmentTownId != UINT32_MAX)
+            SetNativeTownCatchment(NativeTownCatchmentTownId, false);
         NativeTownAuthorityZoneTownId = TownId;
         RequestNativeEntityDirectory();
         RequestNativeTownDetail(TownId, false);
@@ -3639,6 +3652,36 @@ void ATtdGameWorldActor::SetNativeTownAuthorityZone(uint32 TownId, bool bVisible
     bNativeAuthorityOverviewRefreshPending = true;
     RequestNativeMapOverview();
     if (NativeOpenTTDSnapshot.Tiles.Num() > 0) RebuildNativeOpenTTDWorld();
+}
+
+void ATtdGameWorldActor::SetNativeTownCatchment(uint32 TownId, bool bVisible)
+{
+    if (TownId >= UINT16_MAX) return;
+    if (bVisible)
+    {
+        if (NativeTownCatchmentTownId == TownId) return;
+        if (NativeTownAuthorityZoneTownId != UINT32_MAX)
+            SetNativeTownAuthorityZone(NativeTownAuthorityZoneTownId, false);
+        NativeTownCatchmentTownId = TownId;
+    }
+    else if (NativeTownCatchmentTownId == TownId)
+    {
+        NativeTownCatchmentTownId = UINT32_MAX;
+    }
+    else
+    {
+        return;
+    }
+
+    // The selected town is part of each region request. Discard old chunks so
+    // the next neighbourhood stream recomputes per-tile service status.
+    NativeChunkCache.Reset();
+    for (Ttd3dBridge::TileRecord& Tile : NativeOpenTTDSnapshot.Tiles)
+        Tile.town_catchment = static_cast<uint8>(Ttd3dBridge::TownCatchmentHighlight::None);
+    NativeTileHash = UINT32_MAX;
+    bNextNativeSnapshotIsFleet = true;
+    NativeRequestIntervalSeconds = 1.0f;
+    RebuildNativeOpenTTDWorld();
 }
 
 bool ATtdGameWorldActor::RequestNativeTownDetail(uint32 TownId, bool bForceRefresh)
@@ -4570,24 +4613,60 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
         const float TerrainUVScale = WorldUVScale * 0.25f;
         const FLinearColor NativeGroundColor = NativeTileColor(Tile);
         const bool bInAuthorityZone = NativeAuthorityZoneTiles.Contains(FIntPoint(Tile.x, Tile.y));
-        const FLinearColor GroundColor = bInAuthorityZone
-            ? FLinearColor::LerpUsingHSV(NativeGroundColor, FLinearColor(0.72f, 0.035f, 0.025f, 1.0f), 0.38f)
-            : NativeGroundColor;
+        const bool bTownCatchmentVisible = NativeTownCatchmentTownId != UINT32_MAX &&
+            Tile.town_catchment != static_cast<uint8>(Ttd3dBridge::TownCatchmentHighlight::None);
+        FLinearColor CatchmentColor = FLinearColor::White;
+        switch (static_cast<Ttd3dBridge::TownCatchmentHighlight>(Tile.town_catchment))
+        {
+            case Ttd3dBridge::TownCatchmentHighlight::OwnedStation:
+                CatchmentColor = FLinearColor(0.96f, 0.96f, 0.91f, 1.0f);
+                break;
+            case Ttd3dBridge::TownCatchmentHighlight::ServedHouse:
+                CatchmentColor = FLinearColor(0.07f, 0.30f, 0.96f, 1.0f);
+                break;
+            case Ttd3dBridge::TownCatchmentHighlight::UnservedHouse:
+                CatchmentColor = FLinearColor(0.96f, 0.08f, 0.055f, 1.0f);
+                break;
+            default:
+                break;
+        }
+        const FLinearColor GroundColor = bTownCatchmentVisible
+            ? FLinearColor::LerpUsingHSV(NativeGroundColor, CatchmentColor, 0.72f)
+            : (bInAuthorityZone
+                ? FLinearColor::LerpUsingHSV(NativeGroundColor, FLinearColor(0.72f, 0.035f, 0.025f, 1.0f), 0.38f)
+                : NativeGroundColor);
         const bool bBlendGroundTint = Tile.tile_type == 0 || Tile.tile_type == 3 || Tile.tile_type == 4 ||
             Tile.tile_type == 8 || Tile.tile_type == 10;
-        const FLinearColor NorthColor = bBlendGroundTint && !bInAuthorityZone
+        const FLinearColor NorthColor = bBlendGroundTint && !bInAuthorityZone && !bTownCatchmentVisible
             ? BlendedTerrainCornerColor(Tile.x, Tile.y, GroundColor) : GroundColor;
-        const FLinearColor WestColor = bBlendGroundTint && !bInAuthorityZone
+        const FLinearColor WestColor = bBlendGroundTint && !bInAuthorityZone && !bTownCatchmentVisible
             ? BlendedTerrainCornerColor(Tile.x + 1, Tile.y, GroundColor) : GroundColor;
-        const FLinearColor SouthColor = bBlendGroundTint && !bInAuthorityZone
+        const FLinearColor SouthColor = bBlendGroundTint && !bInAuthorityZone && !bTownCatchmentVisible
             ? BlendedTerrainCornerColor(Tile.x + 1, Tile.y + 1, GroundColor) : GroundColor;
-        const FLinearColor EastColor = bBlendGroundTint && !bInAuthorityZone
+        const FLinearColor EastColor = bBlendGroundTint && !bInAuthorityZone && !bTownCatchmentVisible
             ? BlendedTerrainCornerColor(Tile.x, Tile.y + 1, GroundColor) : GroundColor;
         ttd3d::presentation::MeshData& SurfaceMesh = Tile.tile_type == 6 ? NativeWaterMesh : NativeTerrainMesh;
         AppendNativeTriangle(SurfaceMesh, North, West, South,
             NorthColor, WestColor, SouthColor, TerrainUVScale);
         AppendNativeTriangle(SurfaceMesh, North, South, East,
             NorthColor, SouthColor, EastColor, TerrainUVScale);
+        if (bTownCatchmentVisible)
+        {
+            // The selected tile tint is often partly hidden under a 3D house
+            // or station, so a narrow terrain-following edge keeps the native
+            // service status readable without recoloring the buildings.
+            constexpr float CatchmentEdgeWidth = 24.0f;
+            const float EdgeLift = 10.0f;
+            const FLinearColor EdgeColor = FLinearColor::LerpUsingHSV(CatchmentColor, FLinearColor::White, 0.28f);
+            AppendNativeRibbon(NativeTerrainMesh, North + FVector(0.0f, 0.0f, EdgeLift),
+                West + FVector(0.0f, 0.0f, EdgeLift), CatchmentEdgeWidth, EdgeColor, WorldUVScale);
+            AppendNativeRibbon(NativeTerrainMesh, West + FVector(0.0f, 0.0f, EdgeLift),
+                South + FVector(0.0f, 0.0f, EdgeLift), CatchmentEdgeWidth, EdgeColor, WorldUVScale);
+            AppendNativeRibbon(NativeTerrainMesh, South + FVector(0.0f, 0.0f, EdgeLift),
+                East + FVector(0.0f, 0.0f, EdgeLift), CatchmentEdgeWidth, EdgeColor, WorldUVScale);
+            AppendNativeRibbon(NativeTerrainMesh, East + FVector(0.0f, 0.0f, EdgeLift),
+                North + FVector(0.0f, 0.0f, EdgeLift), CatchmentEdgeWidth, EdgeColor, WorldUVScale);
+        }
 
         const float CenterZ = (ZN + ZE + ZS + ZW) * 0.25f + CenterZOffset;
         const FVector Center(X + TileSize * 0.5f, Y + TileSize * 0.5f, CenterZ);
