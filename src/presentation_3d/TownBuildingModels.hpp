@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 
 namespace ttd3d::presentation {
 
@@ -46,6 +47,18 @@ struct TownBuildingBounds {
     [[nodiscard]] constexpr Vec3f Size() const noexcept {
         return max_point - min_point;
     }
+};
+
+struct TownSlopeFoundation {
+    float center_z = 0.0f;
+    float size_x = 0.0f;
+    float size_y = 0.0f;
+    float size_z = 0.0f;
+    Vec3f color{};
+};
+
+struct TownFoundationTileCorners {
+    std::array<float, 4> z{}; // north, east, south, west corner elevations
 };
 
 class TownBuildingModels {
@@ -98,6 +111,15 @@ public:
         float z_east,
         float z_south,
         float z_west) noexcept;
+
+    /// Computes one connected presentation skirt beneath a native house's full
+    /// footprint. Requires one corner record per footprint tile; incomplete
+    /// native snapshots yield no skirt instead of truncated support geometry.
+    [[nodiscard]] static TownSlopeFoundation ComputeSlopeFoundation(
+        uint8_t footprint_bits,
+        float house_level_z,
+        std::span<const TownFoundationTileCorners> tile_corners,
+        float tile_size_cm = kReferenceTileSizeCm) noexcept;
 
     /// Computes instance scale compatible with OpenTTD's native footprint bits
     /// (bit 0 = 2x X, bit 1 = 2x Y) and construction stage (0..3), preserving
