@@ -824,6 +824,30 @@ float TownBuildingModels::ComputeLeveledFoundationZ(
     return std::max({z_north, z_east, z_south, z_west});
 }
 
+TownSlopeFoundation TownBuildingModels::ComputeSlopeFoundation(
+    float z_north,
+    float z_east,
+    float z_south,
+    float z_west,
+    float tile_size_cm) noexcept {
+    const float min_z = std::min({z_north, z_east, z_south, z_west});
+    const float max_z = std::max({z_north, z_east, z_south, z_west});
+    if (!std::isfinite(min_z) || !std::isfinite(max_z) || max_z - min_z <= 1.0f) return {};
+
+    constexpr float kHouseFootprintRatio = 0.78f;
+    const float tile_size = std::isfinite(tile_size_cm) && tile_size_cm > 1e-3f
+        ? tile_size_cm
+        : kReferenceTileSizeCm;
+    const float size_z = (max_z - min_z) + 20.0f;
+    return {
+        max_z - size_z * 0.5f,
+        tile_size * kHouseFootprintRatio,
+        tile_size * kHouseFootprintRatio,
+        size_z,
+        {0.46f, 0.44f, 0.40f},
+    };
+}
+
 Vec3f TownBuildingModels::ComputeInstanceScale(
     uint8_t footprint_bits,
     uint8_t construction_stage,

@@ -4850,15 +4850,15 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
             const float ZE = HeightZ(Tile.corner_east_height);
             const float ZS = HeightZ(Tile.corner_south_height);
             const float ZW = HeightZ(Tile.corner_west_height);
-            const float MinCornerZ = FMath::Min(FMath::Min(ZN, ZE), FMath::Min(ZS, ZW));
             const float LeveledZ = ttd3d::presentation::TownBuildingModels::ComputeLeveledFoundationZ(ZN, ZE, ZS, ZW);
-            if (LeveledZ > MinCornerZ + 1.0f)
+            const ttd3d::presentation::TownSlopeFoundation Foundation =
+                ttd3d::presentation::TownBuildingModels::ComputeSlopeFoundation(ZN, ZE, ZS, ZW, TileSize);
+            if (Foundation.size_z > 0.0f)
             {
-                const float FoundationHeight = (LeveledZ - MinCornerZ) + 20.0f;
-                const FVector FoundationCenter(X + TileSize * 0.5f, Y + TileSize * 0.5f, LeveledZ - FoundationHeight * 0.5f);
-                const FVector FoundationSize(TileSize, TileSize, FoundationHeight);
+                const FVector FoundationCenter(X + TileSize * 0.5f, Y + TileSize * 0.5f, Foundation.center_z);
+                const FVector FoundationSize(Foundation.size_x, Foundation.size_y, Foundation.size_z);
                 AppendNativeBox(NativeStructureMesh, FoundationCenter, FoundationSize,
-                    FLinearColor(0.56f, 0.54f, 0.49f, 1.0f), 1.0f / TileSize);
+                    FLinearColor(Foundation.color.x, Foundation.color.y, Foundation.color.z, 1.0f), 1.0f / TileSize);
             }
             if ((Tile.reserved & Ttd3dBridge::HOUSE_NORTH_TILE) != 0)
             {

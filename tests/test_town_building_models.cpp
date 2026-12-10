@@ -420,6 +420,29 @@ TEST_CASE("TownBuildingModels keeps all 19 Subarctic snow-line pairs consistent 
     CHECK(TownBuildingModels::ComputeLeveledFoundationZ(200.0f, 200.0f, 600.0f, 400.0f) == Approx(600.0f));
 }
 
+TEST_CASE("Town slope foundations stay inside the house footprint and use subdued stone tint",
+          "[presentation_3d][town_buildings][foundations]") {
+    const TownSlopeFoundation flat = TownBuildingModels::ComputeSlopeFoundation(320.0f, 320.0f, 320.0f, 320.0f);
+    CHECK(flat.size_z == 0.0f);
+
+    const TownSlopeFoundation slope = TownBuildingModels::ComputeSlopeFoundation(200.0f, 400.0f, 200.0f, 200.0f);
+    CHECK(slope.size_x == Approx(1248.0f));
+    CHECK(slope.size_y == Approx(1248.0f));
+    CHECK(slope.size_x < TownBuildingModels::kReferenceTileSizeCm);
+    CHECK(slope.size_y < TownBuildingModels::kReferenceTileSizeCm);
+    CHECK(slope.center_z == Approx(290.0f));
+    CHECK(slope.size_z == Approx(220.0f));
+    CHECK(slope.center_z + slope.size_z * 0.5f == Approx(400.0f));
+    CHECK(slope.color.x < 0.50f);
+    CHECK(slope.color.y < 0.50f);
+    CHECK(slope.color.z < 0.50f);
+
+    const TownSlopeFoundation scaled = TownBuildingModels::ComputeSlopeFoundation(
+        200.0f, 400.0f, 200.0f, 200.0f, 800.0f);
+    CHECK(scaled.size_x == Approx(624.0f));
+    CHECK(scaled.size_y == Approx(624.0f));
+}
+
 TEST_CASE("Every original vanilla OpenTTD HouseID 0..109 dispatches to its expected visual category",
           "[presentation_3d][town_buildings]") {
     using K = NativeTownVisualKind;

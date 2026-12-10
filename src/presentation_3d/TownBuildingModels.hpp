@@ -48,6 +48,14 @@ struct TownBuildingBounds {
     }
 };
 
+struct TownSlopeFoundation {
+    float center_z = 0.0f;
+    float size_x = 0.0f;
+    float size_y = 0.0f;
+    float size_z = 0.0f;
+    Vec3f color{};
+};
+
 class TownBuildingModels {
 public:
     /// Reference native OpenTTD tile size in Unreal centimeters (16 m).
@@ -98,6 +106,16 @@ public:
         float z_east,
         float z_south,
         float z_west) noexcept;
+
+    /// Computes the presentation skirt used beneath a house on uneven terrain.
+    /// OpenTTD corner elevations remain authoritative; the visible skirt fits
+    /// within the ordinary house footprint so it leaves a terrain margin.
+    [[nodiscard]] static TownSlopeFoundation ComputeSlopeFoundation(
+        float z_north,
+        float z_east,
+        float z_south,
+        float z_west,
+        float tile_size_cm = kReferenceTileSizeCm) noexcept;
 
     /// Computes instance scale compatible with OpenTTD's native footprint bits
     /// (bit 0 = 2x X, bit 1 = 2x Y) and construction stage (0..3), preserving
