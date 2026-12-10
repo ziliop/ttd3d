@@ -3437,8 +3437,9 @@ RegisterGS(Ttd3dSmokeGS());
                 if not any(row.type == powered_tram and (row.flags & 0x06) == 0x06 for row in state.road_types[:state.road_type_count]):
                     raise RuntimeError("Vanilla powered tram is unavailable in the catenary fixture")
 
-                available = {(tile.x, tile.y) for tile in state.tiles[:state.tile_count]
-                             if tile.tile_type == 0 and tile.slope == 0 and tile.owner == 16}
+                flat_ground = {(tile.x, tile.y): tile.corner_north_height for tile in state.tiles[:state.tile_count]
+                               if tile.tile_type == 0 and tile.slope == 0 and tile.owner == 16}
+                available = set(flat_ground)
                 selected: dict[str, tuple[int, int]] = {}
 
                 def build_catenary_fixture(label: str, kind: int, argument: int, dx: int = 0, dy: int = 0) -> None:
@@ -3458,6 +3459,29 @@ RegisterGS(Ttd3dSmokeGS());
                 build_catenary_fixture("road", 4, 0, dx=1)
                 build_catenary_fixture("tram", 4, (powered_tram << 8) | 1, dy=1)
 
+                # A short level bridge leaves exactly one native height level
+                # above the perpendicular electrified track. Verify that the
+                # underlying e-rail retains its route and low-bridge marker.
+                for x, y in sorted(available):
+                    route = ((x, y), (x + 1, y), (x + 2, y))
+                    if any(point not in available or flat_ground[point] != flat_ground[(x, y)] for point in route):
+                        continue
+                    underpass = route[1]
+                    result, _, _, _ = request_command(2, (electric_rail << 8) | 1, *underpass)  # Track::Y
+                    if result != 1:
+                        continue
+                    result, _, _, _ = request_command(58, electric_rail << 8, *route[0], *route[2])
+                    if result == 1:
+                        selected["electric rail below low bridge"] = underpass
+                        selected["electric rail first bridge head"] = route[0]
+                        selected["electric rail second bridge head"] = route[2]
+                        break
+                    cleanup_result, cleanup_error, _, _ = request_command(3, 1, *underpass)
+                    if cleanup_result != 1:
+                        raise RuntimeError(f"Failed to clear rejected low bridge fixture: {cleanup_error:#x}")
+                else:
+                    raise RuntimeError("Could not build an electrified bridge over the perpendicular rail fixture")
+
                 def catenary_state() -> dict[str, tuple[tuple[int, ...], tuple[int, ...]]]:
                     request_snapshot(0, 0)
                     tiles = {(tile.x, tile.y): tile for tile in state.tiles[:state.tile_count]}
@@ -3472,8 +3496,13 @@ RegisterGS(Ttd3dSmokeGS());
                     return records
 
                 before = catenary_state()
-                expected_wires = {"electric rail": (1 << 5, 0, 0, 0), "conventional rail": (0, 0, 0, 0),
-                                  "road": (0, 0, 0, 0), "tram": (0, 0, 0x05, 0)}
+                expected_wires = {
+                    "electric rail": (1 << 5, 0, 0, 0), "conventional rail": (0, 0, 0, 0),
+                    "road": (0, 0, 0, 0), "tram": (0, 0, 0x05, 0),
+                    "electric rail below low bridge": (1 << 1, 0, 0, 0x02),
+                    "electric rail first bridge head": (1, 0, 0, 0),
+                    "electric rail second bridge head": (1, 0, 0, 0),
+                }
                 for label, expected in expected_wires.items():
                     if before[label][1] != expected:
                         raise RuntimeError(f"{label} actual wire masks {before[label][1]} do not match {expected}")
@@ -3487,7 +3516,7 @@ RegisterGS(Ttd3dSmokeGS());
                     raise RuntimeError(f"Native Disable Electrified Railways setting change failed: {result}/{error}")
                 disabled = catenary_state()
                 for label, (geometry, masks) in before.items():
-                    if label == "electric rail":
+                    if label.startswith("electric rail"):
                         masks = (0, 0, 0, 0)
                     if disabled[label] != (geometry, masks):
                         raise RuntimeError(f"Disabling electric rail changed the wrong geometry/masks: {label} {before[label]} -> {disabled[label]}")
