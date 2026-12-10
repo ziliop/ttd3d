@@ -7,6 +7,8 @@
 class ATtdPlayerController;
 struct FTtdOpenTTDRegionSnapshot;
 class SVerticalBox;
+class SEditableTextBox;
+template <typename ItemType> class SListView;
 
 class STtdHudWidget : public SCompoundWidget
 {
@@ -24,6 +26,12 @@ public:
 private:
     TSharedRef<SWidget> BuildNativeGroupWindow();
     TSharedRef<SWidget> BuildNativeTransparencyToolbar();
+    TSharedRef<SWidget> BuildNativeTransparencyAndSignPanels();
+    TSharedRef<SWidget> BuildNativeMapSignList();
+    TSharedRef<SWidget> BuildNativeMapSignEditor();
+    void UpdateNativeMapSignWidgets();
+    void RefreshNativeMapSignList();
+    FReply ApplyNativeMapSignEdit(bool bDelete);
     TSharedRef<SWidget> BuildNativeAutoReplaceControls();
     TSharedRef<SWidget> BuildNativeMultiplayerWidget();
     TSharedRef<SWidget> BuildNativeTitleLauncher();
@@ -278,6 +286,13 @@ private:
     uint32 NativeMultiplayerHostMaxCompanies = 8;
     FString NativeMultiplayerHostValidationError;
     uint32 NativeMultiplayerPendingAttemptId = 0;
+    TArray<TSharedPtr<uint32>> NativeMapSignListItems;
+    TSharedPtr<SListView<TSharedPtr<uint32>>> NativeMapSignListView;
+    TSharedPtr<SEditableTextBox> NativeMapSignNameBox;
+    FString NativeMapSignFilter;
+    uint32 FilteredNativeMapSignRevision = UINT32_MAX;
+    uint32 FocusedNativeMapSignId = Ttd3dBridge::MAP_SIGN_NONE;
+    bool bNativeMapSignMatchCase = false;
     TSharedPtr<class SEditableTextBox> NativeEntityDirectorySearchBox;
     mutable TArray<Ttd3dBridge::NativeEntityRecord> NativeEntityDirectoryCache;
     mutable FString NativeEntityDirectoryCacheSearch;

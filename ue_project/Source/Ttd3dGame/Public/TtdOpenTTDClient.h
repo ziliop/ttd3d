@@ -55,6 +55,7 @@ struct FTtdOpenTTDRegionSnapshot
 	uint32 MapWidth = 0;
 	uint32 MapHeight = 0;
 	uint32 MapGeneration = 0;
+	uint32 MapSignRevision = 0;
 	int32 CalendarYear = 1950;
 	int32 StartingYear = 1950;
 	uint8 SnowCoverage = 50;
@@ -190,6 +191,8 @@ struct FTtdOpenTTDCommandResult
 	uint8 NativeWaterClass = 1; // WaterClass: Sea=0, Canal=1, River=2.
 	uint32 VehicleId = UINT32_MAX;
 	uint32 TargetEntityId = UINT32_MAX;
+	uint32 MapGeneration = 0;
+	uint32 MapSignRevision = 0;
 	uint8 ActionIndex = UINT8_MAX;
 	uint8 ScriptKind = 0;
 	uint8 ScriptSlot = 0;
@@ -200,6 +203,15 @@ struct FTtdOpenTTDCommandResult
 	FString ErrorMessage;
 	FString ExtraErrorMessage;
 	FTtdOpenTTDBridgeSpec BridgeSpec;
+};
+
+struct FTtdOpenTTDMapSignPage
+{
+	uint32 MapGeneration = 0;
+	uint32 Revision = 0;
+	uint32 NextCursor = Ttd3dBridge::MAP_SIGN_NONE;
+	bool bValid = false;
+	TArray<Ttd3dBridge::MapSignRecord> Records;
 };
 
 struct FTtdOpenTTDSavegame
@@ -365,6 +377,9 @@ public:
 	bool RequestEntityDirectory(uint8 Kind, uint32 Offset = 0, uint32 Limit = Ttd3dBridge::MAX_REGION_ENTITIES);
 	bool RequestRailStationJoinCandidates(int32 StartX, int32 StartY, int32 EndX, int32 EndY,
 		uint8 Axis, uint8 TrackCount, uint8 RailType, uint32 ExpectedMapGeneration);
+	bool RequestMapSignPage(uint32 Cursor, uint32 Revision, uint32 ExpectedMapGeneration);
+	bool RequestPlaceMapSign(int32 X, int32 Y, uint32 ExpectedMapGeneration);
+	bool RequestRenameMapSign(uint32 SignId, const FString& Name, uint8 Colour, uint32 Revision, uint32 ExpectedMapGeneration);
 	bool RequestTownDetail(uint32 TownId);
 	bool RequestIndustryDetail(uint32 IndustryId);
 	bool RequestDoTownAction(uint32 TownId, uint8 Action, bool bQuoteOnly = false);
@@ -430,6 +445,7 @@ public:
 	bool TryConsumeEntityDirectory(uint32& OutTotalCount, uint32& OutOffset, TArray<Ttd3dBridge::NativeEntityRecord>& OutEntities);
 	bool TryConsumeRailStationJoinCandidates(bool& bOutPlacementValid, bool& bOutMapChanged,
 		TArray<Ttd3dBridge::NativeEntityRecord>& OutCandidates);
+	bool TryConsumeMapSignPage(FTtdOpenTTDMapSignPage& OutPage);
 	bool TryConsumeTownDetail(Ttd3dBridge::TownDetailRecord& OutDetail);
 	bool TryConsumeIndustryDetail(Ttd3dBridge::IndustryDetailRecord& OutDetail);
 	bool TryConsumeObjectSpecs(uint32& OutRegisteredCount, uint32& OutAvailableCount, uint32& OutOffset,
@@ -459,7 +475,7 @@ private:
 	bool RequestRoad(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 Axis, bool bRemove, uint8 RoadType = 0, bool bQuoteOnly = false);
 	bool RequestTransportConversion(Ttd3dBridge::RequestKind Kind, int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 Type, bool bDiagonal);
 	bool RequestSimpleCommand(Ttd3dBridge::RequestKind Kind, uint32 Argument = 0);
-	bool RequestCoordinateCommand(Ttd3dBridge::RequestKind Kind, int32 X, int32 Y, uint32 Argument);
+	bool RequestCoordinateCommand(Ttd3dBridge::RequestKind Kind, int32 X, int32 Y, uint32 Argument, uint32 ExpectedMapGeneration = 0);
 	bool RequestScriptMutation(bool bGameScript, uint8 CompanySlot, const FString& Name, int32 Value, Ttd3dBridge::RequestKind Kind);
 
 	void* MappingHandle = nullptr;

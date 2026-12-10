@@ -75,7 +75,7 @@ index f0b5a7886855a4a136a119459b8dc789008848a8..1de213b2d811099fcde7a06d29aaa9ca
  DEF_CMD_TRAIT(Commands::AutoreplaceVehicle, CmdAutoreplaceVehicle, {}, CommandType::VehicleManagement)
  DEF_CMD_TRAIT(Commands::SetAutoreplace, CmdSetAutoReplace, {}, CommandType::VehicleManagement)
 diff --git a/src/command_func.h b/src/command_func.h
-index 11c88aa6c2d1f35dc38bc07d81f7f6d132a18b54..efb2b1b8486b7da81c83bfd6c17a9363f16ccbdc 100644
+index 11c88aa6c2d1f35dc38bc07d81f7f6d132a18b54..be175989896b881413d545a36e690244dd99d28d 100644
 --- a/src/command_func.h
 +++ b/src/command_func.h
 @@ -29,6 +29,10 @@ static const CommandCost CMD_ERROR = CommandCost(INVALID_STRING_ID);
@@ -84,20 +84,48 @@ index 11c88aa6c2d1f35dc38bc07d81f7f6d132a18b54..efb2b1b8486b7da81c83bfd6c17a9363
  bool IsNetworkRegisteredCallback(CommandCallback *callback);
 +namespace TTD3DBridge {
 +/** Notify the bridge after an owned network command has executed locally. */
-+void NetworkCommandComplete(Commands cmd, const CommandCost &result, TileIndex tile);
++void NetworkCommandComplete(Commands cmd, const CommandCost &result, TileIndex tile, uint32_t created_sign_id);
 +}
  
  bool IsValidCommand(Commands cmd);
  CommandFlags GetCommandFlags(Commands cmd);
-@@ -359,6 +363,8 @@ protected:
+@@ -359,6 +363,12 @@ protected:
  				}
  			}
  		}
 +		/* Keep bridge completion reporting out of the wire callback table. */
-+		if (network_command && my_cmd) TTD3DBridge::NetworkCommandComplete(Tcmd, ExtractCommandCost(res), tile);
++		if (network_command && my_cmd) {
++			uint32_t created_sign_id = UINT32_MAX;
++			if constexpr (Tcmd == Commands::PlaceSign) created_sign_id = std::get<1>(res).base();
++			TTD3DBridge::NetworkCommandComplete(Tcmd, ExtractCommandCost(res), tile, created_sign_id);
++		}
  
  		return ExtractCommandCost(res).Succeeded();
  	}
+diff --git a/src/economy.cpp b/src/economy.cpp
+index bae43025672754e5f814fd68fc2a7338c99831fa..03ecb71e0c21334020832cd9c8dcbdcec0a4c3e4 100644
+--- a/src/economy.cpp
++++ b/src/economy.cpp
+@@ -35,6 +35,7 @@
+ #include "autoreplace_func.h"
+ #include "company_gui.h"
+ #include "signs_base.h"
++#include "ttd3d_bridge.h"
+ #include "subsidy_base.h"
+ #include "subsidy_func.h"
+ #include "station_base.h"
+@@ -523,7 +524,10 @@ void ChangeOwnershipOfCompanyItems(Owner old_owner, Owner new_owner)
+ 	}
+ 
+ 	for (Sign *si : Sign::Iterate()) {
+-		if (si->owner == old_owner) si->owner = new_owner == INVALID_OWNER ? OWNER_NONE : new_owner;
++		if (si->owner == old_owner) {
++			si->owner = new_owner == INVALID_OWNER ? OWNER_NONE : new_owner;
++			TTD3DBridge::NotifyMapSignsChanged();
++		}
+ 	}
+ 
+ 	/* Remove Game Script created Goals, CargoMonitors and Story pages. */
 diff --git a/src/elrail.cpp b/src/elrail.cpp
 index a26e9d6cb22dcfebba2b90d79169a31412bdd7c2..22dad84360b85684de755d1947b91bdfed793fa2 100644
 --- a/src/elrail.cpp
@@ -557,7 +585,7 @@ index eb907b95066743e9a8c8625e7f06e8b2ee3b372c..672fdd898a755aeeac25451ea5186c03
  
  extern NetworkJoinInfo _network_join;
 diff --git a/src/network/network_command.cpp b/src/network/network_command.cpp
-index f018861e9cd41dd0b203ec399a3b105f06170f13..1021a6eb139a075ba884f14a5243da2a322c096c 100644
+index f018861e9cd41dd0b203ec399a3b105f06170f13..cd03427ee84f8d9a36069ddd70f5a05cc6c9511d 100644
 --- a/src/network/network_command.cpp
 +++ b/src/network/network_command.cpp
 @@ -38,6 +38,7 @@
@@ -568,14 +596,15 @@ index f018861e9cd41dd0b203ec399a3b105f06170f13..1021a6eb139a075ba884f14a5243da2a
  #include "../string_func.h"
  #include "../story_cmd.h"
  #include "../subsidy_cmd.h"
-@@ -84,7 +85,9 @@ static constexpr auto _callback_tuple = std::make_tuple(
+@@ -84,7 +85,10 @@ static constexpr auto _callback_tuple = std::make_tuple(
  	&CcGame,
  	&CcAddVehicleNewGroup,
  	&CcMoveStationName,
 -	&CcMoveWaypointName
 +	&CcMoveWaypointName,
 +	/* Bridge-only callback. Networked bridge commands send callback index 0. */
-+	&TTD3DBridge::OnCommandComplete
++	&TTD3DBridge::OnCommandComplete,
++	&TTD3DBridge::OnMapSignPlaced
  );
  
  #ifdef SILENCE_GCC_FUNCTION_POINTER_CAST
@@ -1316,6 +1345,34 @@ index f7d42ad3c93446f70cb5492f67f20978cf22fb65..68401f375f52cddf19eaa6f90f621501
  bool HasRoadTypeAvail(CompanyID company, RoadType roadtype);
  bool ValParamRoadType(RoadType roadtype);
  RoadTypes GetCompanyRoadTypes(CompanyID company, bool introduces = true);
+diff --git a/src/signs.cpp b/src/signs.cpp
+index 97a8a2613db8370128b1b41dacd8ec89d76da606..a83b6641c499bb341fcb54599b26381c1f7e3079 100644
+--- a/src/signs.cpp
++++ b/src/signs.cpp
+@@ -12,6 +12,7 @@
+ #include "company_func.h"
+ #include "signs_base.h"
+ #include "signs_func.h"
++#include "ttd3d_bridge.h"
+ #include "strings_func.h"
+ #include "core/pool_func.hpp"
+ #include "viewport_kdtree.h"
+@@ -29,6 +30,7 @@ Sign::~Sign()
+ {
+ 	if (CleaningPool()) return;
+ 
++	TTD3DBridge::NotifyMapSignsChanged();
+ 	DeleteRenameSignWindow(this->index);
+ }
+ 
+@@ -44,6 +46,7 @@ void Sign::UpdateVirtCoord()
+ 	this->sign.UpdatePosition(pt.x, pt.y - 6 * ZOOM_BASE, GetString(STR_WHITE_SIGN, this->index));
+ 
+ 	_viewport_sign_kdtree.Insert(ViewportSignKdtreeItem::MakeSign(this->index));
++	TTD3DBridge::NotifyMapSignsChanged();
+ }
+ 
+ /** Update the coordinates of all signs */
 diff --git a/src/station_gui.cpp b/src/station_gui.cpp
 index b2b3e8a5abf101dac875de44feb66e94478c701b..457b7ddfd534e0d02d3a632e537b664515d429d4 100644
 --- a/src/station_gui.cpp
@@ -1359,10 +1416,10 @@ index 2a2af7cd54f5b219e6de842fbda38df2e52a9b61..8de9eb1c93fd65a7ab228a6f57761564
  #endif /* STATION_GUI_H */
 diff --git a/src/ttd3d_bridge.cpp b/src/ttd3d_bridge.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..d537fb9bfa938022b68a6516945514fd81529a0e
+index 0000000000000000000000000000000000000000..cefd39204faf22984260a89434fe8f36e0d5f339
 --- /dev/null
 +++ b/src/ttd3d_bridge.cpp
-@@ -0,0 +1,7034 @@
+@@ -0,0 +1,7214 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -1473,6 +1530,9 @@ index 0000000000000000000000000000000000000000..d537fb9bfa938022b68a6516945514fd
 +#include "town.h"
 +#include "town_map.h"
 +#include "town_cmd.h"
++#include "signs_base.h"
++#include "signs_cmd.h"
++#include "signs_func.h"
 +#include "house.h"
 +#include "vehicle_base.h"
 +#include "vehicle_cmd.h"
@@ -1518,6 +1578,8 @@ index 0000000000000000000000000000000000000000..d537fb9bfa938022b68a6516945514fd
 +HANDLE server_mutex_handle = nullptr;
 +Ttd3dBridge::SharedState *shared_state = nullptr;
 +uint32_t map_generation = 0;
++uint32_t map_sign_revision = 1;
++CompanyID map_sign_view_company = INVALID_OWNER;
 +int32_t active_command_sequence = 0;
 +int32_t active_load_sequence = 0;
 +GRFConfigList staged_newgame_grfs;
@@ -4361,6 +4423,140 @@ index 0000000000000000000000000000000000000000..d537fb9bfa938022b68a6516945514fd
 +	});
 +}
 +
++bool IsMapSignMapCurrent() noexcept
++{
++	return (_game_mode == GameMode::Normal || _game_mode == GameMode::Editor) &&
++			map_generation != 0 && shared_state->request_expected_map_generation == map_generation;
++}
++
++bool CanChangeMapSigns() noexcept
++{
++	return !(_networking && _network_dedicated) &&
++			(_game_mode == GameMode::Editor || Company::IsValidID(_local_company));
++}
++
++const std::vector<SignID> &GetNativeMapSignOrder()
++{
++	static uint32_t ordered_revision = 0;
++	static uint32_t ordered_map_generation = 0;
++	static std::vector<SignID> order;
++	if (ordered_revision == map_sign_revision && ordered_map_generation == map_generation) return order;
++
++	order.clear();
++	order.reserve(Sign::GetNumItems());
++	for (const Sign *sign : Sign::Iterate()) order.push_back(sign->index);
++	const std::string default_name = GetString(STR_DEFAULT_SIGN_NAME);
++	std::ranges::sort(order, [&default_name](SignID a, SignID b) {
++		const std::string &a_name = Sign::Get(a)->name;
++		const std::string &b_name = Sign::Get(b)->name;
++		const int comparison = StrNaturalCompare(a_name.empty() ? default_name : a_name, b_name.empty() ? default_name : b_name);
++		return comparison != 0 ? comparison < 0 : a < b;
++	});
++	ordered_revision = map_sign_revision;
++	ordered_map_generation = map_generation;
++	return order;
++}
++
++void PublishMapSigns(int32_t sequence) noexcept
++{
++	const int32_t cursor = shared_state->request_x;
++	const uint32_t limit = static_cast<uint32_t>(shared_state->request_y);
++	const uint32_t expected_revision = shared_state->request_argument;
++	shared_state->sign_count = 0;
++	shared_state->sign_next_cursor = Ttd3dBridge::MAP_SIGN_NONE;
++	shared_state->sign_revision = map_sign_revision;
++	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::InvalidRequest);
++	if (IsMapSignMapCurrent() && cursor >= 0 && cursor <= SignID::End().base() &&
++			limit > 0 && limit <= Ttd3dBridge::MAX_MAP_SIGN_PAGE_RECORDS &&
++			(expected_revision == map_sign_revision || (cursor == 0 && expected_revision == 0))) {
++		const bool can_edit = CanChangeMapSigns();
++		const std::string default_name = GetString(STR_DEFAULT_SIGN_NAME);
++		const auto &order = GetNativeMapSignOrder();
++		for (uint32_t index = static_cast<uint32_t>(cursor); index < order.size(); ++index) {
++			if (shared_state->sign_count >= limit) {
++				shared_state->sign_next_cursor = index;
++				break;
++			}
++			const Sign *sign = Sign::Get(order[index]);
++			auto &record = shared_state->signs[shared_state->sign_count++];
++			record = {};
++			record.id = sign->index.base();
++			record.x = sign->x;
++			record.y = sign->y;
++			record.z = sign->z;
++			record.owner = sign->owner.base();
++			const bool deity = sign->owner == OWNER_DEITY;
++			const Colours colour = deity ? sign->text_colour :
++					Company::IsValidID(sign->owner) ? _company_colours[sign->owner] : Colours::Grey;
++			record.colour = to_underlying(colour);
++			if (deity) record.flags |= Ttd3dBridge::MAP_SIGN_DEITY;
++			if (can_edit && CompanyCanEditSign(sign)) record.flags |= Ttd3dBridge::MAP_SIGN_EDITABLE;
++			if (sign->name.empty()) record.flags |= Ttd3dBridge::MAP_SIGN_DEFAULT_NAME;
++			CopyUtf8Text(record.name, sign->name.empty() ? default_name : sign->name);
++		}
++		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::MapSignsReady);
++	}
++	PublishCommandResponse(sequence);
++}
++
++void ProcessMapSignCommand(int32_t sequence, Ttd3dBridge::RequestKind kind) noexcept
++{
++	shared_state->command_result = 0;
++	shared_state->command_cost = 0;
++	shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
++	shared_state->command_extra_error = INVALID_STRING_ID.base();
++	shared_state->command_sign_id = Ttd3dBridge::MAP_SIGN_NONE;
++	shared_state->sign_revision = map_sign_revision;
++	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
++	SetCommandErrorText(INVALID_STRING_ID, INVALID_STRING_ID);
++
++	if (_networking && _network_dedicated) {
++		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
++		PublishCommandResponse(sequence);
++		return;
++	}
++	if (!IsMapSignMapCurrent() || !CanChangeMapSigns()) {
++		PublishCommandResponse(sequence);
++		return;
++	}
++
++	if (kind == Ttd3dBridge::RequestKind::PlaceMapSign) {
++		const int32_t x = shared_state->request_x;
++		const int32_t y = shared_state->request_y;
++		if (x >= 0 && y >= 0 && static_cast<uint32_t>(x) < Map::SizeX() && static_cast<uint32_t>(y) < Map::SizeY()) {
++			const TileIndex tile = TileXY(static_cast<uint32_t>(x), static_cast<uint32_t>(y));
++			if (IsValidTile(tile)) {
++				const auto estimate = std::get<0>(Command<Commands::PlaceSign>::Do(DoCommandFlag::QueryCost, tile, {}));
++				PostNativeCommand(sequence, estimate, [&](auto callback) {
++					if (_networking) return Command<Commands::PlaceSign>::Post(STR_ERROR_CAN_T_PLACE_SIGN_HERE, callback, tile, {});
++					return Command<Commands::PlaceSign>::Post(STR_ERROR_CAN_T_PLACE_SIGN_HERE, &TTD3DBridge::OnMapSignPlaced, tile, {});
++				});
++				return;
++			}
++		}
++	} else if (shared_state->request_argument == map_sign_revision) {
++		const int32_t id = shared_state->request_x;
++		const int32_t colour = shared_state->request_y;
++		const char *name_end = std::find(shared_state->request_filename,
++				shared_state->request_filename + Ttd3dBridge::MAX_MAP_SIGN_NAME_BYTES, '\0');
++		const std::string name(shared_state->request_filename, static_cast<size_t>(name_end - shared_state->request_filename));
++		const bool colour_valid = colour == to_underlying(Colours::Invalid) ||
++				(_game_mode == GameMode::Editor && colour >= 0 && colour < to_underlying(Colours::End));
++		if (id >= 0 && id < SignID::End().base() && colour_valid &&
++				name.size() < Ttd3dBridge::MAX_MAP_SIGN_NAME_BYTES && StrMakeValid(name) == name) {
++			const SignID sign_id{static_cast<uint16_t>(id)};
++			const auto text_colour = static_cast<Colours>(colour);
++			const CommandCost estimate = Command<Commands::RenameSign>::Do(DoCommandFlag::QueryCost, sign_id, name, text_colour);
++			PostNativeCommand(sequence, estimate, [&](auto callback) {
++				return Command<Commands::RenameSign>::Post(name.empty() ? STR_ERROR_CAN_T_DELETE_SIGN : STR_ERROR_CAN_T_CHANGE_SIGN_NAME,
++						callback, sign_id, name, text_colour);
++			});
++			return;
++		}
++	}
++	PublishCommandResponse(sequence);
++}
++
 +void ProcessRenameTownCommand(int32_t sequence) noexcept
 +{
 +	const int32_t town_value = shared_state->request_x;
@@ -6651,6 +6847,10 @@ index 0000000000000000000000000000000000000000..d537fb9bfa938022b68a6516945514fd
 +	if (shared_state == nullptr || active_command_sequence == 0) return;
 +	const int32_t sequence = active_command_sequence;
 +	active_command_sequence = 0;
++	const auto kind = static_cast<Ttd3dBridge::RequestKind>(shared_state->request_kind);
++	if (kind == Ttd3dBridge::RequestKind::PlaceMapSign || kind == Ttd3dBridge::RequestKind::RenameMapSign) {
++		shared_state->sign_revision = map_sign_revision;
++	}
 +	shared_state->command_result = result.Succeeded() ? 1u : 0u;
 +	shared_state->command_cost = static_cast<int64_t>(result.GetCost());
 +	shared_state->command_error = result.Failed() ? result.GetErrorMessage().base() : INVALID_STRING_ID.base();
@@ -6737,9 +6937,29 @@ index 0000000000000000000000000000000000000000..d537fb9bfa938022b68a6516945514fd
 +	if (shared_state != nullptr) { shared_state->multiplayer_server_state = multiplayer_server_search_state; shared_state->multiplayer_server_generation = multiplayer_server_generation; }
 +}
 +
-+void NetworkCommandComplete(Commands cmd, const CommandCost &result, TileIndex tile)
++void NotifyMapSignsChanged() noexcept
 +{
-+	TTD3DBridge::OnCommandComplete(cmd, result, tile);
++	if (++map_sign_revision == 0) map_sign_revision = 1;
++}
++
++void OnMapSignPlaced(Commands cmd, const CommandCost &result, SignID id)
++{
++	if (shared_state == nullptr || active_command_sequence == 0 ||
++			shared_state->request_kind != static_cast<uint32_t>(Ttd3dBridge::RequestKind::PlaceMapSign)) return;
++	if (result.Succeeded()) shared_state->command_sign_id = id.base();
++	OnCommandComplete(cmd, result, INVALID_TILE);
++}
++
++void NetworkCommandComplete(Commands cmd, const CommandCost &result, TileIndex tile, uint32_t created_sign_id)
++{
++	if (shared_state == nullptr || active_command_sequence == 0) return;
++	const auto kind = static_cast<Ttd3dBridge::RequestKind>(shared_state->request_kind);
++	if (kind == Ttd3dBridge::RequestKind::PlaceMapSign) {
++		if (cmd == Commands::PlaceSign) OnMapSignPlaced(cmd, result, SignID{static_cast<uint16_t>(created_sign_id)});
++		return;
++	}
++	if (kind == Ttd3dBridge::RequestKind::RenameMapSign && cmd != Commands::RenameSign) return;
++	OnCommandComplete(cmd, result, tile);
 +}
 +
 +void OnLoadComplete(bool loaded, std::string_view error, std::string_view extra)
@@ -6907,7 +7127,21 @@ index 0000000000000000000000000000000000000000..d537fb9bfa938022b68a6516945514fd
 +	}
 +	shared_state->map_generation = map_generation;
 +	if (request_sequence == 0 || request_sequence == response_sequence) return;
++	// A role change can alter editability with no change to the sign pool.
++	if (map_sign_view_company != _local_company) {
++		map_sign_view_company = _local_company;
++		NotifyMapSignsChanged();
++	}
++	shared_state->sign_revision = map_sign_revision;
 +	const auto kind = static_cast<Ttd3dBridge::RequestKind>(shared_state->request_kind);
++	if (kind == Ttd3dBridge::RequestKind::ListMapSigns) {
++		PublishMapSigns(request_sequence);
++		return;
++	}
++	if (kind == Ttd3dBridge::RequestKind::PlaceMapSign || kind == Ttd3dBridge::RequestKind::RenameMapSign) {
++		ProcessMapSignCommand(request_sequence, kind);
++		return;
++	}
 +	if (kind == Ttd3dBridge::RequestKind::ListScriptCatalog) {
 +		const bool game_script = shared_state->request_argument == 1;
 +		if (shared_state->request_argument > 1 || (!game_script && (shared_state->request_x < 1 || shared_state->request_x >= MAX_COMPANIES))) {
@@ -8393,16 +8627,19 @@ index 0000000000000000000000000000000000000000..d537fb9bfa938022b68a6516945514fd
 +void NotifyMultiplayerPasswordSubmitted() noexcept {}
 +void NotifyMultiplayerServerSearchComplete(uint32_t, uint32_t, bool) noexcept {}
 +void OnCommandComplete(Commands, const CommandCost &, TileIndex) {}
++void OnMapSignPlaced(Commands, const CommandCost &, SignID) {}
++void NotifyMapSignsChanged() noexcept {}
++void NetworkCommandComplete(Commands, const CommandCost &, TileIndex, uint32_t) {}
 +void OnLoadComplete(bool, std::string_view, std::string_view) {}
 +} // namespace TTD3DBridge
 +
 +#endif
 diff --git a/src/ttd3d_bridge.h b/src/ttd3d_bridge.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..c4eb0ff46073951e5157e3930dbd07f6c7e55c9c
+index 0000000000000000000000000000000000000000..88efe28992bec3200db8b90bd6e42d94c0f86436
 --- /dev/null
 +++ b/src/ttd3d_bridge.h
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,82 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -8415,6 +8652,7 @@ index 0000000000000000000000000000000000000000..c4eb0ff46073951e5157e3930dbd07f6
 +#include <cstdint>
 +#include <string_view>
 +#include "command_type.h"
++#include "signs_type.h"
 +
 +namespace TTD3DBridge {
 +
@@ -8426,6 +8664,12 @@ index 0000000000000000000000000000000000000000..c4eb0ff46073951e5157e3930dbd07f6
 +
 +/** Registered native command callback that completes the outstanding bridge response. */
 +void OnCommandComplete(Commands cmd, const CommandCost &result, TileIndex tile);
++
++/** Return the native SignID after a local placement finishes. */
++void OnMapSignPlaced(Commands cmd, const CommandCost &result, SignID id);
++
++/** Invalidate a paged directory after the native sign pool changes. */
++void NotifyMapSignsChanged() noexcept;
 +
 +/** Complete a named load after OpenTTD has finished its native mode transition. */
 +void OnLoadComplete(bool loaded, std::string_view error, std::string_view extra);
@@ -8480,10 +8724,10 @@ index 0000000000000000000000000000000000000000..c4eb0ff46073951e5157e3930dbd07f6
 +#endif // TTD3D_BRIDGE_H
 diff --git a/src/ttd3d_bridge_protocol.h b/src/ttd3d_bridge_protocol.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..7a074aabf8c5ed2d6738325f948e3cb6cc380090
+index 0000000000000000000000000000000000000000..ab32651628aaf6a1613036a8e8f2b3ab35302bc7
 --- /dev/null
 +++ b/src/ttd3d_bridge_protocol.h
-@@ -0,0 +1,1449 @@
+@@ -0,0 +1,1480 @@
 +/*
 + * TTD3D/OpenTTD local snapshot protocol.
 + * This header is included by both the OpenTTD process and the Unreal client.
@@ -8509,11 +8753,11 @@ index 0000000000000000000000000000000000000000..7a074aabf8c5ed2d6738325f948e3cb6
 +static_assert(!IsCurrentMultiplayerAttempt(1, 2));
 +static_assert(!IsCurrentMultiplayerAttempt(0, 0));
 +
-+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v163.CatenaryMapFence";
-+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v163.CatenaryMapFence.RequestMutex";
-+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v163.CatenaryMapFence.ServerMutex";
++inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v164.MapSigns";
++inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v164.MapSigns.RequestMutex";
++inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v164.MapSigns.ServerMutex";
 +inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-+inline constexpr uint32_t VERSION = 163;
++inline constexpr uint32_t VERSION = 164;
 +/** request_argument bit used by native build requests that should only quote QueryCost. */
 +inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
 +/** BuildRailStation: ctrl/distant-join placement permits selected adjacent join semantics. */
@@ -8653,6 +8897,7 @@ index 0000000000000000000000000000000000000000..7a074aabf8c5ed2d6738325f948e3cb6
 +	ScriptCatalogReady = 21,
 +	ScriptSettingsReady = 22,
 +	RailStationJoinCandidatesReady = 23,
++	MapSignsReady = 24,
 +};
 +
 +enum class RequestKind : uint32_t {
@@ -8792,6 +9037,9 @@ index 0000000000000000000000000000000000000000..7a074aabf8c5ed2d6738325f948e3cb6
 +	ExpandTown = 133,
 +	DeleteTown = 134,
 +	QueryRailStationJoinCandidates = 135,
++	ListMapSigns = 136,
++	PlaceMapSign = 137,
++	RenameMapSign = 138,
 +};
 +
 +enum class TownCatchmentHighlight : uint8_t {
@@ -9608,6 +9856,25 @@ index 0000000000000000000000000000000000000000..7a074aabf8c5ed2d6738325f948e3cb6
 +inline constexpr uint32_t MAX_COMPANY_NAME_BYTES = 128;
 +inline constexpr uint32_t MAX_PRESIDENT_NAME_BYTES = 128;
 +
++inline constexpr uint32_t MAX_MAP_SIGN_PAGE_RECORDS = 512;
++inline constexpr uint32_t MAX_MAP_SIGN_NAME_BYTES = 128;
++inline constexpr uint32_t MAP_SIGN_NONE = UINT32_MAX;
++inline constexpr uint8_t MAP_SIGN_EDITABLE = 1u << 0;
++inline constexpr uint8_t MAP_SIGN_DEFAULT_NAME = 1u << 1;
++inline constexpr uint8_t MAP_SIGN_DEITY = 1u << 2;
++
++struct MapSignRecord {
++	uint32_t id;
++	int32_t x;
++	int32_t y;
++	int32_t z;
++	uint8_t owner;
++	uint8_t colour;
++	uint8_t flags;
++	uint8_t reserved;
++	char name[MAX_MAP_SIGN_NAME_BYTES]; // Localized default or complete native UTF-8 name.
++};
++
 +struct SharedState {
 +	uint32_t magic;
 +	uint32_t version;
@@ -9866,7 +10133,12 @@ index 0000000000000000000000000000000000000000..7a074aabf8c5ed2d6738325f948e3cb6
 +	char multiplayer_host_error[128]; // UTF-8 host-start diagnostic.
 +	MultiplayerHostConfigRecord request_host_config;
 +	char request_host_password[MAX_MULTIPLAYER_HOST_PASSWORD_BYTES]; // UTF-8, cleared by OpenTTD after submission.
-+	uint32_t request_expected_map_generation; // Picker-origin station requests; zero opts out for ordinary construction.
++	uint32_t request_expected_map_generation; // Picker-origin station requests and map sign operations.
++	uint32_t sign_revision; // Nonzero version of the native sign directory associated with this response.
++	uint32_t sign_count;
++	uint32_t sign_next_cursor; // Next ordered directory offset, or MAP_SIGN_NONE.
++	uint32_t command_sign_id; // Native ID returned by PlaceMapSign, or MAP_SIGN_NONE.
++	MapSignRecord signs[MAX_MAP_SIGN_PAGE_RECORDS];
 +};
 +
 +static_assert(sizeof(TileRecord) == 56);
@@ -9928,7 +10200,10 @@ index 0000000000000000000000000000000000000000..7a074aabf8c5ed2d6738325f948e3cb6
 +static_assert(offsetof(SharedState, groups) == 13080800);
 +static_assert(offsetof(SharedState, engine_count) == 18495728);
 +static_assert(offsetof(SharedState, request_expected_map_generation) == 29214072);
-+static_assert(sizeof(SharedState) == 29214080);
++static_assert(sizeof(MapSignRecord) == 148);
++static_assert(offsetof(SharedState, sign_revision) == 29214076);
++static_assert(offsetof(SharedState, signs) == 29214092);
++static_assert(sizeof(SharedState) == 29289872);
 +
 +} // namespace Ttd3dBridge
 +

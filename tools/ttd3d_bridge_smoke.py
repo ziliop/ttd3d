@@ -822,6 +822,14 @@ def validate_history_capture_date(detail, label: str) -> None:
         raise RuntimeError(f"{label} history capture reserved bytes must be zero")
 
 
+class MapSignRecord(ctypes.Structure):
+    _fields_ = [
+        ("id", ctypes.c_uint32), ("x", ctypes.c_int32), ("y", ctypes.c_int32), ("z", ctypes.c_int32),
+        ("owner", ctypes.c_uint8), ("colour", ctypes.c_uint8), ("flags", ctypes.c_uint8),
+        ("reserved", ctypes.c_uint8), ("name", ctypes.c_char * 128),
+    ]
+
+
 class SharedState(ctypes.Structure):
     _fields_ = [
         ("magic", ctypes.c_uint32), ("version", ctypes.c_uint32),
@@ -983,11 +991,16 @@ class SharedState(ctypes.Structure):
         ("request_host_config", MultiplayerHostConfigRecord),
         ("request_host_password", ctypes.c_char * 33),
         ("request_expected_map_generation", ctypes.c_uint32),
+        ("sign_revision", ctypes.c_uint32), ("sign_count", ctypes.c_uint32),
+        ("sign_next_cursor", ctypes.c_uint32), ("command_sign_id", ctypes.c_uint32),
+        ("signs", MapSignRecord * 512),
     ]
 
 
-if ctypes.sizeof(SharedState) != 29214080:
-    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != {29214080}")
+if ctypes.sizeof(SharedState) != 29289872:
+    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != {29289872}")
+if ctypes.sizeof(MapSignRecord) != 148 or SharedState.signs.offset != 29214092:
+    raise RuntimeError("Python map sign directory differs from the native ABI")
 if SharedState.request_expected_map_generation.offset != 29214072:
     raise RuntimeError(
         f"Python expected-map-generation request offset is {SharedState.request_expected_map_generation.offset}, "
@@ -1035,12 +1048,12 @@ def validate_multiplayer_lobby_snapshot(state: SharedState) -> None:
         previous_sequence = row.sequence
 
 
-MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v163.CatenaryMapFence"
-REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v163.CatenaryMapFence.RequestMutex"
-SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v163.CatenaryMapFence.ServerMutex"
+MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v164.MapSigns"
+REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v164.MapSigns.RequestMutex"
+SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v164.MapSigns.ServerMutex"
 FILE_MAP_ALL_ACCESS = 0xF001F
 EXPECTED_MAGIC = 0x33445454
-EXPECTED_VERSION = 163
+EXPECTED_VERSION = 164
 SURFACE_SNOW = 0x20
 SURFACE_DESERT = 0x40
 SURFACE_RAINFOREST = 0x80
@@ -1073,6 +1086,8 @@ def main() -> int:
     parser.add_argument("--new-game-only", action="store_true", help="Run only native new-game settings and validation checks.")
     parser.add_argument("--canal-only", action="store_true", help="Run the native canal quote, diagonal build, and removal conformance case.")
     parser.add_argument("--lock-only", action="store_true", help="Run the native lock quote, slope-derived build, and removal conformance case.")
+    parser.add_argument("--map-signs-only", action="store_true",
+                        help="Verify native map sign readback, commands, and map and list fences.")
     parser.add_argument("--catenary-only", action="store_true",
                         help="Verify native electrified rail and tram wire routes and the electrification setting.")
     parser.add_argument("--town-industry-only", action="store_true", help="Run only native town/industry detail, Local Authority quote/action round trip, and state-restoration checks.")
@@ -1151,6 +1166,9 @@ def main() -> int:
                               args.new_game_only or args.file_catalogs_only or args.lock_only or args.canal_only or
                               args.town_industry_only):
         parser.error("--catenary-only requires an ordinary singleplayer fixture")
+    if args.map_signs_only and (args.intro_startup or args.catenary_only or args.new_game_only or
+                                args.file_catalogs_only or args.lock_only or args.canal_only or args.town_industry_only):
+        parser.error("--map-signs-only requires an ordinary gameplay or dedicated fixture")
     exe = args.openttd_exe.resolve(strict=True)
     runtime = exe.parent
     for folder in ("lang", "baseset"):
@@ -1474,7 +1492,7 @@ RegisterGS(Ttd3dSmokeGS());
                                   client_name: str | None = None, chat_message: str | None = None,
                                   host_config: tuple[int, int, int, str] | None = None, host_password: str | None = None,
                                   timeout_seconds: float = 5.0,
-                                  expect_failure: bool = False) -> None:
+                                  expect_failure: bool = False, expected_map_generation: int = 0) -> None:
                     nonlocal sequence
                     lock_result = kernel32.WaitForSingleObject(request_mutex, 0)
                     if lock_result not in (0, 0x80):
@@ -1486,6 +1504,7 @@ RegisterGS(Ttd3dSmokeGS());
                     state.request_height = request_height
                     state.request_argument = argument
                     state.request_station_id = 0xFFFFFFFF
+                    state.request_expected_map_generation = expected_map_generation
                     state.request_width = request_width
                     state.request_filename = filename.encode("utf-8") if filename else b""
                     state.request_file_directory = file_directory.encode("utf-8") if file_directory else b""
@@ -1761,6 +1780,12 @@ RegisterGS(Ttd3dSmokeGS());
                         else:
                             raise TimeoutError("OpenTTD did not authoritatively assign its hosted player to a starting company")
                     original_host_company = local_rows[0].company_id
+                    host_sign_generation = int(state.map_generation)
+                    intro_request(137, x=12, y=12, expected_map_generation=host_sign_generation)
+                    hosted_sign_id = int(state.command_sign_id)
+                    if state.status != 4 or state.command_result != 1 or not 0 <= hosted_sign_id < 64000:
+                        raise RuntimeError(f"Hosted sign placement lost its owned native callback result: {state.command_result}/{state.command_error:#x}, id={hosted_sign_id}")
+
                     intro_request(120, argument=0xFF)
                     if state.command_result != 1:
                         raise RuntimeError("OpenTTD rejected the hosted local player's spectate request")
@@ -1782,14 +1807,34 @@ RegisterGS(Ttd3dSmokeGS());
                         time.sleep(0.1)
                     if created_host_company is None or created_host_company == original_host_company:
                         raise TimeoutError("OpenTTD did not authoritatively assign the hosted player to its new company")
+                    intro_request(138, x=hosted_sign_id, y=255, filename="Hosted sign", argument=state.sign_revision,
+                                  expected_map_generation=host_sign_generation)
+                    if state.status != 4 or state.command_result != 1:
+                        raise RuntimeError(f"Native host denied an editable ordinary sign from another company: {state.command_error:#x}")
+
                     intro_request(120, argument=original_host_company)
                     if state.command_result != 1:
                         raise RuntimeError("OpenTTD rejected the hosted local player's join request")
                     wait_for_host_company(original_host_company, "join")
+                    intro_request(136, y=512, expected_map_generation=host_sign_generation)
+                    joined_sign = next((row for row in state.signs[:state.sign_count] if row.id == hosted_sign_id), None)
+                    joined_sign_revision = int(state.sign_revision)
+                    if state.status != 24 or joined_sign is None or not joined_sign.flags & 1:
+                        raise RuntimeError("Hosted company did not receive the existing sign with its edit permission")
                     intro_request(120, argument=0xFF)
                     if state.command_result != 1:
                         raise RuntimeError("OpenTTD rejected the hosted local player's return to spectators")
                     wait_for_host_company(0xFF, "return to spectators")
+                    intro_request(136, y=512, expected_map_generation=host_sign_generation)
+                    sign = next((row for row in state.signs[:state.sign_count] if row.id == hosted_sign_id), None)
+                    if (state.status != 24 or state.sign_revision == joined_sign_revision or sign is None or sign.flags & 1 or
+                            sign.owner != created_host_company or sign.name != b"Hosted sign"):
+                        raise RuntimeError("Hosted spectator did not invalidate the editable sign listing after a role change")
+                    intro_request(138, x=hosted_sign_id, y=255, filename="Spectator", argument=state.sign_revision,
+                                  expected_map_generation=host_sign_generation)
+                    if state.status != 4 or state.command_result != 0 or state.command_error != INVALID_REQUEST:
+                        raise RuntimeError("Native host accepted a sign edit from a spectator")
+                    print("PASS: hosted native sign used stock network completion, allowed ordinary company edit, and rejected spectator edit")
                     print("PASS: hosted local player moved between company and spectators through native server authority")
                     with socket.create_connection(("127.0.0.1", host_fixture_port), timeout=2):
                         pass
@@ -3444,6 +3489,132 @@ RegisterGS(Ttd3dSmokeGS());
                             f"Native reserved TrackBits exceed published rail geometry at "
                             f"{tile.x},{tile.y}: reserved={reserved_tracks:#04x}, tracks={tile.rail_track_bits:#04x}"
                         )
+
+            if args.map_signs_only:
+                current_generation = int(state.map_generation)
+                if current_generation == 0:
+                    raise RuntimeError("Map sign fixture requires an authoritative map generation")
+
+                def read_signs() -> tuple[int, list[MapSignRecord]]:
+                    revision, cursor = 0, 0
+                    records = []
+                    while cursor != 0xFFFFFFFF:
+                        request_command(136, revision, cursor, 1, expected_status=24,
+                                        expected_map_generation=current_generation)
+                        if state.sign_count > 1 or state.sign_revision == 0:
+                            raise RuntimeError("Invalid native map sign page")
+                        if cursor and (state.sign_revision != revision or state.sign_count == 0):
+                            raise RuntimeError("Native sign page lost its revision or continuation row")
+                        revision = int(state.sign_revision)
+                        records.extend(MapSignRecord.from_buffer_copy(row) for row in state.signs[:state.sign_count])
+                        next_cursor = int(state.sign_next_cursor)
+                        if next_cursor != 0xFFFFFFFF and next_cursor != cursor + state.sign_count:
+                            raise RuntimeError("Native sign pagination did not advance by the emitted rows")
+                        cursor = next_cursor
+                    if len({row.id for row in records}) != len(records):
+                        raise RuntimeError("Paged native sign readback returned duplicate IDs")
+                    return revision, records
+
+                initial_revision, initial_rows = read_signs()
+                if initial_rows:
+                    raise RuntimeError("The empty stock map sign fixture unexpectedly contains signs")
+                if args.mode == "dedicated":
+                    result, error, _, _ = request_command(137, 0, 12, 12, expected_map_generation=current_generation)
+                    if result != 0 or error != NETWORK_COMMAND_NOT_SUPPORTED:
+                        raise RuntimeError(f"Dedicated sign placement was not rejected: {result}/{error:#x}")
+                    result, error, _, _ = request_command(138, initial_revision, 0, 255, filename="Dedicated",
+                                                          expected_map_generation=current_generation)
+                    if result != 0 or error != NETWORK_COMMAND_NOT_SUPPORTED or read_signs() != (initial_revision, []):
+                        raise RuntimeError("Dedicated mode changed the sign pool or rejected a read-only listing")
+                    print("PASS: native dedicated sign directory is readable and place and rename requests are rejected")
+                    return 0
+
+                def place_sign(x: int, y: int) -> int:
+                    result, error, cost, _ = request_command(137, 0, x, y, expected_map_generation=current_generation)
+                    sign_id = int(state.command_sign_id)
+                    if result != 1 or not 0 <= sign_id < 64000 or cost != 0:
+                        raise RuntimeError(f"Native sign placement failed: {result}/{error:#x}, cost={cost}, id={sign_id}")
+                    return sign_id
+
+                def rename_sign(sign_id: int, name: str, colour: int = 255) -> None:
+                    revision = int(state.sign_revision)
+                    result, error, cost, _ = request_command(138, revision, sign_id, colour, filename=name,
+                                                             expected_map_generation=current_generation)
+                    if result != 1 or cost != 0 or state.sign_revision == revision:
+                        raise RuntimeError(f"Native sign edit failed: {result}/{error:#x}, cost={cost}")
+
+                first = place_sign(12, 12)
+                first_revision, rows = read_signs()
+                if len(rows) != 1 or rows[0].id != first or rows[0].flags != 3 or rows[0].owner != state.local_company or (
+                        rows[0].x, rows[0].y) != (12 * 16, 12 * 16) or not rows[0].name:
+                    raise RuntimeError("Native placement omitted the default sign name, coordinates, ownership, or editability")
+
+                second = place_sign(13, 12)
+                request_command(136, first_revision, 1, 1, expected_status=2,
+                                expected_map_generation=current_generation)
+                if state.sign_count != 0:
+                    raise RuntimeError("Native readback accepted a stale page")
+                result, error, _, _ = request_command(138, first_revision, first, 255, filename="Stale name",
+                                                       expected_map_generation=current_generation)
+                if result != 0 or error != INVALID_REQUEST:
+                    raise RuntimeError("Native edit accepted a stale sign revision")
+
+                rename_sign(first, "Station 10")
+                rename_sign(second, "Station 2")
+                third = place_sign(14, 12)
+                long_name = "\U0001F680" * 31
+                rename_sign(third, long_name)
+                revision, rows = read_signs()
+                if len(rows) != 3 or rows.index(next(row for row in rows if row.id == second)) >= rows.index(
+                        next(row for row in rows if row.id == first)):
+                    raise RuntimeError("Native natural sign ordering across pages did not place Station 2 before Station 10")
+                if next(row for row in rows if row.id == third).name.decode("utf-8") != long_name:
+                    raise RuntimeError("Native sign readback lost one of 31 four-byte UTF-8 characters")
+                result, _, _, _ = request_command(138, revision, third, 255, filename="z" * 32,
+                                                  expected_map_generation=current_generation)
+                if result != 0 or next(row for row in read_signs()[1] if row.id == third).name.decode("utf-8") != long_name:
+                    raise RuntimeError("Native command accepted an over-length sign name")
+
+                save_name = "ttd3d_map_signs_fixture"
+                if request_command(17, 0, 0, 0, filename=save_name)[0] != 1:
+                    raise RuntimeError("Could not save the native map sign fixture")
+                rename_sign(third, "")
+                if any(row.id == third for row in read_signs()[1]):
+                    raise RuntimeError("Empty native rename did not delete the selected sign")
+                old_generation = current_generation
+                old_epoch = int(state.server_epoch)
+                name, directory = select_fios_file(0, save_name + ".sav")
+                if request_command(18, 0, 0, 0, filename=name, directory=directory)[0] != 1:
+                    raise RuntimeError("Could not reload the native map sign fixture")
+                request_snapshot(0, 0)
+                current_generation = int(state.map_generation)
+                revision, rows = read_signs()
+                if current_generation == old_generation or state.server_epoch != old_epoch or len(rows) != 3 or not any(
+                        row.id == third and row.name.decode("utf-8") == long_name for row in rows):
+                    raise RuntimeError("Native save reload did not restore all sign data in a fresh map generation")
+                result, error, _, _ = request_command(138, revision, third, 255, filename="Stale world",
+                                                       expected_map_generation=old_generation)
+                if result != 0 or error != INVALID_REQUEST:
+                    raise RuntimeError("Native sign edit crossed a map replacement")
+                print("PASS: native sign placement IDs, default labels, ownership, paged natural order, 31-scalar UTF-8, deletion, and save replay")
+
+                editor_result, editor_error, _, _ = request_command(
+                    61, 0, 7, 6, command_width=3,
+                    command_new_game_options={"landscape": 0, "land_generator": 0,
+                                              "tgen_smoothness": 1, "variety": 2, "starting_year": 1950})
+                if editor_result != 1:
+                    raise RuntimeError(f"Could not enter Scenario Editor for a native deity sign: {editor_error:#x}")
+                request_snapshot(0, 0, max_region_side=64)
+                if (state.native_game_mode & 0xFF) != 2 or state.company_valid:
+                    raise RuntimeError("Map sign editor fixture did not enter Scenario Editor")
+                current_generation = int(state.map_generation)
+                editor_sign = place_sign(12, 12)
+                rename_sign(editor_sign, "Editor sign", colour=4)
+                _, rows = read_signs()
+                if len(rows) != 1 or rows[0].id != editor_sign or rows[0].owner != 0x12 or rows[0].flags != 5 or rows[0].colour != 4:
+                    raise RuntimeError("Scenario Editor sign lost native deity ownership, color, or editability")
+                print("PASS: Scenario Editor sign keeps native deity ownership and its authoritative selected color")
+                return 0
 
             if args.catenary_only:
                 # The fixture starts a clean stock world in a year when both

@@ -13,6 +13,7 @@
 #include "sim_core/SimulationEngine.hpp"
 #include "TtdOpenTTDClient.h"
 #include "TtdNativeTransparency.h"
+#include "TtdNativeMapSignRequest.h"
 
 #include <memory>
 #include <vector>
@@ -548,6 +549,12 @@ public:
     bool IsNativeEntityDirectoryComplete() const { return bNativeEntityDirectoryLoaded && NativeEntityDirectory.Num() >= static_cast<int32>(NativeEntityDirectoryTotalCount); }
     uint32 GetNativeEntityDirectoryRevision() const { return NativeEntityDirectoryRevision; }
     bool RequestNativeEntityDirectory();
+    const TArray<Ttd3dBridge::MapSignRecord>& GetNativeMapSigns() const { return NativeMapSigns; }
+    uint32 GetNativeMapSignRevision() const { return NativeMapSignRevision; }
+    bool CanPlaceNativeMapSign() const;
+    bool IsNativeMapSignCommandPending() const { return NativeMapSignRequest.IsPending(); }
+    bool RequestPlaceNativeMapSign(ttd3d::sim::TileCoord Tile);
+    bool RequestRenameNativeMapSign(uint32 SignId, uint32 Revision, const FString& Name, uint8 Colour);
     bool RequestNativeTownDetail(uint32 TownId, bool bForceRefresh = false);
     bool RequestNativeIndustryDetail(uint32 IndustryId, bool bForceRefresh = false);
     bool RequestNativeTownAction(uint32 TownId, uint8 Action, bool bQuoteOnly = false);
@@ -621,6 +628,7 @@ private:
         FString FailureMessage;
         float WaitedSeconds = 0.0f;
         uint32 TownRenameId = UINT32_MAX;
+        TFunction<void()> OnDiscard;
     };
 
     struct FNativeVehiclePresentation
@@ -634,11 +642,16 @@ private:
     };
 
     bool QueueNativeAction(TFunction<bool()>&& Submit, const FString& SuccessMessage,
-        const FString& FailureMessage = TEXT("OpenTTD could not accept the queued action."), uint32 TownRenameId = UINT32_MAX);
+        const FString& FailureMessage = TEXT("OpenTTD could not accept the queued action."), uint32 TownRenameId = UINT32_MAX,
+        TFunction<void()> OnDiscard = {});
     bool SubmitOrQueueNativeAction(TFunction<bool()>&& Submit, const FString& SuccessMessage,
-        const FString& FailureMessage, uint32 TownRenameId = UINT32_MAX);
+        const FString& FailureMessage, uint32 TownRenameId = UINT32_MAX, TFunction<void()> OnDiscard = {});
     bool DispatchPendingNativeAction(float DeltaTime);
     void InvalidateNativeOpenTTDSession(const FString& Reason);
+    void ResetNativeMapSigns();
+    bool SubmitNativeMapSignAction(TFunction<bool()>&& Submit, const FString& Failure);
+    void ConsumeNativeMapSigns();
+    void CompleteNativeMapSignCommand(const FTtdOpenTTDCommandResult& Result);
 
     std::unique_ptr<ttd3d::sim::SimulationEngine> Engine;
     std::unique_ptr<ttd3d::sim::SimulationRunner> Runner;
@@ -675,6 +688,14 @@ private:
     TArray<uint16> EmptyNativeAutoReplaceCandidates;
     FString NativeAutoReplaceCandidatesSourceName;
     TArray<Ttd3dBridge::NativeEntityRecord> NativeEntityDirectory;
+    TArray<Ttd3dBridge::MapSignRecord> NativeMapSigns;
+    TArray<Ttd3dBridge::MapSignRecord> NewNativeMapSigns;
+    uint32 NativeMapSignRevision = 0;
+    uint32 LatestNativeMapSignRevision = 0;
+    uint32 NativeMapSignReadRevision = 0;
+    uint32 NativeMapSignCursor = 0;
+    uint32 PendingOpenNativeMapSignId = Ttd3dBridge::MAP_SIGN_NONE;
+    FTtdNativeMapSignRequest NativeMapSignRequest;
     TArray<Ttd3dBridge::ObjectSpecRecord> NativeObjectSpecCatalog;
     TArray<Ttd3dBridge::NewGRFRecord> NativeActiveNewGRFs;
     TArray<Ttd3dBridge::NewGRFRecord> NativeInstalledNewGRFs;

@@ -4074,10 +4074,7 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
         .VAlign(VAlign_Center)
         [ BuildNativeSubsidyWindow() ]
         + SOverlay::Slot()
-        .HAlign(HAlign_Center)
-        .VAlign(VAlign_Top)
-        .Padding(NativeTransparencyScreenPadding)
-        [ BuildNativeTransparencyToolbar() ]
+        [ BuildNativeTransparencyAndSignPanels() ]
         + SOverlay::Slot()
         .HAlign(HAlign_Center)
         .VAlign(VAlign_Top)
@@ -5090,6 +5087,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeConstructionPalette()
         AddTool(Tools, TEXT("Lower land"), ETtdToolMode::LowerLand);
         AddTool(Tools, TEXT("Level land (drag)"), ETtdToolMode::LevelLand);
         AddTool(Tools, TEXT("Demolish (drag)"), ETtdToolMode::Dynamite);
+        AddTool(Tools, TEXT("Place sign"), ETtdToolMode::PlaceMapSign);
         AddTool(Tools, TEXT("Place industry (Editor; G type; L layout)"), ETtdToolMode::BuildIndustry, true);
         AddTool(Tools, TEXT("Place map object (Editor; O type; V view)"), ETtdToolMode::BuildEditorObject, true);
         Tools->AddSlot().AutoHeight().Padding(1.0f)
@@ -5231,6 +5229,26 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeConstructionPalette()
         ];
 }
 
+TSharedRef<SWidget> STtdHudWidget::BuildNativeTransparencyAndSignPanels()
+{
+    return SNew(SOverlay)
+        .Visibility(EVisibility::SelfHitTestInvisible)
+        + SOverlay::Slot()
+        .HAlign(HAlign_Center)
+        .VAlign(VAlign_Top)
+        .Padding(NativeTransparencyScreenPadding)
+        [ BuildNativeTransparencyToolbar() ]
+        + SOverlay::Slot()
+        .HAlign(HAlign_Left)
+        .VAlign(VAlign_Top)
+        .Padding(12.0f, 58.0f, 12.0f, 0.0f)
+        [ BuildNativeMapSignList() ]
+        + SOverlay::Slot()
+        .HAlign(HAlign_Center)
+        .VAlign(VAlign_Center)
+        [ BuildNativeMapSignEditor() ];
+}
+
 TSharedRef<SWidget> STtdHudWidget::BuildNativeTransparencyToolbar()
 {
     const auto World = [this]() -> ATtdGameWorldActor*
@@ -5239,6 +5257,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTransparencyToolbar()
         return PC ? PC->GetWorldActor() : nullptr;
     };
     const FText CategoryNames[] = {
+        NSLOCTEXT("TtdTransparency", "Signs", "Map signs"),
         NSLOCTEXT("TtdTransparency", "Trees", "Trees"),
         NSLOCTEXT("TtdTransparency", "Houses", "Town buildings"),
         NSLOCTEXT("TtdTransparency", "Industries", "Industries"),
@@ -8252,8 +8271,22 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMapOverviewPanel()
         .Padding(FMargin(6.0f))
         [
             SNew(SVerticalBox)
-            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)
-            [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowNativeMapWindow = false; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Close map"))) ] ]
+            + SVerticalBox::Slot().AutoHeight()
+            [
+                SNew(SHorizontalBox)
+                + SHorizontalBox::Slot().FillWidth(1.0f).HAlign(HAlign_Left)
+                [
+                    SNew(SButton)
+                    .OnClicked_Lambda([this]()
+                    {
+                        if (auto* PC = OwnerController.Get()) PC->bShowNativeMapSignList = !PC->bShowNativeMapSignList;
+                        return FReply::Handled();
+                    })
+                    [ SNew(STextBlock).Text(NSLOCTEXT("TtdMapSigns", "SignList", "Sign list")) ]
+                ]
+                + SHorizontalBox::Slot().AutoWidth()
+                [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowNativeMapWindow = false; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Close map"))) ] ]
+            ]
             + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
             [
                 SNew(SHorizontalBox)
@@ -8820,6 +8853,7 @@ TSharedPtr<SWidget> STtdHudWidget::GetNativeTitleInitialFocusTarget() const
 void STtdHudWidget::Tick(const FGeometry& AllottedGeometry, double InCurrentTime, float InDeltaTime)
 {
     SCompoundWidget::Tick(AllottedGeometry, InCurrentTime, InDeltaTime);
+    UpdateNativeMapSignWidgets();
 
     if (bQuitConfirmationWaitingForNative)
     {
@@ -8891,6 +8925,12 @@ FReply STtdHudWidget::OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& In
                 return FReply::Handled().SetUserFocus(NativeTitleFirstButton.ToSharedRef(), EFocusCause::Navigation);
             }
         }
+        return FReply::Handled();
+    }
+    if (!bShowQuitConfirmation && PC && InKeyEvent.GetKey() == EKeys::Escape &&
+        PC->OpenNativeMapSignId != Ttd3dBridge::MAP_SIGN_NONE)
+    {
+        PC->CloseNativeMapSignEditor();
         return FReply::Handled();
     }
     if (!bShowQuitConfirmation && PC &&
