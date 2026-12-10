@@ -4,6 +4,8 @@
 #include "GameFramework/HUD.h"
 #include "TtdGameHud.generated.h"
 
+struct FTtdOpenTTDRegionSnapshot;
+
 UCLASS()
 class TTD3DGAME_API ATtdGameHud : public AHUD
 {
@@ -19,6 +21,8 @@ public:
 private:
     void DrawNativeMapSigns(const class ATtdGameWorldActor& WorldActor);
     void DrawNativeTownViewportLabels(class ATtdGameWorldActor* WorldActor, class ATtdPlayerController* PlayerController);
+    void RebuildNativeTownViewportLabelCache(class ATtdGameWorldActor* WorldActor,
+        const FTtdOpenTTDRegionSnapshot& Snapshot, uint32 ServerEpoch, uint32 RegionSnapshotSerial);
     TArray<TPair<uint32, FBox2D>> NativeMapSignHitAreas;
 
     struct FNativeTownLabelHitTarget
@@ -30,6 +34,20 @@ private:
     TWeakObjectPtr<class ATtdGameWorldActor> NativeTownLabelWorld;
     uint32 NativeTownLabelMapGeneration = 0;
     uint32 NativeTownLabelServerEpoch = 0;
+
+    struct FNativeTownLabelCacheEntry
+    {
+        uint32 TownId = UINT32_MAX;
+        FVector WorldPosition = FVector::ZeroVector;
+        FString Label;
+    };
+    TArray<FNativeTownLabelCacheEntry> NativeTownLabelCache;
+    TWeakObjectPtr<class ATtdGameWorldActor> NativeTownLabelCacheWorld;
+    uint32 NativeTownLabelCacheMapGeneration = 0;
+    uint32 NativeTownLabelCacheServerEpoch = 0;
+    uint32 NativeTownLabelCacheRegionSerial = 0;
+    uint32 NativeTownLabelCacheMapWidth = 0;
+    uint32 NativeTownLabelCacheMapHeight = 0;
 
     void DrawPillSign(
         const FVector& WorldPos,

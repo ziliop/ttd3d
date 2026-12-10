@@ -4,6 +4,7 @@
 #include "Engine/Engine.h"
 #include "TtdCameraPawn.h"
 #include "TtdGameWorldActor.h"
+#include "TtdNativeHudVisibility.h"
 #include "TtdNativeTownViewportLabels.h"
 #include "TtdPlayerController.h"
 
@@ -126,6 +127,17 @@ void ATtdGameHud::DrawNativeTownViewportLabels(ATtdGameWorldActor* WorldActor,
         Snapshot.MapWidth == 0 || Snapshot.MapHeight == 0 ||
         !TtdNativeTownViewportLabels::IsZoomVisible(CameraPawn->SpringArm->TargetArmLength)) return;
 
+    const uint32 ServerEpoch = WorldActor->GetNativeOpenTTDServerEpoch();
+    const uint32 RegionSnapshotSerial = WorldActor->GetNativeRegionSnapshotSerial();
+    if (NativeTownLabelCacheWorld.Get() != WorldActor ||
+        NativeTownLabelCacheMapGeneration != Snapshot.MapGeneration ||
+        NativeTownLabelCacheServerEpoch != ServerEpoch ||
+        NativeTownLabelCacheRegionSerial != RegionSnapshotSerial ||
+        NativeTownLabelCacheMapWidth != Snapshot.MapWidth || NativeTownLabelCacheMapHeight != Snapshot.MapHeight)
+    {
+        RebuildNativeTownViewportLabelCache(WorldActor, Snapshot, ServerEpoch, RegionSnapshotSerial);
+    }
+
     struct FCandidate
     {
         uint32 TownId;
@@ -135,35 +147,17 @@ void ATtdGameHud::DrawNativeTownViewportLabels(ATtdGameWorldActor* WorldActor,
         float DistanceSquared;
     };
 
-    TSet<uint64> VisibleTileIndices;
-    VisibleTileIndices.Reserve(Snapshot.Tiles.Num());
-    for (const Ttd3dBridge::TileRecord& Tile : Snapshot.Tiles)
-        VisibleTileIndices.Add(static_cast<uint64>(Tile.y) * Snapshot.MapWidth + Tile.x);
-
     TArray<FCandidate> Candidates;
-    TSet<uint32> SeenTownIds;
-    Candidates.Reserve(FMath::Min(Snapshot.Entities.Num(), 128));
-    for (const Ttd3dBridge::NativeEntityRecord& Entity : Snapshot.Entities)
+    Candidates.Reserve(NativeTownLabelCache.Num());
+    for (const FNativeTownLabelCacheEntry& Town : NativeTownLabelCache)
     {
-        if (!TtdNativeTownViewportLabels::IsEligibleTownRecord(Entity, Snapshot.MapWidth, Snapshot.MapHeight) ||
-            SeenTownIds.Contains(Entity.id)) continue;
-        SeenTownIds.Add(Entity.id);
-
-        const FString Name(UTF8_TO_TCHAR(Entity.name));
-        if (Name.IsEmpty()) continue;
-        const uint64 AnchorTileIndex = static_cast<uint64>(Entity.tile_y) * Snapshot.MapWidth + Entity.tile_x;
-        if (!VisibleTileIndices.Contains(AnchorTileIndex)) continue;
-
-        const ttd3d::sim::TileCoord Anchor{Entity.tile_x, Entity.tile_y, 0};
-        const FVector WorldPosition = WorldActor->TileToWorldCenter(Anchor) + FVector(0.0f, 0.0f, 720.0f);
-        const FVector Projected = Project(WorldPosition);
+        const FVector Projected = Project(Town.WorldPosition);
         if (Projected.Z <= 0.0f || Projected.X < -200.0f || Projected.X > Canvas->SizeX + 200.0f ||
             Projected.Y < -60.0f || Projected.Y > Canvas->SizeY + 60.0f) continue;
 
-        const FString Label = FString::Printf(TEXT("%s (%u)"), *Name, Entity.metric_a);
         const FVector2D ScreenPosition(Projected.X, Projected.Y);
         const FVector2D ViewCenter(Canvas->SizeX * 0.5f, Canvas->SizeY * 0.5f);
-        Candidates.Add({Entity.id, WorldPosition, Label, ScreenPosition,
+        Candidates.Add({Town.TownId, Town.WorldPosition, Town.Label, ScreenPosition,
             FVector2D::DistSquared(ScreenPosition, ViewCenter)});
     }
 
@@ -204,7 +198,50 @@ void ATtdGameHud::DrawNativeTownViewportLabels(ATtdGameWorldActor* WorldActor,
 
     NativeTownLabelWorld = WorldActor;
     NativeTownLabelMapGeneration = Snapshot.MapGeneration;
-    NativeTownLabelServerEpoch = WorldActor->GetNativeOpenTTDServerEpoch();
+    NativeTownLabelServerEpoch = ServerEpoch;
+}
+
+void ATtdGameHud::RebuildNativeTownViewportLabelCache(ATtdGameWorldActor* WorldActor,
+    const FTtdOpenTTDRegionSnapshot& Snapshot, uint32 ServerEpoch, uint32 RegionSnapshotSerial)
+{
+    NativeTownLabelCache.Reset();
+    NativeTownLabelCacheWorld = WorldActor;
+    NativeTownLabelCacheMapGeneration = Snapshot.MapGeneration;
+    NativeTownLabelCacheServerEpoch = ServerEpoch;
+    NativeTownLabelCacheRegionSerial = RegionSnapshotSerial;
+    NativeTownLabelCacheMapWidth = Snapshot.MapWidth;
+    NativeTownLabelCacheMapHeight = Snapshot.MapHeight;
+    if (!WorldActor || Snapshot.MapWidth == 0 || Snapshot.MapHeight == 0) return;
+
+    const float TileSizeCm = WorldActor->GetWorldScaleConfig().tile_size_cm;
+    const float HeightStepCm = WorldActor->GetWorldScaleConfig().height_step_cm;
+    TMap<uint64, float> AnchorGroundHeights;
+    AnchorGroundHeights.Reserve(Snapshot.Tiles.Num());
+    for (const Ttd3dBridge::TileRecord& Tile : Snapshot.Tiles)
+    {
+        if (Tile.x >= Snapshot.MapWidth || Tile.y >= Snapshot.MapHeight) continue;
+        const float GroundZ = (static_cast<float>(Tile.corner_north_height) + Tile.corner_east_height +
+            Tile.corner_south_height + Tile.corner_west_height) * 0.25f * HeightStepCm;
+        AnchorGroundHeights.Add(static_cast<uint64>(Tile.y) * Snapshot.MapWidth + Tile.x, GroundZ);
+    }
+
+    TSet<uint32> SeenTownIds;
+    for (const Ttd3dBridge::NativeEntityRecord& Entity : Snapshot.Entities)
+    {
+        if (!TtdNativeTownViewportLabels::IsEligibleTownRecord(Entity, Snapshot.MapWidth, Snapshot.MapHeight) ||
+            SeenTownIds.Contains(Entity.id)) continue;
+        SeenTownIds.Add(Entity.id);
+        const FString Name(UTF8_TO_TCHAR(Entity.name));
+        if (Name.IsEmpty()) continue;
+
+        const uint64 AnchorTileIndex = static_cast<uint64>(Entity.tile_y) * Snapshot.MapWidth + Entity.tile_x;
+        const float* GroundZ = AnchorGroundHeights.Find(AnchorTileIndex);
+        if (!GroundZ) continue;
+        NativeTownLabelCache.Add({Entity.id,
+            FVector((static_cast<float>(Entity.tile_x) + 0.5f) * TileSizeCm,
+                (static_cast<float>(Entity.tile_y) + 0.5f) * TileSizeCm, *GroundZ + 720.0f),
+            FString::Printf(TEXT("%s (%u)"), *Name, Entity.metric_a)});
+    }
 }
 
 void ATtdGameHud::DrawHUD()

@@ -2279,6 +2279,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                     NewSnapshot.Tiles[0].x / static_cast<int32>(Ttd3dBridge::MAX_REGION_SIDE),
                     NewSnapshot.Tiles[0].y / static_cast<int32>(Ttd3dBridge::MAX_REGION_SIDE));
                 NativeChunkCache.Add(ChunkKey, MoveTemp(NewSnapshot));
+                if (++NativeRegionSnapshotSerial == 0) ++NativeRegionSnapshotSerial;
 
                 const FIntPoint FocusChunk(
                     NativeFocusChunkX,
