@@ -1,7 +1,9 @@
 #include "presentation_3d/TerrainMeshBuilder.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <vector>
 
 namespace ttd3d::presentation {
 
@@ -21,6 +23,47 @@ namespace {
 
 [[nodiscard]] constexpr float Dot(const Vec3f& a, const Vec3f& b) noexcept {
     return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+constexpr float kSmoothTerrainMinNormalZ = 0.75f;
+
+[[nodiscard]] Vec3f UpwardAreaNormal(const Vec3f& a, const Vec3f& b, const Vec3f& c) noexcept {
+    Vec3f normal = Vec3f::Cross(c - a, b - a);
+    if (normal.z < 0.0f) normal = normal * -1.0f;
+    return normal;
+}
+
+void AccumulateLandTriangleNormal(
+    std::vector<Vec3f>& corner_normals,
+    int32_t map_width,
+    const std::array<int32_t, 3>& corner_x,
+    const std::array<int32_t, 3>& corner_y,
+    const Vec3f& a,
+    const Vec3f& b,
+    const Vec3f& c) {
+    const Vec3f area_normal = UpwardAreaNormal(a, b, c);
+    if (area_normal.LengthSquared() <= 1e-8f) return;
+    if (area_normal.z / area_normal.Length() < kSmoothTerrainMinNormalZ) return;
+
+    const size_t stride = static_cast<size_t>(map_width + 1);
+    for (size_t vertex = 0; vertex < corner_x.size(); ++vertex) {
+        const size_t index = static_cast<size_t>(corner_y[vertex]) * stride +
+            static_cast<size_t>(corner_x[vertex]);
+        corner_normals[index] = corner_normals[index] + area_normal;
+    }
+}
+
+[[nodiscard]] Vec3f SmoothedLandCornerNormal(
+    const std::vector<Vec3f>& corner_normals,
+    int32_t map_width,
+    int32_t corner_x,
+    int32_t corner_y,
+    const Vec3f& face_normal) noexcept {
+    if (face_normal.z < kSmoothTerrainMinNormalZ) return face_normal;
+    const size_t index = static_cast<size_t>(corner_y) * static_cast<size_t>(map_width + 1) +
+        static_cast<size_t>(corner_x);
+    const Vec3f accumulated = corner_normals[index];
+    return accumulated.LengthSquared() > 1e-8f ? accumulated.Normalized() : face_normal;
 }
 
 [[nodiscard]] float SmoothSpatialNoise(int32_t x, int32_t y) noexcept {
@@ -132,6 +175,44 @@ void AppendTriUE5(
     mesh.indices.push_back(base + 2u);
 }
 
+void AppendTerrainTriUE5(
+    MeshData& mesh,
+    const Vec3f& v0,
+    Vec3f v1,
+    Vec3f v2,
+    const Vec2f& uv0,
+    Vec2f uv1,
+    Vec2f uv2,
+    const Vec3f& color,
+    const Vec3f& desired_face_normal,
+    const Vec3f& vertex_normal0,
+    Vec3f vertex_normal1,
+    Vec3f vertex_normal2) {
+    const Vec3f face_normal = desired_face_normal.Normalized();
+    if (Dot(Vec3f::Cross(v2 - v0, v1 - v0), face_normal) < 0.0f) {
+        std::swap(v1, v2);
+        std::swap(uv1, uv2);
+        std::swap(vertex_normal1, vertex_normal2);
+    }
+
+    const uint32_t base = static_cast<uint32_t>(mesh.positions.size());
+    mesh.positions.push_back(v0);
+    mesh.positions.push_back(v1);
+    mesh.positions.push_back(v2);
+    mesh.normals.push_back(vertex_normal0.Normalized());
+    mesh.normals.push_back(vertex_normal1.Normalized());
+    mesh.normals.push_back(vertex_normal2.Normalized());
+    mesh.uvs.push_back(uv0);
+    mesh.uvs.push_back(uv1);
+    mesh.uvs.push_back(uv2);
+    mesh.colors.push_back(color);
+    mesh.colors.push_back(color);
+    mesh.colors.push_back(color);
+    mesh.indices.push_back(base);
+    mesh.indices.push_back(base + 1u);
+    mesh.indices.push_back(base + 2u);
+}
+
 void AppendFenceBox(
     MeshData& mesh,
     const Vec3f& p0,
@@ -205,6 +286,50 @@ void TerrainMeshBuilder::BuildTerrainMesh(
     const float ts = cfg.tile_size_cm;
     const bool has_corners = !map.CornerHeights().empty();
 
+    auto tri_normal = [](const Vec3f& a, const Vec3f& b, const Vec3f& c) -> Vec3f {
+        return UpwardAreaNormal(a, b, c).Normalized();
+    };
+
+    // Accumulate area-weighted normals at shared native map corners before
+    // emitting per-tile vertices. Water and very steep faces stay out of the
+    // smooth field, preserving hard coast and cliff boundaries.
+    const size_t corner_stride = static_cast<size_t>(map.Width() + 1);
+    std::vector<Vec3f> smooth_corner_normals;
+    if (has_corners) {
+        smooth_corner_normals.resize(corner_stride * static_cast<size_t>(map.Height() + 1));
+        for (int32_t y = 0; y < map.Height(); ++y) {
+            for (int32_t x = 0; x < map.Width(); ++x) {
+                const ttd3d::sim::TileData tile = map.GetTile({x, y, 0});
+                if (tile.terrain == ttd3d::sim::TerrainType::Water) continue;
+
+                const float x0 = static_cast<float>(x) * ts;
+                const float x1 = x0 + ts;
+                const float y0 = static_cast<float>(y) * ts;
+                const float y1 = y0 + ts;
+                const float z00 = static_cast<float>(map.GetCornerHeight(x, y)) * cfg.height_step_cm;
+                const float z10 = static_cast<float>(map.GetCornerHeight(x + 1, y)) * cfg.height_step_cm;
+                const float z11 = static_cast<float>(map.GetCornerHeight(x + 1, y + 1)) * cfg.height_step_cm;
+                const float z01 = static_cast<float>(map.GetCornerHeight(x, y + 1)) * cfg.height_step_cm;
+
+                const Vec3f p00{x0, y0, z00};
+                const Vec3f p10{x1, y0, z10};
+                const Vec3f p11{x1, y1, z11};
+                const Vec3f p01{x0, y1, z01};
+                if (std::abs(z00 - z11) <= std::abs(z10 - z01)) {
+                    AccumulateLandTriangleNormal(
+                        smooth_corner_normals, map.Width(), {x, x, x + 1}, {y, y + 1, y + 1}, p00, p01, p11);
+                    AccumulateLandTriangleNormal(
+                        smooth_corner_normals, map.Width(), {x, x + 1, x + 1}, {y, y + 1, y}, p00, p11, p10);
+                } else {
+                    AccumulateLandTriangleNormal(
+                        smooth_corner_normals, map.Width(), {x + 1, x, x}, {y, y, y + 1}, p10, p00, p01);
+                    AccumulateLandTriangleNormal(
+                        smooth_corner_normals, map.Width(), {x + 1, x, x + 1}, {y, y + 1, y + 1}, p10, p01, p11);
+                }
+            }
+        }
+    }
+
     for (int32_t y = 0; y < map.Height(); ++y) {
         for (int32_t x = 0; x < map.Width(); ++x) {
             const ttd3d::sim::TileData tile = map.GetTile({x, y, 0});
@@ -230,15 +355,13 @@ void TerrainMeshBuilder::BuildTerrainMesh(
             const Vec3f p11{x1, y1, z11};
             const Vec3f p01{x0, y1, z01};
 
-            auto tri_normal = [](const Vec3f& a, const Vec3f& b, const Vec3f& c) -> Vec3f {
-                Vec3f n = Vec3f::Cross(c - a, b - a).Normalized();
-                if (n.z < 0.0f) n = n * -1.0f;
-                return n;
-            };
-
             auto tri_shade = [](const Vec3f& n) -> float {
                 const float dot = n.x * (-0.45f) + n.y * (-0.45f) + n.z * 0.77f;
                 return std::clamp(0.84f + 0.24f * dot, 0.78f, 1.08f);
+            };
+            auto land_corner_normal = [&](int32_t corner_x, int32_t corner_y, const Vec3f& face_normal) {
+                if (!has_corners || tile.terrain == ttd3d::sim::TerrainType::Water) return face_normal;
+                return SmoothedLandCornerNormal(smooth_corner_normals, map.Width(), corner_x, corner_y, face_normal);
             };
 
             const Vec2f uv00{static_cast<float>(x), static_cast<float>(y)};
@@ -250,17 +373,29 @@ void TerrainMeshBuilder::BuildTerrainMesh(
             if (std::abs(z00 - z11) <= std::abs(z10 - z01)) {
                 const Vec3f n1 = tri_normal(p00, p01, p11);
                 const Vec3f n2 = tri_normal(p00, p11, p10);
-                const Vec3f c1 = ColorForSlopedTile(map, x, y, tile, n1, tri_shade(n1));
-                const Vec3f c2 = ColorForSlopedTile(map, x, y, tile, n2, tri_shade(n2));
-                AppendTriUE5(out_mesh, p00, p01, p11, uv00, uv01, uv11, c1, n1);
-                AppendTriUE5(out_mesh, p00, p11, p10, uv00, uv11, uv10, c2, n2);
+                const Vec3f n00 = land_corner_normal(x, y, n1);
+                const Vec3f n01 = land_corner_normal(x, y + 1, n1);
+                const Vec3f n11 = land_corner_normal(x + 1, y + 1, n1);
+                const Vec3f n10 = land_corner_normal(x + 1, y, n2);
+                const Vec3f shade1 = (n00 + n01 + n11).Normalized();
+                const Vec3f shade2 = (n00 + n11 + n10).Normalized();
+                const Vec3f c1 = ColorForSlopedTile(map, x, y, tile, shade1, tri_shade(shade1));
+                const Vec3f c2 = ColorForSlopedTile(map, x, y, tile, shade2, tri_shade(shade2));
+                AppendTerrainTriUE5(out_mesh, p00, p01, p11, uv00, uv01, uv11, c1, n1, n00, n01, n11);
+                AppendTerrainTriUE5(out_mesh, p00, p11, p10, uv00, uv11, uv10, c2, n2, n00, n11, n10);
             } else {
                 const Vec3f n1 = tri_normal(p10, p00, p01);
                 const Vec3f n2 = tri_normal(p10, p01, p11);
-                const Vec3f c1 = ColorForSlopedTile(map, x, y, tile, n1, tri_shade(n1));
-                const Vec3f c2 = ColorForSlopedTile(map, x, y, tile, n2, tri_shade(n2));
-                AppendTriUE5(out_mesh, p10, p00, p01, uv10, uv00, uv01, c1, n1);
-                AppendTriUE5(out_mesh, p10, p01, p11, uv10, uv01, uv11, c2, n2);
+                const Vec3f n10 = land_corner_normal(x + 1, y, n1);
+                const Vec3f n00 = land_corner_normal(x, y, n1);
+                const Vec3f n01 = land_corner_normal(x, y + 1, n1);
+                const Vec3f n11 = land_corner_normal(x + 1, y + 1, n2);
+                const Vec3f shade1 = (n10 + n00 + n01).Normalized();
+                const Vec3f shade2 = (n10 + n01 + n11).Normalized();
+                const Vec3f c1 = ColorForSlopedTile(map, x, y, tile, shade1, tri_shade(shade1));
+                const Vec3f c2 = ColorForSlopedTile(map, x, y, tile, shade2, tri_shade(shade2));
+                AppendTerrainTriUE5(out_mesh, p10, p00, p01, uv10, uv00, uv01, c1, n1, n10, n00, n01);
+                AppendTerrainTriUE5(out_mesh, p10, p01, p11, uv10, uv01, uv11, c2, n2, n10, n01, n11);
             }
 
             // White farm fences along 4x4 FarmField parcel borders (just like OpenTTD)
