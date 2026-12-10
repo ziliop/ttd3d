@@ -6385,7 +6385,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeEntityDirectoryWidget()
                                 }
                                 else if (PC->SelectedNativeEntityKind == 1 && PC->SelectedNativeEntityId != UINT32_MAX)
                                 {
-                                    PC->OpenNativeTownId = -1;
+                                    PC->CloseNativeTownDetail();
                                     PC->OpenNativeIndustryId = -1;
                                     PC->OpenStationId = static_cast<int32>(PC->SelectedNativeEntityId);
                                 }
@@ -7664,13 +7664,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTownDetailWindow()
                         SNew(SButton)
                         .OnClicked_Lambda([this]() -> FReply
                         {
-                            if (auto* PC = OwnerController.Get())
-                            {
-                                if (auto* WA = PC->GetWorldActor(); WA && PC->OpenNativeTownId >= 0 &&
-                                    WA->IsNativeTownCatchmentVisible(static_cast<uint32>(PC->OpenNativeTownId)))
-                                    WA->SetNativeTownCatchment(static_cast<uint32>(PC->OpenNativeTownId), false);
-                                PC->OpenNativeTownId = -1;
-                            }
+                            if (auto* PC = OwnerController.Get()) PC->CloseNativeTownDetail();
                             return FReply::Handled();
                         })
                         [ SNew(STextBlock).Text(FText::FromString(TEXT("X"))) ]

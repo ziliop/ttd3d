@@ -3757,45 +3757,57 @@ RegisterGS(Ttd3dSmokeGS());
                 if not state.company_valid:
                     raise RuntimeError("Singleplayer town/industry management check expected a valid local company")
 
-                # Verify derived catchment semantics in an ordinary company game. Scenario
-                # Editor towns do not have a dependable local station owner, so they cannot
-                # prove the white/blue/red classification. Build a real bus stop on a road
-                # belonging to a large generated town, then require all three native classes.
+                # A local company can build a bay stop beside a house without
+                # clearing a town-owned road. Prefer the edge of a large town so
+                # the snapshot includes houses both inside and outside its catchment.
                 catchment_town = max(town_rows, key=lambda row: row.metric_b)
                 catchment_detail = request_town_detail(catchment_town.id)
                 if catchment_detail.valid != 1 or catchment_detail.num_houses < 2:
                     raise RuntimeError("Native catchment fixture needs a generated town with at least two houses")
-                catchment_x = max(0, min(catchment_detail.tile_x - 64, state.map_width - min(128, state.map_width)))
-                catchment_y = max(0, min(catchment_detail.tile_y - 64, state.map_height - min(128, state.map_height)))
+                town_x, town_y = catchment_detail.tile_x, catchment_detail.tile_y
+                catchment_x = max(0, min(town_x - 64, state.map_width - min(128, state.map_width)))
+                catchment_y = max(0, min(town_y - 64, state.map_height - min(128, state.map_height)))
                 request_snapshot(catchment_x, catchment_y)
-                town_roads = [tile for tile in state.tiles[:state.tile_count]
-                              if tile.tile_type == 2 and (tile.parent_id & ROAD_PARENT_HAS_TOWN_FLAG)
-                              and (tile.parent_id & ~ROAD_PARENT_HAS_TOWN_FLAG) == catchment_town.id]
+                catchment_tiles = state.tiles[:state.tile_count]
+                town_houses = {(tile.x, tile.y) for tile in catchment_tiles
+                               if tile.tile_type == 3 and tile.parent_id == catchment_town.id}
+                stop_sites = sorted(
+                    ((tile.x, tile.y) for tile in catchment_tiles if tile.tile_type == 0
+                     and any((tile.x + dx, tile.y + dy) in town_houses
+                             for dx, dy in ((1, 0), (0, 1), (-1, 0), (0, -1)))),
+                    key=lambda site: abs(site[0] - town_x) + abs(site[1] - town_y), reverse=True,
+                )
                 station_tile = None
-                for road in town_roads:
+                for x, y in stop_sites:
                     for direction in range(4):
                         arg = (direction << 1) | (1 << 16)
-                        quoted, quote_error, _, _ = request_command(30, arg, road.x, road.y)
+                        quoted, quote_error, _, _ = request_command(30, arg, x, y)
                         if quoted == 1 and quote_error in (0, 65535):
-                            built, build_error, _, _ = request_command(30, direction << 1, road.x, road.y)
+                            built, build_error, _, _ = request_command(30, direction << 1, x, y)
                             if built == 1 and build_error in (0, 65535):
-                                station_tile = (road.x, road.y)
+                                station_tile = (x, y)
                                 break
                     if station_tile is not None:
                         break
                 if station_tile is None:
-                    raise RuntimeError(f"Could not build a local-owned bus stop on {len(town_roads)} roads belonging to town {catchment_town.id}")
+                    raise RuntimeError(f"Could not build a bus stop on {len(stop_sites)} clear tiles next to houses in town {catchment_town.id}")
                 request_snapshot(catchment_x, catchment_y, town_catchment_town_id=catchment_town.id)
-                catchment_counts = validate_native_town_catchment(
-                    state.tiles[:state.tile_count], catchment_town.id, state.local_company)
-                if catchment_counts[1] <= 0 or catchment_counts[2] <= 0 or catchment_counts[3] <= 0:
+                catchment_tiles = state.tiles[:state.tile_count]
+                catchment_counts = validate_native_town_catchment(catchment_tiles, catchment_town.id, state.local_company)
+                if catchment_counts[1] <= 0 or catchment_counts[2] <= 0 or not any(
+                    (tile.x, tile.y) == station_tile and tile.town_catchment == TOWN_CATCHMENT_OWNED_STATION
+                    for tile in catchment_tiles
+                ):
                     raise RuntimeError(
-                        "Native owned-station catchment fixture must include served and unserved houses "
-                        f"and owned station tiles; town={catchment_town.id}, counts={catchment_counts}, "
-                        f"station={station_tile}")
+                        "Native catchment fixture must include served and unserved houses and the new owned bus stop; "
+                        f"town={catchment_town.id}, counts={catchment_counts}, station={station_tile}"
+                    )
+                request_snapshot(catchment_x, catchment_y)
+                if any(tile.town_catchment != TOWN_CATCHMENT_NONE for tile in state.tiles[:state.tile_count]):
+                    raise RuntimeError("Native catchment highlight persisted after requesting a plain region snapshot")
                 print(f"PASS: owned native bus stop at {station_tile} classified houses "
                       f"total/served/unserved={catchment_counts[:3]} and "
-                      f"owned station tiles={catchment_counts[3]}")
+                      f"owned station tiles={catchment_counts[3]}; plain snapshot cleared highlights")
 
                 original_town_name = bytes(town_detail.name).split(b"\0", 1)[0].decode("utf-8")
                 normal_rename_result, normal_rename_error, _, _ = request_command(

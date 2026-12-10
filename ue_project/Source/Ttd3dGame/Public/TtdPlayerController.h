@@ -201,6 +201,7 @@ public:
 
     void CloseAllWindows();
     void OpenNativeTownDetail(uint32 TownId, bool bJumpCamera = true);
+    void CloseNativeTownDetail();
     void OpenNativeIndustryDetail(uint32 IndustryId, bool bJumpCamera = true);
     void JumpCameraToTile(ttd3d::sim::TileCoord Tile);
     bool GetNativeMapViewportOutline(TArray<FVector2D>& OutTilePoints) const;

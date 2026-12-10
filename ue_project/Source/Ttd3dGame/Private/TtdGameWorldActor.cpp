@@ -1522,7 +1522,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                     }
                     if (ATtdPlayerController* PC = Cast<ATtdPlayerController>(GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr))
                     {
-                        if (PC->OpenNativeTownId == static_cast<int32>(CommandResult.TargetEntityId)) PC->OpenNativeTownId = -1;
+                        if (PC->OpenNativeTownId == static_cast<int32>(CommandResult.TargetEntityId)) PC->CloseNativeTownDetail();
                         if (PC->SelectedNativeEntityKind == static_cast<uint8>(Ttd3dBridge::EntityKind::Town) &&
                             PC->SelectedNativeEntityId == CommandResult.TargetEntityId)
                         {
@@ -3635,8 +3635,6 @@ void ATtdGameWorldActor::SetNativeTownAuthorityZone(uint32 TownId, bool bVisible
     if (bVisible)
     {
         if (NativeTownAuthorityZoneTownId == TownId) return;
-        if (NativeTownCatchmentTownId != UINT32_MAX)
-            SetNativeTownCatchment(NativeTownCatchmentTownId, false);
         NativeTownAuthorityZoneTownId = TownId;
         RequestNativeEntityDirectory();
         RequestNativeTownDetail(TownId, false);
@@ -3660,8 +3658,6 @@ void ATtdGameWorldActor::SetNativeTownCatchment(uint32 TownId, bool bVisible)
     if (bVisible)
     {
         if (NativeTownCatchmentTownId == TownId) return;
-        if (NativeTownAuthorityZoneTownId != UINT32_MAX)
-            SetNativeTownAuthorityZone(NativeTownAuthorityZoneTownId, false);
         NativeTownCatchmentTownId = TownId;
     }
     else if (NativeTownCatchmentTownId == TownId)
@@ -4630,10 +4626,10 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
             default:
                 break;
         }
-        const FLinearColor GroundColor = bTownCatchmentVisible
-            ? FLinearColor::LerpUsingHSV(NativeGroundColor, CatchmentColor, 0.72f)
-            : (bInAuthorityZone
-                ? FLinearColor::LerpUsingHSV(NativeGroundColor, FLinearColor(0.72f, 0.035f, 0.025f, 1.0f), 0.38f)
+        const FLinearColor GroundColor = bInAuthorityZone
+            ? FLinearColor::LerpUsingHSV(NativeGroundColor, FLinearColor(0.72f, 0.035f, 0.025f, 1.0f), 0.38f)
+            : (bTownCatchmentVisible
+                ? FLinearColor::LerpUsingHSV(NativeGroundColor, CatchmentColor, 0.72f)
                 : NativeGroundColor);
         const bool bBlendGroundTint = Tile.tile_type == 0 || Tile.tile_type == 3 || Tile.tile_type == 4 ||
             Tile.tile_type == 8 || Tile.tile_type == 10;
@@ -4652,9 +4648,8 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
             NorthColor, SouthColor, EastColor, TerrainUVScale);
         if (bTownCatchmentVisible)
         {
-            // The selected tile tint is often partly hidden under a 3D house
-            // or station, so a narrow terrain-following edge keeps the native
-            // service status readable without recoloring the buildings.
+            // The edge shows service status over the authority zone tint and
+            // stays readable around houses and stations that hide the ground.
             constexpr float CatchmentEdgeWidth = 24.0f;
             const float EdgeLift = 10.0f;
             const FLinearColor EdgeColor = FLinearColor::LerpUsingHSV(CatchmentColor, FLinearColor::White, 0.28f);
