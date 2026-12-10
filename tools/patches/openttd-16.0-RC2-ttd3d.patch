@@ -1253,10 +1253,10 @@ index 2a2af7cd54f5b219e6de842fbda38df2e52a9b61..8de9eb1c93fd65a7ab228a6f57761564
  #endif /* STATION_GUI_H */
 diff --git a/src/ttd3d_bridge.cpp b/src/ttd3d_bridge.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..c676b319f4a6823d73055169fdea6a88124b61fd
+index 0000000000000000000000000000000000000000..8a8abcb1bdc60b6a8dab29e2cc5445304a965e21
 --- /dev/null
 +++ b/src/ttd3d_bridge.cpp
-@@ -0,0 +1,6954 @@
+@@ -0,0 +1,6977 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -2751,9 +2751,25 @@ index 0000000000000000000000000000000000000000..c676b319f4a6823d73055169fdea6a88
 +		return;
 +	}
 +
++	const bool picker_origin = !remove &&
++		(((shared_state->request_argument & Ttd3dBridge::REQUEST_FLAG_JOIN_ADJACENT) != 0) || requested_station_id != UINT32_MAX);
++	const uint32_t expected_map_generation = shared_state->request_expected_map_generation;
++	if (picker_origin && (expected_map_generation == 0 || expected_map_generation != map_generation)) {
++		shared_state->command_error = Ttd3dBridge::RAIL_STATION_MAP_CHANGED;
++		PublishCommandResponse(sequence);
++		return;
++	}
++
++	const bool explicit_station_id = requested_station_id < UINT16_MAX &&
++		Station::GetIfValid(StationID{static_cast<uint16_t>(requested_station_id)}) != nullptr;
 +	const bool valid_join_target = requested_station_id == UINT32_MAX ||
-+		requested_station_id == Ttd3dBridge::RAIL_STATION_JOIN_CREATE_NEW || requested_station_id < UINT16_MAX;
-+	if (valid_geometry && valid_join_target) {
++		requested_station_id == Ttd3dBridge::RAIL_STATION_JOIN_CREATE_NEW || explicit_station_id;
++	if (!valid_join_target) {
++		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
++		PublishCommandResponse(sequence);
++		return;
++	}
++	if (valid_geometry) {
 +		const StationID station_to_join = !remove && requested_station_id == Ttd3dBridge::RAIL_STATION_JOIN_CREATE_NEW
 +			? NEW_STATION
 +			: (!remove && requested_station_id < UINT16_MAX ? StationID{static_cast<uint16_t>(requested_station_id)} : StationID::Invalid());
@@ -3826,6 +3842,13 @@ index 0000000000000000000000000000000000000000..c676b319f4a6823d73055169fdea6a88
 +	shared_state->command_error = INVALID_STRING_ID.base();
 +	shared_state->command_extra_error = INVALID_STRING_ID.base();
 +	std::memset(shared_state->entities, 0, sizeof(shared_state->entities));
++	const uint32_t expected_map_generation = shared_state->request_expected_map_generation;
++	if (expected_map_generation == 0 || expected_map_generation != map_generation) {
++		shared_state->command_error = Ttd3dBridge::RAIL_STATION_MAP_CHANGED;
++		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::RailStationJoinCandidatesReady);
++		PublishCommandResponse(sequence);
++		return;
++	}
 +	RailStationBridgeGeometry geometry;
 +	const bool valid_geometry = TryDecodeRailStationBridgeGeometry(geometry);
 +	if (_settings_game.station.distant_join_stations && valid_geometry && geometry.adjacent &&
@@ -3845,20 +3868,20 @@ index 0000000000000000000000000000000000000000..c676b319f4a6823d73055169fdea6a88
 +		shared_state->command_result = 1;
 +		for (StationID id : QueryRailStationJoinCandidates(geometry.area)) {
 +			const Station *station = Station::Get(id);
-+			if (shared_state->entity_count >= Ttd3dBridge::MAX_REGION_ENTITIES) continue;
-+		auto &record = shared_state->entities[shared_state->entity_count++];
-+		record.id = id.base();
-+		record.parent_id = station->town != nullptr ? station->town->index.base() : UINT32_MAX;
-+		record.metric_a = station->facilities.base();
-+		record.kind = static_cast<uint8_t>(Ttd3dBridge::EntityKind::Station);
-+		record.owner = station->owner.base();
-+		record.tile_x = TileX(station->xy);
-+		record.tile_y = TileY(station->xy);
-+		const std::string_view name = station->GetCachedName();
-+		const size_t length = std::min(name.size(), sizeof(record.name) - 1);
-+		std::memcpy(record.name, name.data(), length);
-+		++shared_state->entity_directory_total_count;
-+	}
++			if (shared_state->entity_count >= Ttd3dBridge::MAX_REGION_ENTITIES) break;
++			auto &record = shared_state->entities[shared_state->entity_count++];
++			record.id = id.base();
++			record.parent_id = station->town != nullptr ? station->town->index.base() : UINT32_MAX;
++			record.metric_a = station->facilities.base();
++			record.kind = static_cast<uint8_t>(Ttd3dBridge::EntityKind::Station);
++			record.owner = station->owner.base();
++			record.tile_x = TileX(station->xy);
++			record.tile_y = TileY(station->xy);
++			const std::string_view name = station->GetCachedName();
++			const size_t length = std::min(name.size(), sizeof(record.name) - 1);
++			std::memcpy(record.name, name.data(), length);
++			++shared_state->entity_directory_total_count;
++		}
 +	}
 +	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::RailStationJoinCandidatesReady);
 +	PublishCommandResponse(sequence);
@@ -8294,10 +8317,10 @@ index 0000000000000000000000000000000000000000..c4eb0ff46073951e5157e3930dbd07f6
 +#endif // TTD3D_BRIDGE_H
 diff --git a/src/ttd3d_bridge_protocol.h b/src/ttd3d_bridge_protocol.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..b9cf192e19e0b78b20edab502173903079dba580
+index 0000000000000000000000000000000000000000..a2f5e507055ce5c67781fdffd6e6130d6937bcb7
 --- /dev/null
 +++ b/src/ttd3d_bridge_protocol.h
-@@ -0,0 +1,1437 @@
+@@ -0,0 +1,1440 @@
 +/*
 + * TTD3D/OpenTTD local snapshot protocol.
 + * This header is included by both the OpenTTD process and the Unreal client.
@@ -8323,9 +8346,9 @@ index 0000000000000000000000000000000000000000..b9cf192e19e0b78b20edab5021739030
 +static_assert(!IsCurrentMultiplayerAttempt(1, 2));
 +static_assert(!IsCurrentMultiplayerAttempt(0, 0));
 +
-+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v162.RailStationJoin";
-+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v162.RailStationJoin.RequestMutex";
-+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v162.RailStationJoin.ServerMutex";
++inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v162.RailStationJoinMapFence";
++inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v162.RailStationJoinMapFence.RequestMutex";
++inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v162.RailStationJoinMapFence.ServerMutex";
 +inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
 +inline constexpr uint32_t VERSION = 162;
 +/** request_argument bit used by native build requests that should only quote QueryCost. */
@@ -8440,6 +8463,7 @@ index 0000000000000000000000000000000000000000..b9cf192e19e0b78b20edab5021739030
 +inline constexpr uint32_t SAVE_LOAD_FAILED = 0xFFFFFFFDu;
 +inline constexpr uint32_t SAVE_OVERWRITE_CONFIRM_REQUIRED = 0xFFFFFFFCu;
 +inline constexpr uint32_t INVALID_REQUEST = 0xFFFFFFFBu;
++inline constexpr uint32_t RAIL_STATION_MAP_CHANGED = 0xFFFFFFFAu;
 +
 +enum class Status : uint32_t {
 +	Unavailable = 0,
@@ -9672,6 +9696,7 @@ index 0000000000000000000000000000000000000000..b9cf192e19e0b78b20edab5021739030
 +	char multiplayer_host_error[128]; // UTF-8 host-start diagnostic.
 +	MultiplayerHostConfigRecord request_host_config;
 +	char request_host_password[MAX_MULTIPLAYER_HOST_PASSWORD_BYTES]; // UTF-8, cleared by OpenTTD after submission.
++	uint32_t request_expected_map_generation; // Picker-origin station requests; zero opts out for ordinary construction.
 +};
 +
 +static_assert(sizeof(TileRecord) == 56);
@@ -9730,7 +9755,8 @@ index 0000000000000000000000000000000000000000..b9cf192e19e0b78b20edab5021739030
 +static_assert(offsetof(SharedState, vehicle_details) == 3250392);
 +static_assert(offsetof(SharedState, groups) == 13080800);
 +static_assert(offsetof(SharedState, engine_count) == 18495728);
-+static_assert(sizeof(SharedState) == 29214072);
++static_assert(offsetof(SharedState, request_expected_map_generation) == 29214072);
++static_assert(sizeof(SharedState) == 29214080);
 +
 +} // namespace Ttd3dBridge
 +
