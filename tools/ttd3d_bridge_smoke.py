@@ -2191,7 +2191,11 @@ RegisterGS(Ttd3dSmokeGS());
                     raise RuntimeError("OpenTTD did not apply the menu-started climate and water-border settings")
                 if (state.native_newgame_map_x, state.native_newgame_map_y) != (7, 7):
                     raise RuntimeError("OpenTTD intro state did not report the selected map size")
-                intro_request(61)
+                intro_request(
+                    61, state.native_newgame_map_x, state.native_newgame_map_y,
+                    {"landscape": options["landscape"], "starting_year": options["starting_year"]},
+                    argument=0, request_width=0,
+                )
                 wait_for_mode(2)
                 intro_request(63)
                 wait_for_mode(0)
