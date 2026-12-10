@@ -1250,7 +1250,26 @@ RegisterGS(Ttd3dSmokeGS());
         if mode_index is not None:
             config_text += f"\n[gui]\ntimetable_mode = {mode_index}\n"
         if args.catenary_only:
-            config_text += "\n[game_creation]\nstarting_year = 2050\n\n[vehicle]\ndisable_elrails = false\n"
+            # Stock OpenTTD defines the powered ELRL tram type but has no
+            # stock tram vehicle or introduction date to unlock it. This
+            # private fixture adds only a date to the existing type. It
+            # contains pseudo sprites only, with no replacement graphics.
+            catenary_fixture = temp_path / "newgrf" / "ttd3d_smoke_tram_intro.grf"
+            catenary_fixture.parent.mkdir(parents=True, exist_ok=True)
+            grf_info = b"\x08\x08T3CWTTD3D catenary smoke\0Metadata-only stock tram introduction\0"
+            date_property = b"\x00\x13\x02\x01\x00\x08ELRL\x17" + struct.pack("<I", 0)
+            data = struct.pack("<IBI", 4, 0xFF, 2)
+            for payload in (grf_info, date_property):
+                data += struct.pack("<IB", len(payload), 0xFF) + payload
+            data += struct.pack("<I", 0)
+            catenary_fixture.write_bytes(b"\0\0GRF\x82\r\n\x1a\n" + struct.pack("<IB", len(data) + 1, 0)
+                                         + data + struct.pack("<I", 0))
+            config_text += (
+                "\n[game_creation]\nstarting_year = 2050\n"
+                "\n[vehicle]\ndisable_elrails = false\n"
+                "\n[station]\nnever_expire_airports = true\n"
+                f"\n[newgrf]\n{catenary_fixture.name} =\n"
+            )
         host_fixture_port = None
         host_fixture_occupier = None
         host_fixture_occupier_v6 = None
@@ -3415,7 +3434,7 @@ RegisterGS(Ttd3dSmokeGS());
                     raise RuntimeError("Catenary fixture expected a local company in the deterministic 2050 world")
                 if not any(row.type == electric_rail and row.flags & 0x02 for row in state.rail_types[:state.rail_type_count]):
                     raise RuntimeError("Vanilla electric rail is unavailable in the catenary fixture")
-                if not any(row.type == powered_tram and row.flags & 0x06 == 0x06 for row in state.road_types[:state.road_type_count]):
+                if not any(row.type == powered_tram and (row.flags & 0x06) == 0x06 for row in state.road_types[:state.road_type_count]):
                     raise RuntimeError("Vanilla powered tram is unavailable in the catenary fixture")
 
                 available = {(tile.x, tile.y) for tile in state.tiles[:state.tile_count]
@@ -3475,7 +3494,7 @@ RegisterGS(Ttd3dSmokeGS());
                 result, error, _, _ = request_command(67, 4, 0, 0, setting_name="vehicle.disable_elrails")
                 if result != 1 or catenary_state() != before:
                     raise RuntimeError(f"Restoring electric rail did not restore only the wire routes: {result}/{error}")
-                print(f"PASS: native catenary route masks match electric rail/the powered tram, not conventional rail/road, and only electric rail wires follow the electrification setting. Tiles={selected}")
+                print(f"PASS: native catenary publishes electric rail and tram directions, conventional road and rail masks stay zero, and the electrification setting changes only the electric rail wire. Tiles={selected}")
                 return 0
 
             if args.mode == "singleplayer" and state.company_valid:
