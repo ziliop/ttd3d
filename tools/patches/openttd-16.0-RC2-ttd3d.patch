@@ -700,12 +700,23 @@ index f392064..75ec439 100644
 +	GenerateWorld(random_land ? GWM_RANDOM : GWM_EMPTY,
 +		1 << _settings_game.game_creation.map_x, 1 << _settings_game.game_creation.map_y);
  }
+diff --git a/src/fios_gui.cpp b/src/fios_gui.cpp
+--- a/src/fios_gui.cpp
++++ b/src/fios_gui.cpp
+@@ -930,1 +930,2 @@
+-				if (FioCheckFileExists(_file_to_saveload.name, Subdirectory::Save)) {
++				/* FiosMakeSavegameName already returns the selected directory path. */
++				if (FileExists(_file_to_saveload.name)) {
+@@ -938,1 +939,2 @@
+-				if (FioCheckFileExists(_file_to_saveload.name, Subdirectory::Save)) {
++				/* FiosMakeHeightmapName already returns the selected heightmap directory path. */
++				if (FileExists(_file_to_saveload.name)) {
 diff --git a/src/ttd3d_bridge.cpp b/src/ttd3d_bridge.cpp
 new file mode 100644
-index 0000000..08c7e75
+index 0000000..b299b62
 --- /dev/null
 +++ b/src/ttd3d_bridge.cpp
-@@ -0,0 +1,6671 @@
+@@ -0,0 +1,6697 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -742,6 +753,7 @@ index 0000000..08c7e75
 +#include "command_func.h"
 +#include "gfx_func.h"
 +#include "fios.h"
++#include "screenshot.h"
 +#include "fileio_func.h"
 +#include "fileio_type.h"
 +#include "industry_map.h"
@@ -6913,8 +6925,34 @@ index 0000000..08c7e75
 +		if (_networking) {
 +			shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
 +		} else if (IsSafeSaveName(name) && (shared_state->request_argument == 0 || shared_state->request_argument == 1 ||
-+			shared_state->request_argument == 0x100u || shared_state->request_argument == 0x101u)) {
-+			const bool scenario_save = (shared_state->request_argument & 0x100u) != 0;
++			shared_state->request_argument == 0x100u || shared_state->request_argument == 0x101u ||
++			shared_state->request_argument == 0x200u || shared_state->request_argument == 0x201u)) {
++			const bool heightmap_save = shared_state->request_argument == 0x200u || shared_state->request_argument == 0x201u;
++			const bool scenario_save = shared_state->request_argument == 0x100u || shared_state->request_argument == 0x101u;
++			const bool confirm_overwrite = shared_state->request_argument == 1u || shared_state->request_argument == 0x101u || shared_state->request_argument == 0x201u;
++			if (heightmap_save) {
++				const char *directory_end = std::find(shared_state->request_file_directory,
++					shared_state->request_file_directory + sizeof(shared_state->request_file_directory), '\0');
++				const size_t directory_length = static_cast<size_t>(directory_end - shared_state->request_file_directory);
++				const bool directory_matches = directory_length > 0 && directory_length < sizeof(shared_state->request_file_directory) &&
++					FiosGetCurrentPath() == std::string_view(shared_state->request_file_directory, directory_length);
++				if (_game_mode != GameMode::Editor || !directory_matches) {
++					shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
++				} else {
++					const std::string save_path = FiosMakeHeightmapName(name);
++					if (!confirm_overwrite && FileExists(save_path)) {
++						shared_state->command_error = Ttd3dBridge::SAVE_OVERWRITE_CONFIRM_REQUIRED;
++					} else {
++						StartupEngines();
++						if (MakeHeightmapScreenshot(save_path)) {
++							shared_state->command_result = 1;
++							shared_state->command_error = INVALID_STRING_ID.base();
++						}
++					}
++				}
++				PublishCommandResponse(request_sequence);
++				return;
++			}
 +			if (scenario_save && _game_mode != GameMode::Editor) {
 +				shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
 +				PublishCommandResponse(request_sequence);
@@ -6933,7 +6971,6 @@ index 0000000..08c7e75
 +			const AbstractFileType save_type = scenario_save ? AbstractFileType::Scenario : AbstractFileType::Savegame;
 +			FileList existing_savegames;
 +			existing_savegames.BuildFileList(save_type, SaveLoadOperation::Load, false);
-+			const bool confirm_overwrite = scenario_save ? shared_state->request_argument == 0x101u : shared_state->request_argument == 1u;
 +			if (!confirm_overwrite && existing_savegames.FindItem(filename) != nullptr) {
 +				shared_state->command_error = Ttd3dBridge::SAVE_OVERWRITE_CONFIRM_REQUIRED;
 +			} else {
@@ -8770,3 +8807,14 @@ index 0000000..dd596a2
 +} // namespace Ttd3dBridge
 +
 +#endif // TTD3D_BRIDGE_PROTOCOL_H
+diff --git a/src/openttd.cpp b/src/openttd.cpp
+--- a/src/openttd.cpp
++++ b/src/openttd.cpp
+@@ -1199,2 +1199,5 @@
+-			MakeHeightmapScreenshot(_file_to_saveload.name);
+-			CloseWindowById(WindowClass::SaveLoad, 0);
++			if (!MakeHeightmapScreenshot(_file_to_saveload.name)) {
++				ShowErrorMessage(GetEncodedString(STR_ERROR_SCREENSHOT_FAILED), {}, WarningLevel::Error);
++			} else {
++				CloseWindowById(WindowClass::SaveLoad, 0);
++			}

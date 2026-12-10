@@ -34,6 +34,7 @@ extern void TTD3DSetScenarioEditorRandomLand(bool random_land);
 #include "command_func.h"
 #include "gfx_func.h"
 #include "fios.h"
+#include "screenshot.h"
 #include "fileio_func.h"
 #include "fileio_type.h"
 #include "industry_map.h"
@@ -6205,8 +6206,34 @@ void ProcessRequest() noexcept
 		if (_networking) {
 			shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
 		} else if (IsSafeSaveName(name) && (shared_state->request_argument == 0 || shared_state->request_argument == 1 ||
-			shared_state->request_argument == 0x100u || shared_state->request_argument == 0x101u)) {
-			const bool scenario_save = (shared_state->request_argument & 0x100u) != 0;
+			shared_state->request_argument == 0x100u || shared_state->request_argument == 0x101u ||
+			shared_state->request_argument == 0x200u || shared_state->request_argument == 0x201u)) {
+			const bool heightmap_save = shared_state->request_argument == 0x200u || shared_state->request_argument == 0x201u;
+			const bool scenario_save = shared_state->request_argument == 0x100u || shared_state->request_argument == 0x101u;
+			const bool confirm_overwrite = shared_state->request_argument == 1u || shared_state->request_argument == 0x101u || shared_state->request_argument == 0x201u;
+			if (heightmap_save) {
+				const char *directory_end = std::find(shared_state->request_file_directory,
+					shared_state->request_file_directory + sizeof(shared_state->request_file_directory), '\0');
+				const size_t directory_length = static_cast<size_t>(directory_end - shared_state->request_file_directory);
+				const bool directory_matches = directory_length > 0 && directory_length < sizeof(shared_state->request_file_directory) &&
+					FiosGetCurrentPath() == std::string_view(shared_state->request_file_directory, directory_length);
+				if (_game_mode != GameMode::Editor || !directory_matches) {
+					shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+				} else {
+					const std::string save_path = FiosMakeHeightmapName(name);
+					if (!confirm_overwrite && FileExists(save_path)) {
+						shared_state->command_error = Ttd3dBridge::SAVE_OVERWRITE_CONFIRM_REQUIRED;
+					} else {
+						StartupEngines();
+						if (MakeHeightmapScreenshot(save_path)) {
+							shared_state->command_result = 1;
+							shared_state->command_error = INVALID_STRING_ID.base();
+						}
+					}
+				}
+				PublishCommandResponse(request_sequence);
+				return;
+			}
 			if (scenario_save && _game_mode != GameMode::Editor) {
 				shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
 				PublishCommandResponse(request_sequence);
@@ -6225,7 +6252,6 @@ void ProcessRequest() noexcept
 			const AbstractFileType save_type = scenario_save ? AbstractFileType::Scenario : AbstractFileType::Savegame;
 			FileList existing_savegames;
 			existing_savegames.BuildFileList(save_type, SaveLoadOperation::Load, false);
-			const bool confirm_overwrite = scenario_save ? shared_state->request_argument == 0x101u : shared_state->request_argument == 1u;
 			if (!confirm_overwrite && existing_savegames.FindItem(filename) != nullptr) {
 				shared_state->command_error = Ttd3dBridge::SAVE_OVERWRITE_CONFIRM_REQUIRED;
 			} else {

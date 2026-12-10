@@ -339,9 +339,10 @@ TSharedRef<SVerticalBox> STtdHudWidget::BuildNativeFileRows()
                         PC->NativeSelectedSavegameIndex = INDEX_NONE;
                         WA->BrowseNativeFileDirectory(FileType, RowIndex);
                     }
-                    else if (PC->bNativeSaveLoadDialogForSaving && FileType <= 1)
+                    else if (PC->bNativeSaveLoadDialogForSaving && FileType <= 2)
                     {
-                        if (NativeSaveNameBox.IsValid()) NativeSaveNameBox->SetText(FText::FromString(FPaths::GetCleanFilename(WA->GetNativeFiles(FileType)[RowIndex].Name)));
+                        const FString ListedName = FPaths::GetCleanFilename(WA->GetNativeFiles(FileType)[RowIndex].Name);
+                        if (NativeSaveNameBox.IsValid()) NativeSaveNameBox->SetText(FText::FromString(FileType == 2 ? FPaths::GetBaseFilename(ListedName) : ListedName));
                     }
                     else if (FileType <= 1)
                     {
@@ -391,11 +392,11 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeFileDialog()
                 .BorderBackgroundColor(FLinearColor(0.07f, 0.10f, 0.13f, 0.98f)).Padding(FMargin(18.0f))
                 [ SNew(SVerticalBox)
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 8.0f)
-                    [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); if (!PC) return FText::GetEmpty(); if (PC->NativeFileDialogKind == 1) return FText::FromString(PC->bNativeScenarioEditDialog ? TEXT("Edit OpenTTD Scenario") : PC->bNativeSaveLoadDialogForSaving ? TEXT("Save OpenTTD Scenario") : TEXT("Load OpenTTD Scenario")); if (PC->NativeFileDialogKind == 2) return FText::FromString(TEXT("Load OpenTTD Heightmap")); return FText::FromString(PC->bNativeSaveLoadDialogForSaving ? TEXT("Save OpenTTD Game") : TEXT("Load OpenTTD Game")); }).Font(FCoreStyle::GetDefaultFontStyle("Bold", 18)) ]
+                    [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); if (!PC) return FText::GetEmpty(); if (PC->NativeFileDialogKind == 1) return FText::FromString(PC->bNativeScenarioEditDialog ? TEXT("Edit OpenTTD Scenario") : PC->bNativeSaveLoadDialogForSaving ? TEXT("Save OpenTTD Scenario") : TEXT("Load OpenTTD Scenario")); if (PC->NativeFileDialogKind == 2) return FText::FromString(PC->bNativeSaveLoadDialogForSaving ? TEXT("Export OpenTTD Heightmap") : TEXT("Load OpenTTD Heightmap")); return FText::FromString(PC->bNativeSaveLoadDialogForSaving ? TEXT("Save OpenTTD Game") : TEXT("Load OpenTTD Game")); }).Font(FCoreStyle::GetDefaultFontStyle("Bold", 18)) ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 5.0f)
                     [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(PC && PC->NativeFileDialogKind == 1 ? TEXT("OpenTTD scenarios") : PC && PC->NativeFileDialogKind == 2 ? TEXT("OpenTTD heightmaps") : TEXT("OpenTTD savegames")); }) ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f, 0.0f, 5.0f)
-                    [ SNew(SHorizontalBox).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->NativeFileDialogKind == 2 ? EVisibility::Visible : EVisibility::Collapsed; })
+                    [ SNew(SHorizontalBox).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->NativeFileDialogKind == 2 && !PC->bNativeSaveLoadDialogForSaving ? EVisibility::Visible : EVisibility::Collapsed; })
                         + SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)[ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC ? FText::FromString(FString::Printf(TEXT("Map X: %d (%d tiles)"), PC->NativeHeightmapSizeXBits, 1 << PC->NativeHeightmapSizeXBits)) : FText::GetEmpty(); }) ]
                         + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)[ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->NativeHeightmapSizeXBits = ttd3d::presentation::ClampNativeHeightmapMapSizeBits(PC->NativeHeightmapSizeXBits - 1); return FReply::Handled(); })[ SNew(STextBlock).Text(FText::FromString(TEXT("−"))) ] ]
                         + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)[ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->NativeHeightmapSizeXBits = ttd3d::presentation::ClampNativeHeightmapMapSizeBits(PC->NativeHeightmapSizeXBits + 1); return FReply::Handled(); })[ SNew(STextBlock).Text(FText::FromString(TEXT("+"))) ] ]
@@ -404,7 +405,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeFileDialog()
                         + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)[ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->NativeHeightmapSizeYBits = ttd3d::presentation::ClampNativeHeightmapMapSizeBits(PC->NativeHeightmapSizeYBits + 1); return FReply::Handled(); })[ SNew(STextBlock).Text(FText::FromString(TEXT("+"))) ] ]
                     ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f, 0.0f, 5.0f)
-                    [ SNew(SHorizontalBox).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->NativeFileDialogKind == 2 ? EVisibility::Visible : EVisibility::Collapsed; })
+                    [ SNew(SHorizontalBox).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->NativeFileDialogKind == 2 && !PC->bNativeSaveLoadDialogForSaving ? EVisibility::Visible : EVisibility::Collapsed; })
                         + SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)[ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC ? FText::FromString(FString::Printf(TEXT("Peak height: %d"), PC->NativeHeightmapPeak)) : FText::GetEmpty(); }) ]
                         + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)[ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->NativeHeightmapPeak = ttd3d::presentation::ClampNativeHeightmapPeak(PC->NativeHeightmapPeak - 1); return FReply::Handled(); })[ SNew(STextBlock).Text(FText::FromString(TEXT("−"))) ] ]
                         + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)[ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->NativeHeightmapPeak = ttd3d::presentation::ClampNativeHeightmapPeak(PC->NativeHeightmapPeak + 1); return FReply::Handled(); })[ SNew(STextBlock).Text(FText::FromString(TEXT("+"))) ] ]
@@ -412,7 +413,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeFileDialog()
                         + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)[ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->NativeHeightmapRotation = PC->NativeHeightmapRotation == 0 ? 1 : 0; return FReply::Handled(); })[ SNew(STextBlock).Text(FText::FromString(TEXT("Rotate"))) ] ]
                     ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 5.0f)
-                    [ SAssignNew(NativeSaveNameBox, SEditableTextBox).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->NativeFileDialogKind <= 1 && PC->bNativeSaveLoadDialogForSaving ? EVisibility::Visible : EVisibility::Collapsed; }).Text(FText::FromString(TEXT("ttd3d_quick"))).HintText(FText::FromString(TEXT("Savegame or scenario name"))) ]
+                    [ SAssignNew(NativeSaveNameBox, SEditableTextBox).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->NativeFileDialogKind <= 2 && PC->bNativeSaveLoadDialogForSaving ? EVisibility::Visible : EVisibility::Collapsed; }).Text(FText::FromString(TEXT("ttd3d_quick"))).HintText(FText::FromString(TEXT("Save or heightmap name"))) ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 8.0f)
                     [ SNew(SHorizontalBox)
                         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
@@ -431,11 +432,11 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeFileDialog()
                             [ SNew(STextBlock).Text(FText::FromString(TEXT("Load selected save"))) ] ]
                         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
                         [ SNew(SButton)
-                            .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return PC && WA && PC->NativeFileDialogKind == 2 && WA->GetNativeFiles(2).IsValidIndex(PC->NativeSelectedSavegameIndex) ? EVisibility::Visible : EVisibility::Collapsed; })
+                            .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return PC && WA && !PC->bNativeSaveLoadDialogForSaving && PC->NativeFileDialogKind == 2 && WA->GetNativeFiles(2).IsValidIndex(PC->NativeSelectedSavegameIndex) ? EVisibility::Visible : EVisibility::Collapsed; })
                             .OnClicked_Lambda([this]() -> FReply { auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr; if (PC && WA && WA->LoadNativeFile(2, PC->NativeSelectedSavegameIndex, false, PC->NativeHeightmapSizeXBits, PC->NativeHeightmapSizeYBits, PC->NativeHeightmapPeak, PC->NativeHeightmapRotation)) PC->bShowNativeSaveLoadWindow = false; return FReply::Handled(); })
                             [ SNew(STextBlock).Text(FText::FromString(TEXT("Load heightmap"))) ] ]
                         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-                        [ SNew(SButton).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->NativeFileDialogKind <= 1 && PC->bNativeSaveLoadDialogForSaving ? EVisibility::Visible : EVisibility::Collapsed; }).OnClicked_Lambda([this]() -> FReply { auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr; if (PC && WA && NativeSaveNameBox.IsValid()) WA->SaveNativeSavegame(NativeSaveNameBox->GetText().ToString()); return FReply::Handled(); }) [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; const FString Name = NativeSaveNameBox.IsValid() ? NativeSaveNameBox->GetText().ToString().TrimStartAndEnd() : FString(); return WA && !WA->GetPendingOverwriteSavegameName().IsEmpty() && WA->GetPendingOverwriteSavegameName().Equals(Name, ESearchCase::IgnoreCase) ? FText::FromString(TEXT("Confirm overwrite")) : FText::FromString(TEXT("Save as")); }) ] ]
+                        [ SNew(SButton).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->NativeFileDialogKind <= 2 && PC->bNativeSaveLoadDialogForSaving ? EVisibility::Visible : EVisibility::Collapsed; }).OnClicked_Lambda([this]() -> FReply { auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr; if (PC && WA && NativeSaveNameBox.IsValid()) { if (PC->NativeFileDialogKind == 2) WA->SaveNativeHeightmap(NativeSaveNameBox->GetText().ToString()); else WA->SaveNativeSavegame(NativeSaveNameBox->GetText().ToString()); } return FReply::Handled(); }) [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; const FString Name = NativeSaveNameBox.IsValid() ? NativeSaveNameBox->GetText().ToString().TrimStartAndEnd() : FString(); const uint8 FileType = PC ? PC->NativeFileDialogKind : UINT8_MAX; const bool bSameTarget = WA && WA->GetPendingOverwriteSavegameFileType() == FileType && (FileType != 2 || WA->GetPendingOverwriteSavegameDirectory() == WA->GetNativeFileDirectory(2)); return bSameTarget && !WA->GetPendingOverwriteSavegameName().IsEmpty() && WA->GetPendingOverwriteSavegameName().Equals(Name, ESearchCase::IgnoreCase) ? FText::FromString(TEXT("Confirm overwrite")) : FText::FromString(FileType == 2 ? TEXT("Export heightmap") : TEXT("Save as")); }) ] ]
                         + SHorizontalBox::Slot().FillWidth(1.0f)[ SNew(SSpacer) ]
                         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
                         [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowNativeSaveLoadWindow = false; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Close"))) ] ]
@@ -4592,6 +4593,19 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
                                 return FReply::Handled();
                             })
                             [ SNew(STextBlock).Text(FText::FromString(TEXT("Edit Existing Scenario..."))) ]
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+                        [
+                            SNew(SButton)
+                            .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return PC && WA && PC->IsNativeOpenTTDViewportMode() && WA->GetNativeOpenTTDSnapshot().NativeGameMode == 2 ? EVisibility::Visible : EVisibility::Collapsed; })
+                            .ButtonColorAndOpacity(FLinearColor(0.18f, 0.22f, 0.26f, 1.0f))
+                            .HAlign(HAlign_Center)
+                            .OnClicked_Lambda([this]() -> FReply
+                            {
+                                if (ATtdPlayerController* PC = OwnerController.Get()) PC->OpenNativeHeightmapSaveDialog();
+                                return FReply::Handled();
+                            })
+                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Export Heightmap..."))) ]
                         ]
                         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
                         [

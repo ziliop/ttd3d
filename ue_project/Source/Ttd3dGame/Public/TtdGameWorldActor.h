@@ -350,13 +350,17 @@ public:
     const FTtdOpenTTDLoadCheck& GetNativeFileLoadCheck() const { return NativeFileLoadCheck; }
     bool BrowseNativeFileDirectory(uint8 FileType, int32 Index);
     bool SaveNativeSavegame(const FString& Name);
+    bool SaveNativeHeightmap(const FString& Name);
     bool LoadNativeSavegame(int32 Index);
     bool LoadNativeFile(uint8 FileType, int32 Index, bool bEditScenario = false, int32 HeightmapSizeXBits = 8, int32 HeightmapSizeYBits = 8, int32 HeightmapPeak = 30, int32 HeightmapRotation = 0);
     const TArray<FTtdOpenTTDSavegame>& GetNativeSavegames() const { return NativeSavegames; }
     const TArray<FTtdOpenTTDSavegame>& GetNativeFiles(uint8 FileType) const;
     uint32 GetNativeFileOffset(uint8 FileType) const { return FileType <= 2 ? NativeFileOffsets[FileType] : 0; }
+    const FString& GetNativeFileDirectory(uint8 FileType) const { return NativeFileDirectories[FileType <= 2 ? FileType : 0]; }
     uint32 GetNativeFileTotalCount(uint8 FileType) const { return FileType <= 2 ? NativeFileTotalCounts[FileType] : 0; }
     const FString& GetPendingOverwriteSavegameName() const { return PendingOverwriteSavegameName; }
+    uint8 GetPendingOverwriteSavegameFileType() const { return PendingOverwriteSavegameFileType; }
+    const FString& GetPendingOverwriteSavegameDirectory() const { return PendingOverwriteSavegameDirectory; }
     void NewGame(int64 NewSeed);
     bool IsNativeOpenTTDViewActive() const { return bNativeOpenTTDViewActive; }
     bool IsNativeBridgeConnected() const;
@@ -616,6 +620,7 @@ private:
     uint8 NativeFileLoadCheckRequestedType = UINT8_MAX;
     bool bNativeFileLoadCheckPending = false;
     uint32 NativeFileOffsets[3]{};
+    FString NativeFileDirectories[3];
     uint32 NativeFileTotalCounts[3]{};
     TArray<Ttd3dBridge::RefitOptionRecord> NativeRefitOptions;
     TArray<Ttd3dBridge::RefitOptionRecord> EmptyNativeRefitOptions;
@@ -688,7 +693,11 @@ private:
     bool bNativeReplaceQuoteValid = false;
     bool NativeReplaceQuoteIsDepotMass = false;
     FString PendingNativeSavegameName;
+    FString PendingNativeSavegameDirectory;
     FString PendingOverwriteSavegameName;
+    FString PendingOverwriteSavegameDirectory;
+    uint8 PendingNativeSavegameFileType = UINT8_MAX;
+    uint8 PendingOverwriteSavegameFileType = UINT8_MAX;
     TMap<FIntPoint, FTtdOpenTTDRegionSnapshot> NativeChunkCache;
     TArray<FPendingNativeAction> PendingNativeActions;
     ttd3d::sim::TileCoord NativeWaypointPreviewTile{};

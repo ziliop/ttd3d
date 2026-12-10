@@ -1066,6 +1066,8 @@ RegisterGS(Ttd3dSmokeGS());
         fixture_path = temp_path / "scenario" / "heightmap" / fixture_name
         nested_heightmap_dir = fixture_path.parent / f"ttd3d_nested_{temp_path.name[-8:]}"
         nested_fixture_path = nested_heightmap_dir / fixture_name
+        heightmap_export_path: Path | None = None
+        heightmap_export_name = f"ttd3d_export_{temp_path.name[-8:]}"
         paged_heightmap_names = [f"ttd3d_page_{temp_path.name[-8:]}_{index:03}.bmp" for index in range(136)]
         empty_scenario_fixture_name = f"ttd3d_empty_{temp_path.name[-10:]}.scn"
         empty_scenario_fixture_path = temp_path / "scenario" / empty_scenario_fixture_name
@@ -3443,7 +3445,6 @@ RegisterGS(Ttd3dSmokeGS());
                         time.sleep(0.05)
                     if state.map_generation == gen_before_restore:
                         raise TimeoutError("LoadNamed did not replace map while restoring Local Authority test state")
-                    request_snapshot(0, 0)
 
                 # 1) AdvertiseSmall is affordable with starting cash: verify quote (no mutation) + exec.
                 if (target_detail.actions[0].flags & 0x02) == 0:
@@ -4343,6 +4344,55 @@ RegisterGS(Ttd3dSmokeGS());
                             f"{remaining_object_tiles}")
                     print(f"PASS: Scenario Editor native object demolition cleared its {object_width}x{object_height} "
                           f"footprint through OpenTTD ClearArea for {object_clear_cost}")
+                    heightmap_entries = request_file_entries_all(2)
+                    nested_heightmap_entry = next((name for name, modified_time in heightmap_entries
+                        if file_entry_matches(name, nested_heightmap_dir.name) and modified_time == -(1 << 63)), None)
+                    if nested_heightmap_entry is None:
+                        raise RuntimeError(f"OpenTTD heightmap catalog omitted export fixture folder {nested_heightmap_dir.name}")
+                    nested_entries = request_browse_directory(2, nested_heightmap_entry)
+                    export_directory = last_file_page_directory
+                    invalid_directory_result, invalid_directory_error, _, _ = request_command(
+                        17, 0x200, 0, 0, filename=heightmap_export_name,
+                        directory=export_directory + "\\stale")
+                    invalid_name_result, _, _, _ = request_command(
+                        17, 0x200, 0, 0, filename="..\\ttd3d_escape", directory=export_directory)
+                    if (invalid_directory_result != 0 or invalid_directory_error != INVALID_REQUEST or
+                            invalid_name_result != 0):
+                        raise RuntimeError(
+                            "OpenTTD heightmap export rejected neither the stale directory nor path traversal name: "
+                            f"stale={invalid_directory_result}/{invalid_directory_error:#x}, "
+                            f"traversal={invalid_name_result}")
+                    export_result, export_error, _, _ = request_command(
+                        17, 0x200, 0, 0, filename=heightmap_export_name, directory=export_directory)
+                    if export_result != 1:
+                        raise RuntimeError(f"OpenTTD could not export the native Scenario Editor heightmap: {export_result}/{export_error:#x}")
+                    request_snapshot(0, 0)
+                    exported_entries = request_savegame_list(2)
+                    exported_entry = next((name for name in exported_entries
+                        if Path(name.replace("\\", "/")).name.startswith(heightmap_export_name + ".")), None)
+                    if exported_entry is None:
+                        raise RuntimeError(f"Native heightmap catalog omitted the exported map {heightmap_export_name}: {exported_entries}")
+                    heightmap_export_path = nested_heightmap_dir / Path(exported_entry.replace("\\", "/")).name
+                    image_bytes = heightmap_export_path.read_bytes()
+                    if image_bytes[:2] == b"BM" and len(image_bytes) >= 54:
+                        image_width = int.from_bytes(image_bytes[18:22], "little")
+                        image_height = int.from_bytes(image_bytes[22:26], "little")
+                    elif image_bytes.startswith(b"\x89PNG\r\n\x1a\n") and len(image_bytes) >= 24:
+                        image_width = int.from_bytes(image_bytes[16:20], "big")
+                        image_height = int.from_bytes(image_bytes[20:24], "big")
+                    else:
+                        raise RuntimeError(f"OpenTTD heightmap export has an unsupported or truncated image: {heightmap_export_path}")
+                    if (image_width, image_height) != (state.map_width, state.map_height):
+                        raise RuntimeError(f"Heightmap export dimensions {(image_width, image_height)} do not match OpenTTD map {(state.map_width, state.map_height)}")
+                    rejected_overwrite, overwrite_error, _, _ = request_command(
+                        17, 0x200, 0, 0, filename=heightmap_export_name, directory=export_directory)
+                    if rejected_overwrite != 0 or overwrite_error != 0xFFFFFFFC or heightmap_export_path.read_bytes() != image_bytes:
+                        raise RuntimeError("OpenTTD heightmap export did not require overwrite confirmation without changing the existing file")
+                    confirmed_export, confirmed_error, _, _ = request_command(
+                        17, 0x201, 0, 0, filename=heightmap_export_name, directory=export_directory)
+                    if confirmed_export != 1 or heightmap_export_path.read_bytes() != image_bytes:
+                        raise RuntimeError(f"Confirmed OpenTTD heightmap overwrite failed: {confirmed_export}/{confirmed_error:#x}")
+                    print(f"PASS: OpenTTD exported a {image_width}x{image_height} native heightmap ({heightmap_export_path.suffix}), rejected stale/path-traversal requests, and protected then confirmed overwrite")
                     request_file_page(1)
                     legacy_scenario_path = next((name for name, modified_time in request_file_entries(1)
                         if modified_time != -(1 << 63) and
@@ -8293,6 +8343,10 @@ RegisterGS(Ttd3dSmokeGS());
             if args.file_catalogs_only:
                 fixture_path.unlink(missing_ok=True)
                 nested_fixture_path.unlink(missing_ok=True)
+                if heightmap_export_path is not None:
+                    heightmap_export_path.unlink(missing_ok=True)
+                for exported_heightmap in nested_heightmap_dir.glob(heightmap_export_name + ".*"):
+                    exported_heightmap.unlink(missing_ok=True)
                 nested_heightmap_dir.rmdir() if nested_heightmap_dir.exists() else None
                 empty_scenario_fixture_path.unlink(missing_ok=True)
                 scenario_fixture_path.unlink(missing_ok=True)
