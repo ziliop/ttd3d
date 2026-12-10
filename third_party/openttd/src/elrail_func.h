@@ -34,6 +34,8 @@ inline bool HasRailCatenaryDrawn(RailType rt)
 	return HasRailCatenary(rt) && !IsInvisibilitySet(TransparencyOption::Catenary) && !_settings_game.vehicle.disable_elrails;
 }
 
+/* Visible track routes for the TTD3D presentation, independent of local UI options. */
+TrackBits GetNativeRailCatenaryTracks(TileIndex tile);
 void DrawRailCatenary(const TileInfo *ti);
 void DrawRailCatenaryOnTunnel(const TileInfo *ti);
 void DrawRailCatenaryOnBridge(const TileInfo *ti);

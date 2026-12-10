@@ -23,11 +23,11 @@ static_assert(IsCurrentMultiplayerAttempt(1, 1));
 static_assert(!IsCurrentMultiplayerAttempt(1, 2));
 static_assert(!IsCurrentMultiplayerAttempt(0, 0));
 
-inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v162.RailStationJoinMapFence";
-inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v162.RailStationJoinMapFence.RequestMutex";
-inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v162.RailStationJoinMapFence.ServerMutex";
+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v163.CatenaryMapFence";
+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v163.CatenaryMapFence.RequestMutex";
+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v163.CatenaryMapFence.ServerMutex";
 inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-inline constexpr uint32_t VERSION = 162;
+inline constexpr uint32_t VERSION = 163;
 /** request_argument bit used by native build requests that should only quote QueryCost. */
 inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
 /** BuildRailStation: ctrl/distant-join placement permits selected adjacent join semantics. */
@@ -355,6 +355,9 @@ inline constexpr uint32_t MULTIPLAYER_CHAT_DESTINATION_CLIENT = 2;
 
 inline constexpr uint32_t NATIVE_NETWORKING_FLAG = 1u << 8;
 
+inline constexpr uint8_t CATENARY_NO_RAIL_MASTS = 1u << 0;
+inline constexpr uint8_t CATENARY_UNDER_LOW_BRIDGE = 1u << 1;
+
 struct TileRecord {
 	uint16_t x;
 	uint16_t y;
@@ -381,7 +384,11 @@ struct TileRecord {
 	uint32_t entity_id; // Tile-kind data: station/industry ID, house/tree type, paired tunnelbridge endpoint TileIndex, or clear-field stage[0:3].
 	uint32_t parent_id; // House town ID; non-depot road town ID (bit 30 valid, bit 31 town-owned); tree state; clear fields farm/fence data; bridge tile BridgeType.
 	uint8_t town_catchment; // TownCatchmentHighlight for the town selected by the RegionSnapshot request.
-	uint8_t catchment_reserved[7];
+	uint8_t rail_catenary_track_bits; // Native visible rail TrackBits (low six bits).
+	uint8_t road_catenary_bits; // Powered road edges, native RoadBits (low four bits).
+	uint8_t tram_catenary_bits; // Powered tram edges, native RoadBits (low four bits).
+	uint8_t catenary_flags; // CATENARY_* layout constraints for stations and low bridges.
+	uint8_t catchment_reserved[3];
 };
 
 struct VehicleRecord {
@@ -1377,6 +1384,8 @@ struct SharedState {
 };
 
 static_assert(sizeof(TileRecord) == 56);
+static_assert(offsetof(TileRecord, rail_catenary_track_bits) == 49);
+static_assert(offsetof(TileRecord, catenary_flags) == 52);
 static_assert(sizeof(VehicleRecord) == 40);
 static_assert(sizeof(MultiplayerCompanyRecord) == 232);
 static_assert(sizeof(MultiplayerClientRecord) == 40);
