@@ -1,5 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <deque>
+
 #include "ttd3d_bridge_protocol.h"
 
 TEST_CASE("Native multiplayer callbacks are fenced to the current join attempt", "[native][multiplayer][lifecycle]")
@@ -22,4 +24,32 @@ TEST_CASE("Native multiplayer callbacks are fenced to the current join attempt",
 		REQUIRE_FALSE(Ttd3dBridge::IsCurrentMultiplayerAttempt(0, reconnect_attempt));
 		REQUIRE_FALSE(Ttd3dBridge::IsCurrentMultiplayerAttempt(0, 0));
 	}
+}
+
+
+TEST_CASE("Coordinator listing ownership preserves bridge and native UI requests", "[native][multiplayer][browser]")
+{
+	std::deque<uint32_t> pending;
+	pending.push_back(53); // TTD3D Internet search.
+	pending.push_back(0);  // A native OpenTTD UI refresh must not replace it.
+
+	REQUIRE(Ttd3dBridge::CurrentMultiplayerServerListingGeneration(pending) == 53);
+	REQUIRE(Ttd3dBridge::ConsumeMultiplayerServerListingGeneration(pending) == 53);
+	REQUIRE(Ttd3dBridge::CurrentMultiplayerServerListingGeneration(pending) == 0);
+	REQUIRE(Ttd3dBridge::ConsumeMultiplayerServerListingGeneration(pending) == 0);
+	REQUIRE(pending.empty());
+}
+
+TEST_CASE("Ordinary coordinator failures do not complete a TTD3D search", "[native][multiplayer][browser]")
+{
+	std::deque<uint32_t> pending;
+	pending.push_back(0);  // Native UI listing owned by the failed connector.
+	pending.push_back(53); // A TTD3D search queued behind it.
+
+	const uint32_t connector_generation = 0; // Captured by the ordinary OpenTTD connector.
+	REQUIRE_FALSE(Ttd3dBridge::IsTTD3DListingConnectorFailure(connector_generation, 53));
+	REQUIRE(Ttd3dBridge::ConsumeFailedNativeMultiplayerServerListing(pending));
+	REQUIRE(Ttd3dBridge::CurrentMultiplayerServerListingGeneration(pending) == 53);
+	REQUIRE(Ttd3dBridge::PendingMultiplayerServerListingRetryCount(pending) == 1);
+	REQUIRE(Ttd3dBridge::IsTTD3DListingConnectorFailure(53, Ttd3dBridge::CurrentMultiplayerServerListingGeneration(pending)));
 }

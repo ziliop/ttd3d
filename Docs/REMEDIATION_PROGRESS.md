@@ -1298,6 +1298,12 @@ Multiplayer resolver, socket, and password callbacks now carry the attempt ID as
 
 Verification: OpenTTD 16.0-RC2 Win64 Release build, focused lifecycle test (1 case / 4 assertions), bridge smoke CLI/ABI check, generated patch forward and reverse application, and `git diff --check` pass. The test checks stale attempt, current attempt, and zero native-UI attempt handling. The existing native reconnect smoke asserts the attempt ID stays constant through server reboot and that subsequent server shutdown reaches Failed; runtime execution remains pending. Live delayed-callback and password challenge acceptance remain unverified; overall gameplay and realistic-3D parity remain Partial.
 
+## v159 Native multiplayer search-generation fencing
+
+The bridge mapping advances from v158 to v159 with a search-generation field. Internet and LAN callbacks carry both source and generation; stale searches cannot replace the active result state, and paging requests are rejected when their generation is no longer current. Coordinator results carry a listing generation, with native UI listings kept in FIFO order alongside TTD3D requests. A failed ordinary connector drops only its own leading native listing and retries queued work under the next request's generation.
+
+Verification: pending after the v159 forward-port build and smoke checks.
+
 ## v305 Native cargo-history snapshot alignment and rollup conformance
 
 Town and industry detail responses now include the OpenTTD calendar year/month and economy year/month at history capture time. The Unreal chart derives calendar month/quarter/year labels from that immutable response, so live clock changes cannot relabel unchanged samples. The Python bridge smoke checks OpenTTD's latest quarter as the aligned average of its monthly samples and latest year as the aligned average of quarterly samples; deterministic positive, invalid-gap, bad-quarter, and bad-year fixtures verify the validator itself. The native smoke requires populated monthly, quarterly, and yearly data and exercises the response in both single-player and dedicated modes. The Local Authority smoke now requests a fresh snapshot after `LoadNamed` restores its fixture, avoiding stale cash/loan state in the assertion.

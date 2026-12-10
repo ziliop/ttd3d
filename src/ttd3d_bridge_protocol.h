@@ -953,6 +953,51 @@ static_assert(IsCurrentMultiplayerServerSearchCompletion(0, 9, 0, 9));
 static_assert(!IsCurrentMultiplayerServerSearchCompletion(0, 9, 0, 8));
 static_assert(!IsCurrentMultiplayerServerSearchCompletion(1, 9, 0, 9));
 
+constexpr bool IsTTD3DMultiplayerServerSearchGeneration(uint32_t generation)
+{
+	return generation != 0;
+}
+
+constexpr bool IsTTD3DListingConnectorFailure(uint32_t connector_generation, uint32_t pending_generation)
+{
+	return IsTTD3DMultiplayerServerSearchGeneration(connector_generation) && connector_generation == pending_generation;
+}
+
+template <typename ListingQueue>
+uint32_t CurrentMultiplayerServerListingGeneration(const ListingQueue &pending)
+{
+	return pending.empty() ? 0u : pending.front();
+}
+
+template <typename ListingQueue>
+uint32_t ConsumeMultiplayerServerListingGeneration(ListingQueue &pending)
+{
+	if (pending.empty()) return 0;
+	const uint32_t generation = pending.front();
+	pending.pop_front();
+	return generation;
+}
+
+template <typename ListingQueue>
+size_t PendingMultiplayerServerListingRetryCount(const ListingQueue &pending)
+{
+	return pending.size();
+}
+
+template <typename ListingQueue>
+bool ConsumeFailedNativeMultiplayerServerListing(ListingQueue &pending)
+{
+	if (pending.empty() || IsTTD3DMultiplayerServerSearchGeneration(pending.front())) return false;
+	pending.pop_front();
+	return true;
+}
+
+static_assert(IsTTD3DMultiplayerServerSearchGeneration(9));
+static_assert(!IsTTD3DMultiplayerServerSearchGeneration(0));
+static_assert(!IsTTD3DListingConnectorFailure(0, 9));
+static_assert(IsTTD3DListingConnectorFailure(9, 9));
+static_assert(!IsTTD3DListingConnectorFailure(8, 9));
+
 inline constexpr uint32_t MULTIPLAYER_SERVER_FLAG_REFRESHING = 1u << 0;
 inline constexpr uint32_t MULTIPLAYER_SERVER_FLAG_VERSION_COMPATIBLE = 1u << 1;
 inline constexpr uint32_t MULTIPLAYER_SERVER_FLAG_CONTENT_COMPATIBLE = 1u << 2;

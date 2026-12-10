@@ -10,6 +10,8 @@
 #ifndef NETWORK_COORDINATOR_H
 #define NETWORK_COORDINATOR_H
 
+#include <deque>
+
 #include "core/network_game_info.h"
 #include "core/tcp_coordinator.h"
 #include "network_stun.h"
@@ -61,7 +63,7 @@ private:
 	std::shared_ptr<TCPConnecter> game_connecter{}; ///< Pending connecter to the game server.
 
 	uint32_t newgrf_lookup_table_cursor = 0;
-	uint32_t ttd3d_listing_generation = 0; ///< TTD3D identity for the active listing request.
+	std::deque<uint32_t> ttd3d_listing_generations; ///< TTD3D identity for each ordered coordinator listing reply.
 	GameInfoNewGRFLookupTable newgrf_lookup_table; ///< Table to look up NewGRFs in the GC_LISTING packets.
 
 protected:
@@ -101,7 +103,13 @@ public:
 	void Register();
 	void SendServerUpdate();
 	void GetListing(uint32_t generation = 0);
-	uint32_t GetTTD3DListingGeneration() const { return this->ttd3d_listing_generation; }
+	void RetryPendingListings();
+	void DiscardFailedNativeListing();
+	void SendListingRequest();
+	uint32_t GetPendingTTD3DListingGeneration() const { return this->ttd3d_listing_generations.empty() ? 0u : this->ttd3d_listing_generations.front(); }
+	void CompleteTTD3DListing(bool success);
+	bool FailPendingTTD3DListings(uint32_t connector_generation);
+	void FailAllTTD3DListings();
 
 	void ConnectToServer(std::string_view invite_code, TCPServerConnecter *connecter);
 	void StartTurnConnection(std::string_view token);
