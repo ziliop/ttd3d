@@ -1327,3 +1327,9 @@ The Unreal toolbar has local solid, translucent, and hidden states for trees, to
 Vertex colors remain visible through the translucent material. House foundations, station platforms, road aprons, airport runways, and ground-level helipads stay opaque when the structures above them are translucent or hidden. The controls use no OpenTTD protocol or simulation changes and leave terrain picking and collision in place.
 
 Verification at `bf37c88`. Unreal `Ttd3dGame` and `Ttd3dGameEditor` Win64 Development builds passed. `Ttd3d.NativeTransparency` passed under Unreal Editor NullRHI, covering visibility preferences and locks, station and airport geometry splits, actual Unreal material section indices, and loading the translucent material. Live viewport appearance, toolbar interaction, and the signs, bridges, catenary, and loading/finance text categories remain open.
+
+## Native bridge transparency
+
+The Bridges control uses Ctrl+6 for transparency and Ctrl+Shift+6 for invisibility. The elevated middle deck, trim, and rail geometry use their own presentation meshes. Each bridge head and its rail approach stay opaque, and the terrain, transport below the bridge, and tunnel portals stay in their existing meshes. The native endpoints and existing 3D geometry determine the cut at the inner edge of each bridge head. This change leaves the OpenTTD bridge protocol and terrain picking intact.
+
+Verification at `ae5021a`. Unreal `Ttd3dGame` and `Ttd3dGameEditor` Win64 Development builds passed. `Ttd3d.NativeTransparency` passed in Unreal Editor with NullRHI, covering the bridge category, head and middle boundaries, rail and sleeper clipping, and the separate collision-free components. A standalone Win64 C++ check passed six boundary assertions. Live rendering and click-through remain open. The existing renderer still requires both native endpoints in the loaded region to draw the bridge.
