@@ -1,4 +1,5 @@
 #include "TtdGameWorldActor.h"
+#include "TtdNativeSnapshotPublication.h"
 #include "presentation_3d/NativeTownAuthorityZone.hpp"
 #include "presentation_3d/NativeStartupFraming.hpp"
 #include "presentation_3d/NativeHeightmapOptions.hpp"
@@ -2091,6 +2092,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             bNativeOverviewReframePending = false;
             bNativeInitialOverviewAttemptLogged = false;
         }
+        TtdNativeSnapshotPublication::ApplyAuthoritativeMapGeneration(NativeOpenTTDSnapshot, NativeMapGeneration);
         LatestNativeMapSignRevision = NewSnapshot.MapSignRevision;
         NativeOpenTTDSnapshot.GameOptions = MoveTemp(NewSnapshot.GameOptions);
         NativeOpenTTDSnapshot.GameOptionsTotalCount = NewSnapshot.GameOptionsTotalCount;
@@ -2279,6 +2281,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                     NewSnapshot.Tiles[0].x / static_cast<int32>(Ttd3dBridge::MAX_REGION_SIDE),
                     NewSnapshot.Tiles[0].y / static_cast<int32>(Ttd3dBridge::MAX_REGION_SIDE));
                 NativeChunkCache.Add(ChunkKey, MoveTemp(NewSnapshot));
+                if (++NativeRegionSnapshotSerial == 0) ++NativeRegionSnapshotSerial;
 
                 const FIntPoint FocusChunk(
                     NativeFocusChunkX,
@@ -2307,6 +2310,8 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 NativeOpenTTDSnapshot.Status = Ttd3dBridge::Status::Ready;
                 NativeOpenTTDSnapshot.MapWidth = NativeMapWidth;
                 NativeOpenTTDSnapshot.MapHeight = NativeMapHeight;
+                TtdNativeSnapshotPublication::ApplyAuthoritativeMapGeneration(
+                    NativeOpenTTDSnapshot, NativeMapGeneration);
                 if (const FTtdOpenTTDRegionSnapshot* Latest = NativeChunkCache.Find(ChunkKey))
                 {
                     NativeOpenTTDSnapshot.CalendarYear = Latest->CalendarYear;

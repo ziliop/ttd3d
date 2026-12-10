@@ -13,6 +13,7 @@
 #include "Styling/CoreStyle.h"
 #include "TtdCameraPawn.h"
 #include "TtdGameWorldActor.h"
+#include "TtdNativeHudVisibility.h"
 #include "TtdPlayerController.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SCheckBox.h"
@@ -2427,7 +2428,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeGroupWindow()
                 [ SNew(STextBlock).Text(FText::FromString(TEXT("Set parent"))) ] ] ];
     }
     return SNew(SBorder)
-        .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return PC && WA && WA->IsNativeOpenTTDViewActive() && WA->GetNativeOpenTTDSnapshot().bCompanyValid && PC->bShowNativeGroupWindow ? EVisibility::Visible : EVisibility::Collapsed; })
+        .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return PC && WA && WA->IsNativeOpenTTDViewActive() && TtdNativeHudVisibility::HasCompanyPresentation(WA->GetNativeOpenTTDSnapshot().NativeGameMode, WA->GetNativeOpenTTDSnapshot().bCompanyValid) && PC->bShowNativeGroupWindow ? EVisibility::Visible : EVisibility::Collapsed; })
         .BorderImage(WhiteBrush).BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.96f)).Padding(8.0f)
         [ SNew(SVerticalBox)
             + SVerticalBox::Slot().AutoHeight()[ SNew(SHorizontalBox)
@@ -2996,7 +2997,8 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
                 if (!bCompanyTool) return EVisibility::Visible;
                 const auto* PC = OwnerController.Get();
                 const auto* WA = PC ? PC->GetWorldActor() : nullptr;
-                return WA && WA->GetNativeOpenTTDSnapshot().bCompanyValid
+                return WA && TtdNativeHudVisibility::HasCompanyPresentation(WA->GetNativeOpenTTDSnapshot().NativeGameMode,
+                    WA->GetNativeOpenTTDSnapshot().bCompanyValid)
                     ? EVisibility::Visible : EVisibility::Collapsed;
             })
             .ButtonColorAndOpacity(this, &STtdHudWidget::GetToolButtonColor, static_cast<uint8>(Mode))
@@ -4413,7 +4415,7 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
             + SVerticalBox::Slot().AutoHeight()
             [
                 SNew(SBorder)
-                .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->IsNativeOpenTTDViewActive() && WA->GetNativeOpenTTDSnapshot().bCompanyValid && PC->GetToolMode() == ETtdToolMode::BuyTrain ? EVisibility::Visible : EVisibility::Collapsed; })
+                .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->IsNativeOpenTTDViewActive() && TtdNativeHudVisibility::HasCompanyPresentation(WA->GetNativeOpenTTDSnapshot().NativeGameMode, WA->GetNativeOpenTTDSnapshot().bCompanyValid) && PC->GetToolMode() == ETtdToolMode::BuyTrain ? EVisibility::Visible : EVisibility::Collapsed; })
                 .BorderImage(WhiteBrush).BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.96f)).Padding(FMargin(10.0f, 8.0f))
                 [
                     SNew(SVerticalBox)
@@ -4431,7 +4433,7 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
             + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 5.0f)
             [
                 SNew(SBorder)
-                .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->IsNativeOpenTTDViewActive() && WA->GetNativeOpenTTDSnapshot().bCompanyValid && PC->GetToolMode() == ETtdToolMode::BuyRoadVehicle ? EVisibility::Visible : EVisibility::Collapsed; })
+                .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->IsNativeOpenTTDViewActive() && TtdNativeHudVisibility::HasCompanyPresentation(WA->GetNativeOpenTTDSnapshot().NativeGameMode, WA->GetNativeOpenTTDSnapshot().bCompanyValid) && PC->GetToolMode() == ETtdToolMode::BuyRoadVehicle ? EVisibility::Visible : EVisibility::Collapsed; })
                 .BorderImage(WhiteBrush).BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.96f)).Padding(FMargin(10.0f, 8.0f))
                 [
                     SNew(SVerticalBox)
@@ -4878,7 +4880,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeAircraftOverlay()
                 + SVerticalBox::Slot().AutoHeight().MaxHeight(320.0f)[ SNew(SScrollBox) + SScrollBox::Slot()[ EngineRows ] ]
             ] ]
         + SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Center).Padding(FMargin(18.0f, 0.0f, 0.0f, 0.0f))
-        [ SNew(SBorder).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->IsNativeOpenTTDViewActive() && PC->bShowAircraftListWindow ? EVisibility::Visible : EVisibility::Collapsed; }).BorderImage(FCoreStyle::Get().GetBrush("White")).BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.96f)).Padding(10.0f)
+        [ SNew(SBorder).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->IsNativeOpenTTDViewActive() && TtdNativeHudVisibility::HasCompanyPresentation(WA->GetNativeOpenTTDSnapshot().NativeGameMode, WA->GetNativeOpenTTDSnapshot().bCompanyValid) && PC->bShowAircraftListWindow ? EVisibility::Visible : EVisibility::Collapsed; }).BorderImage(FCoreStyle::Get().GetBrush("White")).BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.96f)).Padding(10.0f)
             [ SNew(SVerticalBox)
                 + SVerticalBox::Slot().AutoHeight()[ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!WA) return FText::GetEmpty(); const int32 Count = GetNativeFleetFilteredRows(3).Num(); return FText::FromString(FString::Printf(TEXT("Aircraft %d-%d of %d%s"), Count == 0 ? 0 : AircraftFleetPage * 128 + 1, FMath::Min((AircraftFleetPage + 1) * 128, Count), Count, PC && PC->bNativeFleetGroupFilter ? (PC->bNativeFleetIncludeSubgroups ? TEXT(" (group and descendants)") : TEXT(" (group filtered)")) : TEXT(""))); }) ]
                 + SVerticalBox::Slot().AutoHeight()[ BuildNativeFleetSortControl(3) ]
@@ -5027,7 +5029,8 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeConstructionPalette()
                 const bool bCompanyTool = Mode == ETtdToolMode::BuyTrain || Mode == ETtdToolMode::BuyRoadVehicle ||
                     Mode == ETtdToolMode::BuyShip || Mode == ETtdToolMode::BuyAircraft;
                 if (!bCompanyTool) return EVisibility::Visible;
-                return WA && WA->GetNativeOpenTTDSnapshot().bCompanyValid
+                return WA && TtdNativeHudVisibility::HasCompanyPresentation(WA->GetNativeOpenTTDSnapshot().NativeGameMode,
+                    WA->GetNativeOpenTTDSnapshot().bCompanyValid)
                     ? EVisibility::Visible : EVisibility::Collapsed;
             })
             .ButtonColorAndOpacity(this, &STtdHudWidget::GetToolButtonColor, static_cast<uint8>(Mode))
@@ -8212,7 +8215,7 @@ EVisibility STtdHudWidget::GetNativeHudVisibility() const
 {
     const ATtdPlayerController* PC = OwnerController.Get();
     const ATtdGameWorldActor* WA = PC ? PC->GetWorldActor() : nullptr;
-    const bool bNativeMenu = WA && WA->GetNativeOpenTTDSnapshot().NativeGameMode == 0;
+    const bool bNativeMenu = WA && TtdNativeHudVisibility::IsNativeTitle(WA->GetNativeOpenTTDSnapshot().NativeGameMode);
     return PC && PC->IsNativeOpenTTDViewportMode() && !bNativeMenu
         ? EVisibility::Visible : EVisibility::Collapsed;
 }
@@ -8222,7 +8225,8 @@ EVisibility STtdHudWidget::GetNativeCompanyHudVisibility() const
     const ATtdPlayerController* PC = OwnerController.Get();
     const ATtdGameWorldActor* WA = PC ? PC->GetWorldActor() : nullptr;
     return PC && PC->IsNativeOpenTTDViewportMode() && WA &&
-        WA->GetNativeOpenTTDSnapshot().bCompanyValid
+        TtdNativeHudVisibility::HasCompanyPresentation(WA->GetNativeOpenTTDSnapshot().NativeGameMode,
+            WA->GetNativeOpenTTDSnapshot().bCompanyValid)
         ? EVisibility::Visible : EVisibility::Collapsed;
 }
 
@@ -8239,7 +8243,8 @@ EVisibility STtdHudWidget::GetNativeFinancesVisibility() const
     const ATtdPlayerController* PC = OwnerController.Get();
     const ATtdGameWorldActor* WA = PC ? PC->GetWorldActor() : nullptr;
     return PC && PC->IsNativeOpenTTDViewportMode() && WA &&
-        WA->GetNativeOpenTTDSnapshot().bCompanyValid && PC->bShowFinancesWindow
+        TtdNativeHudVisibility::HasCompanyPresentation(WA->GetNativeOpenTTDSnapshot().NativeGameMode,
+            WA->GetNativeOpenTTDSnapshot().bCompanyValid) && PC->bShowFinancesWindow
         ? EVisibility::Visible
         : EVisibility::Collapsed;
 }
@@ -8249,7 +8254,8 @@ EVisibility STtdHudWidget::GetNativeTrainListVisibility() const
     const ATtdPlayerController* PC = OwnerController.Get();
     const ATtdGameWorldActor* WA = PC ? PC->GetWorldActor() : nullptr;
     return PC && WA && WA->IsNativeOpenTTDViewActive() &&
-        WA->GetNativeOpenTTDSnapshot().bCompanyValid && PC->bShowTrainListWindow
+        TtdNativeHudVisibility::HasCompanyPresentation(WA->GetNativeOpenTTDSnapshot().NativeGameMode,
+            WA->GetNativeOpenTTDSnapshot().bCompanyValid) && PC->bShowTrainListWindow
         ? EVisibility::Visible : EVisibility::Collapsed;
 }
 
@@ -8258,7 +8264,8 @@ EVisibility STtdHudWidget::GetNativeRoadVehListVisibility() const
     const ATtdPlayerController* PC = OwnerController.Get();
     const ATtdGameWorldActor* WA = PC ? PC->GetWorldActor() : nullptr;
     return PC && WA && WA->IsNativeOpenTTDViewActive() &&
-        WA->GetNativeOpenTTDSnapshot().bCompanyValid && PC->bShowRoadVehListWindow
+        TtdNativeHudVisibility::HasCompanyPresentation(WA->GetNativeOpenTTDSnapshot().NativeGameMode,
+            WA->GetNativeOpenTTDSnapshot().bCompanyValid) && PC->bShowRoadVehListWindow
         ? EVisibility::Visible : EVisibility::Collapsed;
 }
 

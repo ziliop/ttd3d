@@ -1,8 +1,12 @@
 #include "TtdGameHud.h"
 
+#include "GameFramework/SpringArmComponent.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
+#include "TtdCameraPawn.h"
 #include "TtdGameWorldActor.h"
+#include "TtdNativeHudVisibility.h"
+#include "TtdNativeTownViewportLabels.h"
 #include "TtdPlayerController.h"
 
 void ATtdGameHud::DrawPillSign(
@@ -87,6 +91,166 @@ uint32 ATtdGameHud::FindNativeMapSignAt(FVector2D ScreenPoint) const
     return Ttd3dBridge::MAP_SIGN_NONE;
 }
 
+bool ATtdGameHud::TryHitNativeTownViewportLabel(const FVector2D& ScreenPosition,
+    const ATtdGameWorldActor* ExpectedWorld, uint32 ExpectedMapGeneration,
+    uint32 ExpectedServerEpoch, uint32& OutTownId) const
+{
+    if (ExpectedWorld == nullptr || NativeTownLabelWorld.Get() != ExpectedWorld ||
+        ExpectedMapGeneration == 0 || NativeTownLabelMapGeneration != ExpectedMapGeneration ||
+        ExpectedServerEpoch == 0 || NativeTownLabelServerEpoch != ExpectedServerEpoch)
+    {
+        return false;
+    }
+
+    for (const FNativeTownLabelHitTarget& Target : NativeTownLabelHitTargets)
+    {
+        if (TtdNativeTownViewportLabels::ContainsScreenPoint(Target.ScreenBounds, ScreenPosition))
+        {
+            OutTownId = Target.TownId;
+            return true;
+        }
+    }
+    return false;
+}
+
+void ATtdGameHud::DrawNativeTownViewportLabels(ATtdGameWorldActor* WorldActor,
+    ATtdPlayerController* PlayerController)
+{
+    NativeTownLabelHitTargets.Reset();
+    NativeTownLabelWorld = nullptr;
+    NativeTownLabelMapGeneration = 0;
+    NativeTownLabelServerEpoch = 0;
+    if (!Canvas || !GEngine || !WorldActor || !PlayerController || WorldActor->IsNativeMainMenu()) return;
+
+    const FTtdOpenTTDRegionSnapshot& Snapshot = WorldActor->GetNativeOpenTTDSnapshot();
+    const ATtdCameraPawn* CameraPawn = Cast<ATtdCameraPawn>(PlayerController->GetPawn());
+    if (!CameraPawn || !CameraPawn->SpringArm || Snapshot.MapGeneration == 0 ||
+        Snapshot.MapWidth == 0 || Snapshot.MapHeight == 0) return;
+
+    const uint32 ServerEpoch = WorldActor->GetNativeOpenTTDServerEpoch();
+    const uint32 RegionSnapshotSerial = WorldActor->GetNativeRegionSnapshotSerial();
+    if (NativeTownLabelCacheWorld.Get() != WorldActor ||
+        NativeTownLabelCacheMapGeneration != Snapshot.MapGeneration ||
+        NativeTownLabelCacheServerEpoch != ServerEpoch ||
+        NativeTownLabelCacheRegionSerial != RegionSnapshotSerial ||
+        NativeTownLabelCacheMapWidth != Snapshot.MapWidth || NativeTownLabelCacheMapHeight != Snapshot.MapHeight)
+    {
+        RebuildNativeTownViewportLabelCache(WorldActor, Snapshot, ServerEpoch, RegionSnapshotSerial);
+    }
+
+    struct FCandidate
+    {
+        uint32 TownId;
+        FVector WorldPosition;
+        FString Label;
+        FVector2D ScreenPosition;
+        double DistanceSquared;
+    };
+
+    TArray<FCandidate> Candidates;
+    Candidates.Reserve(FMath::Min(NativeTownLabelCache.Num(), 128));
+    const float MaxCandidateDistance = CameraPawn->SpringArm->TargetArmLength * 3.0f +
+        WorldActor->GetWorldScaleConfig().tile_size_cm;
+    const float MaxCandidateDistanceSquared = FMath::Square(MaxCandidateDistance);
+    const FVector CameraTarget = CameraPawn->GetActorLocation();
+    for (const FNativeTownLabelCacheEntry& Town : NativeTownLabelCache)
+    {
+        if (FVector::DistSquared2D(Town.WorldPosition, CameraTarget) > MaxCandidateDistanceSquared) continue;
+        const FVector Projected = Project(Town.WorldPosition);
+        if (Projected.Z <= 0.0f || Projected.X < -200.0f || Projected.X > Canvas->SizeX + 200.0f ||
+            Projected.Y < -60.0f || Projected.Y > Canvas->SizeY + 60.0f) continue;
+
+        const FVector2D ScreenPosition(Projected.X, Projected.Y);
+        const FVector2D ViewCenter(Canvas->SizeX * 0.5f, Canvas->SizeY * 0.5f);
+        Candidates.Add({Town.TownId, Town.WorldPosition, Town.Label, ScreenPosition,
+            FVector2D::DistSquared(ScreenPosition, ViewCenter)});
+    }
+
+    Candidates.Sort([](const FCandidate& A, const FCandidate& B)
+    {
+        return A.DistanceSquared == B.DistanceSquared ? A.TownId < B.TownId : A.DistanceSquared < B.DistanceSquared;
+    });
+
+    UFont* Font = GEngine->GetSmallFont();
+    if (!Font) return;
+    TArray<FBox2D> AcceptedBounds;
+    AcceptedBounds.Reserve(TtdNativeTownViewportLabels::MaxVisibleLabels);
+    for (const TPair<uint32, FBox2D>& SignHitArea : NativeMapSignHitAreas)
+        AcceptedBounds.Add(SignHitArea.Value);
+    for (const FCandidate& Candidate : Candidates)
+    {
+        if (NativeTownLabelHitTargets.Num() >= TtdNativeTownViewportLabels::MaxVisibleLabels) break;
+        float TextW = 0.0f;
+        float TextH = 0.0f;
+        GetTextSize(Candidate.Label, TextW, TextH, Font, 1.0f);
+        const float BoxW = TextW + 12.0f;
+        const float BoxH = TextH + 6.0f;
+        const FVector2D TopLeft(Candidate.ScreenPosition.X - BoxW * 0.5f - 3.0f,
+            Candidate.ScreenPosition.Y - BoxH * 0.5f - 3.0f);
+        const FBox2D ProjectedBounds(TopLeft, TopLeft + FVector2D(BoxW + 6.0f, BoxH + 6.0f));
+        if (AcceptedBounds.ContainsByPredicate([&ProjectedBounds](const FBox2D& Existing)
+            { return TtdNativeTownViewportLabels::OverlapsWithPadding(Existing, ProjectedBounds,
+                TtdNativeTownViewportLabels::LabelOverlapPaddingPx); })) continue;
+
+        FBox2D DrawnBounds(ForceInit);
+        DrawPillSign(Candidate.WorldPosition, Candidate.Label,
+            FLinearColor(0.08f, 0.10f, 0.14f, 0.90f),
+            FLinearColor(0.85f, 0.85f, 0.90f, 0.92f), FLinearColor::White, &DrawnBounds);
+        if (!DrawnBounds.bIsValid) continue;
+        AcceptedBounds.Add(DrawnBounds);
+        NativeTownLabelHitTargets.Add({Candidate.TownId, DrawnBounds});
+    }
+
+    NativeTownLabelWorld = WorldActor;
+    NativeTownLabelMapGeneration = Snapshot.MapGeneration;
+    NativeTownLabelServerEpoch = ServerEpoch;
+}
+
+void ATtdGameHud::RebuildNativeTownViewportLabelCache(ATtdGameWorldActor* WorldActor,
+    const FTtdOpenTTDRegionSnapshot& Snapshot, uint32 ServerEpoch, uint32 RegionSnapshotSerial)
+{
+    NativeTownLabelCache.Reset();
+    NativeTownLabelCacheWorld = WorldActor;
+    NativeTownLabelCacheMapGeneration = Snapshot.MapGeneration;
+    NativeTownLabelCacheServerEpoch = ServerEpoch;
+    NativeTownLabelCacheRegionSerial = RegionSnapshotSerial;
+    NativeTownLabelCacheMapWidth = Snapshot.MapWidth;
+    NativeTownLabelCacheMapHeight = Snapshot.MapHeight;
+    if (!WorldActor || Snapshot.MapWidth == 0 || Snapshot.MapHeight == 0) return;
+
+    const float TileSizeCm = WorldActor->GetWorldScaleConfig().tile_size_cm;
+    const float HeightStepCm = WorldActor->GetWorldScaleConfig().height_step_cm;
+    TMap<uint64, float> AnchorGroundHeights;
+    AnchorGroundHeights.Reserve(Snapshot.Tiles.Num());
+    for (const Ttd3dBridge::TileRecord& Tile : Snapshot.Tiles)
+    {
+        if (Tile.x >= Snapshot.MapWidth || Tile.y >= Snapshot.MapHeight) continue;
+        const float GroundZ = (static_cast<float>(Tile.corner_north_height) + Tile.corner_east_height +
+            Tile.corner_south_height + Tile.corner_west_height) * 0.25f * HeightStepCm;
+        AnchorGroundHeights.Add(static_cast<uint64>(Tile.y) * Snapshot.MapWidth + Tile.x, GroundZ);
+    }
+
+    TSet<uint32> SeenTownIds;
+    for (const Ttd3dBridge::NativeEntityRecord& Entity : Snapshot.Entities)
+    {
+        if (!TtdNativeTownViewportLabels::IsEligibleTownRecord(Entity, Snapshot.MapWidth, Snapshot.MapHeight) ||
+            SeenTownIds.Contains(Entity.id)) continue;
+        SeenTownIds.Add(Entity.id);
+        const FString Name(UTF8_TO_TCHAR(Entity.name));
+        if (Name.IsEmpty()) continue;
+
+        const uint64 AnchorTileIndex = static_cast<uint64>(Entity.tile_y) * Snapshot.MapWidth + Entity.tile_x;
+        const float* GroundZ = AnchorGroundHeights.Find(AnchorTileIndex);
+        if (!GroundZ) continue;
+        FNativeTownLabelCacheEntry CachedTown;
+        CachedTown.TownId = Entity.id;
+        CachedTown.WorldPosition = FVector((static_cast<float>(Entity.tile_x) + 0.5f) * TileSizeCm,
+            (static_cast<float>(Entity.tile_y) + 0.5f) * TileSizeCm, *GroundZ + 720.0f);
+        CachedTown.Label = FString::Printf(TEXT("%s (%u)"), *Name, Entity.metric_a);
+        NativeTownLabelCache.Add(MoveTemp(CachedTown));
+    }
+}
+
 void ATtdGameHud::DrawHUD()
 {
     Super::DrawHUD();
@@ -101,18 +265,22 @@ void ATtdGameHud::DrawHUD()
     if (WA && WA->IsNativeOpenTTDViewActive())
     {
         DrawNativeMapSigns(*WA);
-        UFont* Font = GEngine ? GEngine->GetSmallFont() : nullptr;
-        if (Font)
+        if (!TtdNativeHudVisibility::IsNativeTitle(WA->GetNativeOpenTTDSnapshot().NativeGameMode))
         {
-            DrawText(TEXT("LIVE OpenTTD 3D viewport | 1-6: rail | B: build road | V: road axis | R: remove rail | click: inspect/build | more actions in HUD menus"),
-                FLinearColor::White, 24.0f, 20.0f, Font, 1.25f, false);
-            if (!WA->GetLastToastMessage().IsEmpty())
+            DrawNativeTownViewportLabels(WA, PC);
+            UFont* Font = GEngine ? GEngine->GetSmallFont() : nullptr;
+            if (Font)
             {
-                DrawText(WA->GetLastToastMessage(), FLinearColor(1.0f, 0.84f, 0.35f), 24.0f, 50.0f, Font, 1.1f, false);
-            }
-            if (PC && !PC->GetSelectedDescription().IsEmpty())
-            {
-                DrawText(PC->GetSelectedDescription(), FLinearColor(0.80f, 0.90f, 1.0f), 24.0f, 78.0f, Font, 1.0f, false);
+                DrawText(TEXT("LIVE OpenTTD 3D viewport | 1-6: rail | B: build road | V: road axis | R: remove rail | click: inspect/build | more actions in HUD menus"),
+                    FLinearColor::White, 24.0f, 20.0f, Font, 1.25f, false);
+                if (!WA->GetLastToastMessage().IsEmpty())
+                {
+                    DrawText(WA->GetLastToastMessage(), FLinearColor(1.0f, 0.84f, 0.35f), 24.0f, 50.0f, Font, 1.1f, false);
+                }
+                if (PC && !PC->GetSelectedDescription().IsEmpty())
+                {
+                    DrawText(PC->GetSelectedDescription(), FLinearColor(0.80f, 0.90f, 1.0f), 24.0f, 78.0f, Font, 1.0f, false);
+                }
             }
         }
         return;

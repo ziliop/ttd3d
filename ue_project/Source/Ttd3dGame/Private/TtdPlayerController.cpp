@@ -1979,6 +1979,27 @@ void ATtdPlayerController::HandleLeftPressed()
                 }
             }
         }
+
+        if (const auto* GameHud = Cast<ATtdGameHud>(GetHUD()))
+        {
+            // Native town signs are clickable only in the ordinary inspect tool.
+            // Construction/removal, active Slate modals, and text entry retain
+            // their normal input paths.
+            if (!bRemoveMode && !bDraggingTool && !bQuitConfirmationModalActive && !IsSlateTextEntryFocused() &&
+                FSlateApplication::IsInitialized() && !FSlateApplication::Get().GetActiveModalWindow().IsValid())
+            {
+                FVector2D Mouse;
+                uint32 TownId = UINT32_MAX;
+                if (GetMousePosition(Mouse.X, Mouse.Y) &&
+                    GameHud->TryHitNativeTownViewportLabel(Mouse, WorldActor,
+                        WorldActor->GetNativeOpenTTDSnapshot().MapGeneration,
+                        WorldActor->GetNativeOpenTTDServerEpoch(), TownId))
+                {
+                    OpenNativeTownDetail(TownId, true);
+                    return;
+                }
+            }
+        }
     }
     if (!bHasHoverTile) return;
 

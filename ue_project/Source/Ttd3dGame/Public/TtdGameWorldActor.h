@@ -540,6 +540,7 @@ public:
     const TArray<Ttd3dBridge::ObjectSpecRecord>& GetNativeObjectSpecCatalog() const { return NativeObjectSpecCatalog; }
     bool IsNativeObjectSpecCatalogComplete() const { return bNativeObjectSpecCatalogLoaded; }
     uint32 GetNativeFleetSnapshotSerial() const { return NativeFleetSnapshotSerial; }
+    uint32 GetNativeRegionSnapshotSerial() const { return NativeRegionSnapshotSerial; }
     const TArray<Ttd3dBridge::RefitOptionRecord>& GetNativeRefitOptions(uint32 VehicleId) const { return NativeRefitOptionsVehicleId == VehicleId ? NativeRefitOptions : EmptyNativeRefitOptions; }
     const TArray<uint16>& GetNativeAutoReplaceCandidates(uint16 FromEngineId) const { return NativeAutoReplaceCandidatesFromEngine == FromEngineId ? NativeAutoReplaceCandidates : EmptyNativeAutoReplaceCandidates; }
     FString GetNativeAutoReplaceSourceName(uint16 FromEngineId) const { return NativeAutoReplaceCandidatesFromEngine == FromEngineId ? NativeAutoReplaceCandidatesSourceName : FString(); }
@@ -881,6 +882,7 @@ private:
     bool bNextNativeSnapshotIsFleet = false;
     bool bHasNativeFleetSnapshot = false;
     uint32 NativeFleetSnapshotSerial = 0;
+    uint32 NativeRegionSnapshotSerial = 0;
     int32 PendingNativeFileListType = -1;
     uint32 PendingNativeFileListOffset = 0;
     float NativeMapRetrySeconds = 0.0f;
