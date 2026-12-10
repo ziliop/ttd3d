@@ -9,7 +9,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
+#include <unordered_map>
 #include <vector>
 
 using Catch::Approx;
@@ -434,8 +436,10 @@ TEST_CASE("ProceduralModels ship and aircraft meshes have realistic tapered silh
         CHECK((b.max_y - b.min_y) > 940.0f);
         CHECK((b.max_y - b.min_y) < 1080.0f);
         CHECK(std::abs(b.min_y + b.max_y) < 1.0f);
-        CHECK(b.min_z >= 45.0f);
-        CHECK(b.min_z <= 62.0f);
+        // Landing-gear tire contact patches define the local ground plane (Z = 0); the
+        // nacelles stay well clear of it.
+        CHECK(b.min_z >= -0.01f);
+        CHECK(b.min_z <= 0.05f);
         CHECK(b.max_z >= 250.0f);
         CHECK(b.max_z <= 285.0f);
 
@@ -519,6 +523,287 @@ TEST_CASE("ProceduralModels ship and aircraft meshes have realistic tapered silh
         CHECK(has_port_nacelle);
         CHECK(has_starboard_nacelle);
     }
+}
+
+namespace {
+
+bool NearColor(const Vec3f& c, const Vec3f& ref, float tol = 0.012f) {
+    return std::abs(c.x - ref.x) <= tol && std::abs(c.y - ref.y) <= tol && std::abs(c.z - ref.z) <= tol;
+}
+
+bool MeshesBitIdentical(const MeshData& a, const MeshData& b) {
+    if (a.positions.size() != b.positions.size() || a.indices != b.indices) {
+        return false;
+    }
+    for (size_t i = 0; i < a.positions.size(); ++i) {
+        if (a.positions[i].x != b.positions[i].x || a.positions[i].y != b.positions[i].y ||
+            a.positions[i].z != b.positions[i].z || a.normals[i].x != b.normals[i].x ||
+            a.normals[i].y != b.normals[i].y || a.normals[i].z != b.normals[i].z ||
+            a.colors[i].x != b.colors[i].x || a.colors[i].y != b.colors[i].y ||
+            a.colors[i].z != b.colors[i].z) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// Structural validity: finite unit-normal vertices, in-range indices, non-degenerate triangles that
+/// are front-facing with respect to their vertex normals, and colors in [0, 1].
+size_t CountInvalidVesselVertices(const MeshData& m) {
+    size_t bad = 0u;
+    if (!m.IsValid() || m.positions.empty() || (m.indices.size() % 3u) != 0u ||
+        m.colors.size() != m.positions.size() || m.uvs.size() != m.positions.size()) {
+        return 1u;
+    }
+    for (size_t i = 0; i < m.positions.size(); ++i) {
+        const Vec3f& p = m.positions[i];
+        const Vec3f& c = m.colors[i];
+        const bool finite = std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) &&
+                            std::isfinite(m.normals[i].x) && std::isfinite(m.normals[i].y) &&
+                            std::isfinite(m.normals[i].z);
+        const bool unit = finite && std::abs(m.normals[i].Length() - 1.0f) < 1e-3f;
+        const bool color_ok = c.x >= 0.0f && c.x <= 1.0f && c.y >= 0.0f && c.y <= 1.0f && c.z >= 0.0f && c.z <= 1.0f;
+        if (!finite || !unit || !color_ok) {
+            ++bad;
+        }
+    }
+    for (size_t t = 0; t + 2u < m.indices.size(); t += 3u) {
+        if (m.indices[t] >= m.positions.size() || m.indices[t + 1u] >= m.positions.size() ||
+            m.indices[t + 2u] >= m.positions.size()) {
+            ++bad;
+            continue;
+        }
+        const Vec3f& p0 = m.positions[m.indices[t]];
+        const Vec3f& p1 = m.positions[m.indices[t + 1u]];
+        const Vec3f& p2 = m.positions[m.indices[t + 2u]];
+        const Vec3f cross = Vec3f::Cross(p2 - p0, p1 - p0);
+        const Vec3f n = m.normals[m.indices[t]] + m.normals[m.indices[t + 1u]] + m.normals[m.indices[t + 2u]];
+        if (cross.LengthSquared() <= 1e-6f || (cross.x * n.x + cross.y * n.y + cross.z * n.z) <= 0.0f) {
+            ++bad;
+        }
+    }
+    return bad;
+}
+
+/// Counts vertices whose Y-mirrored position has no counterpart within 0.25 cm (the pre-existing cockpit pane angles are mirrored to ~0.06 cm). Vertices for which
+/// `skip` returns true (intentionally handed parts such as pitched rotor blades) are ignored.
+template <typename SkipFn>
+std::vector<Vec3f> FindYMirrorMismatches(const MeshData& m, SkipFn&& skip) {
+    const auto cell = [](float v) { return static_cast<int64_t>(std::floor(v)); };
+    const auto key = [](int64_t x, int64_t y, int64_t z) { return (x + 4096) * 16777216LL + (y + 4096) * 4096LL + (z + 4096); };
+    std::unordered_map<int64_t, std::vector<size_t>> grid;
+    for (size_t i = 0; i < m.positions.size(); ++i) {
+        const Vec3f& p = m.positions[i];
+        grid[key(cell(p.x), cell(p.y), cell(p.z))].push_back(i);
+    }
+    std::vector<Vec3f> missing;
+    for (const Vec3f& p : m.positions) {
+        if (skip(p)) {
+            continue;
+        }
+        bool found = false;
+        for (int64_t dx = -1; dx <= 1 && !found; ++dx) {
+            for (int64_t dy = -1; dy <= 1 && !found; ++dy) {
+                for (int64_t dz = -1; dz <= 1 && !found; ++dz) {
+                    const auto it = grid.find(key(cell(p.x) + dx, cell(-p.y) + dy, cell(p.z) + dz));
+                    if (it == grid.end()) {
+                        continue;
+                    }
+                    for (size_t j : it->second) {
+                        const Vec3f& q = m.positions[j];
+                        if (std::abs(q.x - p.x) <= 0.25f && std::abs(q.y + p.y) <= 0.25f && std::abs(q.z - p.z) <= 0.25f) {
+                            found = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if (!found) {
+            missing.push_back(p);
+        }
+    }
+    return missing;
+}
+
+}  // namespace
+
+TEST_CASE("Vanilla ship mesh adds propulsion, bulbous bow, rails, sidelights and deck fittings deterministically",
+          "[presentation_3d][models][ship][vessels]") {
+    const MeshData ship = ProceduralModels::BuildShipMesh();
+    REQUIRE(CountInvalidVesselVertices(ship) == 0u);
+    CHECK(MeshesBitIdentical(ship, ProceduralModels::BuildShipMesh()));
+    CHECK(ship.indices.size() / 3u >= 3400u);
+    CHECK(ship.indices.size() / 3u <= 4200u);
+
+    const Vec3f bronze{0.74f, 0.54f, 0.22f};
+    const Vec3f nav_red{0.92f, 0.07f, 0.07f};
+    const Vec3f nav_green{0.06f, 0.82f, 0.22f};
+    const Vec3f funnel_red{0.80f, 0.16f, 0.12f};
+
+    float min_x = 1e9f, max_x = -1e9f, min_z = 1e9f;
+    size_t propeller_verts = 0u;
+    float propeller_reach = 0.0f;
+    float propeller_min_z = 1e9f;
+    size_t aft_appendage_verts = 0u;
+    bool aft_appendages_contained = true;
+    size_t rudder_verts = 0u;
+    size_t bulb_verts = 0u;
+    bool bulb_contained = true;
+    size_t red_light_verts = 0u;
+    size_t green_light_verts = 0u;
+    bool lights_on_correct_sides = true;
+    size_t roof_rail_verts = 0u;
+    size_t vent_verts = 0u;
+    for (size_t i = 0; i < ship.positions.size(); ++i) {
+        const Vec3f& p = ship.positions[i];
+        const Vec3f& c = ship.colors[i];
+        min_x = std::min(min_x, p.x);
+        max_x = std::max(max_x, p.x);
+        min_z = std::min(min_z, p.z);
+        if (NearColor(c, bronze) && p.x < -295.0f) {
+            ++propeller_verts;
+            propeller_min_z = std::min(propeller_min_z, p.z);
+            propeller_reach = std::max(propeller_reach, std::hypot(p.y, p.z - 46.0f));
+        }
+        if (p.x < -293.0f && p.z < 110.0f) {
+            ++aft_appendage_verts;
+            if (std::abs(p.y) > 24.0f || p.z > 82.0f || p.z < 24.0f) {
+                aft_appendages_contained = false;
+            }
+        }
+        if (p.x < -330.0f) {
+            ++rudder_verts;
+        }
+        if (p.x >= 322.0f && p.z < 47.0f) {
+            ++bulb_verts;
+            if (std::abs(p.y) > 12.0f || p.z < 33.0f) {
+                bulb_contained = false;
+            }
+        }
+        if (NearColor(c, nav_red)) {
+            ++red_light_verts;
+            if (p.y > -60.0f) lights_on_correct_sides = false;
+        }
+        if (NearColor(c, nav_green)) {
+            ++green_light_verts;
+            if (p.y < 60.0f) lights_on_correct_sides = false;
+        }
+        if (p.z >= 212.0f && p.z <= 226.0f && p.x >= -165.0f && p.x <= -95.0f && std::abs(p.y) >= 48.0f) {
+            ++roof_rail_verts;
+        }
+        if (NearColor(c, funnel_red) && p.x > -64.0f && p.x < -52.0f && std::abs(p.y) > 60.0f && p.z > 100.0f) {
+            ++vent_verts;
+        }
+    }
+
+    // Fully connected stern frame: hull transom -> shaft/horn -> propeller and rudder, all submerged or low.
+    CHECK(propeller_verts >= 100u);
+    CHECK(propeller_reach > 20.0f);
+    CHECK(propeller_reach < 23.0f);
+    CHECK(propeller_min_z >= 24.0f);
+    CHECK(aft_appendage_verts > 200u);
+    CHECK(aft_appendages_contained);
+    CHECK(rudder_verts >= 20u);
+    // Bulbous bow lies below the keel line and inside the bow entry width.
+    CHECK(bulb_verts >= 40u);
+    CHECK(bulb_contained);
+    // Red port / green starboard (OpenTTD ships and the aircraft in this file both use red on -Y).
+    CHECK(red_light_verts >= 20u);
+    CHECK(green_light_verts >= 20u);
+    CHECK(lights_on_correct_sides);
+    CHECK(roof_rail_verts >= 60u);
+    CHECK(vent_verts >= 40u);
+    // Hull envelope stays inside the established silhouette and the waterline-reference bounds.
+    CHECK(max_x - min_x < 740.0f);
+    CHECK(min_x >= -350.0f);
+    CHECK(max_x <= 356.0f);
+    CHECK(min_z >= 20.0f);
+    CHECK(min_z <= 35.0f);
+}
+
+TEST_CASE("Vanilla aircraft mesh adds ground-contact landing gear, doors, fan blades and beacons deterministically",
+          "[presentation_3d][models][aircraft][vessels]") {
+    const MeshData aircraft = ProceduralModels::BuildAircraftMesh();
+    REQUIRE(CountInvalidVesselVertices(aircraft) == 0u);
+    CHECK(MeshesBitIdentical(aircraft, ProceduralModels::BuildAircraftMesh()));
+    CHECK(aircraft.indices.size() / 3u >= 4400u);
+    CHECK(aircraft.indices.size() / 3u <= 5400u);
+
+    const Vec3f tire{0.07f, 0.07f, 0.08f};
+    const Vec3f door_frame{0.50f, 0.53f, 0.58f};
+    const Vec3f fan_blade{0.35f, 0.37f, 0.41f};
+    const Vec3f beacon_red{0.95f, 0.08f, 0.06f};
+
+    size_t nose_contact = 0u, port_contact = 0u, starboard_contact = 0u, stray_contact = 0u;
+    size_t tire_verts = 0u;
+    float gear_top_z = 0.0f;
+    size_t door_frame_fwd[2] = {0u, 0u};
+    size_t door_frame_aft[2] = {0u, 0u};
+    bool doors_hug_fuselage = true;
+    size_t fan_port = 0u, fan_starboard = 0u;
+    bool fan_blades_in_duct = true;
+    size_t top_beacon = 0u, belly_beacon = 0u;
+    for (size_t i = 0; i < aircraft.positions.size(); ++i) {
+        const Vec3f& p = aircraft.positions[i];
+        const Vec3f& c = aircraft.colors[i];
+        if (p.z < 0.05f) {
+            if (p.x > 195.0f && std::abs(p.y) < 20.0f) ++nose_contact;
+            else if (p.x > -10.0f && p.x < 70.0f && p.y < -60.0f) ++port_contact;
+            else if (p.x > -10.0f && p.x < 70.0f && p.y > 60.0f) ++starboard_contact;
+            else ++stray_contact;
+        }
+        if (NearColor(c, tire)) {
+            ++tire_verts;
+            gear_top_z = std::max(gear_top_z, p.z);
+        }
+        if (NearColor(c, door_frame) && p.z > 100.0f && p.z < 150.0f) {
+            const size_t side_index = (p.y > 0.0f) ? 1u : 0u;
+            if (p.x > 188.0f && p.x < 216.0f) ++door_frame_fwd[side_index];
+            if (p.x > -173.0f && p.x < -147.0f) ++door_frame_aft[side_index];
+            if (std::abs(p.y) < 25.0f || std::abs(p.y) > 47.0f) doors_hug_fuselage = false;
+        }
+        if (NearColor(c, fan_blade) && p.x > 106.0f && p.x < 112.0f) {
+            const float eng_y = (p.y < 0.0f) ? -195.0f : 195.0f;
+            const float r = std::hypot(p.y - eng_y, p.z - 78.0f);
+            if (p.y < 0.0f) ++fan_port; else ++fan_starboard;
+            if (r < 6.5f || r > 19.0f) fan_blades_in_duct = false;
+        }
+        if (NearColor(c, beacon_red)) {
+            if (p.z > 160.0f) ++top_beacon;
+            if (p.z < 90.0f) ++belly_beacon;
+        }
+    }
+
+    // Three distinct tire contact patches: one nose, one per main bogie; nothing else touches Z = 0.
+    CHECK(nose_contact >= 4u);
+    CHECK(port_contact >= 8u);
+    CHECK(starboard_contact >= 8u);
+    CHECK(port_contact == starboard_contact);
+    CHECK(stray_contact == 0u);
+    CHECK(tire_verts >= 400u);
+    // Wheels are small compared to the airframe: the fuselage belly stays far above them.
+    CHECK(gear_top_z < 40.0f);
+    // Doors sit on the skin of both sides, fore and aft.
+    for (size_t s = 0u; s < 2u; ++s) {
+        CHECK(door_frame_fwd[s] >= 8u);
+        CHECK(door_frame_aft[s] >= 8u);
+    }
+    CHECK(doors_hug_fuselage);
+    CHECK(fan_port >= 150u);
+    CHECK(fan_starboard == fan_port);
+    CHECK(fan_blades_in_duct);
+    CHECK(top_beacon >= 20u);
+    CHECK(belly_beacon >= 20u);
+
+    // The airframe is mirror-symmetric about its centerline apart from the handed rotor blades.
+    const std::vector<Vec3f> mismatches = FindYMirrorMismatches(aircraft, [](const Vec3f& p) {
+        return p.x > 106.0f && p.x < 112.0f && std::abs(std::abs(p.y) - 195.0f) < 20.0f && std::abs(p.z - 78.0f) < 20.0f;
+    });
+    if (!mismatches.empty()) {
+        UNSCOPED_INFO("first unmatched vertex: " << mismatches[0].x << ", " << mismatches[0].y << ", " << mismatches[0].z);
+    }
+    CHECK(mismatches.empty());
 }
 
 TEST_CASE("SimulationEngine handles BuildHQ, BuildRoad, BuildRoadDepot, and BuyRoadVehicle", "[sim_core][roads][hq]") {

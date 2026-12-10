@@ -2398,6 +2398,67 @@ MeshData ProceduralModels::BuildTruckMesh(uint8_t cargo_slot) {
     return m;
 }
 
+namespace {
+
+/// Convex hexahedron: p[0..3] is one quad ring and p[4..7] the matching ring on the
+/// opposite end. Every face is oriented away from the centroid, so thin blades and
+/// fittings stay front-facing regardless of their pitch or skew.
+void AppendHexahedron(MeshData& mesh, const std::array<Vec3f, 8>& p, const Vec3f& color) {
+    Vec3f centroid{0.0f, 0.0f, 0.0f};
+    for (const Vec3f& v : p) {
+        centroid = centroid + v;
+    }
+    centroid = centroid * 0.125f;
+    static constexpr std::array<std::array<int, 4>, 6> kFaces = {{
+        {{0, 1, 2, 3}}, {{4, 7, 6, 5}}, {{0, 1, 5, 4}},
+        {{1, 2, 6, 5}}, {{2, 3, 7, 6}}, {{3, 0, 4, 7}},
+    }};
+    for (const auto& f : kFaces) {
+        const Vec3f& a = p[static_cast<size_t>(f[0])];
+        const Vec3f& b = p[static_cast<size_t>(f[1])];
+        const Vec3f& c = p[static_cast<size_t>(f[2])];
+        const Vec3f& d = p[static_cast<size_t>(f[3])];
+        const Vec3f face_center = (a + b + c + d) * 0.25f;
+        AppendOrientedHullQuad(mesh, a, b, c, d, face_center - centroid, color);
+    }
+}
+
+/// Radial, tapered and pitched blades spinning about an axis parallel to +X (propeller
+/// and turbofan rotors). Blade k starts at `phase + k * 2pi / count`.
+void AppendRadialBlades(
+    MeshData& mesh,
+    const Vec3f& hub,
+    int count,
+    float phase,
+    float root_radius,
+    float tip_radius,
+    float root_half_width,
+    float tip_half_width,
+    float half_thickness,
+    float pitch,
+    const Vec3f& color) {
+    for (int k = 0; k < count; ++k) {
+        const float theta = phase + (2.0f * kPi) * static_cast<float>(k) / static_cast<float>(count);
+        const Vec3f radial{0.0f, std::cos(theta), std::sin(theta)};
+        const Vec3f tangent{0.0f, -std::sin(theta), std::cos(theta)};
+        const auto point = [&](float radius, float width, float thickness) -> Vec3f {
+            return hub + radial * radius + tangent * width + Vec3f{thickness + pitch * width, 0.0f, 0.0f};
+        };
+        AppendHexahedron(mesh, {{
+            point(root_radius, -root_half_width, -half_thickness),
+            point(root_radius, -root_half_width, half_thickness),
+            point(root_radius, root_half_width, half_thickness),
+            point(root_radius, root_half_width, -half_thickness),
+            point(tip_radius, -tip_half_width, -half_thickness),
+            point(tip_radius, -tip_half_width, half_thickness),
+            point(tip_radius, tip_half_width, half_thickness),
+            point(tip_radius, tip_half_width, -half_thickness),
+        }}, color);
+    }
+}
+
+}  // namespace
+
 MeshData ProceduralModels::BuildShipMesh() {
     MeshData m;
     const Vec3f hull_lower{0.58f, 0.16f, 0.14f};
@@ -2657,6 +2718,93 @@ MeshData ProceduralModels::BuildShipMesh() {
     AppendBox(m, {-124.0f, 0.0f, 256.0f}, {8.0f, 42.0f, 6.0f}, cabin);
     AppendCleanEllipsoid(m, {-134.0f, 0.0f, 280.0f}, {4.5f, 4.5f, 4.5f}, 8, 6, accent_gold);
 
+    // ---- Realism pass: bulbous bow, propulsion train, railings, navigation lights, deck fittings ----
+    const Vec3f bronze{0.74f, 0.54f, 0.22f};
+    const Vec3f nav_red{0.92f, 0.07f, 0.07f};
+    const Vec3f nav_green{0.06f, 0.82f, 0.22f};
+    const Vec3f ensign_red{0.72f, 0.10f, 0.14f};
+
+    // Bulbous bow below the waterline, forward of the fine entry.
+    AppendCleanEllipsoid(m, {308.0f, 0.0f, 44.0f}, {28.0f, 11.0f, 10.5f}, 16, 8, hull_lower);
+
+    // Stern propulsion: shaft boss, bronze hub and four pitched blades, plus a hung rudder on a horn
+    // that bridges from the transom so the appendages read as one connected stern frame.
+    AppendCylinderX(m, {-296.0f, 0.0f, 46.0f}, 4.6f, 12.0f, 10, hull_lower);
+    AppendCleanEllipsoid(m, {-306.0f, 0.0f, 46.0f}, {9.0f, 6.2f, 6.2f}, 10, 6, bronze);
+    AppendRadialBlades(m, {-303.0f, 0.0f, 46.0f}, 4, 0.5f, 5.0f, 21.0f, 4.6f, 2.8f, 1.1f, 0.45f, bronze);
+    AppendBox(m, {-304.0f, 0.0f, 78.0f}, {24.0f, 6.0f, 8.0f}, hull_lower);
+    const AirfoilSection rudder_top{{-316.0f, 0.0f, 80.0f}, 26.0f, 8.0f, {0.0f, 1.0f, 0.0f}, false};
+    const AirfoilSection rudder_bottom{{-314.0f, 0.0f, 26.0f}, 22.0f, 5.0f, {0.0f, 1.0f, 0.0f}, false};
+    AppendSweptAirfoil(m, rudder_top, rudder_bottom, hull_lower, true, true);
+
+    // Aft mooring winch with drum, and an ensign on a stern staff.
+    AppendBox(m, {-266.0f, 0.0f, 96.0f}, {20.0f, 34.0f, 14.0f}, steel_dark);
+    AppendCylinderY(m, {-266.0f, 0.0f, 109.0f}, 7.5f, 30.0f, 10, hatch_oxide);
+    AppendCylinderZ(m, {-283.0f, 0.0f, 98.0f}, 1.8f, 1.2f, 50.0f, 6, cabin_trim);
+    AppendBox(m, {-293.0f, 0.0f, 138.0f}, {20.0f, 1.6f, 12.0f}, ensign_red);
+    AppendBox(m, {-293.0f, 0.0f, 138.0f}, {20.0f, 1.9f, 3.5f}, cabin);
+
+    // Stanchion-and-rail guard rails (posts every ~17 cm, mid and top rails) on the wheelhouse roof
+    // and along both sides of the second accommodation tier.
+    const auto append_rail_run = [&](float ax, float ay, float bx, float by, float z, float height) {
+        const float len = std::sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay));
+        const int posts = std::max(1, static_cast<int>(std::ceil(len / 17.0f)));
+        for (int i = 0; i < posts; ++i) {
+            const float t = static_cast<float>(i) / static_cast<float>(posts);
+            AppendBox(m, {ax + (bx - ax) * t, ay + (by - ay) * t, z + height * 0.5f},
+                {1.8f, 1.8f, height}, cabin_trim);
+        }
+        const float cx = 0.5f * (ax + bx);
+        const float cy = 0.5f * (ay + by);
+        const float sx = std::abs(bx - ax) + 1.8f;
+        const float sy = std::abs(by - ay) + 1.8f;
+        AppendBox(m, {cx, cy, z + height}, {sx, sy, 1.6f}, cabin_trim);
+        AppendBox(m, {cx, cy, z + height * 0.5f}, {sx, sy, 1.2f}, cabin_trim);
+    };
+    append_rail_run(-163.0f, -50.0f, -97.0f, -50.0f, 212.5f, 11.0f);
+    append_rail_run(-97.0f, -50.0f, -97.0f, 50.0f, 212.5f, 11.0f);
+    append_rail_run(-97.0f, 50.0f, -163.0f, 50.0f, 212.5f, 11.0f);
+    append_rail_run(-163.0f, 50.0f, -163.0f, -50.0f, 212.5f, 11.0f);
+    for (float side : {-1.0f, 1.0f}) {
+        append_rail_run(-212.0f, side * 49.0f, -146.0f, side * 49.0f, 174.0f, 11.0f);
+    }
+
+    // Port (red) and starboard (green) sidelights on housings at the bridge wing ends.
+    for (float side : {-1.0f, 1.0f}) {
+        AppendBox(m, {-126.0f, side * 73.0f, 190.5f}, {8.0f, 7.0f, 5.0f}, steel_dark);
+        AppendCleanEllipsoid(m, {-126.0f, side * 73.0f, 194.0f}, {3.4f, 3.4f, 3.2f}, 8, 5,
+            (side < 0.0f) ? nav_red : nav_green);
+    }
+    // Roof radome and compass platform.
+    AppendCleanEllipsoid(m, {-152.0f, 30.0f, 220.0f}, {7.0f, 7.0f, 7.5f}, 10, 6, cabin);
+    AppendBox(m, {-152.0f, -30.0f, 215.0f}, {10.0f, 10.0f, 5.0f}, steel_dark);
+
+    // Superstructure windows and a weathertight door on the forward faces.
+    for (int w = -2; w <= 2; ++w) {
+        AppendBox(m, {-97.0f, static_cast<float>(w) * 18.0f, 158.0f}, {3.0f, 12.0f, 12.0f}, glass);
+    }
+    for (float wy : {-38.0f, -22.0f, 22.0f, 38.0f}) {
+        AppendBox(m, {-89.0f, wy, 118.0f}, {3.0f, 11.0f, 12.0f}, glass);
+    }
+    AppendBox(m, {-89.0f, 0.0f, 103.0f}, {3.0f, 14.0f, 26.0f}, steel_dark);
+
+    // Lifebuoy rings on the second tier sides and a load-line disc on the hull side.
+    for (float side : {-1.0f, 1.0f}) {
+        AppendCylinderY(m, {-118.0f, side * 51.5f, 150.0f}, 6.5f, 3.0f, 12, lifeboat_orange);
+        AppendCylinderY(m, {-118.0f, side * 52.0f, 150.0f}, 3.2f, 3.6f, 10, cabin);
+        AppendCylinderY(m, {-120.0f, side * 86.5f, 74.0f}, 7.0f, 2.4f, 12, cabin);
+    }
+
+    // Mushroom cargo-hold ventilators on both sides, and deck pipe runs on pipe supports.
+    for (float side : {-1.0f, 1.0f}) {
+        AppendCylinderZ(m, {-58.0f, side * 72.0f, 84.0f}, 5.5f, 5.0f, 24.0f, 10, funnel_red);
+        AppendCylinderZ(m, {-58.0f, side * 72.0f, 108.0f}, 6.0f, 11.0f, 8.0f, 10, funnel_red);
+        AppendCylinderX(m, {35.0f, side * 72.0f, 89.0f}, 2.8f, 230.0f, 8, steel_dark);
+        for (int s = 0; s < 6; ++s) {
+            AppendBox(m, {-70.0f + static_cast<float>(s) * 42.0f, side * 72.0f, 85.5f}, {4.0f, 5.0f, 7.0f}, steel_dark);
+        }
+    }
+
     // Raked maritime funnel aft of the bridge.
     AppendBox(m, {-196.0f, 0.0f, 174.0f}, {38.0f, 36.0f, 16.0f}, cabin);
     {
@@ -2760,6 +2908,59 @@ MeshData ProceduralModels::BuildAircraftMesh() {
         }
     }
 
+    // Conforming passenger doors, pitot probes, antennas, and anti-collision beacons.
+    const Vec3f beacon_red{0.95f, 0.08f, 0.06f};
+    const Vec3f door_frame{0.50f, 0.53f, 0.58f};
+    const auto fuselage_surface = [&](float x, float angle, float lift) -> Vec3f {
+        size_t ring = 0u;
+        while (ring + 2u < fuselage_rings.size() && x > fuselage_rings[ring + 1u].x) {
+            ++ring;
+        }
+        const LoftRingX& r0 = fuselage_rings[ring];
+        const LoftRingX& r1 = fuselage_rings[ring + 1u];
+        const float t = std::clamp((x - r0.x) / (r1.x - r0.x), 0.0f, 1.0f);
+        const Vec3f p0 = EvalLoftRingPoint(r0, angle);
+        const Vec3f p1 = EvalLoftRingPoint(r1, angle);
+        Vec3f p = p0 + (p1 - p0) * t;
+        p.x = x;
+        const float ry = std::max(1.0f, r0.radius_y + (r1.radius_y - r0.radius_y) * t);
+        const float ca = std::cos(angle);
+        const float sa = std::sin(angle);
+        const float rz = std::max(1.0f, (sa >= 0.0f)
+            ? r0.radius_z_top + (r1.radius_z_top - r0.radius_z_top) * t
+            : r0.radius_z_bot + (r1.radius_z_bot - r0.radius_z_bot) * t);
+        return p + Vec3f{0.0f, ca / ry, sa / rz}.Normalized() * lift;
+    };
+    const auto append_conformal_panel = [&](float x0, float x1, float a0, float a1, float lift, const Vec3f& col) {
+        constexpr int kStrips = 4;
+        for (int s = 0; s < kStrips; ++s) {
+            const float s0 = a0 + (a1 - a0) * static_cast<float>(s) / static_cast<float>(kStrips);
+            const float s1 = a0 + (a1 - a0) * static_cast<float>(s + 1) / static_cast<float>(kStrips);
+            const float mid = 0.5f * (s0 + s1);
+            AppendOrientedHullQuad(m,
+                fuselage_surface(x0, s0, lift), fuselage_surface(x1, s0, lift),
+                fuselage_surface(x1, s1, lift), fuselage_surface(x0, s1, lift),
+                Vec3f{0.0f, std::cos(mid), std::sin(mid)}, col);
+        }
+    };
+    for (float door_x : {202.0f, -160.0f}) {
+        for (float side : {-1.0f, 1.0f}) {
+            const float base = (side > 0.0f) ? 0.0f : kPi;
+            append_conformal_panel(door_x - 11.0f, door_x + 11.0f, base - 0.46f, base + 0.46f, 1.1f, door_frame);
+            append_conformal_panel(door_x - 9.4f, door_x + 9.4f, base - 0.40f, base + 0.40f, 1.7f, fuselage_top);
+            append_conformal_panel(door_x - 3.5f, door_x + 3.5f,
+                base + side * 0.12f - 0.08f, base + side * 0.12f + 0.08f, 2.3f, glass);
+        }
+    }
+    for (float side : {-1.0f, 1.0f}) {
+        AppendCylinderX(m, {278.0f, side * 30.5f, 118.0f}, 1.4f, 16.0f, 6, metal_bright);
+    }
+    AppendBox(m, {118.0f, 0.0f, 172.0f}, {12.0f, 2.0f, 16.0f}, fuselage_top);
+    AppendBox(m, {-60.0f, 0.0f, 170.0f}, {9.0f, 2.0f, 12.0f}, fuselage_top);
+    AppendBox(m, {150.0f, 0.0f, 78.0f}, {10.0f, 2.0f, 14.0f}, fuselage_belly);
+    AppendCleanEllipsoid(m, {20.0f, 0.0f, 164.0f}, {7.0f, 5.0f, 3.2f}, 8, 5, beacon_red);
+    AppendCleanEllipsoid(m, {-96.0f, 0.0f, 85.0f}, {7.0f, 5.0f, 3.2f}, 8, 5, beacon_red);
+
     // Swept, tapered, cambered main wings with dihedral, upturned winglets,
     // underwing flap-track fairings, and twin sculpted turbofan nacelles on swept pylons.
     for (float side : {-1.0f, 1.0f}) {
@@ -2824,10 +3025,53 @@ MeshData ProceduralModels::BuildAircraftMesh() {
             return metal_bright;      // Central intake spinner cone
         });
 
+        // Fourteen pitched, tapered turbofan blades on the recessed fan face.
+        AppendRadialBlades(m, {109.0f, eng_y, eng_z}, 14, 0.0f, 7.0f, 17.5f, 2.4f, 4.6f, 0.9f, 0.4f,
+            {0.35f, 0.37f, 0.41f});
+
         // Swept horizontal tailplane (elevator).
         const AirfoilSection hstab_root{{-216.0f, side * 12.0f, 144.0f}, 96.0f, 12.0f, {0.0f, 0.0f, 1.0f}, false};
         const AirfoilSection hstab_tip{{-300.0f, side * 184.0f, 155.0f}, 42.0f, 7.0f, {0.0f, 0.0f, 1.0f}, false};
         AppendSweptAirfoil(m, hstab_root, hstab_tip, wing_col, true, true);
+    }
+
+    // Tricycle landing gear: twin-wheel steerable nose leg with taxi light and gear doors, and
+    // four-wheel main bogies on oleo struts with drag stays. Tire contact patches sit on local Z = 0.
+    const Vec3f tire_black{0.07f, 0.07f, 0.08f};
+    const Vec3f wheel_hub{0.62f, 0.64f, 0.68f};
+    const auto append_gear_wheel = [&](const Vec3f& center, float radius, float width) {
+        AppendCylinderY(m, center, radius, width, 16, tire_black);
+        AppendCylinderY(m, center, radius * 0.55f, width + 2.0f, 10, wheel_hub);
+    };
+    {
+        constexpr float nose_x = 214.0f;
+        for (float side : {-1.0f, 1.0f}) {
+            append_gear_wheel({nose_x, side * 9.0f, 15.0f}, 15.0f, 9.0f);
+            AppendBox(m, {nose_x, side * 15.5f, 34.0f}, {4.0f, 3.0f, 38.0f}, metal_bright);
+            AppendBox(m, {nose_x + 2.0f, side * 15.0f, 70.0f}, {26.0f, 2.5f, 22.0f}, door_frame);
+        }
+        AppendCylinderY(m, {nose_x, 0.0f, 15.0f}, 2.4f, 34.0f, 8, metal_dark);
+        AppendBox(m, {nose_x, 0.0f, 52.0f}, {8.0f, 34.0f, 4.0f}, metal_bright);
+        AppendCylinderZ(m, {nose_x, 0.0f, 50.0f}, 3.0f, 3.0f, 14.0f, 8, metal_dark);
+        AppendCylinderZ(m, {nose_x, 0.0f, 54.0f}, 5.2f, 5.2f, 33.0f, 10, metal_bright);
+        AppendBox(m, {nose_x + 5.0f, 0.0f, 66.0f}, {4.0f, 6.0f, 5.0f}, {1.0f, 0.97f, 0.78f});
+    }
+    for (float side : {-1.0f, 1.0f}) {
+        constexpr float gear_x = 30.0f;
+        const float gear_y = side * 78.0f;
+        for (float axle_x : {gear_x - 22.0f, gear_x + 22.0f}) {
+            for (float wheel_dy : {-12.0f, 12.0f}) {
+                append_gear_wheel({axle_x, gear_y + wheel_dy, 19.0f}, 19.0f, 11.0f);
+            }
+            AppendCylinderY(m, {axle_x, gear_y, 19.0f}, 2.6f, 36.0f, 8, metal_dark);
+        }
+        AppendBox(m, {gear_x, gear_y, 23.0f}, {50.0f, 7.0f, 6.0f}, metal_dark);
+        AppendCylinderZ(m, {gear_x, gear_y, 24.0f}, 4.2f, 4.2f, 38.0f, 10, metal_bright);
+        AppendCylinderZ(m, {gear_x, gear_y, 60.0f}, 6.2f, 6.2f, 42.0f, 10, metal_dark);
+        const size_t stay_start = m.positions.size();
+        const Vec3f stay_pivot{gear_x, gear_y, 56.0f};
+        AppendCylinderZ(m, stay_pivot, 2.2f, 2.2f, 48.0f, 8, metal_dark);
+        RotateMeshRangeAroundY(m, stay_start, stay_pivot, 0.7f);
     }
 
     // Swept vertical tail fin (stabilizer + rudder) with dorsal fillet and livery stripe.
