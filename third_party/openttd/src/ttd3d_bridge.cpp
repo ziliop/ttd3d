@@ -1492,9 +1492,25 @@ void ProcessRailStationCommand(int32_t sequence, bool remove) noexcept
 		return;
 	}
 
+	const bool picker_origin = !remove &&
+		(((shared_state->request_argument & Ttd3dBridge::REQUEST_FLAG_JOIN_ADJACENT) != 0) || requested_station_id != UINT32_MAX);
+	const uint32_t expected_map_generation = shared_state->request_expected_map_generation;
+	if (picker_origin && (expected_map_generation == 0 || expected_map_generation != map_generation)) {
+		shared_state->command_error = Ttd3dBridge::RAIL_STATION_MAP_CHANGED;
+		PublishCommandResponse(sequence);
+		return;
+	}
+
+	const bool explicit_station_id = requested_station_id < UINT16_MAX &&
+		Station::GetIfValid(StationID{static_cast<uint16_t>(requested_station_id)}) != nullptr;
 	const bool valid_join_target = requested_station_id == UINT32_MAX ||
-		requested_station_id == Ttd3dBridge::RAIL_STATION_JOIN_CREATE_NEW || requested_station_id < UINT16_MAX;
-	if (valid_geometry && valid_join_target) {
+		requested_station_id == Ttd3dBridge::RAIL_STATION_JOIN_CREATE_NEW || explicit_station_id;
+	if (!valid_join_target) {
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		PublishCommandResponse(sequence);
+		return;
+	}
+	if (valid_geometry) {
 		const StationID station_to_join = !remove && requested_station_id == Ttd3dBridge::RAIL_STATION_JOIN_CREATE_NEW
 			? NEW_STATION
 			: (!remove && requested_station_id < UINT16_MAX ? StationID{static_cast<uint16_t>(requested_station_id)} : StationID::Invalid());
@@ -2567,6 +2583,13 @@ void ProcessQueryRailStationJoinCandidates(int32_t sequence) noexcept
 	shared_state->command_error = INVALID_STRING_ID.base();
 	shared_state->command_extra_error = INVALID_STRING_ID.base();
 	std::memset(shared_state->entities, 0, sizeof(shared_state->entities));
+	const uint32_t expected_map_generation = shared_state->request_expected_map_generation;
+	if (expected_map_generation == 0 || expected_map_generation != map_generation) {
+		shared_state->command_error = Ttd3dBridge::RAIL_STATION_MAP_CHANGED;
+		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::RailStationJoinCandidatesReady);
+		PublishCommandResponse(sequence);
+		return;
+	}
 	RailStationBridgeGeometry geometry;
 	const bool valid_geometry = TryDecodeRailStationBridgeGeometry(geometry);
 	if (_settings_game.station.distant_join_stations && valid_geometry && geometry.adjacent &&
@@ -2586,20 +2609,20 @@ void ProcessQueryRailStationJoinCandidates(int32_t sequence) noexcept
 		shared_state->command_result = 1;
 		for (StationID id : QueryRailStationJoinCandidates(geometry.area)) {
 			const Station *station = Station::Get(id);
-			if (shared_state->entity_count >= Ttd3dBridge::MAX_REGION_ENTITIES) continue;
-		auto &record = shared_state->entities[shared_state->entity_count++];
-		record.id = id.base();
-		record.parent_id = station->town != nullptr ? station->town->index.base() : UINT32_MAX;
-		record.metric_a = station->facilities.base();
-		record.kind = static_cast<uint8_t>(Ttd3dBridge::EntityKind::Station);
-		record.owner = station->owner.base();
-		record.tile_x = TileX(station->xy);
-		record.tile_y = TileY(station->xy);
-		const std::string_view name = station->GetCachedName();
-		const size_t length = std::min(name.size(), sizeof(record.name) - 1);
-		std::memcpy(record.name, name.data(), length);
-		++shared_state->entity_directory_total_count;
-	}
+			if (shared_state->entity_count >= Ttd3dBridge::MAX_REGION_ENTITIES) break;
+			auto &record = shared_state->entities[shared_state->entity_count++];
+			record.id = id.base();
+			record.parent_id = station->town != nullptr ? station->town->index.base() : UINT32_MAX;
+			record.metric_a = station->facilities.base();
+			record.kind = static_cast<uint8_t>(Ttd3dBridge::EntityKind::Station);
+			record.owner = station->owner.base();
+			record.tile_x = TileX(station->xy);
+			record.tile_y = TileY(station->xy);
+			const std::string_view name = station->GetCachedName();
+			const size_t length = std::min(name.size(), sizeof(record.name) - 1);
+			std::memcpy(record.name, name.data(), length);
+			++shared_state->entity_directory_total_count;
+		}
 	}
 	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::RailStationJoinCandidatesReady);
 	PublishCommandResponse(sequence);

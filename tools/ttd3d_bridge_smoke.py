@@ -979,11 +979,17 @@ class SharedState(ctypes.Structure):
         ("multiplayer_host_invite_code", ctypes.c_char * 64), ("multiplayer_host_error", ctypes.c_char * 128),
         ("request_host_config", MultiplayerHostConfigRecord),
         ("request_host_password", ctypes.c_char * 33),
+        ("request_expected_map_generation", ctypes.c_uint32),
     ]
 
 
-if ctypes.sizeof(SharedState) != 29214072:
-    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != {29214072}")
+if ctypes.sizeof(SharedState) != 29214080:
+    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != {29214080}")
+if SharedState.request_expected_map_generation.offset != 29214072:
+    raise RuntimeError(
+        f"Python expected-map-generation request offset is {SharedState.request_expected_map_generation.offset}, "
+        "expected 29214072"
+    )
 
 
 def validate_multiplayer_lobby_snapshot(state: SharedState) -> None:
@@ -1026,9 +1032,9 @@ def validate_multiplayer_lobby_snapshot(state: SharedState) -> None:
         previous_sequence = row.sequence
 
 
-MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v162.RailStationJoin"
-REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v162.RailStationJoin.RequestMutex"
-SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v162.RailStationJoin.ServerMutex"
+MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v162.RailStationJoinMapFence"
+REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v162.RailStationJoinMapFence.RequestMutex"
+SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v162.RailStationJoinMapFence.ServerMutex"
 FILE_MAP_ALL_ACCESS = 0xF001F
 EXPECTED_MAGIC = 0x33445454
 EXPECTED_VERSION = 162
@@ -1045,6 +1051,7 @@ HOUSE_STADIUM = 0x20
 HOUSE_CHURCH = 0x40
 NETWORK_COMMAND_NOT_SUPPORTED = 0xFFFFFFFE
 INVALID_REQUEST = 0xFFFFFFFB
+RAIL_STATION_MAP_CHANGED = 0xFFFFFFFA
 
 
 def main() -> int:
@@ -2900,7 +2907,7 @@ RegisterGS(Ttd3dSmokeGS());
             first_tile_info = (tile.x, tile.y, tile.tile_type, tile.slope)
             single_rail_tile = (build_tile.x, build_tile.y)
 
-            def request_command(kind: int, argument: int, x: int, y: int, end_x: int | None = None, end_y: int | None = None, filename: str | None = None, command_width: int | None = None, command_height: int | None = None, command_new_game_options: dict[str, int] | None = None, setting_name: str | None = None, setting_string_value: str | None = None, directory: str | None = None, timeout_seconds: float = 5.0, station_id: int = 0xFFFFFFFF, expected_status: int = 4) -> tuple[int, int, int, int]:
+            def request_command(kind: int, argument: int, x: int, y: int, end_x: int | None = None, end_y: int | None = None, filename: str | None = None, command_width: int | None = None, command_height: int | None = None, command_new_game_options: dict[str, int] | None = None, setting_name: str | None = None, setting_string_value: str | None = None, directory: str | None = None, timeout_seconds: float = 5.0, station_id: int = 0xFFFFFFFF, expected_status: int = 4, expected_map_generation: int = 0) -> tuple[int, int, int, int]:
                 nonlocal sequence
                 mutex_result = kernel32.WaitForSingleObject(request_mutex, 0)
                 if mutex_result not in (0, 0x80):
@@ -2914,6 +2921,7 @@ RegisterGS(Ttd3dSmokeGS());
                 state.request_height = (y if end_y is None else end_y) if command_height is None else command_height
                 state.request_argument = argument
                 state.request_station_id = station_id
+                state.request_expected_map_generation = expected_map_generation
                 state.request_filename = filename.encode("utf-8") if filename else b""
                 state.request_file_directory = directory.encode("utf-8") if directory else b""
                 state.request_game_option_name = setting_name.encode("utf-8") if setting_name else b""
@@ -6452,6 +6460,7 @@ RegisterGS(Ttd3dSmokeGS());
                 directory_station = next((row for row in directory_rows if row.kind == 1 and row.id == built_station_id), None)
                 if directory_station is None or (directory_station.tile_x, directory_station.tile_y) != (built_station.tile_x, built_station.tile_y):
                     raise RuntimeError(f"Map-wide native station directory omitted or mislocated station id={built_station_id}; total={directory_total}, rows={len(directory_rows)}, region=({built_station.tile_x},{built_station.tile_y},{bytes(built_station.name)!r}), directory={None if directory_station is None else (directory_station.tile_x, directory_station.tile_y, bytes(directory_station.name))}")
+                station_map_generation = state.map_generation
 
                 # The join picker must expose the exact native nearby/spread candidate set,
                 # and its quote/probe path must remain read-only.
@@ -6470,7 +6479,8 @@ RegisterGS(Ttd3dSmokeGS());
                 join_candidate_ids = []
                 for tile in nearby_clear_tiles:
                     candidate_result, candidate_error, _, _ = request_command(
-                        135, join_probe_argument, tile.x, tile.y, tile.x, tile.y, expected_status=23)
+                        135, join_probe_argument, tile.x, tile.y, tile.x, tile.y, expected_status=23,
+                        expected_map_generation=station_map_generation)
                     candidate_rows = [row for row in state.entities[:state.entity_count]
                         if row.kind == 1]
                     candidate_ids = [row.id for row in candidate_rows]
@@ -6483,7 +6493,8 @@ RegisterGS(Ttd3dSmokeGS());
                 if any(row.owner != state.local_company for row in candidate_rows):
                     raise RuntimeError("Native rail-station picker returned a station not owned by the local company")
                 create_new_result, create_new_error, _, _ = request_command(
-                    10, join_probe_argument, *join_site, *join_site, station_id=0xFFFFFFFE)
+                    10, join_probe_argument, *join_site, *join_site, station_id=0xFFFFFFFE,
+                    expected_map_generation=station_map_generation)
                 if create_new_result != 1:
                     raise RuntimeError(f"Native picker Create new station choice failed: {create_new_result}/{create_new_error}")
                 request_snapshot()
@@ -6503,7 +6514,7 @@ RegisterGS(Ttd3dSmokeGS());
                 station_quote_cash_before = state.company_money
                 join_quote_result, join_quote_error, join_quote_cost, _ = request_command(
                     10, join_probe_argument | (1 << 16), *join_site, *join_site,
-                    station_id=built_station_id)
+                    station_id=built_station_id, expected_map_generation=station_map_generation)
                 if join_quote_result != 1 or join_quote_cost <= 0:
                     raise RuntimeError(f"Native explicit station-join quote failed: {join_quote_result}/{join_quote_error}/{join_quote_cost}")
                 request_snapshot()
@@ -6512,7 +6523,8 @@ RegisterGS(Ttd3dSmokeGS());
                 if state.company_money != station_quote_cash_before or join_site_after_quote is None or join_site_after_quote.tile_type != 0:
                     raise RuntimeError("Explicit station-join QueryCost mutated map tiles or company cash")
                 invalid_join_result, _, _, _ = request_command(
-                    10, join_probe_argument, *join_site, *join_site, station_id=0xFFFF)
+                    10, join_probe_argument, *join_site, *join_site, station_id=0xFFFF,
+                    expected_map_generation=station_map_generation)
                 if invalid_join_result != 0:
                     raise RuntimeError("Native rail-station build accepted an invalid selected StationID")
                 request_snapshot()
@@ -6521,25 +6533,44 @@ RegisterGS(Ttd3dSmokeGS());
                 if unchanged_join_site is None or unchanged_join_site.tile_type != 0 or state.company_money != station_quote_cash_before:
                     raise RuntimeError("Rejected invalid StationID changed map tiles or company cash")
 
+                for reserved_station_id in (0xFFFC, 0xFFFD, 0xFFFE, 0x10000):
+                    reserved_result, reserved_error, _, _ = request_command(
+                        10, join_probe_argument, *join_site, *join_site, station_id=reserved_station_id,
+                        expected_map_generation=station_map_generation)
+                    if reserved_result != 0 or reserved_error != INVALID_REQUEST:
+                        raise RuntimeError(
+                            f"Native rail-station bridge accepted reserved/invalid StationID "
+                            f"{reserved_station_id:#x}: result={reserved_result}, error={reserved_error:#x}"
+                        )
+                    request_snapshot()
+                    unchanged_reserved_site = next((item for item in state.tiles[:state.tile_count]
+                        if (item.x, item.y) == join_site), None)
+                    if (unchanged_reserved_site is None or unchanged_reserved_site.tile_type != 0 or
+                            state.company_money != station_quote_cash_before):
+                        raise RuntimeError(
+                            f"Rejected reserved/invalid StationID {reserved_station_id:#x} mutated map or cash"
+                        )
+
                 distant_tile = next((tile for tile in state.tiles[:state.tile_count]
                     if (tile.x, tile.y) == second_station_pair[0] and tile.tile_type == 0 and tile.slope == 0), None)
                 if distant_tile is None:
                     raise RuntimeError("Spread-limit fixture tile was not clear before station joining checks")
                 distant_candidates_result, _, _, _ = request_command(
                     135, join_probe_argument, distant_tile.x, distant_tile.y, distant_tile.x, distant_tile.y,
-                    expected_status=23)
+                    expected_status=23, expected_map_generation=station_map_generation)
                 distant_candidate_ids = [row.id for row in state.entities[:state.entity_count] if row.kind == 1]
                 if distant_candidates_result != 1 or built_station_id in distant_candidate_ids:
                     raise RuntimeError("Native station picker exposed a target outside classic station spread")
                 spread_reject_result, _, _, _ = request_command(
                     10, join_probe_argument, distant_tile.x, distant_tile.y, distant_tile.x, distant_tile.y,
-                    station_id=built_station_id)
+                    station_id=built_station_id, expected_map_generation=station_map_generation)
                 if spread_reject_result != 0:
                     raise RuntimeError("Native rail-station command accepted a distant join beyond station spread")
 
                 join_build_argument = 2 | (1 << 17)
                 join_build_result, join_build_error, join_build_cost, _ = request_command(
-                    10, join_build_argument, *join_site, *join_site, station_id=built_station_id)
+                    10, join_build_argument, *join_site, *join_site, station_id=built_station_id,
+                    expected_map_generation=station_map_generation)
                 if join_build_result != 1 or join_build_cost <= 0:
                     raise RuntimeError(f"OpenTTD rejected native selected-station join: {join_build_result}/{join_build_error}/{join_build_cost}")
                 request_snapshot()
@@ -6579,18 +6610,21 @@ RegisterGS(Ttd3dSmokeGS());
                 fallback_site = None
                 for tile in fallback_sites:
                     candidate_result, _, _, _ = request_command(
-                        135, join_probe_argument, tile.x, tile.y, tile.x, tile.y, expected_status=23)
+                        135, join_probe_argument, tile.x, tile.y, tile.x, tile.y, expected_status=23,
+                        expected_map_generation=station_map_generation)
                     if candidate_result == 0:
                         fallback_site = (tile.x, tile.y)
                         break
                 if fallback_site is None:
                     raise RuntimeError("Disabled distant station joining did not select classic no-picker fallback")
                 disabled_target_result, _, _, _ = request_command(
-                    10, join_build_argument, *fallback_site, *fallback_site, station_id=built_station_id)
+                    10, join_build_argument, *fallback_site, *fallback_site, station_id=built_station_id,
+                    expected_map_generation=station_map_generation)
                 if disabled_target_result != 0:
                     raise RuntimeError("Native rail-station command accepted an explicit StationID with distant joining disabled")
                 new_station_result, new_station_error, _, _ = request_command(
-                    10, join_build_argument, *fallback_site, *fallback_site)
+                    10, join_build_argument, *fallback_site, *fallback_site,
+                    expected_map_generation=station_map_generation)
                 if new_station_result != 1:
                     raise RuntimeError(f"Ctrl build with distant joining disabled failed classic new-station fallback: {new_station_error}")
                 request_snapshot()
@@ -8372,6 +8406,7 @@ RegisterGS(Ttd3dSmokeGS());
                     raise RuntimeError("Named native load did not restore authoritative rail state")
 
                 previous_generation = state.map_generation
+                previous_server_epoch = state.server_epoch
                 invalid_new_game_result, invalid_new_game_error, _, _ = request_command(56, 0, 5, 8)
                 if invalid_new_game_result != 0 or invalid_new_game_error != INVALID_REQUEST:
                     raise RuntimeError(f"Native new-game minimum-size rejection mismatch: result={invalid_new_game_result}, error={invalid_new_game_error:#x}, request=5x8, protocol={state.version}")
@@ -8534,6 +8569,8 @@ RegisterGS(Ttd3dSmokeGS());
                         continue
                 if state.map_generation == previous_generation or state.tile_count == 0:
                     raise TimeoutError("OpenTTD did not publish a new authoritative map after StartNewGame")
+                if state.server_epoch != previous_server_epoch:
+                    raise RuntimeError("Map replacement unexpectedly changed the helper server epoch in the replay fixture")
                 if state.calendar_year < 1900 or state.company_valid == 0:
                     raise RuntimeError("New random game did not publish its native date/company state")
                 if (state.map_width, state.map_height, state.native_landscape) != (128, 128, 1):
@@ -8541,6 +8578,51 @@ RegisterGS(Ttd3dSmokeGS());
                         f"Native new-game settings were not applied: map={state.map_width}x{state.map_height}, "
                         f"landscape={state.native_landscape}"
                     )
+                stale_station_site = next((tile for tile in state.tiles[:state.tile_count]
+                    if tile.tile_type == 0 and tile.slope == 0), None)
+                if stale_station_site is None:
+                    raise RuntimeError("Stale picker replay fixture could not find clear flat terrain after map replacement")
+                stale_station_point = (stale_station_site.x, stale_station_site.y)
+                stale_station_before = TileRecord.from_buffer_copy(bytes(stale_station_site))
+                stale_station_cash = state.company_money
+                stale_station_generation = previous_generation
+                current_station_generation = state.map_generation
+                stale_picker_argument = 2 | (1 << 17)
+                stale_picker_result, stale_picker_error, _, _ = request_command(
+                    135, stale_picker_argument, *stale_station_point, *stale_station_point,
+                    expected_status=23, expected_map_generation=stale_station_generation)
+                if (stale_picker_result != 0 or stale_picker_error != RAIL_STATION_MAP_CHANGED or
+                        state.entity_count != 0 or state.map_generation != current_station_generation or
+                        state.server_epoch != previous_server_epoch):
+                    raise RuntimeError(
+                        "Native station candidate probe accepted a generation captured before map replacement "
+                        f"or lost its same-epoch fence: result={stale_picker_result}, error={stale_picker_error:#x}, "
+                        f"generation={state.map_generation}, epoch={state.server_epoch}"
+                    )
+                for stale_quote_only in (True, False):
+                    stale_argument = stale_picker_argument | ((1 << 16) if stale_quote_only else 0)
+                    stale_result, stale_error, _, _ = request_command(
+                        10, stale_argument, *stale_station_point, *stale_station_point,
+                        station_id=0xFFFFFFFE, expected_map_generation=stale_station_generation)
+                    if stale_result != 0 or stale_error != RAIL_STATION_MAP_CHANGED:
+                        raise RuntimeError(
+                            f"Native station {'quote' if stale_quote_only else 'build'} replay was not fenced "
+                            f"after map replacement: result={stale_result}, error={stale_error:#x}"
+                        )
+                    request_snapshot(*stale_station_point)
+                    stale_station_after = next((tile for tile in state.tiles[:state.tile_count]
+                        if (tile.x, tile.y) == stale_station_point), None)
+                    if (stale_station_after is None or tile_record_fields_differ(stale_station_before, stale_station_after) or
+                            state.company_money != stale_station_cash or state.map_generation != current_station_generation or
+                            state.server_epoch != previous_server_epoch):
+                        raise RuntimeError(
+                            f"Rejected stale station {'quote' if stale_quote_only else 'build'} mutated map/cash "
+                            "or changed the same helper epoch"
+                        )
+                print(
+                    f"PASS: stale native station probe/quote/build captured at map generation {stale_station_generation} "
+                    f"were rejected after replacement to {current_station_generation} without changing helper epoch {previous_server_epoch}"
+                )
                 if (state.native_land_generator, state.native_tgen_smoothness, state.native_terrain_variety) != (1, 1, 2):
                     raise RuntimeError("OpenTTD did not retain the requested native generator/smoothness/variety settings")
                 custom_settings = (state.native_number_towns, state.native_custom_town_number,
