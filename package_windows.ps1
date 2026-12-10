@@ -4,14 +4,16 @@ $workspaceRoot = $PSScriptRoot
 $engineRoot = "D:\Program Files\Epic Games\UE_5.6\Engine"
 $buildTarget = Join-Path $engineRoot "Build\BatchFiles\Build.bat"
 $runUat = Join-Path $engineRoot "Build\BatchFiles\RunUAT.bat"
+$unrealEditor = Join-Path $engineRoot "Binaries\Win64\UnrealEditor.exe"
 $project = Join-Path $workspaceRoot "ue_project\Ttd3dGame.uproject"
 $nativeBuild = Join-Path $workspaceRoot "tools\build_openttd_windows.ps1"
 $nativeRuntime = Join-Path $workspaceRoot "build\openttd-runtime\Release"
 $installedBaseSet = "D:\Program Files\OpenTTD\baseset"
-$archive = Join-Path $workspaceRoot "dist\Windows"
+$archiveRoot = Join-Path $workspaceRoot "dist"
+$archive = Join-Path $archiveRoot "Windows"
 $nativePackage = Join-Path $archive "OpenTTD"
 
-foreach ($required in @($buildTarget, $runUat, $project, $nativeBuild)) {
+foreach ($required in @($buildTarget, $runUat, $unrealEditor, $project, $nativeBuild)) {
     if (-not (Test-Path -LiteralPath $required)) { throw "Required packaging input not found: $required" }
 }
 
@@ -24,9 +26,13 @@ if (-not (Test-Path -LiteralPath (Join-Path $nativeRuntime "openttd.exe"))) {
 & $buildTarget Ttd3dGame Win64 Development "-Project=$project" -WaitMutex
 if ($LASTEXITCODE -ne 0) { throw "Unreal game build failed with exit code $LASTEXITCODE" }
 
+& $buildTarget Ttd3dGameEditor Win64 Development "-Project=$project" -WaitMutex
+if ($LASTEXITCODE -ne 0) { throw "Unreal editor build failed with exit code $LASTEXITCODE" }
+
 & $runUat BuildCookRun `
     "-project=$project" -noP4 -platform=Win64 -clientconfig=Development `
-    -noBuild -cook -stage -pak -archive "-archivedirectory=$archive" -utf8output
+    -noBuild -cook -stage -pak -archive "-archivedirectory=$archiveRoot" `
+    "-unrealexe=$unrealEditor" -utf8output -unattended
 if ($LASTEXITCODE -ne 0) { throw "Unreal packaging failed with exit code $LASTEXITCODE" }
 
 New-Item -ItemType Directory -Path $nativePackage -Force | Out-Null
@@ -47,4 +53,15 @@ if (Test-Path -LiteralPath $installedBaseSet) {
     Write-Warning "No local OpenTTD base set found at $installedBaseSet. The packaged helper will need base-set files from its normal user data path."
 }
 
+$requiredPackageFiles = @(
+    (Join-Path $archive "Ttd3dGame.exe"),
+    (Join-Path $archive "Ttd3dGame\Binaries\Win64\Ttd3dGame.exe"),
+    (Join-Path $archive "Ttd3dGame\Content\Paks\Ttd3dGame-Windows.pak"),
+    (Join-Path $nativePackage "openttd.exe")
+)
+foreach ($required in $requiredPackageFiles) {
+    if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
+        throw "Packaged output is missing an expected bootstrap, project, or OpenTTD sidecar file under $archive`: $required"
+    }
+}
 Write-Host "Packaged TTD3D and its matching OpenTTD runtime to $archive"
