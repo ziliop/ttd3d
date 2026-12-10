@@ -569,6 +569,7 @@ protected:
     void LoadNativeTransparency();
     void SaveNativeTransparency() const;
     void ApplyNativeTransparency();
+    void RefreshNativeTransparencyMode();
     void RebuildTerrainMesh();
     void RebuildStaticWorldMarkers();
     void RebuildTrackMeshIfNeeded();

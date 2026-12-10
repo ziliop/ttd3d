@@ -1986,6 +1986,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 bNativeRuntimeStateSeen = true;
             }
             if (!bNativeOpenTTDViewActive) SetNativeOpenTTDViewActive();
+            RefreshNativeTransparencyMode();
             if (NewSnapshot.NativeGameMode == 0)
             {
                 if (ATtdPlayerController* PC = Cast<ATtdPlayerController>(GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr))
@@ -2328,6 +2329,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 if (ATtdPlayerController* PC = Cast<ATtdPlayerController>(GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr))
                     PC->bShowGameMenu = true;
             }
+            RefreshNativeTransparencyMode();
             if (NewHash != NativeTileHash)
             {
                 RebuildNativeOpenTTDWorld();
@@ -4482,6 +4484,12 @@ void ATtdGameWorldActor::ToggleUnlockedNativeTransparency()
     ApplyNativeTransparency();
 }
 
+void ATtdGameWorldActor::RefreshNativeTransparencyMode()
+{
+    const bool bAllowInScene = IsNativeOpenTTDViewActive() && !IsNativeMainMenu();
+    if (bNativeTransparencyAppliedInGame != bAllowInScene) ApplyNativeTransparency();
+}
+
 void ATtdGameWorldActor::ApplyNativeTransparency()
 {
     bNativeTransparencyAppliedInGame = IsNativeOpenTTDViewActive() && !IsNativeMainMenu();
@@ -4554,8 +4562,6 @@ void ATtdGameWorldActor::RebuildTerrainMesh()
 
 void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
 {
-    if (bNativeTransparencyAppliedInGame != !IsNativeMainMenu()) ApplyNativeTransparency();
-
     NativeTerrainMesh.Clear();
     NativeWaterMesh.Clear();
     NativeTrackMesh.Clear();
