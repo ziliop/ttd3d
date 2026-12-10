@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <vector>
 
 using namespace ttd3d::presentation;
 
@@ -41,6 +42,17 @@ Ttd3dBridge::TileRecord Road(uint16_t x, uint16_t y, uint32_t town_id, bool depo
 	record.tile_type = 2;
 	record.feature_flags = depot ? 0x10u : 0u;
 	record.parent_id = kStartupRoadHasTownFlag | town_id;
+	return record;
+}
+
+Ttd3dBridge::NativeEntityRecord Facility(uint32_t id, uint32_t town_id, Ttd3dBridge::EntityKind kind, int32_t x, int32_t y)
+{
+	Ttd3dBridge::NativeEntityRecord record{};
+	record.id = id;
+	record.parent_id = town_id;
+	record.kind = static_cast<uint8_t>(kind);
+	record.tile_x = x;
+	record.tile_y = y;
 	return record;
 }
 } // namespace
@@ -135,4 +147,93 @@ TEST_CASE("startup camera arm fits bounds and responds to viewport shape", "[pre
 	CHECK(ComputeStartupArmLength({0, 0, 0, 100000, 100000, 100000}, -45, -38, 90, 1.7, 1500, 26000) == 26000);
 	CHECK(ComputeStartupArmLength({0, 0, 0, 100000, 100000, 100000}, -45, -38, 90, 1.7, 1500, 20000000) < 20000000);
 	CHECK(ComputeStartupArmLength({0, 0, 0, -1, -1, -1}, -45, -38, 90, 1.7, 1500, 26000) == 1500);
+}
+
+TEST_CASE("native startup frame prefers an observable settlement over a larger poorly represented town", "[presentation_3d][startup_framing]")
+{
+	const std::array entities = {
+		Town(10, 128, 128, 4000, 40),
+		Town(20, 60, 60, 1200, 20),
+		Facility(200, 20, Ttd3dBridge::EntityKind::Station, 62, 60),
+	};
+	std::vector<Ttd3dBridge::TileRecord> tiles;
+	for (uint16_t i = 0; i < 12; ++i) {
+		tiles.push_back(House(static_cast<uint16_t>(56 + (i % 4)), static_cast<uint16_t>(58 + (i / 4)), 20));
+	}
+	for (uint16_t i = 0; i < 6; ++i) {
+		tiles.push_back(Road(static_cast<uint16_t>(57 + i), 61, 20));
+	}
+
+	const NativeStartupFrame frame = SelectNativeStartupFrame(entities, tiles, 256, 256);
+	REQUIRE(frame.valid);
+	CHECK(frame.town_id == 20);
+	CHECK(frame.town_score == 16100);
+	CHECK(frame.focus_x > 50.0);
+	CHECK(frame.focus_x < 70.0);
+	CHECK(frame.focus_y > 50.0);
+	CHECK(frame.focus_y < 70.0);
+}
+
+TEST_CASE("native startup evidence counts nearby facilities but ignores depots and distant facilities", "[presentation_3d][startup_framing]")
+{
+	const std::array entities = {
+		Town(10, 32, 64, 1000, 20),
+		Town(20, 96, 64, 1000, 20),
+		Facility(101, 10, Ttd3dBridge::EntityKind::Industry, 120, 120),
+		Facility(201, 20, Ttd3dBridge::EntityKind::Station, 98, 64),
+	};
+	const std::array tiles = {
+		House(31, 64, 10),
+		House(33, 64, 10),
+		Road(32, 63, 10),
+		Road(32, 65, 10),
+		Road(34, 64, 10, true),
+		Road(35, 64, 10, true),
+		House(95, 64, 20),
+		House(97, 64, 20),
+		Road(96, 63, 20),
+		Road(96, 65, 20),
+	};
+
+	const NativeStartupFrame frame = SelectNativeStartupFrame(entities, tiles, 128, 128);
+	REQUIRE(frame.valid);
+	CHECK(frame.town_id == 20);
+	CHECK(frame.town_score == 10300);
+}
+
+TEST_CASE("native startup evidence bonus is bounded and preserves deterministic ties", "[presentation_3d][startup_framing]")
+{
+	const std::array bounded_entities = {
+		Town(1, 50, 50, 10000, 100),
+		Town(2, 180, 180, 500, 10),
+	};
+	std::vector<Ttd3dBridge::TileRecord> bounded_tiles;
+	for (uint16_t i = 0; i < 10; ++i) {
+		bounded_tiles.push_back(House(static_cast<uint16_t>(48 + i), 50, 1));
+		bounded_tiles.push_back(Road(static_cast<uint16_t>(48 + i), 51, 1));
+		bounded_tiles.push_back(House(static_cast<uint16_t>(178 + i), 180, 2));
+	}
+	for (uint16_t i = 0; i < 120; ++i) {
+		bounded_tiles.push_back(Road(static_cast<uint16_t>(120 + (i % 60)), static_cast<uint16_t>(181 + (i / 60)), 2));
+	}
+	const NativeStartupFrame bounded_frame = SelectNativeStartupFrame(bounded_entities, bounded_tiles, 256, 256);
+	REQUIRE(bounded_frame.valid);
+	CHECK(bounded_frame.town_id == 1);
+
+	const std::array tied_entities = {
+		Town(15, 60, 64, 800, 16),
+		Town(6, 68, 64, 800, 16),
+		Facility(301, 15, Ttd3dBridge::EntityKind::Station, 61, 64),
+		Facility(302, 6, Ttd3dBridge::EntityKind::Station, 69, 64),
+	};
+	const std::array tied_tiles = {
+		House(60, 63, 15),
+		Road(60, 65, 15),
+		House(68, 63, 6),
+		Road(68, 65, 6),
+	};
+	const NativeStartupFrame tied_frame = SelectNativeStartupFrame(tied_entities, tied_tiles, 128, 128);
+	REQUIRE(tied_frame.valid);
+	CHECK(tied_frame.town_id == 6);
+	CHECK(tied_frame.town_score == 8450);
 }
