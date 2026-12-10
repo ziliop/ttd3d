@@ -72,6 +72,7 @@ extern void TTD3DSetScenarioEditorRandomLand(bool random_land);
 #include "station_map.h"
 #include "station_cmd.h"
 #include "station_gui.h"
+#include "waypoint_base.h"
 #include "waypoint_cmd.h"
 #include "water_cmd.h"
 #include "ship_cmd.h"
@@ -137,6 +138,7 @@ extern void TTD3DSetScenarioEditorRandomLand(bool random_land);
 #include "economy_func.h"
 
 #include <array>
+#include <bitset>
 #include <chrono>
 #include <limits>
 #include <unordered_set>
@@ -4750,6 +4752,43 @@ void PublishTileCatenary(TileIndex index, Ttd3dBridge::TileRecord &out)
 	}
 }
 
+bool IsWaypointLabelStationType(StationType type) noexcept
+{
+	return type == StationType::RailWaypoint || type == StationType::RoadWaypoint || type == StationType::Buoy;
+}
+
+void PublishRegionWaypoints(Ttd3dBridge::SharedState &state, uint32_t tile_count) noexcept
+{
+	/* Keep the existing station, industry and town rows ahead of waypoint
+	 * labels when the bounded region buffer fills. A waypoint can occupy
+	 * several tiles, but its native StationID identifies one label. */
+	std::bitset<static_cast<size_t>(UINT16_MAX) + 1> published;
+	for (uint32_t i = 0; i < tile_count && state.entity_count < Ttd3dBridge::MAX_REGION_ENTITIES; ++i) {
+		const auto &tile = state.tiles[i];
+		if (tile.tile_type != to_underlying(TileType::Station)) continue;
+		const auto type = static_cast<StationType>(tile.station_type);
+		if (!IsWaypointLabelStationType(type)) continue;
+
+		const auto id = static_cast<uint16_t>(tile.entity_id);
+		if (published.test(id)) continue;
+		const Waypoint *waypoint = Waypoint::GetIfValid(StationID{id});
+		if (waypoint == nullptr) continue;
+
+		published.set(id);
+		auto &out = state.entities[state.entity_count++];
+		std::memset(&out, 0, sizeof(out));
+		out.kind = static_cast<uint8_t>(Ttd3dBridge::EntityKind::Waypoint);
+		out.id = waypoint->index.base();
+		out.parent_id = waypoint->town != nullptr ? waypoint->town->index.base() : UINT32_MAX;
+		out.metric_a = waypoint->facilities.base();
+		out.metric_b = tile.station_type;
+		out.owner = waypoint->owner.base();
+		out.tile_x = TileX(waypoint->xy);
+		out.tile_y = TileY(waypoint->xy);
+		CopyUtf8Text(out.name, waypoint->GetCachedName());
+	}
+}
+
 void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 {
 	shared_state->industry_type_count = 0;
@@ -4827,6 +4866,7 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 	}
 
 	uint32_t tile_count = 0;
+	bool has_waypoint_tiles = false;
 	shared_state->entity_count = 0;
 	shared_state->station_cargo_count = 0;
 	shared_state->station_cargo_truncated = 0;
@@ -4978,7 +5018,9 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 			}
 
 			if (tile_type == TileType::Station) {
-				out.station_type = static_cast<uint8_t>(GetStationType(tile));
+				const StationType station_type = GetStationType(tile);
+				out.station_type = static_cast<uint8_t>(station_type);
+				has_waypoint_tiles |= IsWaypointLabelStationType(station_type);
 				if (IsRailWaypointTile(tile)) {
 					out.rail_track_bits = static_cast<uint8_t>(1u << to_underlying(GetRailStationAxis(tile)));
 					out.rail_type = static_cast<uint8_t>(GetRailType(tile));
@@ -4989,9 +5031,8 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 				out.entity_id = GetStationIndex(tile).base();
 				/* Stations and waypoints share the BaseStation pool. Get() only casts
 				 * that pool entry; it is unsafe for waypoint IDs because Waypoint and
-				 * Station have different layouts. Keep the tile's station_type and
-				 * entity_id for waypoints, and publish cargo/entity data only for a
-				 * validated Station instance. */
+				 * Station have different layouts. The separate waypoint pass
+				 * uses the native IDs; cargo belongs only to validated stations. */
 				if (const Station *station = Station::GetIfValid(GetStationIndex(tile_index)); station != nullptr) {
 					if (GetStationType(tile) == StationType::Airport) {
 						out.raw_type = station->airport.type;
@@ -5110,6 +5151,8 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 		}
 	}
 	}
+
+	if (has_waypoint_tiles) PublishRegionWaypoints(*shared_state, tile_count);
 
 	uint32_t vehicle_count = 0;
 	bool vehicles_truncated = false;
