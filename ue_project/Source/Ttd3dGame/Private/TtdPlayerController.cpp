@@ -10,6 +10,7 @@
 #include "EngineUtils.h"
 #include "Framework/Application/SlateApplication.h"
 #include "InputCoreTypes.h"
+#include "InputKeyEventArgs.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "presentation_3d/PresentationTypes.hpp"
@@ -28,6 +29,16 @@
 
 namespace
 {
+    bool IsSlateTextEntryFocused()
+    {
+        if (!FSlateApplication::IsInitialized()) return false;
+        const TSharedPtr<SWidget> Focused = FSlateApplication::Get().GetKeyboardFocusedWidget();
+        if (!Focused) return false;
+        static const FName EditableTextTypes[] = {TEXT("SEditableText"), TEXT("SEditableTextBox"),
+            TEXT("SMultiLineEditableText"), TEXT("SMultiLineEditableTextBox")};
+        return Algo::Find(EditableTextTypes, Focused->GetType()) != nullptr;
+    }
+
 bool IsSameNativeNewsItem(const Ttd3dBridge::NewsRecord& A, const Ttd3dBridge::NewsRecord& B)
 {
     return A.year == B.year && A.month == B.month && A.day == B.day && A.type == B.type && A.style == B.style &&
@@ -1611,15 +1622,32 @@ void ATtdPlayerController::UpdateHoverTile()
     }
 }
 
-bool ATtdPlayerController::HandleNativeTransparencyHotkeys(ATtdGameWorldActor& WorldActor)
+bool ATtdPlayerController::InputKey(const FInputKeyEventArgs& Params)
 {
-    if (WorldActor.IsNativeMainMenu()) return false;
-    const bool bCtrl = IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl);
-    const bool bShift = IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift);
-    const bool bAlt = IsInputKeyDown(EKeys::LeftAlt) || IsInputKeyDown(EKeys::RightAlt);
-    if (bAlt) return false;
-    if (WasInputKeyJustPressed(EKeys::X))
+    // Read the modifiers during dispatch, before a queued release can reach PlayerTick.
+    if ((Params.Event == IE_Pressed || Params.Event == IE_Repeat) && FSlateApplication::IsInitialized() &&
+        HandleNativeTransparencyKey(Params.Key, FSlateApplication::Get().GetModifierKeys(), Params.Event == IE_Repeat))
     {
+        return true;
+    }
+    return Super::InputKey(Params);
+}
+
+bool ATtdPlayerController::HandleNativeTransparencyKey(const FKey& Key, const FModifierKeysState& Modifiers, bool bIsRepeat)
+{
+    const bool bCtrl = Modifiers.IsControlDown();
+    const bool bShift = Modifiers.IsShiftDown();
+    if ((Key != EKeys::X && !bCtrl) || Modifiers.IsAltDown() || Modifiers.IsCommandDown() ||
+        bQuitConfirmationModalActive || IsSlateTextEntryFocused())
+    {
+        return false;
+    }
+    ATtdGameWorldActor* WorldActor = GetWorldActor();
+    if (!WorldActor || !WorldActor->IsNativeOpenTTDViewActive() || WorldActor->IsNativeMainMenu()) return false;
+
+    if (Key == EKeys::X)
+    {
+        if (bIsRepeat) return true;
         if (bShift)
         {
             if (!bCtrl) RotatePlacementFacing();
@@ -1630,20 +1658,20 @@ bool ATtdPlayerController::HandleNativeTransparencyHotkeys(ATtdGameWorldActor& W
         }
         else
         {
-            WorldActor.ToggleUnlockedNativeTransparency();
+            WorldActor->ToggleUnlockedNativeTransparency();
         }
         return true;
     }
-    if (!bCtrl) return false;
 
-    const FKey NumberKeys[] = {EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five,
+    static const FKey NumberKeys[] = {EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five,
         EKeys::Six, EKeys::Seven, EKeys::Eight, EKeys::Nine};
     for (const ETtdTransparencyCategory Category : TtdTransparencyCategories)
     {
-        if (WasInputKeyJustPressed(NumberKeys[static_cast<uint8>(Category)]))
+        if (Key == NumberKeys[static_cast<uint8>(Category)])
         {
-            WorldActor.ChangeNativeTransparency(Category, bShift ? ETtdTransparencyAction::ToggleInvisibility
-                : ETtdTransparencyAction::ToggleTransparency);
+            if (!bIsRepeat)
+                WorldActor->ChangeNativeTransparency(Category, bShift ? ETtdTransparencyAction::ToggleInvisibility
+                    : ETtdTransparencyAction::ToggleTransparency);
             return true;
         }
     }
@@ -1654,16 +1682,7 @@ void ATtdPlayerController::HandleOpenTtdHotkeys()
 {
     if (ATtdGameWorldActor* NativeWorld = GetWorldActor(); NativeWorld && NativeWorld->IsNativeOpenTTDViewActive())
     {
-        if (FSlateApplication::IsInitialized())
-        {
-            if (const TSharedPtr<SWidget> Focused = FSlateApplication::Get().GetKeyboardFocusedWidget())
-            {
-                static const FName EditableTextTypes[] = {TEXT("SEditableText"), TEXT("SEditableTextBox"),
-                    TEXT("SMultiLineEditableText"), TEXT("SMultiLineEditableTextBox")};
-                if (Algo::Find(EditableTextTypes, Focused->GetType())) return;
-            }
-        }
-        if (HandleNativeTransparencyHotkeys(*NativeWorld)) return;
+        if (IsSlateTextEntryFocused()) return;
         if (!NativeWorld->GetNativeOpenTTDSnapshot().bCompanyValid && WasInputKeyJustPressed(EKeys::E))
         {
             SetToolMode(ETtdToolMode::FoundTown);

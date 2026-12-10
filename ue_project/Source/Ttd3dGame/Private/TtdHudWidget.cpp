@@ -107,7 +107,10 @@ namespace
 class STtdNativeMapOverview final : public SLeafWidget
 {
 public:
-    SLATE_BEGIN_ARGS(STtdNativeMapOverview) {}
+    SLATE_BEGIN_ARGS(STtdNativeMapOverview)
+    {
+        _Clipping = EWidgetClipping::ClipToBounds;
+    }
         SLATE_ARGUMENT(ATtdPlayerController*, OwnerController)
     SLATE_END_ARGS()
 
@@ -8888,6 +8891,11 @@ FReply STtdHudWidget::OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& In
                 return FReply::Handled().SetUserFocus(NativeTitleFirstButton.ToSharedRef(), EFocusCause::Navigation);
             }
         }
+        return FReply::Handled();
+    }
+    if (!bShowQuitConfirmation && PC &&
+        PC->HandleNativeTransparencyKey(InKeyEvent.GetKey(), InKeyEvent.GetModifierKeys(), InKeyEvent.IsRepeat()))
+    {
         return FReply::Handled();
     }
     return SCompoundWidget::OnKeyDown(MyGeometry, InKeyEvent);
