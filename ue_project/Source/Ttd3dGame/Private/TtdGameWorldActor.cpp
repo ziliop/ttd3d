@@ -4798,11 +4798,13 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
         // changes near the budget in a dense region.
         if (WirePieces > 4096) bNativeCatenaryDetailed = false;
         else if (WirePieces < 3072) bNativeCatenaryDetailed = true;
-        NativeCatenaryMesh.Clear();
-        NativeBridgeRoadCatenaryMesh.Clear();
-        NativeLowBridgeRailCatenaryMesh.Clear();
-        NativeLowBridgeRoadCatenaryMesh.Clear();
     }
+
+    // UploadMeshToProcComp owns the render copy. Release the CPU build buffers after upload.
+    ttd3d::presentation::MeshData NativeCatenaryMesh;
+    ttd3d::presentation::MeshData NativeBridgeRoadCatenaryMesh;
+    ttd3d::presentation::MeshData NativeLowBridgeRailCatenaryMesh;
+    ttd3d::presentation::MeshData NativeLowBridgeRoadCatenaryMesh;
 
     auto HeightZ = [HeightStep](uint8 Height) { return static_cast<float>(Height) * HeightStep; };
     TMap<FIntPoint, FLinearColor> GroundColorByTile;

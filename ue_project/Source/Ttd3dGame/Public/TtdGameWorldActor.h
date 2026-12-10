@@ -780,10 +780,6 @@ private:
     ttd3d::presentation::MeshData NativeStructureMesh{};
     ttd3d::presentation::MeshData NativeBridgeSpanMesh{};
     ttd3d::presentation::MeshData NativeBridgeTrackMesh{};
-    ttd3d::presentation::MeshData NativeCatenaryMesh{};
-    ttd3d::presentation::MeshData NativeBridgeRoadCatenaryMesh{};
-    ttd3d::presentation::MeshData NativeLowBridgeRailCatenaryMesh{};
-    ttd3d::presentation::MeshData NativeLowBridgeRoadCatenaryMesh{};
     TOptional<uint32> NativeCatenaryLayoutHash;
     bool bNativeCatenaryDetailed = true;
     std::vector<ttd3d::presentation::TrainVisualState> CachedTrainPoses{};
