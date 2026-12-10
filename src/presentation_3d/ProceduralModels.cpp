@@ -1881,15 +1881,16 @@ MeshData ProceduralModels::BuildDepotMesh() {
     return m;
 }
 
-MeshData ProceduralModels::BuildStationMesh() {
+MeshData ProceduralModels::BuildStationMesh(MeshData* ground) {
     MeshData m;
+    MeshData& surface = ground ? *ground : m;
     const Vec3f stone_col{0.76f, 0.74f, 0.69f};
     const Vec3f stripe_col{0.94f, 0.80f, 0.20f};
     const Vec3f canopy_col{0.22f, 0.48f, 0.78f};
     const Vec3f post_col{0.30f, 0.32f, 0.36f};
 
-    AppendBox(m, {0.0f, 0.0f, 45.0f}, {1320.0f, 380.0f, 90.0f}, stone_col);
-    AppendBox(m, {0.0f, -182.0f, 92.0f}, {1320.0f, 24.0f, 8.0f}, stripe_col);
+    AppendBox(surface, {0.0f, 0.0f, 45.0f}, {1320.0f, 380.0f, 90.0f}, stone_col);
+    AppendBox(surface, {0.0f, -182.0f, 92.0f}, {1320.0f, 24.0f, 8.0f}, stripe_col);
 
     for (int i = -1; i <= 1; i += 2) {
         const float px = static_cast<float>(i) * 440.0f;
@@ -3086,11 +3087,12 @@ MeshData ProceduralModels::BuildAircraftMesh() {
     return m;
 }
 
-MeshData ProceduralModels::BuildRoadDepotMesh() {
+MeshData ProceduralModels::BuildRoadDepotMesh(MeshData* ground) {
     MeshData m;
+    MeshData& surface = ground ? *ground : m;
     // Concrete pad + asphalt driveway apron extending along +X to meet the adjacent road curb
-    AppendBox(m, {-20.0f, 0.0f, 8.0f}, {720.0f, 520.0f, 16.0f}, {0.66f, 0.67f, 0.64f});
-    AppendBox(m, {545.0f, 0.0f, 10.0f}, {510.0f, 320.0f, 20.0f}, {0.30f, 0.32f, 0.35f});
+    AppendBox(surface, {-20.0f, 0.0f, 8.0f}, {720.0f, 520.0f, 16.0f}, {0.66f, 0.67f, 0.64f});
+    AppendBox(surface, {545.0f, 0.0f, 10.0f}, {510.0f, 320.0f, 20.0f}, {0.30f, 0.32f, 0.35f});
     AppendBox(m, {0.0f, -190.0f, 130.0f}, {620.0f, 50.0f, 260.0f}, {0.36f, 0.48f, 0.64f});
     AppendBox(m, {0.0f,  190.0f, 130.0f}, {620.0f, 50.0f, 260.0f}, {0.36f, 0.48f, 0.64f});
     AppendBox(m, {-285.0f, 0.0f, 130.0f}, {50.0f, 340.0f, 260.0f}, {0.36f, 0.48f, 0.64f});
@@ -3099,9 +3101,10 @@ MeshData ProceduralModels::BuildRoadDepotMesh() {
     return m;
 }
 
-MeshData ProceduralModels::BuildHQMesh() {
+MeshData ProceduralModels::BuildHQMesh(MeshData* ground) {
     MeshData m;
-    AppendBox(m, {0.0f, 0.0f, 30.0f}, {1200.0f, 1200.0f, 60.0f}, {0.68f, 0.67f, 0.63f});
+    MeshData& surface = ground ? *ground : m;
+    AppendBox(surface, {0.0f, 0.0f, 30.0f}, {1200.0f, 1200.0f, 60.0f}, {0.68f, 0.67f, 0.63f});
     AppendBox(m, {0.0f, 0.0f, 280.0f}, {720.0f, 720.0f, 480.0f}, {0.84f, 0.82f, 0.78f});
     for (int f = 1; f <= 3; ++f) {
         AppendBox(m, {0.0f, 0.0f, 110.0f + static_cast<float>(f) * 115.0f},
@@ -3112,12 +3115,13 @@ MeshData ProceduralModels::BuildHQMesh() {
     return m;
 }
 
-MeshData ProceduralModels::BuildMapObjectMesh(uint16_t native_type) {
+MeshData ProceduralModels::BuildMapObjectMesh(uint16_t native_type, MeshData* ground) {
     MeshData m;
+    MeshData& surface = ground ? *ground : m;
     const Vec3f concrete{0.60f, 0.59f, 0.54f};
     const Vec3f metal{0.38f, 0.42f, 0.44f};
     if (native_type == 0) { // Transmitter
-        AppendBox(m, {0.0f, 0.0f, 28.0f}, {1040.0f, 1040.0f, 56.0f}, concrete);
+        AppendBox(surface, {0.0f, 0.0f, 28.0f}, {1040.0f, 1040.0f, 56.0f}, concrete);
         AppendCylinderZ(m, {0.0f, 0.0f, 56.0f}, 100.0f, 45.0f, 1920.0f, 12, metal);
         for (int i = 0; i < 5; ++i) {
             const float z = 320.0f + static_cast<float>(i) * 320.0f;
@@ -3127,7 +3131,7 @@ MeshData ProceduralModels::BuildMapObjectMesh(uint16_t native_type) {
         }
         AppendEllipsoid(m, {0.0f, 0.0f, 2010.0f}, {60.0f, 60.0f, 60.0f}, 12, 8, {0.92f, 0.22f, 0.12f});
     } else if (native_type == 1) { // Lighthouse
-        AppendCylinderZ(m, {0.0f, 0.0f, 0.0f}, 440.0f, 360.0f, 120.0f, 20, concrete);
+        AppendCylinderZ(surface, {0.0f, 0.0f, 0.0f}, 440.0f, 360.0f, 120.0f, 20, concrete);
         AppendCylinderZ(m, {0.0f, 0.0f, 120.0f}, 300.0f, 210.0f, 1120.0f, 20, {0.88f, 0.83f, 0.67f});
         AppendCylinderZ(m, {0.0f, 0.0f, 400.0f}, 258.0f, 235.0f, 100.0f, 20, {0.76f, 0.17f, 0.13f});
         AppendCylinderZ(m, {0.0f, 0.0f, 900.0f}, 230.0f, 217.0f, 90.0f, 20, {0.76f, 0.17f, 0.13f});
@@ -3135,22 +3139,23 @@ MeshData ProceduralModels::BuildMapObjectMesh(uint16_t native_type) {
         AppendCylinderZ(m, {0.0f, 0.0f, 1274.0f}, 265.0f, 265.0f, 250.0f, 20, {0.70f, 0.80f, 0.82f});
         AppendCylinderZ(m, {0.0f, 0.0f, 1524.0f}, 285.0f, 0.0f, 150.0f, 20, {0.78f, 0.16f, 0.12f});
     } else if (native_type == 2) { // Town statue
-        AppendBox(m, {0.0f, 0.0f, 45.0f}, {850.0f, 850.0f, 90.0f}, concrete);
+        AppendBox(surface, {0.0f, 0.0f, 45.0f}, {850.0f, 850.0f, 90.0f}, concrete);
         AppendBox(m, {0.0f, 0.0f, 250.0f}, {510.0f, 510.0f, 320.0f}, {0.64f, 0.58f, 0.43f});
         AppendCylinderZ(m, {0.0f, 0.0f, 410.0f}, 145.0f, 105.0f, 360.0f, 12, {0.42f, 0.43f, 0.40f});
         AppendEllipsoid(m, {0.0f, 0.0f, 845.0f}, {190.0f, 170.0f, 220.0f}, 12, 10, {0.48f, 0.48f, 0.44f});
     } else {
         // Neutral NewGRF/object fallback. Its dimensions still come from the
         // native ObjectSpec, while OpenTTD's original sprites remain the visual authority.
-        AppendBox(m, {0.0f, 0.0f, 38.0f}, {1180.0f, 1180.0f, 76.0f}, concrete);
+        AppendBox(surface, {0.0f, 0.0f, 38.0f}, {1180.0f, 1180.0f, 76.0f}, concrete);
         AppendBox(m, {0.0f, 0.0f, 440.0f}, {860.0f, 860.0f, 730.0f}, {0.54f, 0.58f, 0.57f});
         AppendPitchedRoof(m, {0.0f, 0.0f, 805.0f}, 920.0f, 920.0f, 280.0f, {0.35f, 0.40f, 0.40f});
     }
     return m;
 }
 
-MeshData ProceduralModels::BuildStadiumMesh() {
+MeshData ProceduralModels::BuildStadiumMesh(MeshData* ground) {
     MeshData m;
+    MeshData& surface = ground ? *ground : m;
     const Vec3f pitch_a{0.18f, 0.56f, 0.16f};
     const Vec3f pitch_b{0.22f, 0.62f, 0.19f};
     const Vec3f line_col{0.96f, 0.96f, 0.96f};
@@ -3164,15 +3169,15 @@ MeshData ProceduralModels::BuildStadiumMesh() {
     const float strip_w = 1260.0f / static_cast<float>(strips);
     for (int i = 0; i < strips; ++i) {
         const float sx = -630.0f + (static_cast<float>(i) + 0.5f) * strip_w;
-        AppendBox(m, {sx, 0.0f, 14.0f}, {strip_w, 960.0f, 28.0f}, (i & 1) ? pitch_a : pitch_b);
+        AppendBox(surface, {sx, 0.0f, 14.0f}, {strip_w, 960.0f, 28.0f}, (i & 1) ? pitch_a : pitch_b);
     }
 
     // Crisp white touchlines, halfway line, penalty boxes, center circle & goalposts
-    AppendBox(m, {0.0f, 0.0f, 30.0f}, {16.0f, 820.0f, 6.0f}, line_col);
-    AppendBox(m, {0.0f, -410.0f, 30.0f}, {1100.0f, 16.0f, 6.0f}, line_col);
-    AppendBox(m, {0.0f,  410.0f, 30.0f}, {1100.0f, 16.0f, 6.0f}, line_col);
-    AppendBox(m, {-550.0f, 0.0f, 30.0f}, {16.0f, 820.0f, 6.0f}, line_col);
-    AppendBox(m, { 550.0f, 0.0f, 30.0f}, {16.0f, 820.0f, 6.0f}, line_col);
+    AppendBox(surface, {0.0f, 0.0f, 30.0f}, {16.0f, 820.0f, 6.0f}, line_col);
+    AppendBox(surface, {0.0f, -410.0f, 30.0f}, {1100.0f, 16.0f, 6.0f}, line_col);
+    AppendBox(surface, {0.0f,  410.0f, 30.0f}, {1100.0f, 16.0f, 6.0f}, line_col);
+    AppendBox(surface, {-550.0f, 0.0f, 30.0f}, {16.0f, 820.0f, 6.0f}, line_col);
+    AppendBox(surface, { 550.0f, 0.0f, 30.0f}, {16.0f, 820.0f, 6.0f}, line_col);
 
     // Penalty boxes
     for (int side = -1; side <= 1; side += 2) {
@@ -3997,14 +4002,15 @@ MeshData ProceduralModels::BuildNativeTreeMesh(NativeTreeFamily family, uint32_t
     }
 }
 
-MeshData ProceduralModels::BuildBusStopMesh() {
+MeshData ProceduralModels::BuildBusStopMesh(MeshData* ground) {
     MeshData m;
+    MeshData& surface = ground ? *ground : m;
     const Vec3f pad_col{0.72f, 0.73f, 0.70f};
     const Vec3f frame_col{0.22f, 0.26f, 0.30f};
     const Vec3f glass_col{0.42f, 0.66f, 0.84f};
     const Vec3f roof_col{0.18f, 0.44f, 0.78f};
 
-    AppendBox(m, {0.0f, 0.0f, 12.0f}, {420.0f, 220.0f, 24.0f}, pad_col);
+    AppendBox(surface, {0.0f, 0.0f, 12.0f}, {420.0f, 220.0f, 24.0f}, pad_col);
     AppendBox(m, {0.0f, -72.0f, 115.0f}, {260.0f, 14.0f, 180.0f}, glass_col);
     AppendBox(m, {-130.0f, -15.0f, 115.0f}, {14.0f, 120.0f, 180.0f}, frame_col);
     AppendBox(m, { 130.0f, -15.0f, 115.0f}, {14.0f, 120.0f, 180.0f}, frame_col);
@@ -4015,8 +4021,9 @@ MeshData ProceduralModels::BuildBusStopMesh() {
     return m;
 }
 
-MeshData ProceduralModels::BuildTruckStopMesh() {
+MeshData ProceduralModels::BuildTruckStopMesh(MeshData* ground) {
     MeshData m;
+    MeshData& surface = ground ? *ground : m;
     const Vec3f pad_col{0.68f, 0.68f, 0.65f};
     const Vec3f dock_col{0.52f, 0.50f, 0.46f};
     const Vec3f wall_col{0.78f, 0.62f, 0.34f};
@@ -4024,7 +4031,7 @@ MeshData ProceduralModels::BuildTruckStopMesh() {
     const Vec3f crate_col{0.64f, 0.46f, 0.24f};
 
     // Concrete loading apron + raised freight dock + corrugated canopy + stacked cargo crates
-    AppendBox(m, {0.0f, 0.0f, 14.0f}, {560.0f, 440.0f, 28.0f}, pad_col);
+    AppendBox(surface, {0.0f, 0.0f, 14.0f}, {560.0f, 440.0f, 28.0f}, pad_col);
     AppendBox(m, {0.0f, -120.0f, 74.0f}, {500.0f, 180.0f, 96.0f}, dock_col);
     AppendBox(m, {0.0f, -155.0f, 200.0f}, {480.0f, 100.0f, 156.0f}, wall_col);
     AppendBox(m, {0.0f, -80.0f, 290.0f}, {530.0f, 270.0f, 24.0f}, roof_col);
