@@ -530,6 +530,8 @@ public:
     bool RequestNativeIndustryDetail(uint32 IndustryId, bool bForceRefresh = false);
     bool RequestNativeTownAction(uint32 TownId, uint8 Action, bool bQuoteOnly = false);
     bool RequestNativeTownRename(uint32 TownId, const FString& Name);
+    bool RequestNativeTownExpansion(uint32 TownId, uint8 Mode);
+    bool RequestNativeTownDeletion(uint32 TownId);
     FString GetNativeTownRenameDisplayName(uint32 TownId) const;
     bool IsNativeTownRenamePending(uint32 TownId) const;
     void SetNativeTownAuthorityZone(uint32 TownId, bool bVisible);

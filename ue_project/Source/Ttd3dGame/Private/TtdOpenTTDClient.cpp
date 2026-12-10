@@ -25,7 +25,8 @@ FText Ttd3dNativeHostInviteCodeStatusText(uint8 CodeState, const FString& Invite
 
 uint32 Ttd3dNativeCommandTargetEntityId(Ttd3dBridge::RequestKind Kind, int32 RequestX)
 {
-	if (Kind != Ttd3dBridge::RequestKind::DoTownAction && Kind != Ttd3dBridge::RequestKind::RenameTown)
+	if (Kind != Ttd3dBridge::RequestKind::DoTownAction && Kind != Ttd3dBridge::RequestKind::RenameTown &&
+		Kind != Ttd3dBridge::RequestKind::ExpandTown && Kind != Ttd3dBridge::RequestKind::DeleteTown)
 		return UINT32_MAX;
 	return RequestX >= 0 ? static_cast<uint32>(RequestX) : UINT32_MAX;
 }
@@ -1064,6 +1065,18 @@ bool FTtdOpenTTDClient::RequestDoTownAction(uint32 TownId, uint8 Action, bool bQ
 	const uint32 Arg = static_cast<uint32>(Action) | (bQuoteOnly ? Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY : 0u);
 	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::DoTownAction,
 		static_cast<int32>(TownId), 0, Arg);
+}
+
+bool FTtdOpenTTDClient::RequestExpandTown(uint32 TownId, uint8 Mode)
+{
+	if (TownId > UINT16_MAX || Mode > 2) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::ExpandTown, static_cast<int32>(TownId), 0, Mode);
+}
+
+bool FTtdOpenTTDClient::RequestDeleteTown(uint32 TownId)
+{
+	if (TownId > UINT16_MAX) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::DeleteTown, static_cast<int32>(TownId), 0, 0);
 }
 
 bool FTtdOpenTTDClient::RequestRenameTown(uint32 TownId, const FString& Name)
@@ -2765,7 +2778,9 @@ bool FTtdOpenTTDClient::TryConsumeCommand(FTtdOpenTTDCommandResult& OutResult)
 		OutstandingKind == Ttd3dBridge::RequestKind::ReplaceDepotVehicles)
 		OutResult.VehicleId = SharedState->request_x >= 0 ? static_cast<uint32>(SharedState->request_x) : UINT32_MAX;
 	if (OutstandingKind == Ttd3dBridge::RequestKind::DoTownAction ||
-		OutstandingKind == Ttd3dBridge::RequestKind::RenameTown)
+		OutstandingKind == Ttd3dBridge::RequestKind::RenameTown ||
+		OutstandingKind == Ttd3dBridge::RequestKind::ExpandTown ||
+		OutstandingKind == Ttd3dBridge::RequestKind::DeleteTown)
 	{
 		OutResult.TargetEntityId = Ttd3dNativeCommandTargetEntityId(OutstandingKind, SharedState->request_x);
 	}

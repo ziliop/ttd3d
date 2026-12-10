@@ -1212,10 +1212,10 @@ index 084d3719d2c4fa7fc0468ec1c8fe65f7afcfd17e..b88fccbce41ada5a12690a749a506afa
  
 diff --git a/src/ttd3d_bridge.cpp b/src/ttd3d_bridge.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..11637619934873e565849418c23fbb3d59062399
+index 0000000000000000000000000000000000000000..58824f3dffa5abc7072e7d751b3155a0acb7b594
 --- /dev/null
 +++ b/src/ttd3d_bridge.cpp
-@@ -0,0 +1,6802 @@
+@@ -0,0 +1,6848 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -4144,6 +4144,50 @@ index 0000000000000000000000000000000000000000..11637619934873e565849418c23fbb3d
 +	});
 +}
 +
++void ProcessTownEditorCommand(int32_t sequence, Ttd3dBridge::RequestKind kind) noexcept
++{
++	const int32_t town_value = shared_state->request_x;
++	shared_state->command_result = 0;
++	shared_state->command_cost = 0;
++	shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
++	shared_state->command_extra_error = INVALID_STRING_ID.base();
++	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
++	if (_networking) {
++		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
++		PublishCommandResponse(sequence);
++		return;
++	}
++	if (_game_mode != GameMode::Editor || town_value < 0 || town_value > UINT16_MAX) {
++		PublishCommandResponse(sequence);
++		return;
++	}
++	const TownID town_id{static_cast<uint16_t>(town_value)};
++	if (Town::GetIfValid(town_id) == nullptr) {
++		PublishCommandResponse(sequence);
++		return;
++	}
++	if (kind == Ttd3dBridge::RequestKind::DeleteTown) {
++		const CommandCost estimate = Command<Commands::DeleteTown>::Do(DoCommandFlag::QueryCost, town_id);
++		PostNativeCommand(sequence, estimate, [&](auto callback) {
++			return Command<Commands::DeleteTown>::Post(callback, town_id);
++		});
++		return;
++	}
++	const uint32_t mode = shared_state->request_argument;
++	const uint32_t grow_amount = shared_state->request_y < 0 ? UINT32_MAX : static_cast<uint32_t>(shared_state->request_y);
++	if (mode > 2 || grow_amount > 1000) {
++		PublishCommandResponse(sequence);
++		return;
++	}
++	TownExpandModes modes;
++	if (mode != 2) modes.Set(TownExpandMode::Buildings);
++	if (mode != 1) modes.Set(TownExpandMode::Roads);
++	const CommandCost estimate = Command<Commands::ExpandTown>::Do(DoCommandFlag::QueryCost, town_id, grow_amount, modes);
++	PostNativeCommand(sequence, estimate, [&](auto callback) {
++		return Command<Commands::ExpandTown>::Post(callback, town_id, grow_amount, modes);
++	});
++}
++
 +void ProcessListNewGRFs(int32_t sequence) noexcept
 +{
 +	const uint32_t kind = static_cast<uint32_t>(std::max(shared_state->request_y, 0));
@@ -6931,6 +6975,8 @@ index 0000000000000000000000000000000000000000..11637619934873e565849418c23fbb3d
 +		ProcessDoTownActionCommand(request_sequence);
 +	} else if (kind == Ttd3dBridge::RequestKind::RenameTown) {
 +		ProcessRenameTownCommand(request_sequence);
++	} else if (kind == Ttd3dBridge::RequestKind::ExpandTown || kind == Ttd3dBridge::RequestKind::DeleteTown) {
++		ProcessTownEditorCommand(request_sequence, kind);
 +	} else if (kind == Ttd3dBridge::RequestKind::ListObjectSpecs) {
 +		CopyNativeObjectSpecs(static_cast<uint32_t>(std::max(shared_state->request_x, 0)),
 +			std::clamp(shared_state->request_argument, 1u, Ttd3dBridge::MAX_OBJECT_SPECS));
@@ -8101,10 +8147,10 @@ index 0000000000000000000000000000000000000000..c4eb0ff46073951e5157e3930dbd07f6
 +#endif // TTD3D_BRIDGE_H
 diff --git a/src/ttd3d_bridge_protocol.h b/src/ttd3d_bridge_protocol.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..ac49665a3928f6372965b20b448e1820772298da
+index 0000000000000000000000000000000000000000..8df69e3b12373b9308149a8df4eeaa2554e15b7a
 --- /dev/null
 +++ b/src/ttd3d_bridge_protocol.h
-@@ -0,0 +1,1418 @@
+@@ -0,0 +1,1420 @@
 +/*
 + * TTD3D/OpenTTD local snapshot protocol.
 + * This header is included by both the OpenTTD process and the Unreal client.
@@ -8130,11 +8176,11 @@ index 0000000000000000000000000000000000000000..ac49665a3928f6372965b20b448e1820
 +static_assert(!IsCurrentMultiplayerAttempt(1, 2));
 +static_assert(!IsCurrentMultiplayerAttempt(0, 0));
 +
-+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v159.MultiplayerSearchGeneration";
-+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v159.MultiplayerSearchGeneration.RequestMutex";
-+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v159.MultiplayerSearchGeneration.ServerMutex";
++inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v160.TownEditorCommands";
++inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v160.TownEditorCommands.RequestMutex";
++inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v160.TownEditorCommands.ServerMutex";
 +inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-+inline constexpr uint32_t VERSION = 159;
++inline constexpr uint32_t VERSION = 160;
 +/** request_argument bit used by native build requests that should only quote QueryCost. */
 +inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
 +inline constexpr uint32_t REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1u << 31;
@@ -8403,6 +8449,8 @@ index 0000000000000000000000000000000000000000..ac49665a3928f6372965b20b448e1820
 +	SetScriptSetting = 130,
 +	ConfirmedQuit = 131,
 +	RenameTown = 132,
++	ExpandTown = 133,
++	DeleteTown = 134,
 +};
 +
 +inline constexpr uint32_t MAX_SCRIPT_RECORDS = 64;

@@ -1521,6 +1521,44 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                     ? TEXT("OpenTTD rejected the town name.") : CommandResult.ErrorMessage);
             }
         }
+        else if (CommandResult.Kind == Ttd3dBridge::RequestKind::ExpandTown || CommandResult.Kind == Ttd3dBridge::RequestKind::DeleteTown)
+        {
+            if (CommandResult.bSucceeded)
+            {
+                if (CommandResult.Kind == Ttd3dBridge::RequestKind::DeleteTown)
+                {
+                    NativeTownRenamePendingNames.Remove(CommandResult.TargetEntityId);
+                    NativeTownRenameAwaitingReadbackIds.Remove(CommandResult.TargetEntityId);
+                    SetNativeTownAuthorityZone(CommandResult.TargetEntityId, false);
+                    if (NativeTownDetailId == CommandResult.TargetEntityId)
+                    {
+                        NativeTownDetail = Ttd3dBridge::TownDetailRecord{};
+                        NativeTownDetailId = UINT32_MAX;
+                    }
+                    if (bNativeTownDetailPending && NativeTownDetailRequestedId == CommandResult.TargetEntityId)
+                    {
+                        bNativeTownDetailPending = false;
+                        NativeTownDetailRequestedId = UINT32_MAX;
+                    }
+                    if (ATtdPlayerController* PC = Cast<ATtdPlayerController>(GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr))
+                    {
+                        if (PC->OpenNativeTownId == static_cast<int32>(CommandResult.TargetEntityId)) PC->OpenNativeTownId = -1;
+                        if (PC->SelectedNativeEntityKind == static_cast<uint8>(Ttd3dBridge::EntityKind::Town) &&
+                            PC->SelectedNativeEntityId == CommandResult.TargetEntityId)
+                        {
+                            PC->SelectedNativeEntityId = UINT32_MAX;
+                            PC->SelectedNativeEntityKind = 0;
+                        }
+                    }
+                }
+                SetToast(CommandResult.Kind == Ttd3dBridge::RequestKind::ExpandTown
+                    ? TEXT("OpenTTD expanded the town.") : TEXT("OpenTTD deleted the town."));
+                if (CommandResult.Kind == Ttd3dBridge::RequestKind::ExpandTown && CommandResult.TargetEntityId != UINT32_MAX)
+                    RequestNativeTownDetail(CommandResult.TargetEntityId, true);
+                RequestNativeEntityDirectory();
+            }
+            else SetToast(CommandResult.ErrorMessage.IsEmpty() ? TEXT("OpenTTD rejected the town editor command.") : CommandResult.ErrorMessage);
+        }
         else if (CommandResult.bSucceeded)
         {
             if (CommandResult.Kind == Ttd3dBridge::RequestKind::ModifyNewGRFs)
@@ -3686,6 +3724,22 @@ bool ATtdGameWorldActor::RequestNativeTownRename(uint32 TownId, const FString& N
     NativeTownRenamePendingNames.Remove(TownId);
     NativeTownRenameAwaitingReadbackIds.Remove(TownId);
     return false;
+}
+
+bool ATtdGameWorldActor::RequestNativeTownExpansion(uint32 TownId, uint8 Mode)
+{
+    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || TownId > UINT16_MAX || Mode > 2 || NativeOpenTTDSnapshot.NativeGameMode != 2) return false;
+    return SubmitOrQueueNativeAction(
+        [this, TownId, Mode]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestExpandTown(TownId, Mode); },
+        TEXT("Submitted Scenario Editor town expansion."), TEXT("OpenTTD could not submit town expansion."), TownId);
+}
+
+bool ATtdGameWorldActor::RequestNativeTownDeletion(uint32 TownId)
+{
+    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || TownId > UINT16_MAX || NativeOpenTTDSnapshot.NativeGameMode != 2) return false;
+    return SubmitOrQueueNativeAction(
+        [this, TownId]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestDeleteTown(TownId); },
+        TEXT("Submitted Scenario Editor town deletion."), TEXT("OpenTTD could not submit town deletion."), TownId);
 }
 
 FString ATtdGameWorldActor::GetNativeTownRenameDisplayName(uint32 TownId) const
