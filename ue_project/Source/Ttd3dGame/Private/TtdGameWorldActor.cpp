@@ -18,6 +18,7 @@
 #include "Containers/StringConv.h"
 #include "HAL/PlatformMisc.h"
 
+#include <array>
 #include <cstring>
 #include <span>
 #include "Misc/Crc.h"
@@ -4650,17 +4651,34 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
         {
             // The edge shows service status over the authority zone tint and
             // stays readable around houses and stations that hide the ground.
-            constexpr float CatchmentEdgeWidth = 24.0f;
-            const float EdgeLift = 10.0f;
+            // Inset the ring so adjacent highlighted tiles have distinct
+            // borders. Sample the same two triangles as the ground mesh.
+            constexpr float OuterInset = 0.025f;
+            constexpr float InnerInset = 0.09f;
+            constexpr float EdgeLift = 6.0f;
+            const auto AtTerrainHeight = [&](float U, float V)
+            {
+                const float SideHeight = U >= V ? (ZW - ZN) * (U - V) : (ZE - ZN) * (V - U);
+                const float Z = ZN + SideHeight + (ZS - ZN) * FMath::Min(U, V);
+                return FVector(X + TileSize * U, Y + TileSize * V, Z + EdgeLift);
+            };
+            const auto BorderCorners = [&](float Inset)
+            {
+                const float Far = 1.0f - Inset;
+                return std::array<FVector, 4>{
+                    AtTerrainHeight(Inset, Inset), AtTerrainHeight(Far, Inset),
+                    AtTerrainHeight(Far, Far), AtTerrainHeight(Inset, Far)
+                };
+            };
+            const auto Outer = BorderCorners(OuterInset);
+            const auto Inner = BorderCorners(InnerInset);
             const FLinearColor EdgeColor = FLinearColor::LerpUsingHSV(CatchmentColor, FLinearColor::White, 0.28f);
-            AppendNativeRibbon(NativeTerrainMesh, North + FVector(0.0f, 0.0f, EdgeLift),
-                West + FVector(0.0f, 0.0f, EdgeLift), CatchmentEdgeWidth, EdgeColor, WorldUVScale);
-            AppendNativeRibbon(NativeTerrainMesh, West + FVector(0.0f, 0.0f, EdgeLift),
-                South + FVector(0.0f, 0.0f, EdgeLift), CatchmentEdgeWidth, EdgeColor, WorldUVScale);
-            AppendNativeRibbon(NativeTerrainMesh, South + FVector(0.0f, 0.0f, EdgeLift),
-                East + FVector(0.0f, 0.0f, EdgeLift), CatchmentEdgeWidth, EdgeColor, WorldUVScale);
-            AppendNativeRibbon(NativeTerrainMesh, East + FVector(0.0f, 0.0f, EdgeLift),
-                North + FVector(0.0f, 0.0f, EdgeLift), CatchmentEdgeWidth, EdgeColor, WorldUVScale);
+            for (int32 Edge = 0; Edge < 4; ++Edge)
+            {
+                const int32 Next = (Edge + 1) % 4;
+                AppendNativeTriangle(NativeTerrainMesh, Outer[Edge], Outer[Next], Inner[Next], EdgeColor, WorldUVScale);
+                AppendNativeTriangle(NativeTerrainMesh, Outer[Edge], Inner[Next], Inner[Edge], EdgeColor, WorldUVScale);
+            }
         }
 
         const float CenterZ = (ZN + ZE + ZS + ZW) * 0.25f + CenterZOffset;
