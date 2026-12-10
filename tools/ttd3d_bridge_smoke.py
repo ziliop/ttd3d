@@ -1,4 +1,4 @@
-"""Start pinned OpenTTD and verify native snapshots and command authority over shared memory."""
+""Start pinned OpenTTD and verify native snapshots and command authority over shared memory."""
 
 from __future__ import annotations
 
@@ -3625,7 +3625,8 @@ RegisterGS(Ttd3dSmokeGS());
                 print("PASS: Scenario Editor rejected negative flat height (-1 on the uint32 wire) without changing the world")
                 editor_result, editor_error, _, _ = request_command(
                     61, 0, 7, 6, command_width=3,
-                    command_new_game_options={"landscape": 1, "starting_year": 1961})
+                    command_new_game_options={"landscape": 1, "land_generator": 0,
+                        "tgen_smoothness": 1, "variety": 2, "starting_year": 1961})
                 if editor_result != 1 or editor_error not in (0, 0xFFFF):
                     raise RuntimeError(f"Native Scenario Editor transition failed: {editor_result}/{editor_error:#x}")
                 editor_deadline = time.monotonic() + 60
