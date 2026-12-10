@@ -1048,12 +1048,12 @@ def validate_multiplayer_lobby_snapshot(state: SharedState) -> None:
         previous_sequence = row.sequence
 
 
-MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v164.MapSigns"
-REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v164.MapSigns.RequestMutex"
-SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v164.MapSigns.ServerMutex"
+MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v165.StationWaypointLabels"
+REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v165.StationWaypointLabels.RequestMutex"
+SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v165.StationWaypointLabels.ServerMutex"
 FILE_MAP_ALL_ACCESS = 0xF001F
 EXPECTED_MAGIC = 0x33445454
-EXPECTED_VERSION = 164
+EXPECTED_VERSION = 165
 SURFACE_SNOW = 0x20
 SURFACE_DESERT = 0x40
 SURFACE_RAINFOREST = 0x80
@@ -1086,6 +1086,8 @@ def main() -> int:
     parser.add_argument("--new-game-only", action="store_true", help="Run only native new-game settings and validation checks.")
     parser.add_argument("--canal-only", action="store_true", help="Run the native canal quote, diagonal build, and removal conformance case.")
     parser.add_argument("--lock-only", action="store_true", help="Run the native lock quote, slope-derived build, and removal conformance case.")
+    parser.add_argument("--station-waypoint-labels-only", action="store_true",
+                        help="Verify native station and waypoint viewport label data and station-directory isolation.")
     parser.add_argument("--map-signs-only", action="store_true",
                         help="Verify native map sign readback, commands, and map and list fences.")
     parser.add_argument("--catenary-only", action="store_true",
@@ -1171,6 +1173,11 @@ def main() -> int:
     if args.map_signs_only and (args.intro_startup or args.catenary_only or args.new_game_only or
                                 args.file_catalogs_only or args.lock_only or args.canal_only or args.town_industry_only):
         parser.error("--map-signs-only requires an ordinary gameplay or dedicated fixture")
+    if args.station_waypoint_labels_only and (
+        args.mode != "singleplayer" or args.intro_startup or args.new_game_only or args.file_catalogs_only or
+        args.lock_only or args.canal_only or args.town_industry_only or args.catenary_only or args.map_signs_only
+    ):
+        parser.error("--station-waypoint-labels-only requires an ordinary singleplayer fixture")
     exe = args.openttd_exe.resolve(strict=True)
     runtime = exe.parent
     for folder in ("lang", "baseset"):
@@ -1275,6 +1282,8 @@ RegisterGS(Ttd3dSmokeGS());
             "[graphicsset]\nname = OpenGFX2 Classic\nshortname = 6f676678\n"
             "\n[misc]\nsoundsset = NoSound\nmusicset = NoMusic\n"
         )
+        if args.station_waypoint_labels_only:
+            config_text += "language = english.lng\n"
         if mode_index is not None:
             config_text += f"\n[gui]\ntimetable_mode = {mode_index}\n"
         if args.catenary_only:
@@ -3517,6 +3526,74 @@ RegisterGS(Ttd3dSmokeGS());
                             f"Native reserved TrackBits exceed published rail geometry at "
                             f"{tile.x},{tile.y}: reserved={reserved_tracks:#04x}, tracks={tile.rail_track_bits:#04x}"
                         )
+
+            if args.station_waypoint_labels_only:
+                station_anchor = station_pair[0]
+                commands = (
+                    (2, 0, single_rail_tile, "rail track"),
+                    (79, 0, single_rail_tile, "rail waypoint"),
+                    (10, 1 << 1, station_anchor, "one-track rail station"),
+                )
+                for command, argument, point, label in commands:
+                    result, error, _, _ = request_command(command, argument, *point)
+                    if result != 1:
+                        raise RuntimeError(f"Native label fixture could not build {label} at {point}: {result}/{error}")
+
+                request_snapshot()
+                points = {single_rail_tile, station_anchor}
+                tiles = {(row.x, row.y): TileRecord.from_buffer_copy(row)
+                         for row in state.tiles[:state.tile_count] if (row.x, row.y) in points}
+                if set(tiles) != points:
+                    raise RuntimeError(f"Viewport label fixture tiles are missing: {tiles.keys()}")
+                waypoint_tile, station_tile = tiles[single_rail_tile], tiles[station_anchor]
+                if (waypoint_tile.tile_type, waypoint_tile.station_type) != (5, 7) or (
+                    station_tile.tile_type, station_tile.station_type
+                ) != (5, 0) or waypoint_tile.entity_id == station_tile.entity_id:
+                    raise RuntimeError("The native station and waypoint do not have distinct matching tile identities")
+
+                region_rows = [NativeEntityRecord.from_buffer_copy(row) for row in state.entities[:state.entity_count]]
+                waypoints = [row for row in region_rows if row.kind == 4]
+                if not waypoints or any(row.kind != 4 for row in region_rows[-len(waypoints):]):
+                    raise RuntimeError("Waypoint labels displaced existing region entity priority")
+                labels = []
+                for kind, tile, point, facilities, station_type in (
+                    (1, station_tile, station_anchor, 0x01, 0),
+                    (4, waypoint_tile, single_rail_tile, 0x81, 7),
+                ):
+                    rows = [row for row in region_rows if row.kind == kind and row.id == tile.entity_id]
+                    if len(rows) != 1:
+                        raise RuntimeError(f"Expected one native label for entity {kind}/{tile.entity_id}")
+                    label = rows[0]
+                    if ((label.tile_x, label.tile_y) != point or label.owner != tile.owner or
+                        label.metric_a != facilities or (kind == 4 and label.metric_b != station_type)):
+                        raise RuntimeError(f"Wrong native label anchor, owner, or facilities for entity {kind}/{label.id}")
+                    labels.append(label)
+                station, waypoint = labels
+                station_name, waypoint_name = bytes(station.name).decode("utf-8"), bytes(waypoint.name).decode("utf-8")
+                _, towns = request_entity_directory(3)
+                waypoint_town = next((row for row in towns if row.id == waypoint.parent_id), None)
+                expected_waypoint_name = f"{bytes(waypoint_town.name).decode('utf-8')} Waypoint" if waypoint_town else None
+                if not station_name or station_name == waypoint_name or waypoint_name != expected_waypoint_name:
+                    raise RuntimeError(
+                        f"Unexpected localized default labels: station={station_name!r}, "
+                        f"waypoint={waypoint_name!r}, expected waypoint={expected_waypoint_name!r}"
+                    )
+
+                station_total, stations = request_entity_directory(1)
+                directory_station = next((row for row in stations if row.id == station.id), None)
+                if (station_total == 0 or directory_station is None or
+                    any(row.kind != 1 or row.id == waypoint.id for row in stations) or
+                    (bytes(directory_station.name), directory_station.tile_x, directory_station.tile_y) !=
+                    (bytes(station.name), station.tile_x, station.tile_y)):
+                    raise RuntimeError("Viewport waypoint publication altered the native station directory")
+                _, all_entities = request_entity_directory()
+                if any(row.kind == 4 for row in all_entities):
+                    raise RuntimeError("Region-only waypoint leaked into the aggregate native entity directory")
+                print(
+                    f"PASS: native station {station.id} {station_name!r} at {station_anchor} and rail waypoint "
+                    f"{waypoint.id} {waypoint_name!r} at {single_rail_tile}; station directories retain their scope"
+                )
+                return 0
 
             if args.map_signs_only:
                 current_generation = int(state.map_generation)
@@ -6675,6 +6752,12 @@ RegisterGS(Ttd3dSmokeGS());
                     if (state.tiles[index].x, state.tiles[index].y) == parallel_tile), None)
                 if built_parallel_waypoint is None or built_parallel_waypoint.station_type != 7 or built_parallel_waypoint.rail_track_bits != straight_rail.rail_track_bits:
                     raise RuntimeError("Native multi-track waypoint did not include its second parallel track")
+                waypoint_id = built_waypoint.entity_id
+                waypoint_rows = [row for row in state.entities[:state.entity_count]
+                                 if row.kind == 4 and row.id == waypoint_id]
+                if (built_parallel_waypoint.entity_id != waypoint_id or len(waypoint_rows) != 1 or
+                    (waypoint_rows[0].tile_x, waypoint_rows[0].tile_y) not in (single_rail_tile, parallel_tile)):
+                    raise RuntimeError("The two native waypoint tracks did not share one authoritative label and anchor")
                 print(f"PASS: native two-track rail waypoint built on {('X' if waypoint_axis == 0 else 'Y')}-axis rails at {single_rail_tile} and {parallel_tile}; cost={waypoint_cost}; station type and track axes verified")
                 remove_waypoint_result, remove_waypoint_error, _, _ = request_command(
                     80, waypoint_axis | (1 << 1), single_rail_tile[0], single_rail_tile[1]
