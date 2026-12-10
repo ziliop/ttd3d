@@ -3418,7 +3418,7 @@ RegisterGS(Ttd3dSmokeGS());
                         if res != 0 or err != NETWORK_COMMAND_NOT_SUPPORTED:
                             raise RuntimeError(f"Dedicated mode accepted DoTownAction arg={arg:#x}: {res}/{err:#x}")
                     rename_result, rename_error, _, _ = request_command(
-                        131, 0, sample_town.id, 0, filename="Rejected Dedicated Rename")
+                        132, 0, sample_town.id, 0, filename="Rejected Dedicated Rename")
                     if rename_result != 0 or rename_error != NETWORK_COMMAND_NOT_SUPPORTED:
                         raise RuntimeError(f"Dedicated mode accepted RenameTown: {rename_result}/{rename_error:#x}")
                     print(f"PASS: dedicated mode published populated town ({detail_town_name}) and industry details read-only and rejected DoTownAction/RenameTown with NETWORK_COMMAND_NOT_SUPPORTED")
@@ -3429,7 +3429,7 @@ RegisterGS(Ttd3dSmokeGS());
 
                 original_town_name = bytes(town_detail.name).split(b"\0", 1)[0].decode("utf-8")
                 normal_rename_result, normal_rename_error, _, _ = request_command(
-                    131, 0, sample_town.id, 0, filename="Rejected Normal-Game Rename")
+                    132, 0, sample_town.id, 0, filename="Rejected Normal-Game Rename")
                 if normal_rename_result != 0 or normal_rename_error != INVALID_REQUEST:
                     raise RuntimeError(f"Normal game accepted Scenario Editor RenameTown: {normal_rename_result}/{normal_rename_error:#x}")
                 if bytes(request_town_detail(sample_town.id).name).split(b"\0", 1)[0].decode("utf-8") != original_town_name:
