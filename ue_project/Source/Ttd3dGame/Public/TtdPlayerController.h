@@ -8,6 +8,7 @@
 #include "TtdPlayerController.generated.h"
 
 class ATtdGameWorldActor;
+class FModifierKeysState;
 class STtdHudWidget;
 class UInstancedStaticMeshComponent;
 class UMaterialInstanceDynamic;
@@ -80,6 +81,9 @@ public:
     virtual void BeginPlay() override;
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
     virtual void PlayerTick(float DeltaTime) override;
+    using APlayerController::InputKey;
+    virtual bool InputKey(const FInputKeyEventArgs& Params) override;
+    bool HandleNativeTransparencyKey(const FKey& Key, const FModifierKeysState& Modifiers, bool bIsRepeat);
 
     void SetToolMode(ETtdToolMode Mode);
     void OpenNativeSaveLoadDialog(bool bSaving);
@@ -226,7 +230,6 @@ public:
 protected:
     void UpdateHoverTile();
     void HandleOpenTtdHotkeys();
-    bool HandleNativeTransparencyHotkeys(ATtdGameWorldActor& WorldActor);
     void HandleLeftPressed();
     void HandleLeftReleased();
     void HandleRightClick();

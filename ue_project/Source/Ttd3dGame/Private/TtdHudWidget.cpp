@@ -8893,6 +8893,11 @@ FReply STtdHudWidget::OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& In
         }
         return FReply::Handled();
     }
+    if (!bShowQuitConfirmation && PC &&
+        PC->HandleNativeTransparencyKey(InKeyEvent.GetKey(), InKeyEvent.GetModifierKeys(), InKeyEvent.IsRepeat()))
+    {
+        return FReply::Handled();
+    }
     return SCompoundWidget::OnKeyDown(MyGeometry, InKeyEvent);
 }
 
