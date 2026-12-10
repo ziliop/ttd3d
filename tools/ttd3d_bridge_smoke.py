@@ -992,7 +992,7 @@ def main() -> int:
     parser.add_argument("--multiplayer-spectator", action="store_true", help="Join the --multiplayer-join server as a spectator.")
     parser.add_argument("--multiplayer-expect-failure", action="store_true", help="Verify an unsuccessful password/server join never reaches networked map state.")
     parser.add_argument("--multiplayer-lobby-actions", action="store_true", help="On a disposable server, test roster publication, native company creation/spectating, and broadcast chat after joining as spectator.")
-    parser.add_argument("--multiplayer-host-fixture", action="store_true", help="Start and stop a generated-world native host through the bridge, verifying server state and listener release.")
+    parser.add_argument("--multiplayer-host-fixture", action="store_true", help="Verify generated-world host start/stop and client/admin listener-failure cleanup through the bridge.")
     parser.add_argument("--multiplayer-dedicated-host-check", action="store_true", help="Verify dedicated OpenTTD authority rejects a local host request without advertising a hosted client server.")
     parser.add_argument("--multiplayer-lobby-fixture", action="store_true", help="Start a temporary local dedicated OpenTTD server after the bridge-owning client starts, then exercise lobby actions. Requires --new-game-only and --intro-startup.")
     parser.add_argument("--multiplayer-reconnect-fixture", action="store_true", help="Restart a temporary local dedicated server and verify native automatic reconnect preserves one attempt, then verify server shutdown stays Failed.")
@@ -1161,6 +1161,9 @@ RegisterGS(Ttd3dSmokeGS());
         host_fixture_port = None
         host_fixture_occupier = None
         host_fixture_occupier_v6 = None
+        host_fixture_admin_port = None
+        host_fixture_admin_occupier = None
+        host_fixture_admin_occupier_v6 = None
         if args.multiplayer_host_fixture:
             host_fixture_occupier = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             host_fixture_occupier.bind(("0.0.0.0", 0))
@@ -1170,7 +1173,19 @@ RegisterGS(Ttd3dSmokeGS());
             host_fixture_occupier_v6.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
             host_fixture_occupier_v6.bind(("::", host_fixture_port))
             host_fixture_occupier_v6.listen(8)
-            config_text += f"\n[network]\nserver_port = {host_fixture_port}\n"
+            host_fixture_admin_occupier = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            host_fixture_admin_occupier.bind(("0.0.0.0", 0))
+            host_fixture_admin_occupier.listen(8)
+            host_fixture_admin_port = host_fixture_admin_occupier.getsockname()[1]
+            host_fixture_admin_occupier_v6 = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+            host_fixture_admin_occupier_v6.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+            host_fixture_admin_occupier_v6.bind(("::", host_fixture_admin_port))
+            host_fixture_admin_occupier_v6.listen(8)
+            config_text += (
+                f"\n[network]\nserver_port = {host_fixture_port}\n"
+                f"server_admin_port = {host_fixture_admin_port}\n"
+                "admin_password = TTD3Dadmin123\n"
+            )
         config.write_text(config_text, encoding="ascii")
         fixture_name = f"ttd3d_bridge_{temp_path.name[-10:]}.bmp"
         fixture_path = temp_path / "scenario" / "heightmap" / fixture_name
@@ -1534,6 +1549,44 @@ RegisterGS(Ttd3dSmokeGS());
                     host_fixture_occupier = None
                     host_fixture_occupier_v6.close()
                     host_fixture_occupier_v6 = None
+                    # Let the game listener bind, then force admin-listener startup
+                    # to fail. NetworkServerStart must release that partial bind.
+                    intro_request(123, x=8, y=8, options=host_options,
+                                  host_config=(0, 8, 4, "TTD3D occupied-admin-port fixture"),
+                                  host_password="TTD3Dfixture123")
+                    wait_for_mode(1, timeout=120)
+                    admin_failed_deadline = time.monotonic() + 30
+                    while time.monotonic() < admin_failed_deadline:
+                        intro_request(64)
+                        if state.multiplayer_host_state == 3:
+                            break
+                        time.sleep(0.2)
+                    if state.multiplayer_host_state != 3 or state.multiplayer_is_server or state.native_game_mode & 0x100:
+                        raise RuntimeError("OpenTTD reported a false hosted state after the occupied admin port")
+                    if not bytes(state.multiplayer_host_error).split(b"\0", 1)[0]:
+                        raise RuntimeError("OpenTTD did not publish an admin-listener startup diagnostic")
+                    for family, address, label in (
+                        (socket.AF_INET, ("127.0.0.1", host_fixture_port), "IPv4"),
+                        (socket.AF_INET6, ("::1", host_fixture_port, 0, 0), "IPv6"),
+                    ):
+                        probe = socket.socket(family, socket.SOCK_STREAM)
+                        try:
+                            probe.settimeout(0.3)
+                            try:
+                                probe.connect(address)
+                            except OSError:
+                                pass
+                            else:
+                                raise RuntimeError(
+                                    f"Partial host startup left the game listener bound on {label} after admin bind failed")
+                        finally:
+                            probe.close()
+                    intro_request(63)
+                    wait_for_mode(0, timeout=30)
+                    host_fixture_admin_occupier.close()
+                    host_fixture_admin_occupier = None
+                    host_fixture_admin_occupier_v6.close()
+                    host_fixture_admin_occupier_v6 = None
                     intro_request(123, x=8, y=8, options=host_options,
                                   host_config=(0, 8, 4, "TTD3D host lifecycle fixture"),
                                   host_password="TTD3Dfixture123")
@@ -1566,7 +1619,7 @@ RegisterGS(Ttd3dSmokeGS());
                             raise RuntimeError("Hosted server listener remained open after returning to menu")
                     except OSError:
                         pass
-                    print("PASS: all native visibility enum values round-tripped; occupied-port failures surfaced without false hosting; local host start/stop released listener")
+                    print("PASS: client-port and admin-port failures surfaced without false hosting; partial game listener was released; local host start/stop released listener")
                     return 0
                 if args.multiplayer_discovery_only:
                     intro_request(118, argument=1)
@@ -8486,6 +8539,14 @@ RegisterGS(Ttd3dSmokeGS());
                 print(f"PASS: native airport built at {airport_site}; aircraft engine={aircraft_engine.id} purchase={buy_aircraft_result}, start/stop={aircraft_start_result}/{aircraft_stop_result}, rename/reset={aircraft_rename_result}/{aircraft_reset_name_result}, refit cargo={aircraft_refit_verified}, order refit cargo/auto/clear={aircraft_order_refit_commands}, load/unload={aircraft_load_result}/{aircraft_unload_result}, timetable wait/travel={aircraft_wait_result}/{aircraft_travel_result} verified_mode={timetable_mode_used}, bulk/autofill start/stop={bulk_wait_result}/{bulk_travel_result}/{aircraft_autofill_results}, orders add/move/delete/clear={aircraft_order_result}/{aircraft_move_result}/{aircraft_delete_result}/{aircraft_clear_result}, hangar sale={sell_aircraft_result}, fleet removal verified.")
                 print(f"PASS: native refit outcomes train_consist={train_refit_verified}, road_vehicle={road_refit_verified}; masks and cargo choices are OpenTTD-derived.")
         finally:
+            for host_fixture_socket in (
+                host_fixture_occupier,
+                host_fixture_occupier_v6,
+                host_fixture_admin_occupier,
+                host_fixture_admin_occupier_v6,
+            ):
+                if host_fixture_socket is not None:
+                    host_fixture_socket.close()
             if multiplayer_server_process is not None and multiplayer_server_process.poll() is None:
                 multiplayer_server_process.terminate()
                 try:
