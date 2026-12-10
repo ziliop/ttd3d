@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <set>
 #include <utility>
 #include <vector>
@@ -241,6 +242,47 @@ TEST_CASE("TownBuildingModels archetypes have clearly distinct silhouettes and a
     const bool terrace_pitched = std::any_of(terrace.normals.begin(), terrace.normals.end(),
         [](const Vec3f& n) { return n.z > 0.35f && n.z < 0.95f && std::abs(n.y) > 0.25f; });
     CHECK(terrace_pitched);
+}
+
+TEST_CASE("native snow cover follows only exposed upper faces of vanilla town roofs",
+          "[presentation_3d][town_buildings][climate]") {
+    for (const TownBuildingArchetype archetype : kAllTownBuildingArchetypes) {
+        const MeshData building = TownBuildingModels::BuildMesh(archetype);
+        const MeshData snow = TownBuildingModels::BuildSnowCover(building);
+        const MeshData repeat = TownBuildingModels::BuildSnowCover(building);
+
+        REQUIRE(building.IsValid());
+        REQUIRE(snow.IsValid());
+        CHECK(snow.indices.size() < building.indices.size());
+        VerifyMeshesBitIdentical(snow, repeat);
+
+        float building_min_z = std::numeric_limits<float>::max();
+        float building_max_z = std::numeric_limits<float>::lowest();
+        for (const Vec3f& point : building.positions) {
+            building_min_z = std::min(building_min_z, point.z);
+            building_max_z = std::max(building_max_z, point.z);
+        }
+        const float roof_region_min_z = building_min_z + (building_max_z - building_min_z) * 0.40f;
+        bool has_flat_or_sloped_roof = false;
+        for (size_t i = 0; i < snow.positions.size(); ++i) {
+            CHECK(IsFiniteVec3(snow.positions[i]));
+            CHECK(IsFiniteVec3(snow.normals[i]));
+            CHECK(IsFiniteVec2(snow.uvs[i]));
+            CHECK(snow.normals[i].z >= 0.34f);
+            CHECK(snow.colors[i].x >= 0.85f);
+            CHECK(snow.colors[i].y >= 0.88f);
+            CHECK(snow.colors[i].z >= 0.91f);
+            has_flat_or_sloped_roof = has_flat_or_sloped_roof || snow.normals[i].z >= 0.34f;
+        }
+        for (size_t triangle = 0; triangle + 2u < snow.indices.size(); triangle += 3u) {
+            const Vec3f& p0 = snow.positions[snow.indices[triangle]];
+            const Vec3f& p1 = snow.positions[snow.indices[triangle + 1u]];
+            const Vec3f& p2 = snow.positions[snow.indices[triangle + 2u]];
+            CHECK((p0.z + p1.z + p2.z) / 3.0f >= roof_region_min_z + 2.49f);
+        }
+        CHECK(has_flat_or_sloped_roof);
+        CHECK(TownBuildingModels::ComputeBounds(snow).max_point.z == Approx(building_max_z + 2.5f).margin(1e-3f));
+    }
 }
 
 TEST_CASE("TownBuildingModels native HouseID dispatch and footprint/stage scaling preserve OpenTTD placement",

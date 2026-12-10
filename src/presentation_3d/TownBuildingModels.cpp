@@ -858,6 +858,65 @@ MeshData TownBuildingModels::BuildMesh(TownBuildingArchetype archetype) {
     return BuildDetachedHomeMesh();
 }
 
+MeshData TownBuildingModels::BuildSnowCover(const MeshData& building_mesh) {
+    MeshData snow;
+    if (building_mesh.indices.size() < 3u || building_mesh.positions.empty() ||
+        building_mesh.normals.size() != building_mesh.positions.size()) {
+        return snow;
+    }
+
+    float min_z = std::numeric_limits<float>::max();
+    float max_z = std::numeric_limits<float>::lowest();
+    for (const Vec3f& position : building_mesh.positions) {
+        min_z = std::min(min_z, position.z);
+        max_z = std::max(max_z, position.z);
+    }
+    const float vertical_span = max_z - min_z;
+    if (vertical_span <= 1e-3f) return snow;
+
+    // OpenTTD's native snow flag identifies the tile's snow region. Model the
+    // accumulation only on upper exposed surfaces; the small world-space lift
+    // avoids z-fighting while preserving each archetype's roof silhouette.
+    constexpr float kMinimumUpNormalZ = 0.34f;
+    constexpr float kMinimumRelativeHeight = 0.40f;
+    constexpr float kSnowSurfaceLift = 2.5f;
+    const float minimum_surface_z = min_z + vertical_span * kMinimumRelativeHeight;
+    const Vec3f snow_white{0.91f, 0.95f, 0.99f};
+
+    for (size_t index = 0; index + 2u < building_mesh.indices.size(); index += 3u) {
+        const uint32_t i0 = building_mesh.indices[index];
+        const uint32_t i1 = building_mesh.indices[index + 1u];
+        const uint32_t i2 = building_mesh.indices[index + 2u];
+        if (i0 >= building_mesh.positions.size() || i1 >= building_mesh.positions.size() ||
+            i2 >= building_mesh.positions.size()) {
+            continue;
+        }
+
+        const Vec3f& p0 = building_mesh.positions[i0];
+        const Vec3f& p1 = building_mesh.positions[i1];
+        const Vec3f& p2 = building_mesh.positions[i2];
+        const Vec3f normal = (building_mesh.normals[i0] + building_mesh.normals[i1] +
+                              building_mesh.normals[i2]).Normalized();
+        const float center_z = (p0.z + p1.z + p2.z) / 3.0f;
+        if (normal.z < kMinimumUpNormalZ || center_z < minimum_surface_z) continue;
+
+        Vec2f uv0{};
+        Vec2f uv1{};
+        Vec2f uv2{};
+        if (building_mesh.uvs.size() == building_mesh.positions.size()) {
+            uv0 = building_mesh.uvs[i0];
+            uv1 = building_mesh.uvs[i1];
+            uv2 = building_mesh.uvs[i2];
+        }
+        const Vec3f lift{0.0f, 0.0f, kSnowSurfaceLift};
+        const float shade = 0.94f + 0.06f * std::clamp(normal.z, 0.0f, 1.0f);
+        AppendTriUE5(snow, p0 + lift, p1 + lift, p2 + lift, normal, uv0, uv1, uv2,
+                     ShadeColor(snow_white, shade));
+    }
+
+    return snow;
+}
+
 MeshData TownBuildingModels::BuildDetachedHomeMesh() {
     MeshData m;
 
