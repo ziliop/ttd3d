@@ -10,6 +10,8 @@
 #include "TtdNativeTransparency.h"
 #include "presentation_3d/FacilityModels.hpp"
 #include "presentation_3d/NativeBridgeSpan.hpp"
+#include "presentation_3d/NativeCatenary.hpp"
+#include "presentation_3d/NativeRailPath.hpp"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTtdNativeTransparencyTest, "Ttd3d.NativeTransparency",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -81,6 +83,58 @@ bool FTtdNativeTransparencyTest::RunTest(const FString& Parameters)
             BridgeDeck->GetCollisionEnabled() == ECollisionEnabled::NoCollision &&
             BridgeTrack->GetCollisionEnabled() == ECollisionEnabled::NoCollision);
     }
+
+    using Layer = ETtdCatenaryLayer;
+    TestTrue(TEXT("Rail catenary on an invisible bridge can remain solid"),
+        IsTtdCatenaryLayerVisible(Layer::General, Mode::Solid, Mode::Hidden));
+    TestFalse(TEXT("Road catenary on an invisible bridge follows the deck"),
+        IsTtdCatenaryLayerVisible(Layer::ElevatedRoad, Mode::Solid, Mode::Hidden));
+    TestFalse(TEXT("A solid low bridge occludes rail catenary"),
+        IsTtdCatenaryLayerVisible(Layer::LowBridgeRail, Mode::Solid, Mode::Solid));
+    TestTrue(TEXT("A translucent low bridge reveals separate rail catenary"),
+        IsTtdCatenaryLayerVisible(Layer::LowBridgeRail, Mode::Solid, Mode::Translucent));
+    TestTrue(TEXT("Native translucent road wires remain visible under a solid low bridge"),
+        IsTtdCatenaryLayerVisible(Layer::LowBridgeRoad, Mode::Translucent, Mode::Solid));
+    TestFalse(TEXT("Hidden wires stay hidden even if the bridge is transparent"),
+        IsTtdCatenaryLayerVisible(Layer::LowBridgeRail, Mode::Hidden, Mode::Translucent));
+
+    NativeCatenaryTile Powered{};
+    Powered.surface.tile_size_cm = 1600.0f;
+    Powered.surface.z_west = Powered.surface.z_south = 200.0f;
+    MeshData Wires;
+    AppendNativeTileCatenary(Powered, Wires);
+    TestTrue(TEXT("Tile data without native power directions emits no wires"), Wires.positions.empty());
+
+    Powered.rail_track_bits = 1;
+    Powered.allow_rail_masts = false;
+    Powered.detailed = false;
+    AppendNativeTileCatenary(Powered, Wires);
+    MeshData NeighbourWires;
+    Powered.surface.tile_x = 1;
+    Powered.surface.z_north = Powered.surface.z_east = 200.0f;
+    Powered.surface.z_west = Powered.surface.z_south = 400.0f;
+    AppendNativeTileCatenary(Powered, NeighbourWires);
+    if (!TestTrue(TEXT("Each compact wire is one two-ring segment"),
+        Wires.positions.size() == 8 && NeighbourWires.positions.size() == 8)) return false;
+    const float LastContactZ = (Wires.positions[4].z + Wires.positions[6].z) * 0.5f;
+    const float FirstContactZ = (NeighbourWires.positions[0].z + NeighbourWires.positions[2].z) * 0.5f;
+    TestTrue(TEXT("Sloped compact rail wires are valid and meet at the native adjacent boundary"),
+        Wires.IsValid() && NeighbourWires.IsValid() && FMath::IsNearlyEqual(LastContactZ, FirstContactZ) &&
+        FMath::IsNearlyEqual(0.5f * (Wires.positions[4].x + Wires.positions[6].x),
+            0.5f * (NeighbourWires.positions[0].x + NeighbourWires.positions[2].x)));
+
+    Powered.surface = {};
+    Powered.rail_track_bits = 0;
+    Powered.road_bits = kNativeRoadBitNW;
+    Powered.tram_bits = kNativeRoadBitNW | kNativeRoadBitSW;
+    Powered.detailed = true;
+    MeshData MixedWires;
+    AppendNativeTileCatenary(Powered, MixedWires);
+    Powered.road_bits = 0;
+    MeshData TramWires;
+    AppendNativeTileCatenary(Powered, TramWires);
+    TestTrue(TEXT("Overlapping road and tram directions share one modeled wire"), MixedWires.IsValid() &&
+        MixedWires.positions.size() == TramWires.positions.size() && MixedWires.indices == TramWires.indices);
 
     auto CheckSplit = [this](const TCHAR* Name, const MeshData& Original, const MeshData& Ground, const MeshData& Above)
     {

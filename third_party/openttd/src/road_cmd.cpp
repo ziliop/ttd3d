@@ -1363,6 +1363,31 @@ static bool DrawRoadAsSnowOrDesert(bool snow_or_desert, Roadside roadside)
 				roadside != Roadside::Barren && roadside != Roadside::Grass && roadside != Roadside::GrassRoadWorks));
 }
 
+RoadBits GetNativeRoadCatenaryEdges(TileIndex tile, RoadBits rb)
+{
+	if (rb.Count() > 2) {
+		/* On junctions we check whether neighbouring tiles also have catenary, and possibly
+		 * do not draw catenary towards those neighbours, which do not have catenary. */
+		RoadBits rb_new{};
+		for (DiagDirection dir : EnumRange(DiagDirection::End)) {
+			if (rb.Any(DiagDirToRoadBits(dir))) {
+				TileIndex neighbour = TileAddByDiagDir(tile, dir);
+				if (MayHaveRoad(neighbour)) {
+					RoadType rt_road = GetRoadTypeRoad(neighbour);
+					RoadType rt_tram = GetRoadTypeTram(neighbour);
+
+					if ((rt_road != INVALID_ROADTYPE && HasRoadCatenary(rt_road)) ||
+							(rt_tram != INVALID_ROADTYPE && HasRoadCatenary(rt_tram))) {
+						rb_new.Set(DiagDirToRoadBits(dir));
+					}
+				}
+			}
+		}
+		if (rb_new.Count() >= 2) rb = rb_new;
+	}
+	return rb;
+}
+
 /**
  * Draws the catenary for the RoadType of the given tile
  * @param ti information about the tile (slopes, height etc)
@@ -1378,26 +1403,7 @@ void DrawRoadTypeCatenary(const TileInfo *ti, RoadType rt, RoadBits rb)
 		if (height <= GetTileMaxZ(ti->tile) + 1) return;
 	}
 
-	if (rb.Count() > 2) {
-		/* On junctions we check whether neighbouring tiles also have catenary, and possibly
-		 * do not draw catenary towards those neighbours, which do not have catenary. */
-		RoadBits rb_new{};
-		for (DiagDirection dir : EnumRange(DiagDirection::End)) {
-			if (rb.Any(DiagDirToRoadBits(dir))) {
-				TileIndex neighbour = TileAddByDiagDir(ti->tile, dir);
-				if (MayHaveRoad(neighbour)) {
-					RoadType rt_road = GetRoadTypeRoad(neighbour);
-					RoadType rt_tram = GetRoadTypeTram(neighbour);
-
-					if ((rt_road != INVALID_ROADTYPE && HasRoadCatenary(rt_road)) ||
-							(rt_tram != INVALID_ROADTYPE && HasRoadCatenary(rt_tram))) {
-						rb_new.Set(DiagDirToRoadBits(dir));
-					}
-				}
-			}
-		}
-		if (rb_new.Count() >= 2) rb = rb_new;
-	}
+	rb = GetNativeRoadCatenaryEdges(ti->tile, rb);
 
 	const RoadTypeInfo *rti = GetRoadTypeInfo(rt);
 	SpriteID front = GetCustomRoadSprite(rti, ti->tile, RoadSpriteType::CatenaryFront);

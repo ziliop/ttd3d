@@ -10,6 +10,7 @@ enum class ETtdTransparencyCategory : uint8
     Buildings = 4,
     Bridges = 5,
     Structures = 6,
+    Catenary = 7,
 };
 
 inline constexpr ETtdTransparencyCategory TtdTransparencyCategories[] = {
@@ -19,6 +20,7 @@ inline constexpr ETtdTransparencyCategory TtdTransparencyCategories[] = {
     ETtdTransparencyCategory::Buildings,
     ETtdTransparencyCategory::Bridges,
     ETtdTransparencyCategory::Structures,
+    ETtdTransparencyCategory::Catenary,
 };
 
 enum class ETtdTransparencyAction : uint8
@@ -35,6 +37,27 @@ enum class ETtdSceneVisibility : uint8
     Translucent,
     Hidden,
 };
+
+enum class ETtdCatenaryLayer : uint8
+{
+    General,
+    ElevatedRoad,
+    LowBridgeRail,
+    LowBridgeRoad,
+};
+
+constexpr bool IsTtdCatenaryLayerVisible(ETtdCatenaryLayer Layer, ETtdSceneVisibility Wires, ETtdSceneVisibility Bridges)
+{
+    if (Wires == ETtdSceneVisibility::Hidden) return false;
+    switch (Layer)
+    {
+        case ETtdCatenaryLayer::General: return true;
+        case ETtdCatenaryLayer::ElevatedRoad: return Bridges != ETtdSceneVisibility::Hidden;
+        case ETtdCatenaryLayer::LowBridgeRail: return Bridges != ETtdSceneVisibility::Solid;
+        case ETtdCatenaryLayer::LowBridgeRoad: return Wires == ETtdSceneVisibility::Translucent;
+    }
+    return false;
+}
 
 struct FTtdNativeTransparency
 {
