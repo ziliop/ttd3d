@@ -23,11 +23,11 @@ static_assert(IsCurrentMultiplayerAttempt(1, 1));
 static_assert(!IsCurrentMultiplayerAttempt(1, 2));
 static_assert(!IsCurrentMultiplayerAttempt(0, 0));
 
-inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v165.StationWaypointLabels";
-inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v165.StationWaypointLabels.RequestMutex";
-inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v165.StationWaypointLabels.ServerMutex";
+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v166.WaypointView";
+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v166.WaypointView.RequestMutex";
+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v166.WaypointView.ServerMutex";
 inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-inline constexpr uint32_t VERSION = 165;
+inline constexpr uint32_t VERSION = 166;
 /** request_argument bit used by native build requests that should only quote QueryCost. */
 inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
 /** BuildRailStation: ctrl/distant-join placement permits selected adjacent join semantics. */
@@ -168,6 +168,7 @@ enum class Status : uint32_t {
 	ScriptSettingsReady = 22,
 	RailStationJoinCandidatesReady = 23,
 	MapSignsReady = 24,
+	WaypointDetailReady = 25,
 };
 
 enum class RequestKind : uint32_t {
@@ -310,6 +311,9 @@ enum class RequestKind : uint32_t {
 	ListMapSigns = 136,
 	PlaceMapSign = 137,
 	RenameMapSign = 138,
+	QueryWaypointDetail = 139,
+	RenameWaypoint = 140,
+	SetNativeSignPresentation = 141,
 };
 
 enum class TownCatchmentHighlight : uint8_t {
@@ -1146,6 +1150,47 @@ struct MapSignRecord {
 	char name[MAX_MAP_SIGN_NAME_BYTES]; // Localized default or complete native UTF-8 name.
 };
 
+inline constexpr uint8_t LABEL_DISPLAY_TOWN = 0x01;
+inline constexpr uint8_t LABEL_DISPLAY_STATION = 0x02;
+inline constexpr uint8_t LABEL_DISPLAY_SIGN = 0x04;
+inline constexpr uint8_t LABEL_DISPLAY_WAYPOINT = 0x40;
+inline constexpr uint8_t LABEL_DISPLAY_COMPETITOR = 0x80;
+inline constexpr uint8_t LABEL_DISPLAY_MASK = 0xC7;
+inline constexpr uint8_t LABEL_STATION_FACILITY_GHOST = 0x40;
+inline constexpr uint8_t LABEL_STATION_FACILITY_MASK = 0x5F;
+inline constexpr uint32_t MAX_LABEL_COMPANIES = 15;
+inline constexpr uint32_t MAX_WAYPOINT_VEHICLE_PAGE = 256;
+inline constexpr uint8_t WAYPOINT_DETAIL_VALID = 0x01;
+inline constexpr uint8_t WAYPOINT_DETAIL_IN_USE = 0x02;
+inline constexpr uint8_t WAYPOINT_DETAIL_CAN_RENAME = 0x04;
+
+struct NativeLabelColourRecord {
+	uint32_t frame_rgba; // 0xRRGGBBAA, native label panel interior.
+	uint32_t text_rgba; // 0xRRGGBBAA, native transparent label text.
+};
+
+struct NativeSignPresentationRecord {
+	uint8_t display_options; // LABEL_DISPLAY_* using native DisplayOption bits.
+	uint8_t facility_display_options; // Native StationFacility mask plus the ghost filter.
+	uint8_t reserved[2];
+	NativeLabelColourRecord company_colours[MAX_LABEL_COMPANIES];
+	NativeLabelColourRecord neutral_colour;
+};
+
+struct WaypointDetailRecord {
+	uint32_t id;
+	uint32_t parent_id; // Native TownID, or UINT32_MAX if absent.
+	int32_t anchor_x, anchor_y; // Tile under the native sign.
+	int32_t center_x, center_y; // Classic Center button target.
+	uint8_t station_type; // Native StationType (Buoy, RailWaypoint, RoadWaypoint).
+	uint8_t vehicle_type; // Native VehicleType used by the scheduled vehicles list.
+	uint8_t owner;
+	uint8_t facilities;
+	uint8_t flags; // WAYPOINT_DETAIL_*.
+	uint8_t reserved[3];
+	char name[MAX_ENTITY_NAME_BYTES];
+};
+
 struct SharedState {
 	uint32_t magic;
 	uint32_t version;
@@ -1404,12 +1449,18 @@ struct SharedState {
 	char multiplayer_host_error[128]; // UTF-8 host-start diagnostic.
 	MultiplayerHostConfigRecord request_host_config;
 	char request_host_password[MAX_MULTIPLAYER_HOST_PASSWORD_BYTES]; // UTF-8, cleared by OpenTTD after submission.
-	uint32_t request_expected_map_generation; // Picker-origin station requests and map sign operations.
+	uint32_t request_expected_map_generation; // Picker-origin station, map sign, and waypoint operations.
 	uint32_t sign_revision; // Nonzero version of the native sign directory associated with this response.
 	uint32_t sign_count;
 	uint32_t sign_next_cursor; // Next ordered directory offset, or MAP_SIGN_NONE.
 	uint32_t command_sign_id; // Native ID returned by PlaceMapSign, or MAP_SIGN_NONE.
 	MapSignRecord signs[MAX_MAP_SIGN_PAGE_RECORDS];
+	NativeSignPresentationRecord native_sign_presentation;
+	WaypointDetailRecord waypoint_detail;
+	uint32_t waypoint_vehicle_total_count;
+	uint32_t waypoint_vehicle_count;
+	uint32_t waypoint_vehicle_offset;
+	VehicleRecord waypoint_vehicles[MAX_WAYPOINT_VEHICLE_PAGE];
 };
 
 static_assert(sizeof(TileRecord) == 56);
@@ -1474,7 +1525,12 @@ static_assert(offsetof(SharedState, request_expected_map_generation) == 29214072
 static_assert(sizeof(MapSignRecord) == 148);
 static_assert(offsetof(SharedState, sign_revision) == 29214076);
 static_assert(offsetof(SharedState, signs) == 29214092);
-static_assert(sizeof(SharedState) == 29289872);
+static_assert(sizeof(NativeSignPresentationRecord) == 132);
+static_assert(sizeof(WaypointDetailRecord) == 128);
+static_assert(offsetof(SharedState, native_sign_presentation) == 29289868);
+static_assert(offsetof(SharedState, waypoint_detail) == 29290000);
+static_assert(offsetof(SharedState, waypoint_vehicles) == 29290140);
+static_assert(sizeof(SharedState) == 29300384);
 
 } // namespace Ttd3dBridge
 
