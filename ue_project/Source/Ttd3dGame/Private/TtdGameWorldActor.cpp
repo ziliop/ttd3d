@@ -4725,22 +4725,6 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
     NativeStructureMesh.Clear();
     NativeBridgeSpanMesh.Clear();
     NativeBridgeTrackMesh.Clear();
-    NativeCatenaryMesh.Clear();
-    NativeBridgeRoadCatenaryMesh.Clear();
-    NativeLowBridgeRailCatenaryMesh.Clear();
-    NativeLowBridgeRoadCatenaryMesh.Clear();
-
-    // Retain every native wire route in dense regions, with simpler geometry.
-    // Separate entry/exit thresholds avoid redrawing every pole at the boundary.
-    int32 WirePieces = 0;
-    for (const Ttd3dBridge::TileRecord& Tile : NativeOpenTTDSnapshot.Tiles)
-    {
-        WirePieces += std::popcount(Tile.rail_catenary_track_bits) +
-            std::popcount(static_cast<uint8>(Tile.road_catenary_bits | Tile.tram_catenary_bits));
-    }
-    if (WirePieces > 4096) bNativeCatenaryDetailed = false;
-    else if (WirePieces < 3072) bNativeCatenaryDetailed = true;
-
     TSet<FIntPoint> NativeAuthorityZoneTiles;
     if (NativeTownAuthorityZoneTownId != UINT32_MAX && IsNativeEntityDirectoryComplete())
     {
@@ -4783,6 +4767,42 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
     const float TileSize = TrainController.Config().tile_size_cm;
     const float HeightStep = TrainController.Config().height_step_cm;
     const float CenterZOffset = TrainController.Config().rail_height_cm + TrainController.Config().ballast_height_cm;
+
+    // Most region changes don't move a wire. Keep the uploaded meshes until
+    // native geometry, power, or a local scale used by the wires changes.
+    const float RouteScale[]{TileSize, HeightStep, CenterZOffset};
+    uint32 CatenaryHash = FCrc::MemCrc32(RouteScale, sizeof(RouteScale), NativeOpenTTDSnapshot.MapWidth);
+    int32 WirePieces = 0;
+    for (const Ttd3dBridge::TileRecord& Tile : NativeOpenTTDSnapshot.Tiles)
+    {
+        const auto RoadTram = static_cast<uint8>(Tile.road_catenary_bits | Tile.tram_catenary_bits);
+        if ((Tile.rail_catenary_track_bits | RoadTram) == 0) continue;
+        WirePieces += std::popcount(Tile.rail_catenary_track_bits) + std::popcount(RoadTram);
+
+        const bool bTunnelBridge = Tile.tile_type == 9;
+        const uint32 Layout[]{
+            (static_cast<uint32>(Tile.x) << 16) | Tile.y,
+            (static_cast<uint32>(Tile.corner_north_height) << 24) | (static_cast<uint32>(Tile.corner_east_height) << 16) |
+                (static_cast<uint32>(Tile.corner_south_height) << 8) | Tile.corner_west_height,
+            (static_cast<uint32>(Tile.rail_catenary_track_bits) << 24) | (static_cast<uint32>(Tile.road_catenary_bits) << 16) |
+                (static_cast<uint32>(Tile.tram_catenary_bits) << 8) | Tile.catenary_flags,
+            (static_cast<uint32>(Tile.tile_type) << 8) | (bTunnelBridge ? Tile.reserved : 0u),
+            bTunnelBridge ? Tile.entity_id : 0u,
+        };
+        CatenaryHash = FCrc::MemCrc32(Layout, sizeof(Layout), CatenaryHash);
+    }
+    const bool bRebuildCatenary = !NativeCatenaryLayoutHash.IsSet() || NativeCatenaryLayoutHash.GetValue() != CatenaryHash;
+    if (bRebuildCatenary)
+    {
+        // Separate thresholds keep every route while avoiding frequent detail
+        // changes near the budget in a dense region.
+        if (WirePieces > 4096) bNativeCatenaryDetailed = false;
+        else if (WirePieces < 3072) bNativeCatenaryDetailed = true;
+        NativeCatenaryMesh.Clear();
+        NativeBridgeRoadCatenaryMesh.Clear();
+        NativeLowBridgeRailCatenaryMesh.Clear();
+        NativeLowBridgeRoadCatenaryMesh.Clear();
+    }
 
     auto HeightZ = [HeightStep](uint8 Height) { return static_cast<float>(Height) * HeightStep; };
     TMap<FIntPoint, FLinearColor> GroundColorByTile;
@@ -5108,7 +5128,7 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
                             bAlongX ? FVector(Length, 20.0f, 18.0f) : FVector(20.0f, Length, 18.0f), EdgeColor, WorldUVScale);
                     }
 
-                    if (bPoweredRail || bPoweredRoad)
+                    if (bRebuildCatenary && (bPoweredRail || bPoweredRoad))
                     {
                         const float FlatDeck = DeckZ + DeckThickness;
                         float StartHeight = FlatDeck;
@@ -5264,7 +5284,7 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
                 float PreviousZ = EdgeHeight + CenterZOffset;
                 const bool bPowered = bRailTunnel ? Tile.rail_catenary_track_bits != 0
                     : (Tile.road_catenary_bits | Tile.tram_catenary_bits) != 0;
-                if (bPowered)
+                if (bRebuildCatenary && bPowered)
                 {
                     FVector WireStart = Outside;
                     WireStart.Z = PreviousZ;
@@ -5324,7 +5344,7 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
         }
         const bool bHasRoad = Tile.road_bits != 0 || ((Tile.feature_flags & ttd3d::presentation::kNativeRoadFeatureTram) != 0 &&
             (Tile.signal_reserved & 0x0Fu) != 0);
-        const bool bHasGroundCatenary = Tile.tile_type != 9 &&
+        const bool bHasGroundCatenary = bRebuildCatenary && Tile.tile_type != 9 &&
             (Tile.rail_catenary_track_bits | Tile.road_catenary_bits | Tile.tram_catenary_bits) != 0;
         if (bHasRoad || bHasGroundCatenary)
         {
@@ -5977,10 +5997,14 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
     UploadMeshToProcComp(StructureMeshComponent, NativeStructureMesh, false);
     UploadMeshToProcComp(BridgeSpanMeshComponent, NativeBridgeSpanMesh, false);
     UploadMeshToProcComp(BridgeTrackMeshComponent, NativeBridgeTrackMesh, false);
-    UploadMeshToProcComp(CatenaryMeshComponent, NativeCatenaryMesh, false);
-    UploadMeshToProcComp(BridgeRoadCatenaryMeshComponent, NativeBridgeRoadCatenaryMesh, false);
-    UploadMeshToProcComp(LowBridgeRailCatenaryMeshComponent, NativeLowBridgeRailCatenaryMesh, false);
-    UploadMeshToProcComp(LowBridgeRoadCatenaryMeshComponent, NativeLowBridgeRoadCatenaryMesh, false);
+    if (bRebuildCatenary)
+    {
+        UploadMeshToProcComp(CatenaryMeshComponent, NativeCatenaryMesh, false);
+        UploadMeshToProcComp(BridgeRoadCatenaryMeshComponent, NativeBridgeRoadCatenaryMesh, false);
+        UploadMeshToProcComp(LowBridgeRailCatenaryMeshComponent, NativeLowBridgeRailCatenaryMesh, false);
+        UploadMeshToProcComp(LowBridgeRoadCatenaryMeshComponent, NativeLowBridgeRoadCatenaryMesh, false);
+        NativeCatenaryLayoutHash = CatenaryHash;
+    }
     RebuildNativeOverviewTerrain();
     for (UInstancedStaticMeshComponent* Component : NativeInstances)
     {
