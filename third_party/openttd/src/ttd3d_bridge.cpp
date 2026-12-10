@@ -2926,6 +2926,50 @@ void ProcessRenameTownCommand(int32_t sequence) noexcept
 	});
 }
 
+void ProcessTownEditorCommand(int32_t sequence, Ttd3dBridge::RequestKind kind) noexcept
+{
+	const int32_t town_value = shared_state->request_x;
+	shared_state->command_result = 0;
+	shared_state->command_cost = 0;
+	shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+	shared_state->command_extra_error = INVALID_STRING_ID.base();
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+	if (_networking) {
+		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+		PublishCommandResponse(sequence);
+		return;
+	}
+	if (_game_mode != GameMode::Editor || town_value < 0 || town_value > UINT16_MAX) {
+		PublishCommandResponse(sequence);
+		return;
+	}
+	const TownID town_id{static_cast<uint16_t>(town_value)};
+	if (Town::GetIfValid(town_id) == nullptr) {
+		PublishCommandResponse(sequence);
+		return;
+	}
+	if (kind == Ttd3dBridge::RequestKind::DeleteTown) {
+		const CommandCost estimate = Command<Commands::DeleteTown>::Do(DoCommandFlag::QueryCost, town_id);
+		PostNativeCommand(sequence, estimate, [&](auto callback) {
+			return Command<Commands::DeleteTown>::Post(callback, town_id);
+		});
+		return;
+	}
+	const uint32_t mode = shared_state->request_argument;
+	const uint32_t grow_amount = shared_state->request_y < 0 ? UINT32_MAX : static_cast<uint32_t>(shared_state->request_y);
+	if (mode > 2 || grow_amount > 1000) {
+		PublishCommandResponse(sequence);
+		return;
+	}
+	TownExpandModes modes;
+	if (mode != 2) modes.Set(TownExpandMode::Buildings);
+	if (mode != 1) modes.Set(TownExpandMode::Roads);
+	const CommandCost estimate = Command<Commands::ExpandTown>::Do(DoCommandFlag::QueryCost, town_id, grow_amount, modes);
+	PostNativeCommand(sequence, estimate, [&](auto callback) {
+		return Command<Commands::ExpandTown>::Post(callback, town_id, grow_amount, modes);
+	});
+}
+
 void ProcessListNewGRFs(int32_t sequence) noexcept
 {
 	const uint32_t kind = static_cast<uint32_t>(std::max(shared_state->request_y, 0));
@@ -4479,6 +4523,10 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 		PublishUnavailable(Ttd3dBridge::Status::InvalidRequest, sequence);
 		return;
 	}
+	const Town *catchment_town = nullptr;
+	if ((shared_state->request_argument & Ttd3dBridge::REQUEST_FLAG_TOWN_CATCHMENT) != 0 && _game_mode != GameMode::Menu) {
+		catchment_town = Town::GetIfValid(TownID{static_cast<uint16_t>(shared_state->request_argument & 0xFFFFu)});
+	}
 
 	uint32_t tile_count = 0;
 	shared_state->entity_count = 0;
@@ -4733,6 +4781,22 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 				if (const Object *object = Object::GetByTile(tile_index); object != nullptr) {
 					out.parent_id = object->location.tile.base();
 					out.reserved = object->view;
+				}
+			}
+			if (catchment_town != nullptr) {
+				if (tile_type == TileType::House && GetTownIndex(tile) == catchment_town->index) {
+					const bool served = std::ranges::any_of(catchment_town->stations_near, [tile_index](const Station *station) {
+						return station->owner == _local_company && station->TileIsInCatchment(tile_index);
+					});
+					out.town_catchment = static_cast<uint8_t>(served
+						? Ttd3dBridge::TownCatchmentHighlight::ServedHouse
+						: Ttd3dBridge::TownCatchmentHighlight::UnservedHouse);
+				} else if (tile_type == TileType::Station) {
+					const StationID station_id = GetStationIndex(tile_index);
+					const bool nearby_owned_station = std::ranges::any_of(catchment_town->stations_near, [station_id](const Station *station) {
+						return station->index == station_id && station->owner == _local_company;
+					});
+					if (nearby_owned_station) out.town_catchment = static_cast<uint8_t>(Ttd3dBridge::TownCatchmentHighlight::OwnedStation);
 				}
 			}
 			/* The upper signal_reserved byte is available on every tile and keeps
@@ -5713,6 +5777,8 @@ void ProcessRequest() noexcept
 		ProcessDoTownActionCommand(request_sequence);
 	} else if (kind == Ttd3dBridge::RequestKind::RenameTown) {
 		ProcessRenameTownCommand(request_sequence);
+	} else if (kind == Ttd3dBridge::RequestKind::ExpandTown || kind == Ttd3dBridge::RequestKind::DeleteTown) {
+		ProcessTownEditorCommand(request_sequence, kind);
 	} else if (kind == Ttd3dBridge::RequestKind::ListObjectSpecs) {
 		CopyNativeObjectSpecs(static_cast<uint32_t>(std::max(shared_state->request_x, 0)),
 			std::clamp(shared_state->request_argument, 1u, Ttd3dBridge::MAX_OBJECT_SPECS));

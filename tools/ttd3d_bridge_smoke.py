@@ -20,6 +20,11 @@ MAX_REGION_ENTITIES = 8192
 MAP_OVERVIEW_SIDE = 256
 MAP_OVERVIEW_CELLS = MAP_OVERVIEW_SIDE * MAP_OVERVIEW_SIDE
 REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1 << 31
+REQUEST_FLAG_TOWN_CATCHMENT = 1 << 30
+TOWN_CATCHMENT_NONE = 0
+TOWN_CATCHMENT_OWNED_STATION = 1
+TOWN_CATCHMENT_SERVED_HOUSE = 2
+TOWN_CATCHMENT_UNSERVED_HOUSE = 3
 ROAD_PARENT_HAS_TOWN_FLAG = 1 << 30
 ROAD_PARENT_TOWN_OWNED_FLAG = 1 << 31
 ROAD_PARENT_TOWN_ID_MASK = 0xFFFF
@@ -108,7 +113,80 @@ class TileRecord(ctypes.Structure):
         ("signal_reserved", ctypes.c_uint16), ("signal_type_by_trackdir", ctypes.c_uint64),
         ("entity_id", ctypes.c_uint32),
         ("parent_id", ctypes.c_uint32),
+        ("town_catchment", ctypes.c_uint8), ("catchment_reserved", ctypes.c_uint8 * 7),
     ]
+
+
+def tile_record_fields_differ(before: TileRecord, after: TileRecord,
+                              excluded: tuple[str, ...] = ("x", "y", "town_catchment")) -> bool:
+    """Compare native tile fields by value, including ctypes array fields."""
+    for field, _ in TileRecord._fields_:
+        if field in excluded:
+            continue
+        before_value = getattr(before, field)
+        after_value = getattr(after, field)
+        if isinstance(before_value, ctypes.Array):
+            before_value = bytes(before_value)
+            after_value = bytes(after_value)
+        if before_value != after_value:
+            return True
+    return False
+
+
+def validate_native_town_catchment(tiles, town_id: int, local_company: int) -> tuple[int, int, int, int]:
+    house_count = 0
+    served_count = 0
+    unserved_count = 0
+    owned_station_count = 0
+    for tile in tiles:
+        highlight = int(tile.town_catchment)
+        if highlight not in (TOWN_CATCHMENT_NONE, TOWN_CATCHMENT_OWNED_STATION,
+                             TOWN_CATCHMENT_SERVED_HOUSE, TOWN_CATCHMENT_UNSERVED_HOUSE):
+            raise RuntimeError(f"Tile {tile.x},{tile.y} has invalid native town catchment value {highlight}")
+        if any(tile.catchment_reserved):
+            raise RuntimeError(f"Tile {tile.x},{tile.y} has nonzero town catchment reserved bytes")
+        if tile.tile_type == 3 and tile.parent_id == town_id:
+            house_count += 1
+            if highlight not in (TOWN_CATCHMENT_SERVED_HOUSE, TOWN_CATCHMENT_UNSERVED_HOUSE):
+                raise RuntimeError(f"Selected town house {tile.x},{tile.y} has no served/unserved catchment status")
+            served_count += highlight == TOWN_CATCHMENT_SERVED_HOUSE
+            unserved_count += highlight == TOWN_CATCHMENT_UNSERVED_HOUSE
+        elif highlight in (TOWN_CATCHMENT_SERVED_HOUSE, TOWN_CATCHMENT_UNSERVED_HOUSE):
+            raise RuntimeError(f"Catchment house highlight escaped selected town at {tile.x},{tile.y}")
+        if highlight == TOWN_CATCHMENT_OWNED_STATION:
+            if tile.tile_type != 5 or tile.owner != local_company:
+                raise RuntimeError(f"Catchment station highlight is not a local-company station tile at {tile.x},{tile.y}")
+            owned_station_count += 1
+    if house_count == 0:
+        raise RuntimeError(f"Town catchment snapshot contains no houses for selected town {town_id}")
+    return house_count, served_count, unserved_count, owned_station_count
+
+
+def _validate_town_catchment_fixtures() -> None:
+    house_served = TileRecord()
+    house_served.tile_type = 3
+    house_served.parent_id = 7
+    house_served.town_catchment = TOWN_CATCHMENT_SERVED_HOUSE
+    house_unserved = TileRecord()
+    house_unserved.tile_type = 3
+    house_unserved.parent_id = 7
+    house_unserved.town_catchment = TOWN_CATCHMENT_UNSERVED_HOUSE
+    station = TileRecord()
+    station.tile_type = 5
+    station.owner = 2
+    station.town_catchment = TOWN_CATCHMENT_OWNED_STATION
+    if validate_native_town_catchment((house_served, house_unserved, station), 7, 2) != (2, 1, 1, 1):
+        raise RuntimeError("Town catchment fixture did not count served/unserved houses and owned station tiles")
+    house_unserved.parent_id = 8
+    try:
+        validate_native_town_catchment((house_served, house_unserved), 7, 2)
+    except RuntimeError:
+        pass
+    else:
+        raise RuntimeError("Town catchment fixture did not detect a highlight outside the selected town")
+
+
+_validate_town_catchment_fixtures()
 
 
 def validate_native_tile_surface_metadata(tiles, landscape: int) -> tuple[int, int, int]:
@@ -903,8 +981,8 @@ class SharedState(ctypes.Structure):
     ]
 
 
-if ctypes.sizeof(SharedState) != 29083000:
-    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != {29083000}")
+if ctypes.sizeof(SharedState) != 29214072:
+    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != {29214072}")
 
 
 def validate_multiplayer_lobby_snapshot(state: SharedState) -> None:
@@ -947,12 +1025,12 @@ def validate_multiplayer_lobby_snapshot(state: SharedState) -> None:
         previous_sequence = row.sequence
 
 
-MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v159.MultiplayerSearchGeneration"
-REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v159.MultiplayerSearchGeneration.RequestMutex"
-SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v159.MultiplayerSearchGeneration.ServerMutex"
+MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v161.TownCatchmentOverlay"
+REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v161.TownCatchmentOverlay.RequestMutex"
+SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v161.TownCatchmentOverlay.ServerMutex"
 FILE_MAP_ALL_ACCESS = 0xF001F
 EXPECTED_MAGIC = 0x33445454
-EXPECTED_VERSION = 159
+EXPECTED_VERSION = 161
 SURFACE_SNOW = 0x20
 SURFACE_DESERT = 0x40
 SURFACE_RAINFOREST = 0x80
@@ -1061,7 +1139,7 @@ def main() -> int:
         if not (runtime / folder).is_dir():
             parser.error(f"{runtime} is missing {folder}; stage matching OpenTTD data beside the executable")
 
-    if ctypes.sizeof(TileRecord) != 48 or ctypes.sizeof(VehicleRecord) != 40 or ctypes.sizeof(GroupRecord) != 136 or ctypes.sizeof(AutoReplaceRuleRecord) != 264 or ctypes.sizeof(NativeEntityRecord) != 152 or ctypes.sizeof(StationCargoRecord) != 12 or ctypes.sizeof(VehicleDetailRecord) != 600 or ctypes.sizeof(VehicleOrderRecord) != 32 or ctypes.sizeof(CompanyFinanceYearRecord) != 112 or ctypes.sizeof(MapOverviewRecord) != 12 or ctypes.sizeof(EngineRecord) != 176 or ctypes.sizeof(CargoRecord) != 132 or ctypes.sizeof(AirportRecord) != 136 or ctypes.sizeof(RailTypeRecord) != 132 or ctypes.sizeof(RefitOptionRecord) != 160:
+    if ctypes.sizeof(TileRecord) != 56 or ctypes.sizeof(VehicleRecord) != 40 or ctypes.sizeof(GroupRecord) != 136 or ctypes.sizeof(AutoReplaceRuleRecord) != 264 or ctypes.sizeof(NativeEntityRecord) != 152 or ctypes.sizeof(StationCargoRecord) != 12 or ctypes.sizeof(VehicleDetailRecord) != 600 or ctypes.sizeof(VehicleOrderRecord) != 32 or ctypes.sizeof(CompanyFinanceYearRecord) != 112 or ctypes.sizeof(MapOverviewRecord) != 12 or ctypes.sizeof(EngineRecord) != 176 or ctypes.sizeof(CargoRecord) != 132 or ctypes.sizeof(AirportRecord) != 136 or ctypes.sizeof(RailTypeRecord) != 132 or ctypes.sizeof(RefitOptionRecord) != 160:
         raise RuntimeError("Python ABI layout does not match the bridge record sizes")
     if SharedState.tiles.offset != 59648:
         raise RuntimeError(f"Python SharedState tile offset is {SharedState.tiles.offset}, expected 59648")
@@ -3261,7 +3339,8 @@ RegisterGS(Ttd3dSmokeGS());
             def file_entry_matches(name: str, expected_name: str) -> bool:
                 return name == expected_name or name.endswith("\\" + expected_name) or Path(name).name == expected_name
 
-            def request_snapshot(x: int = 1, y: int = 1, max_region_side: int = 128) -> None:
+            def request_snapshot(x: int = 1, y: int = 1, max_region_side: int = 128,
+                                 town_catchment_town_id: int | None = None) -> None:
                 nonlocal sequence, owns_request_mutex
                 # During map generation, the published dimensions still describe
                 # the old world. A 128x128 request can therefore be out of bounds
@@ -3280,7 +3359,8 @@ RegisterGS(Ttd3dSmokeGS());
                 state.request_y = y
                 state.request_width = region_width
                 state.request_height = region_height
-                state.request_argument = 0
+                state.request_argument = (REQUEST_FLAG_TOWN_CATCHMENT | town_catchment_town_id
+                                          if town_catchment_town_id is not None else 0)
                 state.request_kind = 1
                 kernel32.FlushProcessWriteBuffers()
                 state.request_sequence = sequence
@@ -3683,11 +3763,67 @@ RegisterGS(Ttd3dSmokeGS());
                         132, 0, sample_town.id, 0, filename="Rejected Dedicated Rename")
                     if rename_result != 0 or rename_error != NETWORK_COMMAND_NOT_SUPPORTED:
                         raise RuntimeError(f"Dedicated mode accepted RenameTown: {rename_result}/{rename_error:#x}")
+                    for kind, arg in ((133, 0), (134, 0)):
+                        res, err, _, _ = request_command(kind, arg, sample_town.id, 0)
+                        if res != 0 or err != NETWORK_COMMAND_NOT_SUPPORTED:
+                            raise RuntimeError(f"Dedicated mode accepted town editor request {kind}: {res}/{err:#x}")
                     print(f"PASS: dedicated mode published populated town ({detail_town_name}) and industry details read-only and rejected DoTownAction/RenameTown with NETWORK_COMMAND_NOT_SUPPORTED")
                     return
 
                 if not state.company_valid:
                     raise RuntimeError("Singleplayer town/industry management check expected a valid local company")
+
+                # A local company can build a bay stop beside a house without
+                # clearing a town-owned road. Prefer the edge of a large town so
+                # the snapshot includes houses both inside and outside its catchment.
+                catchment_town = max(town_rows, key=lambda row: row.metric_b)
+                catchment_detail = request_town_detail(catchment_town.id)
+                if catchment_detail.valid != 1 or catchment_detail.num_houses < 2:
+                    raise RuntimeError("Native catchment fixture needs a generated town with at least two houses")
+                town_x, town_y = catchment_detail.tile_x, catchment_detail.tile_y
+                catchment_x = max(0, min(town_x - 64, state.map_width - min(128, state.map_width)))
+                catchment_y = max(0, min(town_y - 64, state.map_height - min(128, state.map_height)))
+                request_snapshot(catchment_x, catchment_y)
+                catchment_tiles = state.tiles[:state.tile_count]
+                town_houses = {(tile.x, tile.y) for tile in catchment_tiles
+                               if tile.tile_type == 3 and tile.parent_id == catchment_town.id}
+                stop_sites = sorted(
+                    ((tile.x, tile.y) for tile in catchment_tiles if tile.tile_type == 0
+                     and any((tile.x + dx, tile.y + dy) in town_houses
+                             for dx, dy in ((1, 0), (0, 1), (-1, 0), (0, -1)))),
+                    key=lambda site: abs(site[0] - town_x) + abs(site[1] - town_y), reverse=True,
+                )
+                station_tile = None
+                for x, y in stop_sites:
+                    for direction in range(4):
+                        arg = (direction << 1) | (1 << 16)
+                        quoted, quote_error, _, _ = request_command(30, arg, x, y)
+                        if quoted == 1 and quote_error in (0, 65535):
+                            built, build_error, _, _ = request_command(30, direction << 1, x, y)
+                            if built == 1 and build_error in (0, 65535):
+                                station_tile = (x, y)
+                                break
+                    if station_tile is not None:
+                        break
+                if station_tile is None:
+                    raise RuntimeError(f"Could not build a bus stop on {len(stop_sites)} clear tiles next to houses in town {catchment_town.id}")
+                request_snapshot(catchment_x, catchment_y, town_catchment_town_id=catchment_town.id)
+                catchment_tiles = state.tiles[:state.tile_count]
+                catchment_counts = validate_native_town_catchment(catchment_tiles, catchment_town.id, state.local_company)
+                if catchment_counts[1] <= 0 or catchment_counts[2] <= 0 or not any(
+                    (tile.x, tile.y) == station_tile and tile.town_catchment == TOWN_CATCHMENT_OWNED_STATION
+                    for tile in catchment_tiles
+                ):
+                    raise RuntimeError(
+                        "Native catchment fixture must include served and unserved houses and the new owned bus stop; "
+                        f"town={catchment_town.id}, counts={catchment_counts}, station={station_tile}"
+                    )
+                request_snapshot(catchment_x, catchment_y)
+                if any(tile.town_catchment != TOWN_CATCHMENT_NONE for tile in state.tiles[:state.tile_count]):
+                    raise RuntimeError("Native catchment highlight persisted after requesting a plain region snapshot")
+                print(f"PASS: owned native bus stop at {station_tile} classified houses "
+                      f"total/served/unserved={catchment_counts[:3]} and "
+                      f"owned station tiles={catchment_counts[3]}; plain snapshot cleared highlights")
 
                 original_town_name = bytes(town_detail.name).split(b"\0", 1)[0].decode("utf-8")
                 normal_rename_result, normal_rename_error, _, _ = request_command(
@@ -3696,6 +3832,12 @@ RegisterGS(Ttd3dSmokeGS());
                     raise RuntimeError(f"Normal game accepted Scenario Editor RenameTown: {normal_rename_result}/{normal_rename_error:#x}")
                 if bytes(request_town_detail(sample_town.id).name).split(b"\0", 1)[0].decode("utf-8") != original_town_name:
                     raise RuntimeError("Rejected normal-game RenameTown changed authoritative town name")
+                for kind, arg in ((133, 0), (134, 0)):
+                    res, err, _, _ = request_command(kind, arg, sample_town.id, 0)
+                    if res != 0 or err != INVALID_REQUEST:
+                        raise RuntimeError(f"Normal game accepted Scenario Editor town request {kind}: {res}/{err:#x}")
+                if request_town_detail(sample_town.id).valid != 1:
+                    raise RuntimeError("Rejected normal-game town deletion invalidated its native town")
 
                 request_snapshot(0, 0)
                 pre_cash = state.company_money
@@ -3849,10 +3991,8 @@ RegisterGS(Ttd3dSmokeGS());
                     raise RuntimeError(f"OpenTTD rejected {label} QueryCost quote: {result}/{error}/{cost}")
                 request_snapshot(x, y)
                 after_tiles = {(item.x, item.y): item for item in state.tiles[:state.tile_count]}
-                fields = tuple(name for name, _ in TileRecord._fields_ if name not in ("x", "y"))
                 changed = [point for point in footprint if point not in before_tiles or point not in after_tiles or
-                           any(getattr(before_tiles[point], field) != getattr(after_tiles[point], field)
-                               for field in fields)]
+                           tile_record_fields_differ(before_tiles[point], after_tiles[point])]
                 if state.company_money != before_cash or changed:
                     raise RuntimeError(f"{label} QueryCost changed map/cash: tiles={changed[:4]}, cash={before_cash}->{state.company_money}")
                 print(f"PASS: native {label} QueryCost quote={cost} returned without map or cash changes")
@@ -4504,6 +4644,30 @@ RegisterGS(Ttd3dSmokeGS());
                     if reset_detail.valid != 1 or not reset_name or reset_name == rename_probe:
                         raise RuntimeError(f"Native TownDetail did not restore a generated name: {reset_name!r}")
                     print(f"PASS: Scenario Editor RenameTown changed {generated_town_name!r} to {actual_renamed_name!r}, then blank reset restored native generated name {reset_name!r}")
+                    disposable_town_result, disposable_town_error, _, _ = request_command(62, 0, 32, 32)
+                    if disposable_town_result != 1:
+                        raise RuntimeError(f"Could not create a disposable town for native deletion: {disposable_town_error:#x}")
+                    _, towns_after_disposable = request_entity_directory(kind=3, limit=64)
+                    disposable_town = next((row for row in towns_after_disposable
+                                            if row.kind == 3 and row.id != editor_town_id), None)
+                    if disposable_town is None:
+                        raise RuntimeError("Scenario Editor disposable town did not appear for deletion")
+                    disposable_town_id = disposable_town.id
+                    before_expand = request_town_detail(disposable_town_id)
+                    expand_result, expand_error, _, _ = request_command(133, 0, disposable_town_id, 0)
+                    if expand_result != 1:
+                        raise RuntimeError(f"Scenario Editor ExpandTown failed: {expand_result}/{expand_error:#x}")
+                    after_expand = request_town_detail(disposable_town_id)
+                    if after_expand.valid != 1 or after_expand.num_houses <= before_expand.num_houses or after_expand.population <= before_expand.population:
+                        raise RuntimeError("Scenario Editor ExpandTown did not increase authoritative native town houses and population")
+                    delete_result, delete_error, _, _ = request_command(134, 0, disposable_town_id, 0)
+                    if delete_result != 1:
+                        raise RuntimeError(f"Scenario Editor DeleteTown failed for disposable town: {delete_result}/{delete_error:#x}")
+                    if request_town_detail(disposable_town_id).valid != 0:
+                        raise RuntimeError("Scenario Editor DeleteTown left the deleted town valid in native detail lookup")
+                    if request_town_detail(editor_town_id).valid != 1:
+                        raise RuntimeError("Town retained for industry placement was unexpectedly deleted")
+                    print("PASS: Scenario Editor ExpandTown used OpenTTD's grow_amount=0 default; DeleteTown removed only the disposable town and preserved the industry fixture town")
                     request_snapshot(64, 64)
                     industry_sites = [type(tile).from_buffer_copy(tile) for tile in state.tiles[:state.tile_count]
                                       if tile.tile_type == 0 and tile.x > 2 and tile.y > 2 and
@@ -6219,11 +6383,10 @@ RegisterGS(Ttd3dSmokeGS());
                 request_snapshot()
                 station_quote_tiles_after = {(item.x, item.y): item for item in state.tiles[:state.tile_count]}
                 station_footprint = station_rectangle
-                station_fields = tuple(name for name, _ in TileRecord._fields_ if name not in ("x", "y"))
                 if state.company_money != station_quote_cash_before or any(
                     (tile := station_quote_tiles_before.get(point)) is None or
                     (after := station_quote_tiles_after.get(point)) is None or
-                    any(getattr(tile, field) != getattr(after, field) for field in station_fields)
+                    tile_record_fields_differ(tile, after)
                     for point in station_footprint
                 ):
                     raise RuntimeError("Rail station QueryCost quote changed its footprint or company cash")
@@ -7622,11 +7785,9 @@ RegisterGS(Ttd3dSmokeGS());
                     request_snapshot(candidate[0], candidate[1])
                     airport_quote_after = {(item.x, item.y): item for item in state.tiles[:state.tile_count]}
                     footprint = [(candidate[0] + dx, candidate[1] + dy) for dx in range(4) for dy in range(3)]
-                    tile_fields = tuple(name for name, _ in TileRecord._fields_ if name not in ("x", "y"))
                     changed = [point for point in footprint
-                               if point not in airport_quote_before or point not in airport_quote_after or any(
-                                   getattr(airport_quote_before[point], field) != getattr(airport_quote_after[point], field)
-                                   for field in tile_fields)]
+                               if point not in airport_quote_before or point not in airport_quote_after or
+                               tile_record_fields_differ(airport_quote_before[point], airport_quote_after[point])]
                     if state.company_money != airport_cash_before or changed:
                         raise RuntimeError(f"Airport QueryCost quote changed footprint/cash: changed={changed[:4]}, cash={airport_cash_before}->{state.company_money}")
                     airport_result, airport_error, _, _ = request_command(47, 0, candidate[0], candidate[1])
@@ -8502,11 +8663,9 @@ RegisterGS(Ttd3dSmokeGS());
                         bridge_span = [(x, y)
                                        for x in range(min(start[0], end[0]), max(start[0], end[0]) + 1)
                                        for y in range(min(start[1], end[1]), max(start[1], end[1]) + 1)]
-                        tile_fields = tuple(name for name, _ in TileRecord._fields_ if name not in ("x", "y"))
                         changed_positions = [position for position in bridge_span
-                                             if (position not in quoted_tiles or any(
-                                                 getattr(current_tiles[position], field) != getattr(quoted_tiles[position], field)
-                                                 for field in tile_fields))]
+                                             if position not in quoted_tiles or
+                                             tile_record_fields_differ(current_tiles[position], quoted_tiles[position])]
                         if changed_positions:
                             raise RuntimeError(f"Native {label} bridge quote changed map tiles {changed_positions[:4]}")
                         if state.company_money != cash_before_quote:

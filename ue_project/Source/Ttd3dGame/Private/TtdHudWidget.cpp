@@ -1,4 +1,5 @@
 #include "TtdHudWidget.h"
+#include "Misc/MessageDialog.h"
 #include "Misc/Paths.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Misc/Crc.h"
@@ -6540,7 +6541,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeEntityDirectoryWidget()
                                 }
                                 else if (PC->SelectedNativeEntityKind == 1 && PC->SelectedNativeEntityId != UINT32_MAX)
                                 {
-                                    PC->OpenNativeTownId = -1;
+                                    PC->CloseNativeTownDetail();
                                     PC->OpenNativeIndustryId = -1;
                                     PC->OpenStationId = static_cast<int32>(PC->SelectedNativeEntityId);
                                 }
@@ -7707,6 +7708,36 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTownDetailWindow()
                         {
                             const auto* PC = OwnerController.Get();
                             const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                            return PC && WA && PC->OpenNativeTownId >= 0;
+                        })
+                        .OnClicked_Lambda([this]() -> FReply
+                        {
+                            if (auto* PC = OwnerController.Get())
+                            {
+                                if (auto* WA = PC->GetWorldActor(); WA && PC->OpenNativeTownId >= 0)
+                                {
+                                    const uint32 TownId = static_cast<uint32>(PC->OpenNativeTownId);
+                                    WA->SetNativeTownCatchment(TownId, !WA->IsNativeTownCatchmentVisible(TownId));
+                                }
+                            }
+                            return FReply::Handled();
+                        })
+                        [ SNew(STextBlock).Text_Lambda([this]()
+                            {
+                                const auto* PC = OwnerController.Get();
+                                const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                                const bool bVisible = PC && WA && PC->OpenNativeTownId >= 0 &&
+                                    WA->IsNativeTownCatchmentVisible(static_cast<uint32>(PC->OpenNativeTownId));
+                                return FText::FromString(bVisible ? TEXT("Hide Catchment") : TEXT("Catchment"));
+                            }) ]
+                    ]
+                    + SHorizontalBox::Slot().AutoWidth().Padding(2.0f, 0.0f)
+                    [
+                        SNew(SButton)
+                        .IsEnabled_Lambda([this]()
+                        {
+                            const auto* PC = OwnerController.Get();
+                            const auto* WA = PC ? PC->GetWorldActor() : nullptr;
                             return PC && WA && PC->OpenNativeTownId >= 0 &&
                                 WA->GetNativeTownDetail(static_cast<uint32>(PC->OpenNativeTownId)) &&
                                 WA->IsNativeEntityDirectoryComplete();
@@ -7789,7 +7820,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTownDetailWindow()
                         SNew(SButton)
                         .OnClicked_Lambda([this]() -> FReply
                         {
-                            if (auto* PC = OwnerController.Get()) PC->OpenNativeTownId = -1;
+                            if (auto* PC = OwnerController.Get()) PC->CloseNativeTownDetail();
                             return FReply::Handled();
                         })
                         [ SNew(STextBlock).Text(FText::FromString(TEXT("X"))) ]
@@ -7835,6 +7866,75 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTownDetailWindow()
                             ]
                             + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
                             [ SNew(STextBlock).Text(FText::FromString(TEXT("Scenario Editor: Enter renames; blank resets"))) ]
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
+                        [
+                            SNew(SHorizontalBox)
+                            .Visibility_Lambda([this]()
+                            {
+                                const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                                return PC && WA && PC->OpenNativeTownId >= 0 && WA->GetNativeOpenTTDSnapshot().NativeGameMode == 2 ? EVisibility::Visible : EVisibility::Collapsed;
+                            })
+                            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+                            [ SNew(SButton).OnClicked_Lambda([this]() -> FReply
+                                {
+                                    if (auto* PC = OwnerController.Get())
+                                    {
+                                        if (auto* WA = PC->GetWorldActor(); WA && PC->OpenNativeTownId >= 0)
+                                        {
+                                            WA->RequestNativeTownExpansion(static_cast<uint32>(PC->OpenNativeTownId), 0);
+                                        }
+                                    }
+                                    return FReply::Handled();
+                                }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Expand buildings + roads"))) ] ]
+                            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+                            [ SNew(SButton).OnClicked_Lambda([this]() -> FReply
+                                {
+                                    if (auto* PC = OwnerController.Get())
+                                    {
+                                        if (auto* WA = PC->GetWorldActor(); WA && PC->OpenNativeTownId >= 0)
+                                        {
+                                            WA->RequestNativeTownExpansion(static_cast<uint32>(PC->OpenNativeTownId), 1);
+                                        }
+                                    }
+                                    return FReply::Handled();
+                                }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Buildings only"))) ] ]
+                            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+                            [ SNew(SButton).OnClicked_Lambda([this]() -> FReply
+                                {
+                                    if (auto* PC = OwnerController.Get())
+                                    {
+                                        if (auto* WA = PC->GetWorldActor(); WA && PC->OpenNativeTownId >= 0)
+                                        {
+                                            WA->RequestNativeTownExpansion(static_cast<uint32>(PC->OpenNativeTownId), 2);
+                                        }
+                                    }
+                                    return FReply::Handled();
+                                }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Roads only"))) ] ]
+                            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+                            [ SNew(SButton).OnClicked_Lambda([this]() -> FReply
+                                {
+                                    const auto* PC = OwnerController.Get();
+                                    if (!PC || PC->OpenNativeTownId < 0) return FReply::Handled();
+
+                                    const uint32 TownId = static_cast<uint32>(PC->OpenNativeTownId);
+                                    FString TownName = TEXT("this town");
+                                    if (const auto* WA = PC->GetWorldActor())
+                                    {
+                                        if (const auto* Detail = WA->GetNativeTownDetail(TownId))
+                                        {
+                                            TownName = UTF8_TO_TCHAR(Detail->name);
+                                        }
+                                    }
+
+                                    const FText Prompt = FText::FromString(FString::Printf(
+                                        TEXT("Delete %s permanently? This cannot be undone."), *TownName));
+                                    if (FMessageDialog::Open(EAppMsgType::YesNo, Prompt) == EAppReturnType::Yes)
+                                    {
+                                        if (auto* WA = PC->GetWorldActor()) WA->RequestNativeTownDeletion(TownId);
+                                    }
+                                    return FReply::Handled();
+                                }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Delete town…"))) ] ]
                         ]
                         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
                         [

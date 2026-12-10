@@ -51,6 +51,7 @@ struct FTtdOpenTTDScenarioEditorOptions
 struct FTtdOpenTTDRegionSnapshot
 {
 	Ttd3dBridge::Status Status = Ttd3dBridge::Status::Unavailable;
+	uint32 TownCatchmentId = UINT32_MAX;
 	uint32 MapWidth = 0;
 	uint32 MapHeight = 0;
 	uint32 MapGeneration = 0;
@@ -274,7 +275,7 @@ public:
 	int32 GetOutstandingSequence() const { return OutstandingSequence; }
 
 	/** Submit one bounded tile-region request. Only one request may be in flight. */
-	bool RequestRegion(int32 X, int32 Y, uint32 Width, uint32 Height);
+	bool RequestRegion(int32 X, int32 Y, uint32 Width, uint32 Height, uint32 TownCatchmentId = UINT32_MAX);
 	bool RequestFleetSnapshot();
 	bool RequestMapOverview(uint32 AuthorityTownId = UINT32_MAX);
 	bool RequestRuntimeState();
@@ -365,6 +366,8 @@ public:
 	bool RequestIndustryDetail(uint32 IndustryId);
 	bool RequestDoTownAction(uint32 TownId, uint8 Action, bool bQuoteOnly = false);
 	bool RequestRenameTown(uint32 TownId, const FString& Name);
+	bool RequestExpandTown(uint32 TownId, uint8 Mode);
+	bool RequestDeleteTown(uint32 TownId);
 	bool RequestObjectSpecs(uint32 Offset = 0, uint32 Limit = Ttd3dBridge::MAX_OBJECT_SPECS);
 	bool RequestNewGRFCatalog(uint8 Kind, uint32 Offset = 0, uint32 Limit = Ttd3dBridge::MAX_NEWGRF_RECORDS);
 	bool RequestNewGRFParameters(uint32 ActiveGRFIndex, uint32 Offset = 0, uint32 Limit = Ttd3dBridge::MAX_NEWGRF_PARAMETERS);
@@ -461,4 +464,5 @@ private:
 	bool bOwnsRequestMutex = false;
 	Ttd3dBridge::RequestKind OutstandingKind = Ttd3dBridge::RequestKind::None;
 	uint32 MultiplayerServerSearchGeneration = 0;
+	uint32 OutstandingTownCatchmentId = UINT32_MAX;
 };

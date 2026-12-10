@@ -23,14 +23,15 @@ static_assert(IsCurrentMultiplayerAttempt(1, 1));
 static_assert(!IsCurrentMultiplayerAttempt(1, 2));
 static_assert(!IsCurrentMultiplayerAttempt(0, 0));
 
-inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v159.MultiplayerSearchGeneration";
-inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v159.MultiplayerSearchGeneration.RequestMutex";
-inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v159.MultiplayerSearchGeneration.ServerMutex";
+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v161.TownCatchmentOverlay";
+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v161.TownCatchmentOverlay.RequestMutex";
+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v161.TownCatchmentOverlay.ServerMutex";
 inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-inline constexpr uint32_t VERSION = 159;
+inline constexpr uint32_t VERSION = 161;
 /** request_argument bit used by native build requests that should only quote QueryCost. */
 inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
 inline constexpr uint32_t REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1u << 31;
+inline constexpr uint32_t REQUEST_FLAG_TOWN_CATCHMENT = 1u << 30;
 /** Non-depot road TileRecord::parent_id flags for OpenTTD ClosestTownFromTile authority semantics. */
 inline constexpr uint32_t ROAD_PARENT_HAS_TOWN_FLAG = 1u << 30;
 inline constexpr uint32_t ROAD_PARENT_TOWN_OWNED_FLAG = 1u << 31;
@@ -296,6 +297,15 @@ enum class RequestKind : uint32_t {
 	SetScriptSetting = 130,
 	ConfirmedQuit = 131,
 	RenameTown = 132,
+	ExpandTown = 133,
+	DeleteTown = 134,
+};
+
+enum class TownCatchmentHighlight : uint8_t {
+	None = 0,
+	OwnedStation = 1,
+	ServedHouse = 2,
+	UnservedHouse = 3,
 };
 
 inline constexpr uint32_t MAX_SCRIPT_RECORDS = 64;
@@ -363,6 +373,8 @@ struct TileRecord {
 	uint64_t signal_type_by_trackdir; // Three bits per Trackdir, values from SignalType.
 	uint32_t entity_id; // Tile-kind data: station/industry ID, house/tree type, paired tunnelbridge endpoint TileIndex, or clear-field stage[0:3].
 	uint32_t parent_id; // House town ID; non-depot road town ID (bit 30 valid, bit 31 town-owned); tree state; clear fields farm/fence data; bridge tile BridgeType.
+	uint8_t town_catchment; // TownCatchmentHighlight for the town selected by the RegionSnapshot request.
+	uint8_t catchment_reserved[7];
 };
 
 struct VehicleRecord {
@@ -1355,7 +1367,7 @@ struct SharedState {
 	char request_host_password[MAX_MULTIPLAYER_HOST_PASSWORD_BYTES]; // UTF-8, cleared by OpenTTD after submission.
 };
 
-static_assert(sizeof(TileRecord) == 48);
+static_assert(sizeof(TileRecord) == 56);
 static_assert(sizeof(VehicleRecord) == 40);
 static_assert(sizeof(MultiplayerCompanyRecord) == 232);
 static_assert(sizeof(MultiplayerClientRecord) == 40);
@@ -1408,10 +1420,10 @@ static_assert(offsetof(SharedState, request_kind) % alignof(uint32_t) == 0);
 static_assert(std::atomic_ref<int32_t>::is_always_lock_free);
 static_assert(offsetof(SharedState, tiles) % alignof(TileRecord) == 0);
 static_assert(offsetof(SharedState, vehicles) % alignof(VehicleRecord) == 0);
-static_assert(offsetof(SharedState, vehicle_details) == 3119320);
-static_assert(offsetof(SharedState, groups) == 12949728);
-static_assert(offsetof(SharedState, engine_count) == 18364656);
-static_assert(sizeof(SharedState) == 29083000);
+static_assert(offsetof(SharedState, vehicle_details) == 3250392);
+static_assert(offsetof(SharedState, groups) == 13080800);
+static_assert(offsetof(SharedState, engine_count) == 18495728);
+static_assert(sizeof(SharedState) == 29214072);
 
 } // namespace Ttd3dBridge
 

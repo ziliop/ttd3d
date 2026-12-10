@@ -25,7 +25,8 @@ FText Ttd3dNativeHostInviteCodeStatusText(uint8 CodeState, const FString& Invite
 
 uint32 Ttd3dNativeCommandTargetEntityId(Ttd3dBridge::RequestKind Kind, int32 RequestX)
 {
-	if (Kind != Ttd3dBridge::RequestKind::DoTownAction && Kind != Ttd3dBridge::RequestKind::RenameTown)
+	if (Kind != Ttd3dBridge::RequestKind::DoTownAction && Kind != Ttd3dBridge::RequestKind::RenameTown &&
+		Kind != Ttd3dBridge::RequestKind::ExpandTown && Kind != Ttd3dBridge::RequestKind::DeleteTown)
 		return UINT32_MAX;
 	return RequestX >= 0 ? static_cast<uint32>(RequestX) : UINT32_MAX;
 }
@@ -188,7 +189,7 @@ int32 FTtdOpenTTDClient::AllocateSequence()
 	return Sequence;
 }
 
-bool FTtdOpenTTDClient::RequestRegion(int32 X, int32 Y, uint32 Width, uint32 Height)
+bool FTtdOpenTTDClient::RequestRegion(int32 X, int32 Y, uint32 Width, uint32 Height, uint32 TownCatchmentId)
 {
 #if !PLATFORM_WINDOWS
 	return false;
@@ -208,7 +209,9 @@ bool FTtdOpenTTDClient::RequestRegion(int32 X, int32 Y, uint32 Width, uint32 Hei
 	SharedState->request_y = Y;
 	SharedState->request_width = Width;
 	SharedState->request_height = Height;
-	SharedState->request_argument = 0;
+	SharedState->request_argument = TownCatchmentId <= UINT16_MAX
+		? Ttd3dBridge::REQUEST_FLAG_TOWN_CATCHMENT | TownCatchmentId : 0;
+	OutstandingTownCatchmentId = TownCatchmentId;
 	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::RegionSnapshot);
 	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
 	OutstandingSequence = Sequence;
@@ -231,6 +234,7 @@ bool FTtdOpenTTDClient::RequestFleetSnapshot()
 	SharedState->request_height = 0;
 	SharedState->request_argument = 0;
 	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::FleetSnapshot);
+	OutstandingTownCatchmentId = UINT32_MAX;
 	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
 	OutstandingSequence = Sequence;
 	OutstandingSinceSeconds = FPlatformTime::Seconds();
@@ -1064,6 +1068,18 @@ bool FTtdOpenTTDClient::RequestDoTownAction(uint32 TownId, uint8 Action, bool bQ
 	const uint32 Arg = static_cast<uint32>(Action) | (bQuoteOnly ? Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY : 0u);
 	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::DoTownAction,
 		static_cast<int32>(TownId), 0, Arg);
+}
+
+bool FTtdOpenTTDClient::RequestExpandTown(uint32 TownId, uint8 Mode)
+{
+	if (TownId > UINT16_MAX || Mode > 2) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::ExpandTown, static_cast<int32>(TownId), 0, Mode);
+}
+
+bool FTtdOpenTTDClient::RequestDeleteTown(uint32 TownId)
+{
+	if (TownId > UINT16_MAX) return false;
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::DeleteTown, static_cast<int32>(TownId), 0, 0);
 }
 
 bool FTtdOpenTTDClient::RequestRenameTown(uint32 TownId, const FString& Name)
@@ -2172,6 +2188,8 @@ bool FTtdOpenTTDClient::TryConsume(FTtdOpenTTDRegionSnapshot& OutSnapshot)
 
 	FTtdOpenTTDRegionSnapshot Snapshot;
 	Snapshot.Status = static_cast<Ttd3dBridge::Status>(SharedState->status);
+	Snapshot.TownCatchmentId = OutstandingKind == Ttd3dBridge::RequestKind::RegionSnapshot
+		? OutstandingTownCatchmentId : UINT32_MAX;
 	if (Snapshot.Status != Ttd3dBridge::Status::Ready && Snapshot.Status != Ttd3dBridge::Status::FleetReady &&
 		Snapshot.Status != Ttd3dBridge::Status::MapOverviewReady &&
 		Snapshot.Status != Ttd3dBridge::Status::RuntimeStateReady)
@@ -2465,6 +2483,7 @@ bool FTtdOpenTTDClient::TryConsume(FTtdOpenTTDRegionSnapshot& OutSnapshot)
 	OutSnapshot = MoveTemp(Snapshot);
 	OutstandingSequence = 0;
 	OutstandingKind = Ttd3dBridge::RequestKind::None;
+	OutstandingTownCatchmentId = UINT32_MAX;
 	ReleaseRequestMutex();
 	return true;
 #endif
@@ -2765,7 +2784,9 @@ bool FTtdOpenTTDClient::TryConsumeCommand(FTtdOpenTTDCommandResult& OutResult)
 		OutstandingKind == Ttd3dBridge::RequestKind::ReplaceDepotVehicles)
 		OutResult.VehicleId = SharedState->request_x >= 0 ? static_cast<uint32>(SharedState->request_x) : UINT32_MAX;
 	if (OutstandingKind == Ttd3dBridge::RequestKind::DoTownAction ||
-		OutstandingKind == Ttd3dBridge::RequestKind::RenameTown)
+		OutstandingKind == Ttd3dBridge::RequestKind::RenameTown ||
+		OutstandingKind == Ttd3dBridge::RequestKind::ExpandTown ||
+		OutstandingKind == Ttd3dBridge::RequestKind::DeleteTown)
 	{
 		OutResult.TargetEntityId = Ttd3dNativeCommandTargetEntityId(OutstandingKind, SharedState->request_x);
 	}
