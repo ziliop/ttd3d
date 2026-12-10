@@ -26,6 +26,10 @@ private:
     TSharedRef<SWidget> BuildNativeAutoReplaceControls();
     TSharedRef<SWidget> BuildNativeMultiplayerWidget();
     TSharedRef<SWidget> BuildNativeTitleLauncher();
+    TSharedRef<SWidget> BuildQuitConfirmationWidget();
+    void ShowQuitConfirmation();
+    FReply CancelQuitConfirmation();
+    FReply ConfirmQuit();
     TSharedRef<SWidget> BuildNativeStringGameOptionsCatalog();
     const TArray<int32>& GetNativeMultiplayerServerRows(const FTtdOpenTTDRegionSnapshot& Snapshot, const FString& Filter) const;
     void CycleNativeMultiplayerServerSort();
@@ -232,6 +236,10 @@ private:
     TSharedPtr<SVerticalBox> NativeTitleHighScoresBox;
     bool bNativeTitleWasVisible = false;
     bool bNativeTitleHasFocusedPage = false;
+    bool bShowQuitConfirmation = false;
+    bool bQuitConfirmationHasFocus = false;
+    TSharedPtr<SWidget> QuitConfirmationReturnFocusTarget;
+    TSharedPtr<class SButton> QuitConfirmationCancelButton;
     bool StartNativeTitleNewGame();
     TSharedPtr<SWidget> FindFirstNativeTitleFocusable(const TSharedRef<SWidget>& Root) const;
     TSharedPtr<SWidget> GetNativeTitleInitialFocusTarget() const;

@@ -132,7 +132,7 @@ The installed classic 16.0-RC2 runtime confirmed eleven main-menu routes. At tha
 - Start OpenTTD in its native intro/menu mode without creating a game: implemented through `-x` and protocol v79 mode reporting.
 - Provide mode polling while no map is active and a return-to-menu transition: implemented and conformance-smoked across Menu, Normal and Editor.
 - Validate deterministic seed, full single-player workflows and dedicated authority after ABI change: all pass on v79; Unreal Development, windowed OpenTTD Release and dedicated OpenTTD Release build.
-- Continue launcher work: live-check the Unreal menu and every route; add multiplayer join/host, online-content discovery/download, and manuals/help; add native exit confirmation/save policy, keyboard focus/navigation and accessible scaling; verify heightmap, scenario, save/load and editor return cases.
+- Continue launcher work: live-check the Unreal menu and every route; add multiplayer join/host, online-content discovery/download, and manuals/help; verify v301 quit confirmation, keyboard focus/navigation, OpenTTD autosave-on-exit behavior and accessible scaling; verify heightmap, scenario, save/load and editor return cases.
 - Continue visual work: the native intro state currently presents no title map tiles to the Unreal renderer. Build a title-world/background path, then progress toward data-driven terrain/building/transport assets and realistic materials; measure map-size coverage and performance.
 ## v133 menu-state follow-up
 Menu presentation was corrected to report the real native intro state and suppress in-game HUD controls. Rebuild verification and live workflow verification remain tracked separately; title world rendering, route coverage, and realistic 3D rendering remain planned.

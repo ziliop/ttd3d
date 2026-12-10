@@ -4780,9 +4780,9 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
                             SNew(SButton)
                             .ButtonColorAndOpacity(FLinearColor(0.55f, 0.16f, 0.16f, 1.0f))
                             .HAlign(HAlign_Center)
-                            .OnClicked_Lambda([]() -> FReply
+                            .OnClicked_Lambda([this]() -> FReply
                             {
-                                FGenericPlatformMisc::RequestExit(false);
+                                ShowQuitConfirmation();
                                 return FReply::Handled();
                             })
                             [ SNew(STextBlock).Text(FText::FromString(TEXT("Quit to Desktop"))) ]
@@ -4811,6 +4811,8 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
         [ BuildNativeRoadTypePicker() ]
         + SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(12.0f, 108.0f, 0.0f, 0.0f)
         [ BuildNativeConstructionPalette() ]
+        + SOverlay::Slot()
+        [ BuildQuitConfirmationWidget() ]
     ];
 }
 
@@ -8257,7 +8259,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTitleLauncher()
                         + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ SNew(SButton).IsEnabled(false).ToolTipText(FText::FromString(TEXT("The content browser is currently unavailable. Custom NewGRF graphics are outside the current project scope.")))[ SNew(STextBlock).Text(FText::FromString(TEXT("Online Content (Unavailable)"))) ] ]
                         + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Options & Settings"), [](ATtdPlayerController* PC) { PC->bShowOptionsWindow = true; }) ]
                         + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Help & OpenTTD Manual"), [](ATtdPlayerController*) { FPlatformProcess::LaunchURL(TEXT("https://wiki.openttd.org/en/Manual/"), nullptr, nullptr); }) ]
-                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Quit to Desktop"), [](ATtdPlayerController*) { FGenericPlatformMisc::RequestExit(false); }) ] ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Quit to Desktop"), [this](ATtdPlayerController*) { ShowQuitConfirmation(); }) ] ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
                     [ SAssignNew(NativeTitleNewGameBox, SVerticalBox).Visibility_Lambda([this]() { return NativeTitlePage == ENativeTitlePage::NewGame ? EVisibility::Visible : EVisibility::Collapsed; })
                         + SVerticalBox::Slot().AutoHeight()[ SNew(STextBlock).Text(FText::FromString(TEXT("New Game Settings"))) ]
@@ -8326,9 +8328,85 @@ bool STtdHudWidget::StartNativeTitleNewGame()
     return true;
 }
 
+TSharedRef<SWidget> STtdHudWidget::BuildQuitConfirmationWidget()
+{
+    const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("GenericWhiteBox");
+    return SNew(SBorder)
+        .Visibility_Lambda([this]() { return bShowQuitConfirmation ? EVisibility::Visible : EVisibility::Collapsed; })
+        .BorderImage(WhiteBrush)
+        .BorderBackgroundColor(FLinearColor(0.0f, 0.0f, 0.0f, 0.76f))
+        .HAlign(HAlign_Center)
+        .VAlign(VAlign_Center)
+        [
+            SNew(SBorder)
+            .BorderImage(WhiteBrush)
+            .BorderBackgroundColor(FLinearColor(0.07f, 0.11f, 0.14f, 0.99f))
+            .Padding(FMargin(28.0f, 22.0f))
+            [
+                SNew(SBox).WidthOverride(420.0f)
+                [
+                    SNew(SVerticalBox)
+                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 0.0f, 0.0f, 8.0f)
+                    [ SNew(STextBlock).Text(FText::FromString(TEXT("Quit TTD3D?"))).ColorAndOpacity(FLinearColor(0.98f, 0.84f, 0.34f)) ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 16.0f)
+                    [ SNew(STextBlock).AutoWrapText(true).Text(FText::FromString(TEXT("The game will close with TTD3D. OpenTTD's autosave-on-exit setting controls whether an exit autosave is made."))) ]
+                    + SVerticalBox::Slot().AutoHeight()
+                    [
+                        SNew(SHorizontalBox)
+                        + SHorizontalBox::Slot().FillWidth(1.0f).Padding(3.0f)
+                        [
+                            SAssignNew(QuitConfirmationCancelButton, SButton)
+                            .HAlign(HAlign_Center)
+                            .OnClicked_Lambda([this]() { return CancelQuitConfirmation(); })
+                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Cancel"))) ]
+                        ]
+                        + SHorizontalBox::Slot().FillWidth(1.0f).Padding(3.0f)
+                        [
+                            SNew(SButton)
+                            .HAlign(HAlign_Center)
+                            .OnClicked_Lambda([this]() { return ConfirmQuit(); })
+                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Quit to Desktop"))) ]
+                        ]
+                    ]
+                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 10.0f, 0.0f, 0.0f)
+                    [ SNew(STextBlock).Text(FText::FromString(TEXT("Tab to move · Enter or Space to select · Esc to cancel"))) ]
+                ]
+            ]
+        ];
+}
+
+void STtdHudWidget::ShowQuitConfirmation()
+{
+    if (bShowQuitConfirmation) return;
+    QuitConfirmationReturnFocusTarget = FSlateApplication::IsInitialized()
+        ? FSlateApplication::Get().GetKeyboardFocusedWidget()
+        : nullptr;
+    bShowQuitConfirmation = true;
+    bQuitConfirmationHasFocus = false;
+}
+
+FReply STtdHudWidget::CancelQuitConfirmation()
+{
+    bShowQuitConfirmation = false;
+    bQuitConfirmationHasFocus = false;
+    if (QuitConfirmationReturnFocusTarget.IsValid())
+    {
+        return FReply::Handled().SetUserFocus(QuitConfirmationReturnFocusTarget.ToSharedRef(), EFocusCause::Navigation);
+    }
+    return FReply::Handled();
+}
+
+FReply STtdHudWidget::ConfirmQuit()
+{
+    bShowQuitConfirmation = false;
+    bQuitConfirmationHasFocus = false;
+    FGenericPlatformMisc::RequestExit(false);
+    return FReply::Handled();
+}
+
 FReply STtdHudWidget::OnFocusReceived(const FGeometry& MyGeometry, const FFocusEvent& InFocusEvent)
 {
-    if (GetNativeTitleVisibility() == EVisibility::Visible)
+    if (!bShowQuitConfirmation && GetNativeTitleVisibility() == EVisibility::Visible)
     {
         const TSharedPtr<SWidget> Target = GetNativeTitleInitialFocusTarget();
         if (Target.IsValid())
@@ -8382,9 +8460,16 @@ void STtdHudWidget::Tick(const FGeometry& AllottedGeometry, double InCurrentTime
 {
     SCompoundWidget::Tick(AllottedGeometry, InCurrentTime, InDeltaTime);
 
+    if (bShowQuitConfirmation && !bQuitConfirmationHasFocus && QuitConfirmationCancelButton.IsValid() &&
+        FSlateApplication::IsInitialized())
+    {
+        FSlateApplication::Get().SetKeyboardFocus(QuitConfirmationCancelButton.ToSharedRef(), EFocusCause::SetDirectly);
+        bQuitConfirmationHasFocus = true;
+    }
+
     const bool bTitleVisible = GetNativeTitleVisibility() == EVisibility::Visible;
     const bool bPageChanged = NativeTitlePage != NativeTitleLastFocusedPage;
-    if (bTitleVisible && (!bNativeTitleWasVisible || !bNativeTitleHasFocusedPage || bPageChanged) &&
+    if (!bShowQuitConfirmation && bTitleVisible && (!bNativeTitleWasVisible || !bNativeTitleHasFocusedPage || bPageChanged) &&
         FSlateApplication::IsInitialized())
     {
         const TSharedPtr<SWidget> Target = GetNativeTitleInitialFocusTarget();
@@ -8401,6 +8486,9 @@ void STtdHudWidget::Tick(const FGeometry& AllottedGeometry, double InCurrentTime
 
 FReply STtdHudWidget::OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& InKeyEvent)
 {
+    if (bShowQuitConfirmation && InKeyEvent.GetKey() == EKeys::Escape)
+        return CancelQuitConfirmation();
+
     ATtdPlayerController* PC = OwnerController.Get();
     if (PC && GetNativeTitleVisibility() == EVisibility::Visible && InKeyEvent.GetKey() == EKeys::Escape)
     {
