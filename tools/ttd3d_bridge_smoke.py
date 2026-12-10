@@ -1106,7 +1106,9 @@ def main() -> int:
     parser.add_argument("--multiplayer-reconnect-fixture", action="store_true", help="Restart a temporary local dedicated server and verify native automatic reconnect preserves one attempt, then verify server shutdown stays Failed.")
     parser.add_argument("--multiplayer-reconnect-cancel-fixture", action="store_true", help="Cancel a scheduled server-reboot reconnect while the bridge reports Connecting; verify it stays Disconnected.")
     parser.add_argument("--multiplayer-password-fixture", action="store_true", help="Run the disposable lobby fixture with a password-protected server; verify wrong-password failure, retry, and correct in-place challenge response.")
-    parser.add_argument("--multiplayer-discovery-only", action="store_true", help="Exercise native LAN server discovery and bounded server-list paging; requires --intro-startup.")
+    discovery = parser.add_mutually_exclusive_group()
+    discovery.add_argument("--multiplayer-discovery-only", action="store_true", help="Exercise native LAN server discovery and bounded server-list paging; requires --intro-startup.")
+    discovery.add_argument("--multiplayer-internet-discovery-only", action="store_true", help="Exercise native Internet server discovery and bounded server-list paging through the public OpenTTD coordinator; requires --intro-startup.")
     parser.add_argument("--online-content-only", action="store_true", help="Exercise native BaNaNaS NewGRF listing, selection, and temporary download; requires --intro-startup.")
     parser.add_argument("--online-catalog-only", action="store_true", help="Exercise native BaNaNaS listing and selection without downloading; requires --intro-startup.")
     parser.add_argument("--online-download-timeout", type=float, default=180.0, help="Maximum seconds to wait for BaNaNaS download completion in --online-content-only mode.")
@@ -1150,8 +1152,8 @@ def main() -> int:
         parser.error("--multiplayer-expect-failure requires --multiplayer-join")
     if args.multiplayer_lobby_actions and not args.multiplayer_lobby_fixture and (not args.multiplayer_join or not args.multiplayer_spectator):
         parser.error("--multiplayer-lobby-actions requires --multiplayer-join and --multiplayer-spectator")
-    if args.multiplayer_discovery_only and not args.intro_startup:
-        parser.error("--multiplayer-discovery-only requires --intro-startup")
+    if (args.multiplayer_discovery_only or args.multiplayer_internet_discovery_only) and not args.intro_startup:
+        parser.error("Multiplayer discovery checks require --intro-startup")
     if (args.online_content_only or args.online_catalog_only) and not args.intro_startup:
         parser.error("online content checks require --intro-startup")
     if args.online_download_timeout <= 0:
@@ -1854,29 +1856,37 @@ RegisterGS(Ttd3dSmokeGS());
                         pass
                     print("PASS: client-port and admin-port failures surfaced without false hosting; partial game listener was released; local host start/stop released listener")
                     return 0
-                if args.multiplayer_discovery_only:
-                    intro_request(118, argument=1)
-                    if state.multiplayer_server_source != 1 or state.multiplayer_server_state != 1:
+                if args.multiplayer_discovery_only or args.multiplayer_internet_discovery_only:
+                    source = 1 if args.multiplayer_discovery_only else 0
+                    label = "LAN" if args.multiplayer_discovery_only else "Internet"
+                    intro_request(118, argument=source)
+                    generation = state.multiplayer_server_generation
+                    if (state.multiplayer_server_source != source or
+                            state.multiplayer_server_state not in (1, 2) or generation == 0):
                         raise RuntimeError(
-                            f"OpenTTD returned invalid LAN discovery state/source: "
-                            f"state={state.multiplayer_server_state}, source={state.multiplayer_server_source}"
+                            f"OpenTTD returned invalid {label} discovery state: "
+                            f"state={state.multiplayer_server_state}, source={state.multiplayer_server_source}, "
+                            f"generation={generation}"
                         )
-                    discovery_deadline = time.monotonic() + 15.0
+                    # The native page request's Y field fences requests to the search that produced the rows.
+                    intro_request(119, x=0, y=generation - 1, request_width=64, expect_failure=True)
+                    discovery_deadline = time.monotonic() + (15.0 if source == 1 else 25.0)
                     while time.monotonic() < discovery_deadline:
-                        intro_request(119, x=0, request_width=64)
+                        intro_request(119, x=0, y=generation, request_width=64)
                         if state.multiplayer_server_state == 2:
                             break
                         if state.multiplayer_server_state == 3:
-                            raise RuntimeError("OpenTTD reported LAN server discovery failure")
+                            raise RuntimeError(f"OpenTTD reported {label} server discovery failure")
                         if state.multiplayer_server_state != 1:
                             raise RuntimeError(f"OpenTTD returned invalid LAN discovery state {state.multiplayer_server_state}")
                         time.sleep(0.25)
                     if state.multiplayer_server_state != 2:
-                        raise TimeoutError("OpenTTD LAN server discovery did not transition from Searching to Ready")
+                        raise TimeoutError(f"OpenTTD {label} server discovery did not reach Ready")
                     count = state.multiplayer_server_count
                     total = state.multiplayer_server_total_count
-                    if (state.multiplayer_server_source != 1 or state.multiplayer_server_offset != 0 or
-                            count > 64 or count > total or state.multiplayer_servers_truncated not in (0, 1)):
+                    if (state.multiplayer_server_source != source or state.multiplayer_server_generation != generation or
+                            state.multiplayer_server_offset != 0 or
+                            count != min(64, total) or state.multiplayer_servers_truncated not in (0, 1)):
                         raise RuntimeError(
                             f"OpenTTD returned inconsistent multiplayer server page: "
                             f"count={count}, total={total}, offset={state.multiplayer_server_offset}, "
@@ -1893,11 +1903,29 @@ RegisterGS(Ttd3dSmokeGS());
                                 raise RuntimeError(f"OpenTTD returned an unterminated {field_name} at row {index}")
                     if state.multiplayer_servers_truncated != int(count < total):
                         raise RuntimeError("OpenTTD multiplayer server truncated flag disagrees with page totals")
+                    next_page_result = ""
+                    if count < total:
+                        first_addresses = {bytes(row.address) for row in state.multiplayer_servers[:count]}
+                        intro_request(119, x=count, y=generation, request_width=64)
+                        next_count = state.multiplayer_server_count
+                        next_total = state.multiplayer_server_total_count
+                        next_addresses = {bytes(row.address) for row in state.multiplayer_servers[:next_count]}
+                        if (state.multiplayer_server_generation != generation or state.multiplayer_server_offset != count or
+                                state.multiplayer_server_source != source or next_total != total or
+                                next_count != min(64, next_total - count) or first_addresses & next_addresses or
+                                state.multiplayer_servers_truncated != int(count + next_count < next_total)):
+                            raise RuntimeError(
+                                f"OpenTTD returned an inconsistent second {label} server page: "
+                                f"offset={state.multiplayer_server_offset}, count={next_count}/{next_total}, "
+                                f"generation={state.multiplayer_server_generation}"
+                            )
+                        next_page_result = f" and {next_count} on the second"
                     if total < 0x7FFFFFFF:
-                        intro_request(119, x=total + 1, request_width=64, expect_failure=True)
+                        intro_request(119, x=total + 1, y=generation, request_width=64, expect_failure=True)
                     print(
-                        f"PASS: native LAN discovery transitioned Searching -> Ready and "
-                        f"published {count}/{total} bounded server records; out-of-range paging was rejected"
+                        f"PASS: native {label} discovery reached Ready in generation {generation} and "
+                        f"published {count}/{total} server records on the first page{next_page_result}; "
+                        "stale and out-of-range pages were rejected"
                     )
                     return 0
                 company_default = next((state.native_game_options[i] for i in range(state.native_game_option_count)
