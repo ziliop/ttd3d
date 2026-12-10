@@ -274,7 +274,8 @@ public:
                 OutlinePoints.Emplace(TilePoint.X / Snapshot.MapWidth * Size.X,
                     TilePoint.Y / Snapshot.MapHeight * Size.Y);
             }
-            OutlinePoints.Add(OutlinePoints[0]);
+            const FVector2D FirstOutlinePoint = OutlinePoints[0];
+            OutlinePoints.Add(FirstOutlinePoint);
             FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 3, Geometry.ToPaintGeometry(), OutlinePoints,
                 ESlateDrawEffect::None, FLinearColor(0.10f, 1.0f, 0.90f, 1.0f), true, 1.5f);
         }
