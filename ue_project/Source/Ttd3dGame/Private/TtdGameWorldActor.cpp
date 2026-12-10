@@ -35,6 +35,7 @@
 #include "presentation_3d/FacilityModels.hpp"
 #include "presentation_3d/ProceduralModels.hpp"
 #include "presentation_3d/NativeRoadSurface.hpp"
+#include "presentation_3d/NativeBridgeSpan.hpp"
 #include "presentation_3d/NativeTerrainAppearance.hpp"
 #include "presentation_3d/NativeVehiclePresentation.hpp"
 #include "presentation_3d/TownBuildingModels.hpp"
@@ -677,6 +678,17 @@ ATtdGameWorldActor::ATtdGameWorldActor()
     StructureMeshComponent = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("NativeStructureMesh"));
     StructureMeshComponent->SetupAttachment(RootComponent);
     StructureMeshComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+
+    auto MakeBridgeMesh = [this](const TCHAR* Name)
+    {
+        UProceduralMeshComponent* Component = CreateDefaultSubobject<UProceduralMeshComponent>(Name);
+        Component->SetupAttachment(RootComponent);
+        Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Component->SetCanEverAffectNavigation(false);
+        return Component;
+    };
+    BridgeSpanMeshComponent = MakeBridgeMesh(TEXT("NativeBridgeSpan"));
+    BridgeTrackMeshComponent = MakeBridgeMesh(TEXT("NativeBridgeTrack"));
 
     auto make_ism = [&](const TCHAR* Name) -> UInstancedStaticMeshComponent*
     {
@@ -4312,6 +4324,8 @@ void ATtdGameWorldActor::SetupProceduralVisuals()
         RoadMeshComponent->SetMaterial(0, RoadMat);
     }
     if (BuildingMat && StructureMeshComponent) StructureMeshComponent->SetMaterial(0, BuildingMat);
+    if (BuildingMat && BridgeSpanMeshComponent) BridgeSpanMeshComponent->SetMaterial(0, BuildingMat);
+    if (RoadMat && BridgeTrackMeshComponent) BridgeTrackMeshComponent->SetMaterial(0, RoadMat);
 
     NativeSolidMaterials.Reset();
     auto bind_proc = [&](UInstancedStaticMeshComponent* Comp, const ttd3d::presentation::MeshData& Data,
@@ -4494,14 +4508,11 @@ void ATtdGameWorldActor::ApplyNativeTransparency()
 {
     bNativeTransparencyAppliedInGame = IsNativeOpenTTDViewActive() && !IsNativeMainMenu();
 
-    auto Apply = [this](ETtdTransparencyCategory Category, UInstancedStaticMeshComponent* Component)
+    auto ApplyMesh = [this](ETtdTransparencyCategory Category, UMeshComponent* Component, int32 AboveGroundIndex = INDEX_NONE)
     {
-        UStaticMesh* Mesh = Component ? Component->GetStaticMesh() : nullptr;
-        if (!Mesh) return;
-
+        if (!Component) return;
         const ETtdSceneVisibility Mode = bNativeTransparencyAppliedInGame ? NativeTransparency.GetVisibility(Category)
             : ETtdSceneVisibility::Solid;
-        const int32 AboveGroundIndex = Mesh->GetMaterialIndex(TransparentMaterialSlot);
         const bool bSeparateGround = AboveGroundIndex != INDEX_NONE;
         const int32 MaterialIndex = bSeparateGround ? AboveGroundIndex : 0;
         const bool bVisible = bSeparateGround || Mode != ETtdSceneVisibility::Hidden;
@@ -4524,6 +4535,14 @@ void ATtdGameWorldActor::ApplyNativeTransparency()
         }
         if (Component->GetMaterial(MaterialIndex) != Material) Component->SetMaterial(MaterialIndex, Material);
     };
+    auto Apply = [&ApplyMesh](ETtdTransparencyCategory Category, UInstancedStaticMeshComponent* Component)
+    {
+        const UStaticMesh* Mesh = Component ? Component->GetStaticMesh() : nullptr;
+        if (Mesh) ApplyMesh(Category, Component, Mesh->GetMaterialIndex(TransparentMaterialSlot));
+    };
+
+    ApplyMesh(ETtdTransparencyCategory::Bridges, BridgeSpanMeshComponent.Get());
+    ApplyMesh(ETtdTransparencyCategory::Bridges, BridgeTrackMeshComponent.Get());
 
     for (UInstancedStaticMeshComponent* Component : NativeTreeVariantInstances)
         Apply(ETtdTransparencyCategory::Trees, Component);
@@ -4567,6 +4586,8 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
     NativeTrackMesh.Clear();
     NativeRoadMesh.Clear();
     NativeStructureMesh.Clear();
+    NativeBridgeSpanMesh.Clear();
+    NativeBridgeTrackMesh.Clear();
 
     TSet<FIntPoint> NativeAuthorityZoneTiles;
     if (NativeTownAuthorityZoneTownId != UINT32_MAX && IsNativeEntityDirectoryComplete())
@@ -4818,6 +4839,7 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
         // A bridge has two native ramp records; its intervening tiles retain
         // their terrain type. Pair the reciprocal endpoint records and draw
         // the elevated native span once when both ends are in this snapshot.
+        // The bridge heads remain opaque when the middle is translucent or hidden.
         if (Tile.tile_type == 9 && (Tile.reserved & 0x10) == 0 &&
             NativeOpenTTDSnapshot.MapWidth > 0 && Tile.entity_id != 0xFFFFFFFFu &&
             Tile.y * NativeOpenTTDSnapshot.MapWidth + Tile.x < Tile.entity_id)
@@ -4830,18 +4852,23 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
                     return Candidate.tile_type == 9 && (Candidate.reserved & 0x10) == 0 &&
                         Candidate.x == EndX && Candidate.y == EndY;
                 });
-            if (OtherEnd && OtherEnd->entity_id == Tile.y * NativeOpenTTDSnapshot.MapWidth + Tile.x)
+            if (OtherEnd && OtherEnd->entity_id == Tile.y * NativeOpenTTDSnapshot.MapWidth + Tile.x &&
+                (Tile.x == OtherEnd->x || Tile.y == OtherEnd->y))
             {
                 const bool bAlongX = Tile.y == OtherEnd->y;
                 const float EndXWorld = static_cast<float>(OtherEnd->x) * TileSize;
                 const float EndYWorld = static_cast<float>(OtherEnd->y) * TileSize;
-                const float StartZ = HeightZ(FMath::Max(FMath::Max(Tile.corner_north_height, Tile.corner_east_height), FMath::Max(Tile.corner_south_height, Tile.corner_west_height)));
-                const float EndZ = HeightZ(FMath::Max(FMath::Max(OtherEnd->corner_north_height, OtherEnd->corner_east_height), FMath::Max(OtherEnd->corner_south_height, OtherEnd->corner_west_height)));
-                const float DeckZ = FMath::Max(StartZ, EndZ) + 30.0f;
+                auto PeakZ = [&HeightZ](const Ttd3dBridge::TileRecord& Endpoint)
+                {
+                    return HeightZ(FMath::Max(FMath::Max(Endpoint.corner_north_height, Endpoint.corner_east_height),
+                        FMath::Max(Endpoint.corner_south_height, Endpoint.corner_west_height)));
+                };
+                const float DeckZ = FMath::Max(PeakZ(Tile), PeakZ(*OtherEnd)) + 30.0f;
                 const FVector StartCenter(X + TileSize * 0.5f, Y + TileSize * 0.5f, DeckZ);
                 const FVector EndCenter(EndXWorld + TileSize * 0.5f, EndYWorld + TileSize * 0.5f, DeckZ);
-                const FVector Mid = (StartCenter + EndCenter) * 0.5f;
-                const float SpanLength = FVector::Dist2D(StartCenter, EndCenter) + TileSize;
+                const FVector Along = bAlongX ? FVector(1.0f, 0.0f, 0.0f) : FVector(0.0f, 1.0f, 0.0f);
+                const FVector Across = bAlongX ? FVector(0.0f, 1.0f, 0.0f) : FVector(1.0f, 0.0f, 0.0f);
+                const float HeadDistance = FVector::Dist2D(StartCenter, EndCenter);
                 const uint32 BridgeType = FMath::Min(Tile.parent_id, 12u);
                 const bool bRailBridge = ((Tile.reserved >> 2) & 0x03) == 0;
                 const float DeckWidth = TileSize * (bRailBridge ? 0.66f : 0.76f);
@@ -4850,32 +4877,53 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
                     : (BridgeType < 4 ? FLinearColor(0.32f, 0.31f, 0.28f, 1.0f) : FLinearColor(0.25f, 0.27f, 0.28f, 1.0f));
                 const FLinearColor EdgeColor = BridgeType == 0 ? FLinearColor(0.20f, 0.15f, 0.10f, 1.0f)
                     : FLinearColor(0.19f, 0.20f, 0.20f, 1.0f);
-                AppendNativeBox(NativeStructureMesh, FVector(Mid.X, Mid.Y, DeckZ + DeckThickness * 0.5f),
-                    bAlongX ? FVector(SpanLength, DeckWidth, DeckThickness) : FVector(DeckWidth, SpanLength, DeckThickness),
-                    DeckColor, WorldUVScale);
-                const FVector Across = bAlongX ? FVector(0.0f, 1.0f, 0.0f) : FVector(1.0f, 0.0f, 0.0f);
+                const FLinearColor RailColor(0.48f, 0.49f, 0.50f, 1.0f);
+                const FLinearColor SleeperColor(0.24f, 0.19f, 0.13f, 1.0f);
                 const float EdgeOffset = DeckWidth * 0.5f - 18.0f;
-                for (int32 Side = -1; Side <= 1; Side += 2)
+                const int32 Sleepers = FMath::Max(2, FMath::FloorToInt((HeadDistance + TileSize) / (TileSize * 0.22f)));
+
+                using ttd3d::presentation::NativeBridgeDeckSection;
+                using ttd3d::presentation::NativeBridgeRange;
+                for (const NativeBridgeDeckSection& Section : ttd3d::presentation::NativeBridgeDeckSections(HeadDistance, TileSize))
                 {
-                    AppendNativeBox(NativeStructureMesh, FVector(Mid.X, Mid.Y, DeckZ + DeckThickness + 48.0f) + Across * EdgeOffset,
-                        bAlongX ? FVector(SpanLength, 20.0f, 18.0f) : FVector(20.0f, SpanLength, 18.0f), EdgeColor, WorldUVScale);
-                }
-                if (bRailBridge)
-                {
-                    for (int32 Side = -1; Side <= 1; Side += 2)
+                    if (!Section.range.HasLength()) continue;
+                    auto& DeckMesh = Section.is_middle ? NativeBridgeSpanMesh : NativeStructureMesh;
+                    const float Length = Section.range.end_cm - Section.range.begin_cm;
+                    const FVector Mid = StartCenter + Along * ((Section.range.begin_cm + Section.range.end_cm) * 0.5f);
+                    AppendNativeBox(DeckMesh, Mid + FVector(0.0f, 0.0f, DeckThickness * 0.5f),
+                        bAlongX ? FVector(Length, DeckWidth, DeckThickness) : FVector(DeckWidth, Length, DeckThickness),
+                        DeckColor, WorldUVScale);
+                    for (const float Side : {-1.0f, 1.0f})
                     {
-                        AppendNativeRibbon(NativeTrackMesh,
-                            StartCenter + Across * (TileSize * 0.13f * Side) + FVector(0.0f, 0.0f, DeckThickness + 18.0f),
-                            EndCenter + Across * (TileSize * 0.13f * Side) + FVector(0.0f, 0.0f, DeckThickness + 18.0f),
-                            18.0f, FLinearColor(0.48f, 0.49f, 0.50f, 1.0f), WorldUVScale);
+                        AppendNativeBox(DeckMesh, Mid + FVector(0.0f, 0.0f, DeckThickness + 48.0f) + Across * (EdgeOffset * Side),
+                            bAlongX ? FVector(Length, 20.0f, 18.0f) : FVector(20.0f, Length, 18.0f), EdgeColor, WorldUVScale);
                     }
-                    const int32 Sleepers = FMath::Max(2, FMath::FloorToInt(SpanLength / (TileSize * 0.22f)));
+
+                    if (!bRailBridge) continue;
+                    auto& DeckTrackMesh = Section.is_middle ? NativeBridgeTrackMesh : NativeTrackMesh;
+                    const NativeBridgeRange Rail = Section.range.Intersect({0.0f, HeadDistance});
+                    if (Rail.HasLength())
+                    {
+                        for (const float Side : {-1.0f, 1.0f})
+                        {
+                            const FVector RailOffset = Across * (TileSize * 0.13f * Side) + FVector(0.0f, 0.0f, DeckThickness + 18.0f);
+                            AppendNativeRibbon(DeckTrackMesh,
+                                StartCenter + Along * Rail.begin_cm + RailOffset,
+                                StartCenter + Along * Rail.end_cm + RailOffset, 18.0f, RailColor, WorldUVScale);
+                        }
+                    }
+
                     for (int32 Index = 0; Index <= Sleepers; ++Index)
                     {
-                        const FVector Position = FMath::Lerp(StartCenter, EndCenter, static_cast<float>(Index) / Sleepers);
-                        AppendNativeBox(NativeTrackMesh, Position + FVector(0.0f, 0.0f, DeckThickness + 8.0f),
-                            bAlongX ? FVector(30.0f, TileSize * 0.40f, 12.0f) : FVector(TileSize * 0.40f, 30.0f, 12.0f),
-                            FLinearColor(0.24f, 0.19f, 0.13f, 1.0f), WorldUVScale);
+                        const float Position = HeadDistance * static_cast<float>(Index) / Sleepers;
+                        const NativeBridgeRange Sleeper = Section.range.Intersect({Position - 15.0f, Position + 15.0f});
+                        if (!Sleeper.HasLength()) continue;
+                        const float Midpoint = (Sleeper.begin_cm + Sleeper.end_cm) * 0.5f;
+                        const float SleeperLength = Sleeper.end_cm - Sleeper.begin_cm;
+                        AppendNativeBox(DeckTrackMesh,
+                            StartCenter + Along * Midpoint + FVector(0.0f, 0.0f, DeckThickness + 8.0f),
+                            bAlongX ? FVector(SleeperLength, TileSize * 0.40f, 12.0f) : FVector(TileSize * 0.40f, SleeperLength, 12.0f),
+                            SleeperColor, WorldUVScale);
                     }
                 }
             }
@@ -5648,6 +5696,8 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
     RebuildNativeReservationMesh();
     UploadMeshToProcComp(RoadMeshComponent, NativeRoadMesh, false);
     UploadMeshToProcComp(StructureMeshComponent, NativeStructureMesh, false);
+    UploadMeshToProcComp(BridgeSpanMeshComponent, NativeBridgeSpanMesh, false);
+    UploadMeshToProcComp(BridgeTrackMeshComponent, NativeBridgeTrackMesh, false);
     RebuildNativeOverviewTerrain();
     for (UInstancedStaticMeshComponent* Component : NativeInstances)
     {

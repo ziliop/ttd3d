@@ -4,10 +4,12 @@
 
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInterface.h"
+#include "ProceduralMeshComponent.h"
 #include "StaticMeshResources.h"
 #include "TtdGameWorldActor.h"
 #include "TtdNativeTransparency.h"
 #include "presentation_3d/FacilityModels.hpp"
+#include "presentation_3d/NativeBridgeSpan.hpp"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTtdNativeTransparencyTest, "Ttd3d.NativeTransparency",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -33,6 +35,52 @@ bool FTtdNativeTransparencyTest::RunTest(const FString& Parameters)
     Preferences.Apply(Category::Trees, Action::ToggleInvisibility);
     TestTrue(TEXT("Individual shortcut restores even a locked category"), Preferences.GetVisibility(Category::Trees) == Mode::Solid);
     TestFalse(TEXT("Individual invisibility shortcut clears the preference"), Preferences.IsInvisibilityPreferred(Category::Trees));
+
+    Preferences.Apply(Category::Bridges, Action::ToggleTransparency);
+    TestTrue(TEXT("Bridges can be made translucent without changing structures"),
+        Preferences.GetVisibility(Category::Bridges) == Mode::Translucent &&
+        Preferences.GetVisibility(Category::Structures) == Mode::Solid);
+    Preferences.Apply(Category::Bridges, Action::ToggleInvisibility);
+    TestTrue(TEXT("Bridge invisibility shortcut hides the bridge category"), Preferences.GetVisibility(Category::Bridges) == Mode::Hidden);
+
+    constexpr float Tile = 1600.0f;
+    constexpr float HeadDistance = Tile * 4.0f;
+    const auto Sections = NativeBridgeDeckSections(HeadDistance, Tile);
+    const auto& First = Sections[0];
+    const auto& Span = Sections[1];
+    const auto& Last = Sections[2];
+    TestFalse(TEXT("First bridge head stays opaque"), First.is_middle);
+    TestTrue(TEXT("Only the lifted middle changes visibility"), Span.is_middle);
+    TestFalse(TEXT("Last bridge head stays opaque"), Last.is_middle);
+    TestEqual(TEXT("Bridge head extends from one edge of its tile"), First.range.begin_cm, -Tile / 2.0f);
+    TestEqual(TEXT("The middle starts at the inner bridge head edge"), Span.range.begin_cm, First.range.end_cm);
+    TestEqual(TEXT("The middle ends at the last head edge"), Span.range.end_cm, Last.range.begin_cm);
+    TestEqual(TEXT("The last head covers its whole tile"), Last.range.end_cm - Last.range.begin_cm, Tile);
+    TestFalse(TEXT("Adjacent bridge heads have no span to hide"), NativeBridgeDeckSections(Tile, Tile)[1].range.HasLength());
+
+    const NativeBridgeRange ContinuousRail{0.0f, HeadDistance};
+    const auto SpanRail = Span.range.Intersect(ContinuousRail);
+    const auto FirstRail = First.range.Intersect(ContinuousRail);
+    const auto LastRail = Last.range.Intersect(ContinuousRail);
+    TestTrue(TEXT("Elevated rails join the rail approaches without overlaps"),
+        FirstRail.begin_cm == 0.0f && FirstRail.end_cm == SpanRail.begin_cm &&
+        SpanRail.end_cm == LastRail.begin_cm && LastRail.end_cm == HeadDistance);
+    const NativeBridgeRange BoundarySleeper{Span.range.begin_cm - 15.0f, Span.range.begin_cm + 15.0f};
+    TestEqual(TEXT("Opaque sleeper geometry stops exactly at the bridge head edge"),
+        First.range.Intersect(BoundarySleeper).end_cm, Span.range.begin_cm);
+
+    const ATtdGameWorldActor* BridgeWorld = GetDefault<ATtdGameWorldActor>();
+    const UProceduralMeshComponent* BridgeDeck = BridgeWorld->BridgeSpanMeshComponent.Get();
+    const UProceduralMeshComponent* BridgeTrack = BridgeWorld->BridgeTrackMeshComponent.Get();
+    if (TestNotNull(TEXT("Bridge span component is registered"), BridgeDeck) &&
+        TestNotNull(TEXT("Elevated bridge rails have their own component"), BridgeTrack))
+    {
+        TestTrue(TEXT("Bridge cover cannot alter world terrain picking"),
+            BridgeDeck != BridgeWorld->StructureMeshComponent.Get() &&
+            BridgeTrack != BridgeWorld->TrackMeshComponent.Get() &&
+            BridgeDeck->GetCollisionEnabled() == ECollisionEnabled::NoCollision &&
+            BridgeTrack->GetCollisionEnabled() == ECollisionEnabled::NoCollision);
+    }
 
     auto CheckSplit = [this](const TCHAR* Name, const MeshData& Original, const MeshData& Ground, const MeshData& Above)
     {
