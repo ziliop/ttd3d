@@ -3,6 +3,7 @@
 #include "StaticMeshResources.h"
 #include "TtdGameWorldActor.h"
 #include "TtdOpenTTDClient.h"
+#include "TtdNativeSnapshotPublication.h"
 
 #include "presentation_3d/ProceduralModels.hpp"
 #include "presentation_3d/StationPropRenderer.hpp"
@@ -13,6 +14,29 @@
 #include "sim_core/WorldMap.hpp"
 
 #include <vector>
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FTtd3dNativeSnapshotMapGenerationPublicationTest,
+	"Ttd3d.NativeSnapshot.MapGenerationPublication",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTtd3dNativeSnapshotMapGenerationPublicationTest::RunTest(const FString& Parameters)
+{
+	FTtdOpenTTDRegionSnapshot Snapshot{};
+	TestEqual(TEXT("A newly reset snapshot has no published map generation"), Snapshot.MapGeneration, 0u);
+
+	TtdNativeSnapshotPublication::ApplyAuthoritativeMapGeneration(Snapshot, 41u);
+	TestEqual(TEXT("The consolidated snapshot publishes the authoritative native generation"), Snapshot.MapGeneration, 41u);
+
+	Snapshot = FTtdOpenTTDRegionSnapshot{};
+	TestEqual(TEXT("Map replacement resets the old snapshot generation"), Snapshot.MapGeneration, 0u);
+	TtdNativeSnapshotPublication::ApplyAuthoritativeMapGeneration(Snapshot, 42u);
+	TestEqual(TEXT("The replacement generation is republished after reset"), Snapshot.MapGeneration, 42u);
+
+	TtdNativeSnapshotPublication::ApplyAuthoritativeMapGeneration(Snapshot, 0u);
+	TestEqual(TEXT("An unavailable native generation stays fenced at zero"), Snapshot.MapGeneration, 0u);
+	return true;
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
     FTtd3dPlayableSmokeTest,

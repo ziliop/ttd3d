@@ -1,5 +1,6 @@
 #include "TtdGameHud.h"
 
+#include "GameFramework/SpringArmComponent.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "TtdCameraPawn.h"
@@ -144,7 +145,7 @@ void ATtdGameHud::DrawNativeTownViewportLabels(ATtdGameWorldActor* WorldActor,
         FVector WorldPosition;
         FString Label;
         FVector2D ScreenPosition;
-        float DistanceSquared;
+        double DistanceSquared;
     };
 
     TArray<FCandidate> Candidates;
