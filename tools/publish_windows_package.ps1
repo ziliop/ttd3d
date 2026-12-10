@@ -51,6 +51,32 @@ function Assert-RuntimeClosed {
     }
 }
 
+function Assert-NoDirectoryRedirect([System.IO.DirectoryInfo]$Directory) {
+    for ($ancestor = $Directory; $null -ne $ancestor; $ancestor = $ancestor.Parent) {
+        if ($ancestor.Exists -and ($ancestor.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+            throw "Use the physical Windows package directory rather than the directory link at $($ancestor.FullName)."
+        }
+    }
+}
+
+$publishRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($publishRoot)
+Assert-NoDirectoryRedirect ([System.IO.DirectoryInfo]::new($publishRoot))
+if (-not $RecoverOnly) {
+    $archiveDirectory = Get-Item -LiteralPath $archive -Force
+    if (-not $archiveDirectory.PSIsContainer -or ($archiveDirectory.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+        throw "Expected a regular Windows package archive directory at $archive."
+    }
+    Assert-NoDirectoryRedirect $archiveDirectory
+    $archive = $archiveDirectory.FullName
+    $separator = [System.IO.Path]::DirectorySeparatorChar
+    $rootPrefix = $publishRoot.TrimEnd($separator) + $separator
+    $archivePrefix = $archive.TrimEnd($separator) + $separator
+    if ($archivePrefix.StartsWith($rootPrefix, [System.StringComparison]::OrdinalIgnoreCase) -or
+        $rootPrefix.StartsWith($archivePrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "The Windows package archive and publication directories must be separate: $archive and $publishRoot."
+    }
+}
+
 New-Item -ItemType Directory -Path $publishRoot -Force | Out-Null
 $publishRoot = (Resolve-Path -LiteralPath $publishRoot).ProviderPath
 $runtime = Join-Path $publishRoot "Windows"
