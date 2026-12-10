@@ -175,9 +175,12 @@ struct FTtdOpenTTDBridgeSpec
 
 struct FTtdOpenTTDCommandResult
 {
+	int32 Sequence = 0;
 	Ttd3dBridge::RequestKind Kind = Ttd3dBridge::RequestKind::None;
 	bool bSucceeded = false;
 	bool bQuoteOnly = false;
+	bool bStringGameOption = false;
+	bool bStringGameOptionResetToDefault = false;
 	uint8 NativeWaterClass = 1; // WaterClass: Sea=0, Canal=1, River=2.
 	uint32 VehicleId = UINT32_MAX;
 	uint32 TargetEntityId = UINT32_MAX;
@@ -187,6 +190,7 @@ struct FTtdOpenTTDCommandResult
 	int64 Cost = 0;
 	uint32 ErrorStringId = 0xFFFFFFFFu;
 	uint32 ExtraErrorStringId = 0xFFFFFFFFu;
+	FString StringGameOptionName;
 	FString ErrorMessage;
 	FString ExtraErrorMessage;
 	FTtdOpenTTDBridgeSpec BridgeSpec;
@@ -262,6 +266,7 @@ public:
 	bool IsConnected() const;
 	uint32 GetConnectedServerEpoch() const { return IsConnected() ? ConnectedServerEpoch : 0; }
 	bool HasOutstandingRequest() const { return OutstandingSequence != 0; }
+	int32 GetOutstandingSequence() const { return OutstandingSequence; }
 
 	/** Submit one bounded tile-region request. Only one request may be in flight. */
 	bool RequestRegion(int32 X, int32 Y, uint32 Width, uint32 Height);

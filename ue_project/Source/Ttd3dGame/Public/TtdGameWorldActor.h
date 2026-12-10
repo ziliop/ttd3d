@@ -308,6 +308,8 @@ public:
     bool SetNativeDisastersEnabled(bool bEnabled);
     bool SetNativeGameOption(const FString& Name, int32 Value);
     bool SetNativeStringGameOption(const FString& Name, const FString& Value, bool bResetToDefault = false);
+    const FString& GetNativeClientNameFeedback() const { return NativeClientNameFeedback; }
+    bool WasNativeClientNameUpdateSuccessful() const { return bNativeClientNameFeedbackSucceeded; }
     bool StartNativeScenarioEditor(const FTtdOpenTTDScenarioEditorOptions& Options);
     bool ReturnNativeToMainMenu();
     bool ConnectNativeMultiplayer(const FString& Address, const FString& ClientName, const FString& Password = FString(), bool bJoinAsSpectator = false);
@@ -599,6 +601,9 @@ private:
     uint32 NativeOpenTTDProcessId = 0;
     float NativeOpenTTDWindowHideCheckSeconds = 0.0f;
     FTtdOpenTTDRegionSnapshot NativeOpenTTDSnapshot{};
+    FString NativeClientNameFeedback;
+    bool bNativeClientNameFeedbackSucceeded = false;
+    int32 NativeClientNameFeedbackSequence = 0;
     TArray<FTtdOpenTTDSavegame> NativeSavegames;
     TArray<FTtdOpenTTDSavegame> NativeScenarios;
     TArray<FTtdOpenTTDSavegame> NativeHeightmaps;

@@ -1348,6 +1348,23 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
     FTtdOpenTTDCommandResult CommandResult;
     if (NativeOpenTTDClient->TryConsumeCommand(CommandResult))
     {
+        if (CommandResult.bStringGameOption && CommandResult.StringGameOptionName == TEXT("network.client_name") &&
+            CommandResult.Sequence == NativeClientNameFeedbackSequence)
+        {
+            bNativeClientNameFeedbackSucceeded = CommandResult.bSucceeded;
+            if (CommandResult.bSucceeded)
+            {
+                NativeClientNameFeedback = CommandResult.bStringGameOptionResetToDefault
+                    ? TEXT("Client name reset to the OpenTTD default.")
+                    : TEXT("Client name updated by OpenTTD.");
+            }
+            else
+            {
+                NativeClientNameFeedback = TEXT("OpenTTD rejected the client name. Review the value and try again.");
+            }
+            NativeClientNameFeedbackSequence = 0;
+            SetToast(NativeClientNameFeedback);
+        }
         if ((CommandResult.Kind == Ttd3dBridge::RequestKind::ReplaceVehicle ||
             CommandResult.Kind == Ttd3dBridge::RequestKind::ReplaceDepotVehicles) && CommandResult.bQuoteOnly)
         {
@@ -1796,6 +1813,19 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 : NativeError);
         }
         NativeRequestIntervalSeconds = 1.0f;
+    }
+
+    // TryConsumeCommand runs first, so an authoritative response clears the
+    // feedback sequence above. If the client has since expired this exact
+    // request without a matching response, report a timeout instead of
+    // leaving the HUD at its pending message forever.
+    if (NativeClientNameFeedbackSequence != 0 &&
+        !NativeOpenTTDClient->HasOutstandingRequest())
+    {
+        NativeClientNameFeedbackSequence = 0;
+        bNativeClientNameFeedbackSucceeded = false;
+        NativeClientNameFeedback = TEXT("OpenTTD did not respond to the client name request. Review the value and retry.");
+        SetToast(NativeClientNameFeedback);
     }
 
     FTtdOpenTTDRegionSnapshot NewSnapshot;
@@ -2908,6 +2938,9 @@ void ATtdGameWorldActor::InvalidateNativeOpenTTDSession(const FString& Reason)
 {
     const int32 CancelledActions = PendingNativeActions.Num();
     PendingNativeActions.Reset();
+    NativeClientNameFeedback.Reset();
+    bNativeClientNameFeedbackSucceeded = false;
+    NativeClientNameFeedbackSequence = 0;
     PendingNativeSavegameName.Reset();
     PendingOverwriteSavegameName.Reset();
     PendingNativeFileListType = -1;
@@ -6258,14 +6291,34 @@ bool ATtdGameWorldActor::SetNativeGameOption(const FString& Name, int32 Value)
 
 bool ATtdGameWorldActor::SetNativeStringGameOption(const FString& Name, const FString& Value, bool bResetToDefault)
 {
-    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient) return false;
-    return SubmitOrQueueNativeAction(
-        [this, Name, Value, bResetToDefault]()
-        {
-            return NativeOpenTTDClient && NativeOpenTTDClient->RequestSetNativeStringGameOption(Name, Value, bResetToDefault);
-        },
-        FString::Printf(TEXT("OpenTTD accepted the %s setting."), *Name),
-        FString::Printf(TEXT("OpenTTD rejected the %s setting."), *Name));
+    if (Name != TEXT("network.client_name")) return false;
+    NativeClientNameFeedback.Reset();
+    bNativeClientNameFeedbackSucceeded = false;
+    NativeClientNameFeedbackSequence = 0;
+    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient)
+    {
+        NativeClientNameFeedback = TEXT("OpenTTD is not connected; the client name was not sent.");
+        SetToast(NativeClientNameFeedback);
+        return false;
+    }
+    // This command has its own result label. Reject it while another command is
+    // active instead of queueing an uncorrelated result against this label.
+    if (NativeOpenTTDClient->HasOutstandingRequest() || !PendingNativeActions.IsEmpty())
+    {
+        NativeClientNameFeedback = TEXT("OpenTTD is busy; the client name was not sent.");
+        SetToast(NativeClientNameFeedback);
+        return false;
+    }
+    if (!NativeOpenTTDClient->RequestSetNativeStringGameOption(Name, Value, bResetToDefault))
+    {
+        NativeClientNameFeedback = TEXT("The client name request could not be sent.");
+        SetToast(NativeClientNameFeedback);
+        return false;
+    }
+    NativeClientNameFeedback = TEXT("Waiting for OpenTTD to validate the client name...");
+    NativeClientNameFeedbackSequence = NativeOpenTTDClient->GetOutstandingSequence();
+    SetToast(NativeClientNameFeedback);
+    return true;
 }
 
 bool ATtdGameWorldActor::StartNativeScenarioEditor(const FTtdOpenTTDScenarioEditorOptions& Options)

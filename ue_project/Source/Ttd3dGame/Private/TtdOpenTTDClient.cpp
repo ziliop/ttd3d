@@ -2697,7 +2697,16 @@ bool FTtdOpenTTDClient::TryConsumeCommand(FTtdOpenTTDCommandResult& OutResult)
 	}
 
 	OutResult.bSucceeded = SharedState->command_result != 0;
+	OutResult.Sequence = OutstandingSequence;
 	OutResult.Kind = OutstandingKind;
+	if (OutstandingKind == Ttd3dBridge::RequestKind::SetNativeGameOption && SharedState->request_argument == 5) {
+		const size_t NameLength = strnlen(SharedState->request_game_option_name, sizeof(SharedState->request_game_option_name));
+		if (NameLength < sizeof(SharedState->request_game_option_name)) {
+			OutResult.bStringGameOption = true;
+			OutResult.bStringGameOptionResetToDefault = SharedState->request_x == 1;
+			OutResult.StringGameOptionName = UTF8_TO_TCHAR(SharedState->request_game_option_name);
+		}
+	}
 	if (OutstandingKind == Ttd3dBridge::RequestKind::SelectScript || OutstandingKind == Ttd3dBridge::RequestKind::SetScriptSetting) {
 		OutResult.ScriptKind = static_cast<uint8>(SharedState->request_argument & 1u);
 		OutResult.ScriptSlot = static_cast<uint8>(SharedState->request_x);
