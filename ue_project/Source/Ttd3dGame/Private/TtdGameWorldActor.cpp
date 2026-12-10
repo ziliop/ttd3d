@@ -21,6 +21,7 @@
 #include <cstring>
 #include <span>
 #include "Misc/Crc.h"
+#include "Misc/ConfigCacheIni.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "MeshDescription.h"
@@ -46,6 +47,9 @@
 
 namespace
 {
+constexpr TCHAR NativeTransparencySection[] = TEXT("TTD3D.NativeTransparency");
+const FName TransparentMaterialSlot(TEXT("AboveGround"));
+
 bool HasExpectedOpenTTDBridgeMarker(const FString& Executable)
 {
     TArray<uint8> Image;
@@ -122,10 +126,11 @@ UMaterialInstanceDynamic* CreateColoredMaterial(
 
 UStaticMesh* BuildRuntimeStaticMesh(
     UObject* Outer,
-    const ttd3d::presentation::MeshData& Data,
-    UMaterialInterface* Mat)
+    const ttd3d::presentation::MeshData& AboveGround,
+    UMaterialInterface* Mat,
+    const ttd3d::presentation::MeshData* Ground = nullptr)
 {
-    if (!Data.IsValid() || Data.positions.empty())
+    if (!AboveGround.IsValid() || AboveGround.positions.empty())
     {
         return nullptr;
     }
@@ -141,70 +146,81 @@ UStaticMesh* BuildRuntimeStaticMesh(
     TVertexInstanceAttributesRef<FVector2f> VertexUVs = Attr.GetVertexInstanceUVs();
     TVertexInstanceAttributesRef<FVector4f> VertexColors = Attr.GetVertexInstanceColors();
 
-    const FPolygonGroupID PolyGroup = Desc.CreatePolygonGroup();
-    Attr.GetPolygonGroupMaterialSlotNames()[PolyGroup] = FName(TEXT("Default"));
-
-    TArray<FVertexID> VertIDs;
-    VertIDs.SetNum(static_cast<int32>(Data.positions.size()));
-    for (size_t i = 0; i < Data.positions.size(); ++i)
+    auto AppendSection = [&](const ttd3d::presentation::MeshData& Data, FName SlotName)
     {
-        const FVertexID Vid = Desc.CreateVertex();
-        const auto& P = Data.positions[i];
-        VertexPositions[Vid] = FVector3f(P.x, P.y, P.z);
-        VertIDs[static_cast<int32>(i)] = Vid;
-    }
+        const FPolygonGroupID PolyGroup = Desc.CreatePolygonGroup();
+        Attr.GetPolygonGroupMaterialSlotNames()[PolyGroup] = SlotName;
 
-    const bool bHasColors = (Data.colors.size() == Data.positions.size());
-    for (size_t t = 0; t + 2 < Data.indices.size(); t += 3)
-    {
-        TArray<FVertexInstanceID> TriInsts;
-        TriInsts.SetNum(3);
-        for (int k = 0; k < 3; ++k)
+        TArray<FVertexID> VertIDs;
+        VertIDs.SetNum(static_cast<int32>(Data.positions.size()));
+        for (size_t i = 0; i < Data.positions.size(); ++i)
         {
-            const uint32_t idx = Data.indices[t + k];
-            const FVertexInstanceID Vi = Desc.CreateVertexInstance(VertIDs[static_cast<int32>(idx)]);
-            const auto& N = Data.normals[idx];
-            const auto& UV = Data.uvs[idx];
-            const FVector3f NormF(N.x, N.y, N.z);
-            FVector3f TangF = FVector3f::CrossProduct(FVector3f(0.0f, 0.0f, 1.0f), NormF);
-            if (TangF.SizeSquared() < 1e-4f)
-            {
-                TangF = FVector3f(1.0f, 0.0f, 0.0f);
-            }
-            else
-            {
-                TangF.Normalize();
-            }
-            VertexNormals[Vi] = NormF;
-            VertexTangents[Vi] = TangF;
-            VertexBinormalSigns[Vi] = 1.0f;
-            VertexUVs.Set(Vi, 0, FVector2f(UV.x, UV.y));
-            if (bHasColors)
-            {
-                const auto& C = Data.colors[idx];
-                const float LinR = FMath::Pow(FMath::Clamp(C.x, 0.0f, 1.0f), 2.2f);
-                const float LinG = FMath::Pow(FMath::Clamp(C.y, 0.0f, 1.0f), 2.2f);
-                const float LinB = FMath::Pow(FMath::Clamp(C.z, 0.0f, 1.0f), 2.2f);
-                VertexColors[Vi] = FVector4f(LinR, LinG, LinB, 1.0f);
-            }
-            else
-            {
-                VertexColors[Vi] = FVector4f(0.6f, 0.6f, 0.6f, 1.0f);
-            }
-            TriInsts[k] = Vi;
+            const FVertexID Vid = Desc.CreateVertex();
+            const auto& P = Data.positions[i];
+            VertexPositions[Vid] = FVector3f(P.x, P.y, P.z);
+            VertIDs[static_cast<int32>(i)] = Vid;
         }
-        Desc.CreatePolygon(PolyGroup, TriInsts);
-    }
+
+        const bool bHasColors = (Data.colors.size() == Data.positions.size());
+        for (size_t t = 0; t + 2 < Data.indices.size(); t += 3)
+        {
+            TArray<FVertexInstanceID> TriInsts;
+            TriInsts.SetNum(3);
+            for (int k = 0; k < 3; ++k)
+            {
+                const uint32_t idx = Data.indices[t + k];
+                const FVertexInstanceID Vi = Desc.CreateVertexInstance(VertIDs[static_cast<int32>(idx)]);
+                const auto& N = Data.normals[idx];
+                const auto& UV = Data.uvs[idx];
+                const FVector3f NormF(N.x, N.y, N.z);
+                FVector3f TangF = FVector3f::CrossProduct(FVector3f(0.0f, 0.0f, 1.0f), NormF);
+                if (TangF.SizeSquared() < 1e-4f)
+                {
+                    TangF = FVector3f(1.0f, 0.0f, 0.0f);
+                }
+                else
+                {
+                    TangF.Normalize();
+                }
+                VertexNormals[Vi] = NormF;
+                VertexTangents[Vi] = TangF;
+                VertexBinormalSigns[Vi] = 1.0f;
+                VertexUVs.Set(Vi, 0, FVector2f(UV.x, UV.y));
+                if (bHasColors)
+                {
+                    const auto& C = Data.colors[idx];
+                    const float LinR = FMath::Pow(FMath::Clamp(C.x, 0.0f, 1.0f), 2.2f);
+                    const float LinG = FMath::Pow(FMath::Clamp(C.y, 0.0f, 1.0f), 2.2f);
+                    const float LinB = FMath::Pow(FMath::Clamp(C.z, 0.0f, 1.0f), 2.2f);
+                    VertexColors[Vi] = FVector4f(LinR, LinG, LinB, 1.0f);
+                }
+                else
+                {
+                    VertexColors[Vi] = FVector4f(0.6f, 0.6f, 0.6f, 1.0f);
+                }
+                TriInsts[k] = Vi;
+            }
+            Desc.CreatePolygon(PolyGroup, TriInsts);
+        }
+    };
+    static const FName AlwaysVisibleSlot(TEXT("Default"));
+    const bool bHasGround = Ground && Ground->IsValid() && !Ground->positions.empty();
+    if (bHasGround) AppendSection(*Ground, AlwaysVisibleSlot);
+    AppendSection(AboveGround, bHasGround ? TransparentMaterialSlot : AlwaysVisibleSlot);
 
     UStaticMesh* Mesh = NewObject<UStaticMesh>(Outer);
     if (!Mesh)
     {
         return nullptr;
     }
-    FStaticMaterial SMat(Mat, FName(TEXT("Default")));
-    SMat.UVChannelData.bInitialized = true;
-    SMat.UVChannelData.bOverrideDensities = false;
-    Mesh->GetStaticMaterials().Add(SMat);
+    auto AddSlot = [&](FName SlotName)
+    {
+        FStaticMaterial Material(Mat, SlotName);
+        Material.UVChannelData.bInitialized = true;
+        Mesh->GetStaticMaterials().Add(Material);
+    };
+    AddSlot(AlwaysVisibleSlot);
+    if (bHasGround) AddSlot(TransparentMaterialSlot);
 
     UStaticMesh::FBuildMeshDescriptionsParams Params;
     Params.bBuildSimpleCollision = false;
@@ -212,10 +228,8 @@ UStaticMesh* BuildRuntimeStaticMesh(
     TArray<const FMeshDescription*> Descs;
     Descs.Add(&Desc);
     Mesh->BuildFromMeshDescriptions(Descs, Params);
-    if (Mesh->GetStaticMaterials().Num() > 0)
-    {
-        Mesh->GetStaticMaterials()[0].UVChannelData.bInitialized = true;
-    }
+    for (FStaticMaterial& Material : Mesh->GetStaticMaterials())
+        Material.UVChannelData.bInitialized = true;
     Mesh->CalculateExtendedBounds();
     return Mesh;
 }
@@ -618,6 +632,13 @@ ATtdGameWorldActor::ATtdGameWorldActor()
         CookedGhostMat = GhostFinder.Object;
     }
 
+    static ConstructorHelpers::FObjectFinder<UMaterialInterface> TransparencyFinder(
+        TEXT("/Game/Materials/M_TtdTransparency.M_TtdTransparency"));
+    if (TransparencyFinder.Succeeded())
+    {
+        CookedTransparencyMat = TransparencyFinder.Object;
+    }
+
     RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 
     TerrainMeshComponent = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("TerrainMesh"));
@@ -798,6 +819,7 @@ void ATtdGameWorldActor::BeginPlay()
         // Native mode owns input from the first frame, including the period
         // before the bridge publishes its initial runtime snapshot.
         bNativeOpenTTDViewActive = true;
+        LoadNativeTransparency();
         NativeOpenTTDClient = std::make_unique<FTtdOpenTTDClient>();
         SetToast(TEXT("Connecting to bridge-enabled OpenTTD…"));
         if (UWorld* World = GetWorld())
@@ -1964,6 +1986,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 bNativeRuntimeStateSeen = true;
             }
             if (!bNativeOpenTTDViewActive) SetNativeOpenTTDViewActive();
+            RefreshNativeTransparencyMode();
             if (NewSnapshot.NativeGameMode == 0)
             {
                 if (ATtdPlayerController* PC = Cast<ATtdPlayerController>(GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr))
@@ -2306,6 +2329,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 if (ATtdPlayerController* PC = Cast<ATtdPlayerController>(GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr))
                     PC->bShowGameMenu = true;
             }
+            RefreshNativeTransparencyMode();
             if (NewHash != NativeTileHash)
             {
                 RebuildNativeOpenTTDWorld();
@@ -4289,21 +4313,45 @@ void ATtdGameWorldActor::SetupProceduralVisuals()
     }
     if (BuildingMat && StructureMeshComponent) StructureMeshComponent->SetMaterial(0, BuildingMat);
 
-    auto bind_proc = [&](UInstancedStaticMeshComponent* Comp, const ttd3d::presentation::MeshData& Data, UMaterialInterface* MatOverride = nullptr)
+    NativeSolidMaterials.Reset();
+    auto bind_proc = [&](UInstancedStaticMeshComponent* Comp, const ttd3d::presentation::MeshData& Data,
+        UMaterialInterface* MatOverride = nullptr, const ttd3d::presentation::MeshData* Ground = nullptr)
     {
         if (!Comp) return;
         Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         UMaterialInterface* TargetMat = MatOverride ? MatOverride : BuildingMat;
-        UStaticMesh* Mesh = BuildRuntimeStaticMesh(this, Data, TargetMat ? TargetMat : BaseMat);
+        UStaticMesh* Mesh = BuildRuntimeStaticMesh(this, Data, TargetMat ? TargetMat : BaseMat, Ground);
         if (Mesh)
         {
             GeneratedMeshes.Add(Mesh);
             Comp->SetStaticMesh(Mesh);
             if (TargetMat)
             {
-                Comp->SetMaterial(0, TargetMat);
+                for (int32 Slot = 0; Slot < Comp->GetNumMaterials(); ++Slot)
+                    Comp->SetMaterial(Slot, TargetMat);
             }
         }
+    };
+
+    auto bind_with_ground = [&](UInstancedStaticMeshComponent* Component, auto Build)
+    {
+        ttd3d::presentation::MeshData Ground;
+        const auto AboveGround = Build(&Ground);
+        bind_proc(Component, AboveGround, nullptr, &Ground);
+    };
+    auto bind_airport = [&](UInstancedStaticMeshComponent* Component, ttd3d::presentation::AirportArchetype Archetype)
+    {
+        bind_with_ground(Component, [Archetype](ttd3d::presentation::MeshData* Ground)
+        {
+            return ttd3d::presentation::FacilityModels::BuildAirportMesh(Archetype, Ground);
+        });
+    };
+    auto bind_object = [&](UInstancedStaticMeshComponent* Component, uint16 Type)
+    {
+        bind_with_ground(Component, [Type](ttd3d::presentation::MeshData* Ground)
+        {
+            return ttd3d::presentation::ProceduralModels::BuildMapObjectMesh(Type, Ground);
+        });
     };
 
     bind_proc(LocomotiveInstances, ttd3d::presentation::ProceduralModels::BuildLocomotiveMesh(0), VehicleMat);
@@ -4321,24 +4369,24 @@ void ATtdGameWorldActor::SetupProceduralVisuals()
     bind_proc(ShipInstances, ttd3d::presentation::ProceduralModels::BuildShipMesh(), VehicleMat);
     bind_proc(AircraftInstances, ttd3d::presentation::ProceduralModels::BuildAircraftMesh(), VehicleMat);
     bind_proc(DepotInstances, ttd3d::presentation::ProceduralModels::BuildDepotMesh());
-    bind_proc(RoadDepotInstances, ttd3d::presentation::ProceduralModels::BuildRoadDepotMesh());
-    bind_proc(BusStopInstances, ttd3d::presentation::ProceduralModels::BuildBusStopMesh());
-    bind_proc(TruckStopInstances, ttd3d::presentation::ProceduralModels::BuildTruckStopMesh());
-    bind_proc(HqInstances, ttd3d::presentation::ProceduralModels::BuildHQMesh());
-    bind_proc(TransmitterInstances, ttd3d::presentation::ProceduralModels::BuildMapObjectMesh(0));
-    bind_proc(LighthouseInstances, ttd3d::presentation::ProceduralModels::BuildMapObjectMesh(1));
-    bind_proc(StatueInstances, ttd3d::presentation::ProceduralModels::BuildMapObjectMesh(2));
-    bind_proc(NativeObjectProxyInstances, ttd3d::presentation::ProceduralModels::BuildMapObjectMesh(UINT16_MAX));
-    bind_proc(StationPlatformInstances, ttd3d::presentation::ProceduralModels::BuildStationMesh());
+    bind_with_ground(RoadDepotInstances, ttd3d::presentation::ProceduralModels::BuildRoadDepotMesh);
+    bind_with_ground(BusStopInstances, ttd3d::presentation::ProceduralModels::BuildBusStopMesh);
+    bind_with_ground(TruckStopInstances, ttd3d::presentation::ProceduralModels::BuildTruckStopMesh);
+    bind_with_ground(HqInstances, ttd3d::presentation::ProceduralModels::BuildHQMesh);
+    bind_object(TransmitterInstances, 0);
+    bind_object(LighthouseInstances, 1);
+    bind_object(StatueInstances, 2);
+    bind_object(NativeObjectProxyInstances, UINT16_MAX);
+    bind_with_ground(StationPlatformInstances, ttd3d::presentation::ProceduralModels::BuildStationMesh);
     bind_proc(WaypointInstances, ttd3d::presentation::ProceduralModels::BuildWaypointMarkerMesh());
     bind_proc(DockInstances, ttd3d::presentation::FacilityModels::BuildDockMesh());
-    bind_proc(AirportInstances, ttd3d::presentation::FacilityModels::BuildAirportMesh(ttd3d::presentation::AirportArchetype::SmallAirfield));
-    bind_proc(AirportCityInstances, ttd3d::presentation::FacilityModels::BuildAirportMesh(ttd3d::presentation::AirportArchetype::CityAirport));
-    bind_proc(AirportInternationalInstances, ttd3d::presentation::FacilityModels::BuildAirportMesh(ttd3d::presentation::AirportArchetype::InternationalHub));
-    bind_proc(AirportIntercontinentalInstances, ttd3d::presentation::FacilityModels::BuildAirportMesh(ttd3d::presentation::AirportArchetype::IntercontinentalHub));
-    bind_proc(HeliportInstances, ttd3d::presentation::FacilityModels::BuildAirportMesh(ttd3d::presentation::AirportArchetype::Heliport));
-    bind_proc(HelidepotInstances, ttd3d::presentation::FacilityModels::BuildAirportMesh(ttd3d::presentation::AirportArchetype::Helidepot));
-    bind_proc(HelistationInstances, ttd3d::presentation::FacilityModels::BuildAirportMesh(ttd3d::presentation::AirportArchetype::Helistation));
+    bind_airport(AirportInstances, ttd3d::presentation::AirportArchetype::SmallAirfield);
+    bind_airport(AirportCityInstances, ttd3d::presentation::AirportArchetype::CityAirport);
+    bind_airport(AirportInternationalInstances, ttd3d::presentation::AirportArchetype::InternationalHub);
+    bind_airport(AirportIntercontinentalInstances, ttd3d::presentation::AirportArchetype::IntercontinentalHub);
+    bind_airport(HeliportInstances, ttd3d::presentation::AirportArchetype::Heliport);
+    bind_airport(HelidepotInstances, ttd3d::presentation::AirportArchetype::Helidepot);
+    bind_airport(HelistationInstances, ttd3d::presentation::AirportArchetype::Helistation);
     bind_proc(OilRigInstances, ttd3d::presentation::FacilityModels::BuildAirportMesh(ttd3d::presentation::AirportArchetype::OilRig));
     bind_proc(SignalGreenInstances, ttd3d::presentation::ProceduralModels::BuildSignalPostMesh(true));
     bind_proc(SignalRedInstances, ttd3d::presentation::ProceduralModels::BuildSignalPostMesh(false));
@@ -4362,7 +4410,7 @@ void ATtdGameWorldActor::SetupProceduralVisuals()
         ttd3d::presentation::TownBuildingModels::BuildMesh(ttd3d::presentation::TownBuildingArchetype::WalkUpApartment)));
     bind_proc(TownHouseSnow5Instances, ttd3d::presentation::TownBuildingModels::BuildSnowCover(
         ttd3d::presentation::TownBuildingModels::BuildMesh(ttd3d::presentation::TownBuildingArchetype::GlazedLowRiseCommercial)));
-    bind_proc(StadiumInstances, ttd3d::presentation::ProceduralModels::BuildStadiumMesh());
+    bind_with_ground(StadiumInstances, ttd3d::presentation::ProceduralModels::BuildStadiumMesh);
     bind_proc(OfficeTowerInstances, ttd3d::presentation::ProceduralModels::BuildOfficeTowerMesh());
     bind_proc(ChurchInstances, ttd3d::presentation::ProceduralModels::BuildChurchMesh());
     bind_proc(ShedPlotInstances, ttd3d::presentation::ProceduralModels::BuildShedPlotMesh());
@@ -4395,6 +4443,113 @@ void ATtdGameWorldActor::SetupProceduralVisuals()
             StationPropInstances->SetMaterial(0, PropMat);
         }
     }
+}
+
+void ATtdGameWorldActor::LoadNativeTransparency()
+{
+    if (!GConfig) return;
+    auto ReadMask = [](const TCHAR* Key)
+    {
+        int32 Value = 0;
+        GConfig->GetInt(NativeTransparencySection, Key, Value, GGameUserSettingsIni);
+        return static_cast<uint32>(Value) & FTtdNativeTransparency::SupportedBits();
+    };
+    NativeTransparency.Transparent = ReadMask(TEXT("Transparent"));
+    NativeTransparency.Invisible = ReadMask(TEXT("Invisible"));
+    NativeTransparency.Locked = ReadMask(TEXT("Locked"));
+}
+
+void ATtdGameWorldActor::SaveNativeTransparency() const
+{
+    if (!GConfig) return;
+    GConfig->SetInt(NativeTransparencySection, TEXT("Transparent"), static_cast<int32>(NativeTransparency.Transparent), GGameUserSettingsIni);
+    GConfig->SetInt(NativeTransparencySection, TEXT("Invisible"), static_cast<int32>(NativeTransparency.Invisible), GGameUserSettingsIni);
+    GConfig->SetInt(NativeTransparencySection, TEXT("Locked"), static_cast<int32>(NativeTransparency.Locked), GGameUserSettingsIni);
+    GConfig->Flush(false, GGameUserSettingsIni);
+}
+
+void ATtdGameWorldActor::ChangeNativeTransparency(ETtdTransparencyCategory Category, ETtdTransparencyAction Action)
+{
+    if (!IsNativeOpenTTDViewActive() || IsNativeMainMenu()) return;
+    NativeTransparency.Apply(Category, Action);
+    SaveNativeTransparency();
+    ApplyNativeTransparency();
+}
+
+void ATtdGameWorldActor::ToggleUnlockedNativeTransparency()
+{
+    if (!IsNativeOpenTTDViewActive() || IsNativeMainMenu()) return;
+    NativeTransparency.ToggleUnlocked();
+    SaveNativeTransparency();
+    ApplyNativeTransparency();
+}
+
+void ATtdGameWorldActor::RefreshNativeTransparencyMode()
+{
+    const bool bAllowInScene = IsNativeOpenTTDViewActive() && !IsNativeMainMenu();
+    if (bNativeTransparencyAppliedInGame != bAllowInScene) ApplyNativeTransparency();
+}
+
+void ATtdGameWorldActor::ApplyNativeTransparency()
+{
+    bNativeTransparencyAppliedInGame = IsNativeOpenTTDViewActive() && !IsNativeMainMenu();
+
+    auto Apply = [this](ETtdTransparencyCategory Category, UInstancedStaticMeshComponent* Component)
+    {
+        UStaticMesh* Mesh = Component ? Component->GetStaticMesh() : nullptr;
+        if (!Mesh) return;
+
+        const ETtdSceneVisibility Mode = bNativeTransparencyAppliedInGame ? NativeTransparency.GetVisibility(Category)
+            : ETtdSceneVisibility::Solid;
+        const int32 AboveGroundIndex = Mesh->GetMaterialIndex(TransparentMaterialSlot);
+        const bool bSeparateGround = AboveGroundIndex != INDEX_NONE;
+        const int32 MaterialIndex = bSeparateGround ? AboveGroundIndex : 0;
+        const bool bVisible = bSeparateGround || Mode != ETtdSceneVisibility::Hidden;
+        if (Component->IsVisible() != bVisible) Component->SetVisibility(bVisible);
+
+        const auto& SolidMaterial = NativeSolidMaterials.FindOrAdd(Component, Component->GetMaterial(MaterialIndex));
+        UMaterialInterface* Material = SolidMaterial.Get();
+        if (Mode == ETtdSceneVisibility::Translucent && CookedTransparencyMat)
+        {
+            Material = CookedTransparencyMat.Get();
+        }
+        else if (Mode == ETtdSceneVisibility::Hidden && bSeparateGround && CookedTransparencyMat)
+        {
+            if (!InvisibleSceneMat)
+            {
+                InvisibleSceneMat = UMaterialInstanceDynamic::Create(CookedTransparencyMat.Get(), this);
+                if (InvisibleSceneMat) InvisibleSceneMat->SetScalarParameterValue(TEXT("SceneOpacity"), 0.0f);
+            }
+            if (InvisibleSceneMat) Material = InvisibleSceneMat.Get();
+        }
+        if (Component->GetMaterial(MaterialIndex) != Material) Component->SetMaterial(MaterialIndex, Material);
+    };
+
+    for (UInstancedStaticMeshComponent* Component : NativeTreeVariantInstances)
+        Apply(ETtdTransparencyCategory::Trees, Component);
+
+    for (UInstancedStaticMeshComponent* Component : {TownHouse0Instances.Get(), TownHouse1Instances.Get(),
+        TownHouse2Instances.Get(), TownHouse3Instances.Get(), TownHouse4Instances.Get(), TownHouse5Instances.Get(),
+        TownHouseSnow0Instances.Get(), TownHouseSnow1Instances.Get(), TownHouseSnow2Instances.Get(),
+        TownHouseSnow3Instances.Get(), TownHouseSnow4Instances.Get(), TownHouseSnow5Instances.Get(),
+        StadiumInstances.Get(), OfficeTowerInstances.Get(), ChurchInstances.Get(), ShedPlotInstances.Get(),
+        TownFountainInstances.Get(), TownParkInstances.Get(), TallFlatsInstances.Get()})
+        Apply(ETtdTransparencyCategory::Houses, Component);
+
+    for (UInstancedStaticMeshComponent* Component : {IndustryCoalInstances.Get(), IndustryWoodInstances.Get(),
+        IndustryFarmInstances.Get(), IndustryFactoryInstances.Get(), IndustrySteelInstances.Get(),
+        IndustryPowerInstances.Get(), OilRigInstances.Get()})
+        Apply(ETtdTransparencyCategory::Industries, Component);
+
+    for (UInstancedStaticMeshComponent* Component : {DepotInstances.Get(), RoadDepotInstances.Get(),
+        BusStopInstances.Get(), TruckStopInstances.Get(), StationPlatformInstances.Get(), WaypointInstances.Get(),
+        DockInstances.Get(), StationPropInstances.Get(), AirportInstances.Get(), AirportCityInstances.Get(), AirportInternationalInstances.Get(),
+        AirportIntercontinentalInstances.Get(), HeliportInstances.Get(), HelidepotInstances.Get(), HelistationInstances.Get()})
+        Apply(ETtdTransparencyCategory::Buildings, Component);
+
+    for (UInstancedStaticMeshComponent* Component : {HqInstances.Get(), TransmitterInstances.Get(),
+        LighthouseInstances.Get(), StatueInstances.Get(), NativeObjectProxyInstances.Get()})
+        Apply(ETtdTransparencyCategory::Structures, Component);
 }
 
 void ATtdGameWorldActor::RebuildTerrainMesh()
@@ -7334,7 +7489,7 @@ bool ATtdGameWorldActor::BuyRoadVehicleAtTile(ttd3d::sim::TileCoord Tile, bool b
 
 UStaticMesh* ATtdGameWorldActor::BuildProceduralMeshForTest(
     UObject* Outer,
-    const ttd3d::presentation::MeshData& Data)
+    const ttd3d::presentation::MeshData& Data, const ttd3d::presentation::MeshData* Ground)
 {
     UMaterialInterface* Mat = LoadObject<UMaterialInterface>(
         nullptr, TEXT("/Game/Materials/M_TtdVertexColor.M_TtdVertexColor"));
@@ -7343,7 +7498,7 @@ UStaticMesh* ATtdGameWorldActor::BuildProceduralMeshForTest(
         Mat = LoadObject<UMaterialInterface>(
             nullptr, TEXT("/Engine/EngineDebugMaterials/VertexColorMaterial.VertexColorMaterial"));
     }
-    return BuildRuntimeStaticMesh(Outer, Data, Mat);
+    return BuildRuntimeStaticMesh(Outer, Data, Mat, Ground);
 }
 
 bool ATtdGameWorldActor::RaiseLandAtTile(ttd3d::sim::TileCoord Tile)
