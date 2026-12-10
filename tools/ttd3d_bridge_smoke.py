@@ -3417,11 +3417,23 @@ RegisterGS(Ttd3dSmokeGS());
                         res, err, _, _ = request_command(116, arg, sample_town.id, 0)
                         if res != 0 or err != NETWORK_COMMAND_NOT_SUPPORTED:
                             raise RuntimeError(f"Dedicated mode accepted DoTownAction arg={arg:#x}: {res}/{err:#x}")
-                    print(f"PASS: dedicated mode published populated town ({detail_town_name}) and industry details read-only and rejected DoTownAction with NETWORK_COMMAND_NOT_SUPPORTED")
+                    rename_result, rename_error, _, _ = request_command(
+                        131, 0, sample_town.id, 0, filename="Rejected Dedicated Rename")
+                    if rename_result != 0 or rename_error != NETWORK_COMMAND_NOT_SUPPORTED:
+                        raise RuntimeError(f"Dedicated mode accepted RenameTown: {rename_result}/{rename_error:#x}")
+                    print(f"PASS: dedicated mode published populated town ({detail_town_name}) and industry details read-only and rejected DoTownAction/RenameTown with NETWORK_COMMAND_NOT_SUPPORTED")
                     return
 
                 if not state.company_valid:
                     raise RuntimeError("Singleplayer town/industry management check expected a valid local company")
+
+                original_town_name = bytes(town_detail.name).split(b"\0", 1)[0].decode("utf-8")
+                normal_rename_result, normal_rename_error, _, _ = request_command(
+                    131, 0, sample_town.id, 0, filename="Rejected Normal-Game Rename")
+                if normal_rename_result != 0 or normal_rename_error != INVALID_REQUEST:
+                    raise RuntimeError(f"Normal game accepted Scenario Editor RenameTown: {normal_rename_result}/{normal_rename_error:#x}")
+                if bytes(request_town_detail(sample_town.id).name).split(b"\0", 1)[0].decode("utf-8") != original_town_name:
+                    raise RuntimeError("Rejected normal-game RenameTown changed authoritative town name")
 
                 request_snapshot(0, 0)
                 pre_cash = state.company_money
@@ -4193,6 +4205,42 @@ RegisterGS(Ttd3dSmokeGS());
                     editor_town_result, editor_town_error, _, _ = request_command(62, 0, 64, 64)
                     if editor_town_result != 1:
                         raise RuntimeError(f"Could not prepare a town for native industry placement: {editor_town_error:#x}")
+                    town_total, editor_towns = request_entity_directory(kind=3, limit=64)
+                    editor_town = next((row for row in editor_towns if row.kind == 3), None)
+                    if town_total == 0 or editor_town is None:
+                        raise RuntimeError("Scenario Editor town creation did not appear in the native town directory")
+                    editor_town_id = editor_town.id
+                    generated_town_detail = request_town_detail(editor_town_id)
+                    generated_town_name = bytes(generated_town_detail.name).split(b"\0", 1)[0].decode("utf-8")
+                    rename_probe = "TTD3D Rename Conformance"
+                    rename_result, rename_error, _, _ = request_command(
+                        132, 0, editor_town_id, 0, filename=rename_probe)
+                    if rename_result != 1:
+                        raise RuntimeError(f"Scenario Editor RenameTown command failed: {rename_result}/{rename_error:#x}")
+                    renamed_detail = request_town_detail(editor_town_id)
+                    actual_renamed_name = bytes(renamed_detail.name).split(b"\0", 1)[0].decode("utf-8")
+                    if renamed_detail.valid != 1 or actual_renamed_name != rename_probe:
+                        raise RuntimeError(f"Native TownDetail did not read back renamed town: {actual_renamed_name!r}")
+                    multibyte_name = "\U0001F680" * 31
+                    if len(multibyte_name.encode("utf-8")) <= 95:
+                        raise RuntimeError("Multibyte town-name fixture did not exceed the TownDetailRecord byte capacity")
+                    multibyte_result, multibyte_error, _, _ = request_command(
+                        132, 0, editor_town_id, 0, filename=multibyte_name)
+                    if multibyte_result != 1:
+                        raise RuntimeError(f"Scenario Editor rejected valid 31-character multibyte town name: {multibyte_result}/{multibyte_error:#x}")
+                    multibyte_detail = request_town_detail(editor_town_id)
+                    multibyte_readback = bytes(multibyte_detail.name).split(b"\0", 1)[0]
+                    if multibyte_detail.valid != 1 or multibyte_detail.town_id != editor_town_id or not multibyte_readback:
+                        raise RuntimeError("Native TownDetail did not return a valid record after multibyte RenameTown")
+                    print("PASS: Scenario Editor accepted a valid 31-character multibyte town name and returned an authoritative byte-bounded detail record")
+                    reset_result, reset_error, _, _ = request_command(132, 0, editor_town_id, 0, filename="")
+                    if reset_result != 1:
+                        raise RuntimeError(f"Scenario Editor RenameTown blank reset failed: {reset_result}/{reset_error:#x}")
+                    reset_detail = request_town_detail(editor_town_id)
+                    reset_name = bytes(reset_detail.name).split(b"\0", 1)[0].decode("utf-8")
+                    if reset_detail.valid != 1 or not reset_name or reset_name == rename_probe:
+                        raise RuntimeError(f"Native TownDetail did not restore a generated name: {reset_name!r}")
+                    print(f"PASS: Scenario Editor RenameTown changed {generated_town_name!r} to {actual_renamed_name!r}, then blank reset restored native generated name {reset_name!r}")
                     request_snapshot(64, 64)
                     industry_sites = [type(tile).from_buffer_copy(tile) for tile in state.tiles[:state.tile_count]
                                       if tile.tile_type == 0 and tile.x > 2 and tile.y > 2 and

@@ -1059,13 +1059,12 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 NativeTownDetailId = Detail.town_id;
                 if (NativeTownRenameAwaitingReadbackIds.Contains(Detail.town_id))
                 {
-                    const FString* PendingName = NativeTownRenamePendingNames.Find(Detail.town_id);
-                    const FString NativeName = UTF8_TO_TCHAR(Detail.name);
-                    if (PendingName && (PendingName->IsEmpty() || *PendingName == NativeName))
-                    {
-                        NativeTownRenamePendingNames.Remove(Detail.town_id);
-                        NativeTownRenameAwaitingReadbackIds.Remove(Detail.town_id);
-                    }
+                    // OpenTTD accepts names by character count, while this
+                    // bridge record has a byte-bounded UTF-8 field. A valid
+                    // native response is authoritative even if a long
+                    // multibyte name is truncated in the snapshot.
+                    NativeTownRenamePendingNames.Remove(Detail.town_id);
+                    NativeTownRenameAwaitingReadbackIds.Remove(Detail.town_id);
                 }
                 if (NativeTownAuthorityZoneTownId == Detail.town_id && IsNativeEntityDirectoryComplete() &&
                     NativeOpenTTDSnapshot.Tiles.Num() > 0) RebuildNativeOpenTTDWorld();

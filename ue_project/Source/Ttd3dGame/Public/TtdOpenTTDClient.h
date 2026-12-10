@@ -6,6 +6,7 @@
 
 /** Format OpenTTD's host invite-code lifecycle for the multiplayer HUD. */
 FText Ttd3dNativeHostInviteCodeStatusText(uint8 CodeState, const FString& InviteCode);
+uint32 Ttd3dNativeCommandTargetEntityId(Ttd3dBridge::RequestKind Kind, int32 RequestX);
 
 struct FTtdOpenTTDNewGameOptions
 {

@@ -210,3 +210,23 @@ bool FTtd3dNativeHostInviteStatusTest::RunTest(const FString& Parameters)
 		FString(TEXT("OpenTTD reported an invite code but did not publish its value.")));
 	return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FTtd3dNativeTownRenameResultTargetTest,
+    "Ttd3d.OpenTTD.TownRenameResultTarget",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTtd3dNativeTownRenameResultTargetTest::RunTest(const FString& Parameters)
+{
+	constexpr int32 TownId = 37;
+	TestEqual(TEXT("RenameTown success and rejection results retain request town id"),
+		Ttd3dNativeCommandTargetEntityId(Ttd3dBridge::RequestKind::RenameTown, TownId),
+		static_cast<uint32>(TownId));
+	TestEqual(TEXT("Invalid RenameTown request has no target id"),
+		Ttd3dNativeCommandTargetEntityId(Ttd3dBridge::RequestKind::RenameTown, -1),
+		UINT32_MAX);
+	TestEqual(TEXT("Unrelated result does not acquire a town target id"),
+		Ttd3dNativeCommandTargetEntityId(Ttd3dBridge::RequestKind::BuildSingleRail, TownId),
+		UINT32_MAX);
+	return true;
+}

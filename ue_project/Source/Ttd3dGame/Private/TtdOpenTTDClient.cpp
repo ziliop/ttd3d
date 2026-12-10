@@ -23,6 +23,13 @@ FText Ttd3dNativeHostInviteCodeStatusText(uint8 CodeState, const FString& Invite
 	}
 }
 
+uint32 Ttd3dNativeCommandTargetEntityId(Ttd3dBridge::RequestKind Kind, int32 RequestX)
+{
+	if (Kind != Ttd3dBridge::RequestKind::DoTownAction && Kind != Ttd3dBridge::RequestKind::RenameTown)
+		return UINT32_MAX;
+	return RequestX >= 0 ? static_cast<uint32>(RequestX) : UINT32_MAX;
+}
+
 static bool IsAllowedNativeGameOptionName(const FString& Name)
 {
 	static constexpr const TCHAR* Prefixes[] = {
@@ -2753,9 +2760,13 @@ bool FTtdOpenTTDClient::TryConsumeCommand(FTtdOpenTTDCommandResult& OutResult)
 	if (OutstandingKind == Ttd3dBridge::RequestKind::ReplaceVehicle ||
 		OutstandingKind == Ttd3dBridge::RequestKind::ReplaceDepotVehicles)
 		OutResult.VehicleId = SharedState->request_x >= 0 ? static_cast<uint32>(SharedState->request_x) : UINT32_MAX;
+	if (OutstandingKind == Ttd3dBridge::RequestKind::DoTownAction ||
+		OutstandingKind == Ttd3dBridge::RequestKind::RenameTown)
+	{
+		OutResult.TargetEntityId = Ttd3dNativeCommandTargetEntityId(OutstandingKind, SharedState->request_x);
+	}
 	if (OutstandingKind == Ttd3dBridge::RequestKind::DoTownAction)
 	{
-		OutResult.TargetEntityId = SharedState->request_x >= 0 ? static_cast<uint32>(SharedState->request_x) : UINT32_MAX;
 		OutResult.ActionIndex = static_cast<uint8>(SharedState->request_argument & 0xFFu);
 	}
 	if (OutstandingKind == Ttd3dBridge::RequestKind::BuildCanalLine) {
