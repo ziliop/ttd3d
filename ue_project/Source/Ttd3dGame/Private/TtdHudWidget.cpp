@@ -670,6 +670,30 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeStringGameOptionsCatalog()
                         if (auto* WA = PC->GetWorldActor()) WA->SetNativeStringGameOption(TEXT("network.client_name"), FString(), true);
                     return FReply::Handled();
                 }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Reset"))) ] ]
+        ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [
+            SNew(STextBlock)
+            .Text_Lambda([this]()
+            {
+                const auto* PC = OwnerController.Get();
+                const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                return FText::FromString(WA ? WA->GetNativeClientNameFeedback() : FString());
+            })
+            .ColorAndOpacity_Lambda([this]()
+            {
+                const auto* PC = OwnerController.Get();
+                const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                return WA && WA->WasNativeClientNameUpdateSuccessful()
+                    ? FSlateColor(FLinearColor(0.40f, 0.90f, 0.52f, 1.0f))
+                    : FSlateColor(FLinearColor(1.0f, 0.68f, 0.36f, 1.0f));
+            })
+            .Visibility_Lambda([this]()
+            {
+                const auto* PC = OwnerController.Get();
+                const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                return WA && !WA->GetNativeClientNameFeedback().IsEmpty() ? EVisibility::Visible : EVisibility::Collapsed;
+            })
         ];
 }
 
