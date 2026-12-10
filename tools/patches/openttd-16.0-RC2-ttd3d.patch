@@ -1359,10 +1359,10 @@ index 2a2af7cd54f5b219e6de842fbda38df2e52a9b61..8de9eb1c93fd65a7ab228a6f57761564
  #endif /* STATION_GUI_H */
 diff --git a/src/ttd3d_bridge.cpp b/src/ttd3d_bridge.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..09343923c2813633d61b104ca3147acc2d45b286
+index 0000000000000000000000000000000000000000..d537fb9bfa938022b68a6516945514fd81529a0e
 --- /dev/null
 +++ b/src/ttd3d_bridge.cpp
-@@ -0,0 +1,7030 @@
+@@ -0,0 +1,7034 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -6065,6 +6065,10 @@ index 0000000000000000000000000000000000000000..09343923c2813633d61b104ca3147acc
 +	shared_state->cargo_count = 0;
 +	shared_state->airport_count = 0;
 +	shared_state->airports_truncated = 0;
++	shared_state->rail_type_count = 0;
++	shared_state->rail_types_truncated = 0;
++	shared_state->road_type_count = 0;
++	shared_state->road_types_truncated = 0;
 +	std::memset(shared_state->entities, 0, sizeof(shared_state->entities));
 +	if (!fleet_only) {
 +	for (uint32_t dy = 0; dy < height; ++dy) {
