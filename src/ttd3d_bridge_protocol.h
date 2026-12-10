@@ -23,11 +23,11 @@ static_assert(IsCurrentMultiplayerAttempt(1, 1));
 static_assert(!IsCurrentMultiplayerAttempt(1, 2));
 static_assert(!IsCurrentMultiplayerAttempt(0, 0));
 
-inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v164.MapSigns";
-inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v164.MapSigns.RequestMutex";
-inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v164.MapSigns.ServerMutex";
+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v165.StationWaypointLabels";
+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v165.StationWaypointLabels.RequestMutex";
+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v165.StationWaypointLabels.ServerMutex";
 inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-inline constexpr uint32_t VERSION = 164;
+inline constexpr uint32_t VERSION = 165;
 /** request_argument bit used by native build requests that should only quote QueryCost. */
 inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
 /** BuildRailStation: ctrl/distant-join placement permits selected adjacent join semantics. */
@@ -438,7 +438,8 @@ struct NewsRecord {
 	char headline[MAX_NEWS_HEADLINE_BYTES];
 };
 
-enum class EntityKind : uint8_t { Station = 1, Industry = 2, Town = 3 };
+/** Waypoint entities are published only with a region snapshot, after the other kinds. */
+enum class EntityKind : uint8_t { Station = 1, Industry = 2, Town = 3, Waypoint = 4 };
 
 /** Town entity flags published in NativeEntityRecord::reserved and TownDetailRecord::flags. */
 inline constexpr uint16_t TOWN_ENTITY_FLAG_IS_GROWING = 1u << 0;
@@ -476,8 +477,8 @@ inline constexpr uint32_t MAX_INDUSTRY_ACCEPTED_CARGOS = 16;
 struct NativeEntityRecord {
 	uint32_t id;
 	uint32_t parent_id;
-	uint32_t metric_a; // Station: facilities; Industry: summed produced rate; Town: population.
-	uint32_t metric_b; // Station: total waiting; Industry: summed produced waiting; Town: num_houses.
+	uint32_t metric_a; // Station/Waypoint: facilities; Industry: summed produced rate; Town: population.
+	uint32_t metric_b; // Station: total waiting; Industry: summed produced waiting; Town: num_houses; Waypoint: StationType.
 	uint32_t metric_c; // Station: avg rating; Industry: prod_level[0:7] | ctlflags[8:15] | produced_cnt[16:23] | accepted_cnt[24:31]; Town: growth_rate[0:15] | grow_counter[16:31].
 	uint32_t metric_d; // Station: rated_count; Industry: native industry type; Town: local_rating(int16)[0:15] | growth_days[16:31].
 	uint8_t kind;

@@ -1416,10 +1416,10 @@ index 2a2af7cd54f5b219e6de842fbda38df2e52a9b61..8de9eb1c93fd65a7ab228a6f57761564
  #endif /* STATION_GUI_H */
 diff --git a/src/ttd3d_bridge.cpp b/src/ttd3d_bridge.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..cefd39204faf22984260a89434fe8f36e0d5f339
+index 0000000000000000000000000000000000000000..1e092fab3446377a86e75a53d6052d4970a7022f
 --- /dev/null
 +++ b/src/ttd3d_bridge.cpp
-@@ -0,0 +1,7214 @@
+@@ -0,0 +1,7257 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -1494,6 +1494,7 @@ index 0000000000000000000000000000000000000000..cefd39204faf22984260a89434fe8f36
 +#include "station_map.h"
 +#include "station_cmd.h"
 +#include "station_gui.h"
++#include "waypoint_base.h"
 +#include "waypoint_cmd.h"
 +#include "water_cmd.h"
 +#include "ship_cmd.h"
@@ -1559,6 +1560,7 @@ index 0000000000000000000000000000000000000000..cefd39204faf22984260a89434fe8f36
 +#include "economy_func.h"
 +
 +#include <array>
++#include <bitset>
 +#include <chrono>
 +#include <limits>
 +#include <unordered_set>
@@ -6172,6 +6174,43 @@ index 0000000000000000000000000000000000000000..cefd39204faf22984260a89434fe8f36
 +	}
 +}
 +
++bool IsWaypointLabelStationType(StationType type) noexcept
++{
++	return type == StationType::RailWaypoint || type == StationType::RoadWaypoint || type == StationType::Buoy;
++}
++
++void PublishRegionWaypoints(Ttd3dBridge::SharedState &state, uint32_t tile_count) noexcept
++{
++	/* Keep the existing station, industry and town rows ahead of waypoint
++	 * labels when the bounded region buffer fills. A waypoint can occupy
++	 * several tiles, but its native StationID identifies one label. */
++	std::bitset<static_cast<size_t>(UINT16_MAX) + 1> published;
++	for (uint32_t i = 0; i < tile_count && state.entity_count < Ttd3dBridge::MAX_REGION_ENTITIES; ++i) {
++		const auto &tile = state.tiles[i];
++		if (tile.tile_type != to_underlying(TileType::Station)) continue;
++		const auto type = static_cast<StationType>(tile.station_type);
++		if (!IsWaypointLabelStationType(type)) continue;
++
++		const auto id = static_cast<uint16_t>(tile.entity_id);
++		if (published.test(id)) continue;
++		const Waypoint *waypoint = Waypoint::GetIfValid(StationID{id});
++		if (waypoint == nullptr) continue;
++
++		published.set(id);
++		auto &out = state.entities[state.entity_count++];
++		std::memset(&out, 0, sizeof(out));
++		out.kind = static_cast<uint8_t>(Ttd3dBridge::EntityKind::Waypoint);
++		out.id = waypoint->index.base();
++		out.parent_id = waypoint->town != nullptr ? waypoint->town->index.base() : UINT32_MAX;
++		out.metric_a = waypoint->facilities.base();
++		out.metric_b = tile.station_type;
++		out.owner = waypoint->owner.base();
++		out.tile_x = TileX(waypoint->xy);
++		out.tile_y = TileY(waypoint->xy);
++		CopyUtf8Text(out.name, waypoint->GetCachedName());
++	}
++}
++
 +void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 +{
 +	shared_state->industry_type_count = 0;
@@ -6249,6 +6288,7 @@ index 0000000000000000000000000000000000000000..cefd39204faf22984260a89434fe8f36
 +	}
 +
 +	uint32_t tile_count = 0;
++	bool has_waypoint_tiles = false;
 +	shared_state->entity_count = 0;
 +	shared_state->station_cargo_count = 0;
 +	shared_state->station_cargo_truncated = 0;
@@ -6400,7 +6440,9 @@ index 0000000000000000000000000000000000000000..cefd39204faf22984260a89434fe8f36
 +			}
 +
 +			if (tile_type == TileType::Station) {
-+				out.station_type = static_cast<uint8_t>(GetStationType(tile));
++				const StationType station_type = GetStationType(tile);
++				out.station_type = static_cast<uint8_t>(station_type);
++				has_waypoint_tiles |= IsWaypointLabelStationType(station_type);
 +				if (IsRailWaypointTile(tile)) {
 +					out.rail_track_bits = static_cast<uint8_t>(1u << to_underlying(GetRailStationAxis(tile)));
 +					out.rail_type = static_cast<uint8_t>(GetRailType(tile));
@@ -6411,9 +6453,8 @@ index 0000000000000000000000000000000000000000..cefd39204faf22984260a89434fe8f36
 +				out.entity_id = GetStationIndex(tile).base();
 +				/* Stations and waypoints share the BaseStation pool. Get() only casts
 +				 * that pool entry; it is unsafe for waypoint IDs because Waypoint and
-+				 * Station have different layouts. Keep the tile's station_type and
-+				 * entity_id for waypoints, and publish cargo/entity data only for a
-+				 * validated Station instance. */
++				 * Station have different layouts. The separate waypoint pass
++				 * uses the native IDs; cargo belongs only to validated stations. */
 +				if (const Station *station = Station::GetIfValid(GetStationIndex(tile_index)); station != nullptr) {
 +					if (GetStationType(tile) == StationType::Airport) {
 +						out.raw_type = station->airport.type;
@@ -6532,6 +6573,8 @@ index 0000000000000000000000000000000000000000..cefd39204faf22984260a89434fe8f36
 +		}
 +	}
 +	}
++
++	if (has_waypoint_tiles) PublishRegionWaypoints(*shared_state, tile_count);
 +
 +	uint32_t vehicle_count = 0;
 +	bool vehicles_truncated = false;
@@ -8724,10 +8767,10 @@ index 0000000000000000000000000000000000000000..88efe28992bec3200db8b90bd6e42d94
 +#endif // TTD3D_BRIDGE_H
 diff --git a/src/ttd3d_bridge_protocol.h b/src/ttd3d_bridge_protocol.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..ab32651628aaf6a1613036a8e8f2b3ab35302bc7
+index 0000000000000000000000000000000000000000..bf588019d879973cad48fff75246246e834cd84d
 --- /dev/null
 +++ b/src/ttd3d_bridge_protocol.h
-@@ -0,0 +1,1480 @@
+@@ -0,0 +1,1481 @@
 +/*
 + * TTD3D/OpenTTD local snapshot protocol.
 + * This header is included by both the OpenTTD process and the Unreal client.
@@ -8753,11 +8796,11 @@ index 0000000000000000000000000000000000000000..ab32651628aaf6a1613036a8e8f2b3ab
 +static_assert(!IsCurrentMultiplayerAttempt(1, 2));
 +static_assert(!IsCurrentMultiplayerAttempt(0, 0));
 +
-+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v164.MapSigns";
-+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v164.MapSigns.RequestMutex";
-+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v164.MapSigns.ServerMutex";
++inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v165.StationWaypointLabels";
++inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v165.StationWaypointLabels.RequestMutex";
++inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v165.StationWaypointLabels.ServerMutex";
 +inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-+inline constexpr uint32_t VERSION = 164;
++inline constexpr uint32_t VERSION = 165;
 +/** request_argument bit used by native build requests that should only quote QueryCost. */
 +inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
 +/** BuildRailStation: ctrl/distant-join placement permits selected adjacent join semantics. */
@@ -9168,7 +9211,8 @@ index 0000000000000000000000000000000000000000..ab32651628aaf6a1613036a8e8f2b3ab
 +	char headline[MAX_NEWS_HEADLINE_BYTES];
 +};
 +
-+enum class EntityKind : uint8_t { Station = 1, Industry = 2, Town = 3 };
++/** Waypoint entities are published only with a region snapshot, after the other kinds. */
++enum class EntityKind : uint8_t { Station = 1, Industry = 2, Town = 3, Waypoint = 4 };
 +
 +/** Town entity flags published in NativeEntityRecord::reserved and TownDetailRecord::flags. */
 +inline constexpr uint16_t TOWN_ENTITY_FLAG_IS_GROWING = 1u << 0;
@@ -9206,8 +9250,8 @@ index 0000000000000000000000000000000000000000..ab32651628aaf6a1613036a8e8f2b3ab
 +struct NativeEntityRecord {
 +	uint32_t id;
 +	uint32_t parent_id;
-+	uint32_t metric_a; // Station: facilities; Industry: summed produced rate; Town: population.
-+	uint32_t metric_b; // Station: total waiting; Industry: summed produced waiting; Town: num_houses.
++	uint32_t metric_a; // Station/Waypoint: facilities; Industry: summed produced rate; Town: population.
++	uint32_t metric_b; // Station: total waiting; Industry: summed produced waiting; Town: num_houses; Waypoint: StationType.
 +	uint32_t metric_c; // Station: avg rating; Industry: prod_level[0:7] | ctlflags[8:15] | produced_cnt[16:23] | accepted_cnt[24:31]; Town: growth_rate[0:15] | grow_counter[16:31].
 +	uint32_t metric_d; // Station: rated_count; Industry: native industry type; Town: local_rating(int16)[0:15] | growth_days[16:31].
 +	uint8_t kind;
