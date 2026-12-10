@@ -378,6 +378,7 @@ public:
     void NewGame(int64 NewSeed);
     bool IsNativeOpenTTDViewActive() const { return bNativeOpenTTDViewActive; }
     bool IsNativeBridgeConnected() const;
+    bool HasNativeRuntimeStateForCurrentSession() const;
     bool RequestNativeTown(ttd3d::sim::TileCoord Tile);
     bool RequestNativeEditorIndustry(ttd3d::sim::TileCoord Tile, uint8 IndustryType, uint8 Layout = 0);
     bool RequestNativeEditorObject(ttd3d::sim::TileCoord Tile, uint16 ObjectType, uint8 View = 0);

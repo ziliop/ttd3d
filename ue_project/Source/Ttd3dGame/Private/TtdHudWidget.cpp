@@ -8492,9 +8492,9 @@ EVisibility STtdHudWidget::GetNativeTitleVisibility() const
     const ATtdGameWorldActor* WA = PC ? PC->GetWorldActor() : nullptr;
     if (!PC || !WA || !PC->IsNativeOpenTTDViewportMode())
         return EVisibility::Collapsed;
-    const FTtdOpenTTDRegionSnapshot& Snapshot = WA->GetNativeOpenTTDSnapshot();
-    if (!WA->IsNativeBridgeConnected() || Snapshot.Status != Ttd3dBridge::Status::RuntimeStateReady)
+    if (!WA->HasNativeRuntimeStateForCurrentSession())
         return EVisibility::Collapsed;
+    const FTtdOpenTTDRegionSnapshot& Snapshot = WA->GetNativeOpenTTDSnapshot();
     if (Snapshot.NativeGameMode != 0)
     {
         NativeTitlePage = ENativeTitlePage::Home;
