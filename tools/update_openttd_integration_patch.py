@@ -137,13 +137,9 @@ def main() -> None:
         for vendor_path in vendor_paths:
             relative = vendor_path[len(VENDOR_PREFIX):]
             target = checkout / relative
-            try:
-                content = run_git(["-C", str(ROOT), "show", ":" + vendor_path])
-            except RuntimeError:
-                expected[relative] = None
-                if target.exists():
-                    target.unlink()
-                continue
+            # Missing paths are handled by the upstream-minus-index set above.
+            # A failed index read for a listed path is an error, never a deletion.
+            content = run_git(["-C", str(ROOT), "show", ":" + vendor_path])
             expected[relative] = content
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(content)
