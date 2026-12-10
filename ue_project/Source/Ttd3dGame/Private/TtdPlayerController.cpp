@@ -17,6 +17,12 @@
 #include "TtdGameWorldActor.h"
 #include "TtdHudWidget.h"
 #include "Widgets/SWeakWidget.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Widgets/Input/SButton.h"
+#include "Widgets/Layout/SScrollBox.h"
+#include "Widgets/SBoxPanel.h"
+#include "Widgets/SWindow.h"
+#include "Widgets/Text/STextBlock.h"
 
 #include <cstring>
 
@@ -189,6 +195,22 @@ void ATtdPlayerController::PlayerTick(float DeltaTime)
 {
     Super::PlayerTick(DeltaTime);
     if (bQuitConfirmationModalActive) return;
+
+    const bool bJoinPickerPending = bNativeRailStationJoinPickerPending;
+    const bool bJoinPickerOpen = NativeRailStationJoinPickerWindow.IsValid();
+    if (bJoinPickerPending || bJoinPickerOpen)
+    {
+        ATtdGameWorldActor* ExpectedWorld = NativeRailStationJoinPickerWorld.Get();
+        const bool bCurrent = ExpectedWorld && ExpectedWorld == GetWorldActor() &&
+            ExpectedWorld->IsNativeOpenTTDViewActive() && ToolMode == ETtdToolMode::Station && !bRemoveMode &&
+            ExpectedWorld->GetNativeOpenTTDSnapshot().MapGeneration == NativeRailStationJoinMapGeneration &&
+            ExpectedWorld->GetNativeOpenTTDServerEpoch() == NativeRailStationJoinServerEpoch;
+        if (!bCurrent || (bJoinPickerPending && FPlatformTime::Seconds() - NativeRailStationJoinRequestStartedSeconds > 8.0))
+        {
+            CancelNativeRailStationJoinPicker();
+            if (ExpectedWorld) ExpectedWorld->SetToast(TEXT("Rail station join selection expired; try again."));
+        }
+    }
 
     if (ATtdGameWorldActor* WorldActor = GetWorldActor(); WorldActor && WorldActor->IsNativeOpenTTDViewActive())
     {
@@ -397,6 +419,144 @@ ATtdGameWorldActor* ATtdPlayerController::GetWorldActor() const
     return nullptr;
 }
 
+bool ATtdPlayerController::BeginNativeRailStationJoinPicker(ATtdGameWorldActor* WorldActor,
+    ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 Axis, uint8 TrackCount,
+    bool bQuoteOnly, uint8 RailType)
+{
+    CancelNativeRailStationJoinPicker();
+    if (!WorldActor || WorldActor != GetWorldActor() || ToolMode != ETtdToolMode::Station || bRemoveMode ||
+        !WorldActor->IsNativeOpenTTDViewActive() || bNativeRailStationJoinPickerPending) return false;
+
+    NativeRailStationJoinPickerWorld = WorldActor;
+    NativeRailStationJoinStart = Start;
+    NativeRailStationJoinEnd = End;
+    NativeRailStationJoinAxis = Axis;
+    NativeRailStationJoinTrackCount = TrackCount;
+    NativeRailStationJoinRailType = RailType;
+    NativeRailStationJoinRailType = WorldActor->GetNativeRailTypeForBuild(NativeRailStationJoinRailType);
+    bNativeRailStationJoinQuoteOnly = bQuoteOnly;
+    NativeRailStationJoinMapGeneration = WorldActor->GetNativeOpenTTDSnapshot().MapGeneration;
+    NativeRailStationJoinServerEpoch = WorldActor->GetNativeOpenTTDServerEpoch();
+    NativeRailStationJoinRequestStartedSeconds = FPlatformTime::Seconds();
+    bNativeRailStationJoinPickerPending = true;
+    if (WorldActor->RequestNativeRailStationJoinCandidates(Start, End, Axis, TrackCount,
+        NativeRailStationJoinRailType))
+    {
+        WorldActor->SetToast(TEXT("Checking native rail station join choices..."));
+        return true;
+    }
+    bNativeRailStationJoinPickerPending = false;
+    NativeRailStationJoinPickerWorld.Reset();
+    return false;
+}
+
+void ATtdPlayerController::ShowNativeRailStationJoinPicker(bool bPlacementValid,
+    const TArray<Ttd3dBridge::NativeEntityRecord>& Candidates)
+{
+    if (!bNativeRailStationJoinPickerPending) return;
+    ATtdGameWorldActor* ExpectedWorld = NativeRailStationJoinPickerWorld.Get();
+    const bool bContextCurrent = ExpectedWorld && ExpectedWorld == GetWorldActor() &&
+        ToolMode == ETtdToolMode::Station && !bDraggingTool &&
+        !bRemoveMode && ExpectedWorld->GetNativeOpenTTDSnapshot().MapGeneration == NativeRailStationJoinMapGeneration &&
+        ExpectedWorld->GetNativeOpenTTDServerEpoch() == NativeRailStationJoinServerEpoch;
+    const auto ResetPicker = [this]()
+    {
+        bNativeRailStationJoinPickerPending = false;
+        NativeRailStationJoinPickerWorld.Reset();
+    };
+    if (!bContextCurrent)
+    {
+        ResetPicker();
+        return;
+    }
+
+    if (!bPlacementValid || !FSlateApplication::IsInitialized())
+    {
+        ResetPicker();
+        ExpectedWorld->RequestNativeRailStation(NativeRailStationJoinStart, NativeRailStationJoinEnd,
+            NativeRailStationJoinAxis, NativeRailStationJoinTrackCount, false, NativeRailStationJoinRailType,
+            bNativeRailStationJoinQuoteOnly, UINT32_MAX, true, false, true);
+        return;
+    }
+
+    const TWeakObjectPtr<ATtdPlayerController> WeakController(this);
+    const TWeakObjectPtr<ATtdGameWorldActor> WeakWorld(ExpectedWorld);
+    const ttd3d::sim::TileCoord BuildStart = NativeRailStationJoinStart;
+    const ttd3d::sim::TileCoord BuildEnd = NativeRailStationJoinEnd;
+    const uint32 BuildMapGeneration = NativeRailStationJoinMapGeneration;
+    const uint32 BuildServerEpoch = NativeRailStationJoinServerEpoch;
+    const uint8 BuildAxis = NativeRailStationJoinAxis;
+    const uint8 BuildTrackCount = NativeRailStationJoinTrackCount;
+    const uint8 BuildRailType = NativeRailStationJoinRailType;
+    const bool bBuildQuoteOnly = bNativeRailStationJoinQuoteOnly;
+    TSharedRef<SWindow> PickerWindow = SNew(SWindow)
+        .Title(FText::FromString(TEXT("Join rail station")))
+        .ClientSize(FVector2D(480.0f, 420.0f))
+        .SupportsMaximize(false)
+        .SupportsMinimize(false);
+    const TWeakPtr<SWindow> WeakPickerWindow(PickerWindow);
+    NativeRailStationJoinPickerWindow = PickerWindow;
+    TSharedRef<SVerticalBox> Rows = SNew(SVerticalBox);
+    auto AddChoice = [&](uint32 StationId, const FString& Label)
+    {
+        Rows->AddSlot().AutoHeight().Padding(3.0f)
+        [
+            SNew(SButton)
+            .OnClicked_Lambda([WeakController, WeakWorld, WeakPickerWindow, StationId, BuildStart, BuildEnd,
+                BuildMapGeneration, BuildServerEpoch, BuildAxis, BuildTrackCount, BuildRailType, bBuildQuoteOnly]()
+            {
+                ATtdPlayerController* Controller = WeakController.Get();
+                ATtdGameWorldActor* World = WeakWorld.Get();
+                if (Controller && World && Controller->GetWorldActor() == World &&
+                    Controller->GetToolMode() == ETtdToolMode::Station && !Controller->IsDragging() && !Controller->IsRemoveMode() &&
+                    Controller->NativeRailStationJoinPickerWorld.Get() == World &&
+                    World->GetNativeOpenTTDSnapshot().MapGeneration == BuildMapGeneration &&
+                    World->GetNativeOpenTTDServerEpoch() == BuildServerEpoch &&
+                    Controller->NativeRailStationJoinPickerWindow.Pin() == WeakPickerWindow.Pin())
+                {
+                    Controller->bNativeRailStationJoinPickerPending = false;
+                    Controller->NativeRailStationJoinPickerWorld.Reset();
+                    Controller->NativeRailStationJoinPickerWindow.Reset();
+                    World->RequestNativeRailStation(BuildStart, BuildEnd, BuildAxis,
+                        BuildTrackCount, false, BuildRailType, bBuildQuoteOnly, StationId, true, false, true);
+                }
+                if (TSharedPtr<SWindow> Window = WeakPickerWindow.Pin()) Window->RequestDestroyWindow();
+                return FReply::Handled();
+            })
+            [
+                SNew(STextBlock).Text(FText::FromString(Label))
+            ]
+        ];
+    };
+
+    AddChoice(Ttd3dBridge::RAIL_STATION_JOIN_CREATE_NEW, TEXT("Create new station"));
+    for (const Ttd3dBridge::NativeEntityRecord& Candidate : Candidates)
+    {
+        if (Candidate.kind != static_cast<uint8>(Ttd3dBridge::EntityKind::Station)) continue;
+        FString Name = UTF8_TO_TCHAR(Candidate.name);
+        if (Name.IsEmpty()) Name = FString::Printf(TEXT("Station %u"), Candidate.id);
+        AddChoice(Candidate.id, FString::Printf(TEXT("%s  (%d, %d)"), *Name, Candidate.tile_x, Candidate.tile_y));
+    }
+    ResetPicker();
+    NativeRailStationJoinPickerWorld = ExpectedWorld;
+    PickerWindow->SetContent(
+        SNew(SVerticalBox)
+        + SVerticalBox::Slot().AutoHeight().Padding(8.0f)
+        [ SNew(STextBlock).Text(FText::FromString(TEXT("Select an eligible station or create a separate station."))) ]
+        + SVerticalBox::Slot().FillHeight(1.0f).Padding(5.0f)
+        [ SNew(SScrollBox) + SScrollBox::Slot()[Rows] ]
+    );
+    FSlateApplication::Get().AddWindow(PickerWindow, true);
+}
+
+void ATtdPlayerController::CancelNativeRailStationJoinPicker()
+{
+    bNativeRailStationJoinPickerPending = false;
+    NativeRailStationJoinPickerWorld.Reset();
+    if (TSharedPtr<SWindow> Window = NativeRailStationJoinPickerWindow.Pin()) Window->RequestDestroyWindow();
+    NativeRailStationJoinPickerWindow.Reset();
+}
+
 void ATtdPlayerController::OpenNativeSaveLoadDialog(bool bSaving)
 {
     bNativeScenarioEditDialog = false;
@@ -466,6 +626,7 @@ void ATtdPlayerController::SetNativeOpenTTDViewportMode(bool bEnabled)
 
 void ATtdPlayerController::SetToolMode(ETtdToolMode Mode)
 {
+    if (Mode != ToolMode) CancelNativeRailStationJoinPicker();
     ToolMode = Mode;
     bDraggingTool = false;
     if (Mode >= ETtdToolMode::RailNS && Mode <= ETtdToolMode::Signal)
@@ -487,8 +648,16 @@ void ATtdPlayerController::SetToolMode(ETtdToolMode Mode)
     }
 }
 
+void ATtdPlayerController::ToggleRemoveMode()
+{
+    bRemoveMode = !bRemoveMode;
+    CancelNativeRailStationJoinPicker();
+}
+
 void ATtdPlayerController::CloseAllWindows()
 {
+    CancelNativeRailStationJoinPicker();
+    CloseNativeTownDetail();
     bShowNativeNewsWindow = false;
     bShowGameMenu = false;
     bShowOptionsWindow = false;
@@ -522,7 +691,6 @@ void ATtdPlayerController::CloseAllWindows()
     bNativeGroupFlagRecursive = false;
     OpenRoadVehId = -1;
     OpenStationId = -1;
-    OpenNativeTownId = -1;
     OpenNativeIndustryId = -1;
     bShowNativeTownAuthoritySection = false;
     bDraggingTool = false;
@@ -533,6 +701,7 @@ void ATtdPlayerController::OpenNativeTownDetail(uint32 TownId, bool bJumpCamera)
 {
     if (TownId > UINT16_MAX) return;
     ATtdGameWorldActor* WorldActor = GetWorldActor();
+    if (OpenNativeTownId != static_cast<int32>(TownId)) CloseNativeTownDetail();
     OpenNativeTownId = static_cast<int32>(TownId);
     OpenNativeIndustryId = -1;
     OpenStationId = -1;
@@ -556,12 +725,22 @@ void ATtdPlayerController::OpenNativeTownDetail(uint32 TownId, bool bJumpCamera)
     }
 }
 
+void ATtdPlayerController::CloseNativeTownDetail()
+{
+    if (OpenNativeTownId < 0) return;
+
+    const uint32 TownId = static_cast<uint32>(OpenNativeTownId);
+    OpenNativeTownId = -1;
+    if (ATtdGameWorldActor* WorldActor = GetWorldActor())
+        WorldActor->SetNativeTownCatchment(TownId, false);
+}
+
 void ATtdPlayerController::OpenNativeIndustryDetail(uint32 IndustryId, bool bJumpCamera)
 {
     if (IndustryId > UINT16_MAX) return;
     ATtdGameWorldActor* WorldActor = GetWorldActor();
+    CloseNativeTownDetail();
     OpenNativeIndustryId = static_cast<int32>(IndustryId);
-    OpenNativeTownId = -1;
     OpenStationId = -1;
     SelectedNativeEntityKind = static_cast<uint8>(Ttd3dBridge::EntityKind::Industry);
     SelectedNativeEntityId = IndustryId;
@@ -1731,7 +1910,6 @@ void ATtdPlayerController::HandleLeftPressed()
             OpenShipId = -1;
             OpenAircraftId = -1;
             OpenStationId = -1;
-            OpenNativeTownId = -1;
             OpenNativeIndustryId = -1;
             const auto& Tiles = WorldActor->GetNativeOpenTTDSnapshot().Tiles;
             const auto* HoveredNativeTile = Tiles.FindByPredicate([this](const Ttd3dBridge::TileRecord& Tile)
@@ -1742,6 +1920,7 @@ void ATtdPlayerController::HandleLeftPressed()
                 ? HoveredNativeTile : nullptr;
             if (StationTile)
             {
+                CloseNativeTownDetail();
                 OpenStationId = static_cast<int32>(StationTile->entity_id);
                 if (const auto* Station = WorldActor->GetNativeEntityDirectory().FindByPredicate([StationTile](const auto& Entity)
                     { return Entity.kind == 1 && Entity.id == StationTile->entity_id; }))
@@ -1765,6 +1944,10 @@ void ATtdPlayerController::HandleLeftPressed()
             {
                 OpenNativeTownDetail(HoveredNativeTile->parent_id, false);
                 if (!WorldActor->IsNativeEntityDirectoryComplete()) WorldActor->RequestNativeEntityDirectory();
+            }
+            else
+            {
+                CloseNativeTownDetail();
             }
             for (const Ttd3dBridge::VehicleRecord& Vehicle : WorldActor->GetNativeOpenTTDSnapshot().Vehicles)
             {
@@ -2297,8 +2480,19 @@ void ATtdPlayerController::HandleLeftReleased()
         const int32 MinY = FMath::Min(DragStartTile.y, HoveredTile.y);
         const int32 MaxY = FMath::Max(DragStartTile.y, HoveredTile.y);
         const uint8 TrackCount = static_cast<uint8>(Axis == 0 ? Dy + 1 : Dx + 1);
-        WorldActor->RequestNativeRailStation({MinX, MinY, 0}, {MaxX, MaxY, 0}, Axis, TrackCount, bRemoveMode, SelectedNativeRailType,
-            !bRemoveMode && (IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift)));
+        const bool bControlDown = IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl);
+        const bool bQuoteOnly = !bRemoveMode && (IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift));
+        if (bControlDown && !bRemoveMode)
+        {
+            if (!BeginNativeRailStationJoinPicker(WorldActor, {MinX, MinY, 0}, {MaxX, MaxY, 0},
+                Axis, TrackCount, bQuoteOnly, SelectedNativeRailType))
+                WorldActor->SetToast(TEXT("OpenTTD is busy; retry the station join selection."));
+        }
+        else
+        {
+            WorldActor->RequestNativeRailStation({MinX, MinY, 0}, {MaxX, MaxY, 0}, Axis, TrackCount,
+                bRemoveMode, SelectedNativeRailType, bQuoteOnly, UINT32_MAX, false);
+        }
     }
     else if (ToolMode == ETtdToolMode::BuildRoad)
     {

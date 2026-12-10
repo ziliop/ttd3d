@@ -377,6 +377,7 @@ public:
     const FString& GetPendingOverwriteSavegameDirectory() const { return PendingOverwriteSavegameDirectory; }
     void NewGame(int64 NewSeed);
     bool IsNativeOpenTTDViewActive() const { return bNativeOpenTTDViewActive; }
+    uint32 GetNativeOpenTTDServerEpoch() const;
     bool IsNativeBridgeConnected() const;
     bool RequestNativeTown(ttd3d::sim::TileCoord Tile);
     bool RequestNativeEditorIndustry(ttd3d::sim::TileCoord Tile, uint8 IndustryType, uint8 Layout = 0);
@@ -445,7 +446,8 @@ public:
         uint8 Track, uint8 SignalType, uint8 SignalVariant, bool bAutofill, bool bRemoveMode, bool bQuoteOnly = false);
     bool RequestNativePause(bool bPause);
     bool RequestNativeFastForward(bool bEnable);
-    bool RequestNativeRailStation(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 Axis, uint8 TrackCount, bool bRemoveMode, uint8 RailType = 0, bool bQuoteOnly = false);
+    bool RequestNativeRailStation(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 Axis, uint8 TrackCount, bool bRemoveMode, uint8 RailType = 0, bool bQuoteOnly = false, uint32 JoinStationId = UINT32_MAX, bool bAdjacent = false, bool bQueueWhenBusy = true, bool bUseExactRailType = false);
+    bool RequestNativeRailStationJoinCandidates(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 Axis, uint8 TrackCount, uint8 RailType);
     bool RequestNativeRailWaypoint(ttd3d::sim::TileCoord Tile, uint8 Axis, uint8 TrackCount = 1, bool bRemoveMode = false, bool bQuoteOnly = false);
     bool RequestNativeRailWaypointPreview(ttd3d::sim::TileCoord Tile, uint8 Axis, uint8 TrackCount);
     bool GetNativeRailWaypointPreview(ttd3d::sim::TileCoord Tile, uint8 Axis, uint8 TrackCount, int64& OutCost, bool& bOutPending) const;
@@ -537,10 +539,14 @@ public:
     bool RequestNativeIndustryDetail(uint32 IndustryId, bool bForceRefresh = false);
     bool RequestNativeTownAction(uint32 TownId, uint8 Action, bool bQuoteOnly = false);
     bool RequestNativeTownRename(uint32 TownId, const FString& Name);
+    bool RequestNativeTownExpansion(uint32 TownId, uint8 Mode);
+    bool RequestNativeTownDeletion(uint32 TownId);
     FString GetNativeTownRenameDisplayName(uint32 TownId) const;
     bool IsNativeTownRenamePending(uint32 TownId) const;
     void SetNativeTownAuthorityZone(uint32 TownId, bool bVisible);
     bool IsNativeTownAuthorityZoneVisible(uint32 TownId) const { return NativeTownAuthorityZoneTownId == TownId; }
+    void SetNativeTownCatchment(uint32 TownId, bool bVisible);
+    bool IsNativeTownCatchmentVisible(uint32 TownId) const { return NativeTownCatchmentTownId == TownId; }
     const Ttd3dBridge::TownDetailRecord* GetNativeTownDetail(uint32 TownId) const;
     bool IsNativeTownDetailLoading(uint32 TownId) const;
     const Ttd3dBridge::IndustryDetailRecord* GetNativeIndustryDetail(uint32 IndustryId) const;
@@ -685,6 +691,7 @@ private:
     uint32 NativeEntityDirectoryRevision = 0;
     Ttd3dBridge::TownDetailRecord NativeTownDetail{};
     uint32 NativeTownAuthorityZoneTownId = UINT32_MAX;
+    uint32 NativeTownCatchmentTownId = UINT32_MAX;
     uint32 NativeMapOverviewAuthorityTownId = UINT32_MAX;
     uint32 NativeMapOverviewRequestedTownId = UINT32_MAX;
     uint32 NativeMapOverviewRequestedGeneration = 0;
