@@ -1416,10 +1416,10 @@ index 2a2af7cd54f5b219e6de842fbda38df2e52a9b61..8de9eb1c93fd65a7ab228a6f57761564
  #endif /* STATION_GUI_H */
 diff --git a/src/ttd3d_bridge.cpp b/src/ttd3d_bridge.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..956c6305f1bec75132f1714155587bde246b6b1a
+index 0000000000000000000000000000000000000000..cefd39204faf22984260a89434fe8f36e0d5f339
 --- /dev/null
 +++ b/src/ttd3d_bridge.cpp
-@@ -0,0 +1,7208 @@
+@@ -0,0 +1,7214 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -1579,6 +1579,7 @@ index 0000000000000000000000000000000000000000..956c6305f1bec75132f1714155587bde
 +Ttd3dBridge::SharedState *shared_state = nullptr;
 +uint32_t map_generation = 0;
 +uint32_t map_sign_revision = 1;
++CompanyID map_sign_view_company = INVALID_OWNER;
 +int32_t active_command_sequence = 0;
 +int32_t active_load_sequence = 0;
 +GRFConfigList staged_newgame_grfs;
@@ -7126,6 +7127,11 @@ index 0000000000000000000000000000000000000000..956c6305f1bec75132f1714155587bde
 +	}
 +	shared_state->map_generation = map_generation;
 +	if (request_sequence == 0 || request_sequence == response_sequence) return;
++	// A role change can alter editability with no change to the sign pool.
++	if (map_sign_view_company != _local_company) {
++		map_sign_view_company = _local_company;
++		NotifyMapSignsChanged();
++	}
 +	shared_state->sign_revision = map_sign_revision;
 +	const auto kind = static_cast<Ttd3dBridge::RequestKind>(shared_state->request_kind);
 +	if (kind == Ttd3dBridge::RequestKind::ListMapSigns) {
