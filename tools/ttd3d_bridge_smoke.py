@@ -1565,11 +1565,22 @@ RegisterGS(Ttd3dSmokeGS());
                         raise RuntimeError("OpenTTD reported a false hosted state after the occupied admin port")
                     if not bytes(state.multiplayer_host_error).split(b"\0", 1)[0]:
                         raise RuntimeError("OpenTTD did not publish an admin-listener startup diagnostic")
-                    try:
-                        with socket.create_connection(("127.0.0.1", host_fixture_port), timeout=0.3):
-                            raise RuntimeError("Partial host startup left the game listener bound after admin bind failed")
-                    except OSError:
-                        pass
+                    for family, address, label in (
+                        (socket.AF_INET, ("127.0.0.1", host_fixture_port), "IPv4"),
+                        (socket.AF_INET6, ("::1", host_fixture_port, 0, 0), "IPv6"),
+                    ):
+                        probe = socket.socket(family, socket.SOCK_STREAM)
+                        try:
+                            probe.settimeout(0.3)
+                            try:
+                                probe.connect(address)
+                            except OSError:
+                                pass
+                            else:
+                                raise RuntimeError(
+                                    f"Partial host startup left the game listener bound on {label} after admin bind failed")
+                        finally:
+                            probe.close()
                     intro_request(63)
                     wait_for_mode(0, timeout=30)
                     host_fixture_admin_occupier.close()
