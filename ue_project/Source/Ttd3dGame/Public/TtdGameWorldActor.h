@@ -307,6 +307,7 @@ public:
     bool SetNativeEconomyInflation(bool bEnabled);
     bool SetNativeDisastersEnabled(bool bEnabled);
     bool SetNativeGameOption(const FString& Name, int32 Value);
+    bool SetNativeStringGameOption(const FString& Name, const FString& Value, bool bResetToDefault = false);
     bool StartNativeScenarioEditor(const FTtdOpenTTDScenarioEditorOptions& Options);
     bool ReturnNativeToMainMenu();
     bool ConnectNativeMultiplayer(const FString& Address, const FString& ClientName, const FString& Password = FString(), bool bJoinAsSpectator = false);

@@ -621,6 +621,58 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeDisastersOption()
         }) ];
 }
 
+TSharedRef<SWidget> STtdHudWidget::BuildNativeStringGameOptionsCatalog()
+{
+    const auto FindClientName = [this]() -> const Ttd3dBridge::SharedState::GameOptionStringRecord*
+    {
+        const auto* PC = OwnerController.Get();
+        const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+        if (!WA) return nullptr;
+        const auto& Snapshot = WA->GetNativeOpenTTDSnapshot();
+        for (const auto& Option : Snapshot.GameOptionStrings)
+            if (FCStringAnsi::Strcmp(Option.name, "network.client_name") == 0) return &Option;
+        return nullptr;
+    };
+    const auto* Initial = FindClientName();
+    if (!Initial) return SNew(STextBlock).Text(FText::FromString(TEXT("No editable native string settings are available.")));
+    return SNew(SVerticalBox)
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(STextBlock).Text(FText::FromString(FString::Printf(TEXT("%s (OpenTTD client setting; maximum %u UTF-8 bytes)"), UTF8_TO_TCHAR(Initial->title), Initial->max_length - 1))) ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [
+            SNew(SHorizontalBox)
+            + SHorizontalBox::Slot().FillWidth(1.0f)
+            [
+                SNew(SEditableTextBox)
+                .Text_Lambda([FindClientName]()
+                {
+                    const auto* Option = FindClientName();
+                    return FText::FromString(Option ? FString(UTF8_TO_TCHAR(Option->value)) : FString());
+                })
+                .OnTextCommitted_Lambda([this](const FText& Text, ETextCommit::Type CommitType)
+                {
+                    if (CommitType != ETextCommit::OnEnter) return;
+                    if (auto* PC = OwnerController.Get())
+                        if (auto* WA = PC->GetWorldActor()) WA->SetNativeStringGameOption(TEXT("network.client_name"), Text.ToString());
+                })
+            ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(4.0f, 0.0f)
+            [ SNew(SButton)
+                .IsEnabled_Lambda([this]()
+                {
+                    const auto* PC = OwnerController.Get();
+                    const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                    return WA && !WA->GetNativeOpenTTDSnapshot().bNativeNetworking;
+                })
+                .OnClicked_Lambda([this]() -> FReply
+                {
+                    if (auto* PC = OwnerController.Get())
+                        if (auto* WA = PC->GetWorldActor()) WA->SetNativeStringGameOption(TEXT("network.client_name"), FString(), true);
+                    return FReply::Handled();
+                }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Reset"))) ] ]
+        ];
+}
+
 TSharedRef<SWidget> STtdHudWidget::BuildNativeGameOptionsCatalog()
 {
     constexpr int32 PageSize = 12;
@@ -981,7 +1033,9 @@ TSharedRef<SWidget> STtdHudWidget::BuildOptionsPanel()
             ]
             + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
             [
-                BuildNativeGameOptionsCatalog()
+                SNew(SVerticalBox)
+                + SVerticalBox::Slot().AutoHeight()[BuildNativeStringGameOptionsCatalog()]
+                + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)[BuildNativeGameOptionsCatalog()]
             ]
             + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
             [

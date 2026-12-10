@@ -37,6 +37,13 @@ static bool IsAllowedNativeGameOptionName(const FString& Name)
 	return false;
 }
 
+static bool IsAllowedNativeStringGameOptionName(const FString& Name)
+{
+	/* Keep this first string slice intentionally narrow: other native strings
+	 * include passwords, keys, invite tokens and server addresses. */
+	return Name == TEXT("network.client_name");
+}
+
 FTtdOpenTTDClient::~FTtdOpenTTDClient()
 {
 	Disconnect();
@@ -455,6 +462,64 @@ bool FTtdOpenTTDClient::RequestSetNativeGameOption(const FString& Name, int32 Va
 	SharedState->request_argument = 4;
 	FMemory::Memzero(SharedState->request_game_option_name, sizeof(SharedState->request_game_option_name));
 	FMemory::Memcpy(SharedState->request_game_option_name, Utf8Name.Get(), NameLength);
+	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::SetNativeGameOption);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Ttd3dBridge::RequestKind::SetNativeGameOption;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::RequestSetNativeStringGameOption(const FString& Name, const FString& Value, bool bResetToDefault)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || !IsAllowedNativeStringGameOptionName(Name)) return false;
+	FTCHARToUTF8 Utf8Name(*Name);
+	const int32 NameLength = Utf8Name.Length();
+	if (NameLength <= 0 || NameLength >= static_cast<int32>(sizeof(SharedState->request_game_option_name))) return false;
+
+	const Ttd3dBridge::SharedState::GameOptionStringRecord* Descriptor = nullptr;
+	for (uint32 Index = 0; Index < SharedState->native_game_option_string_count && Index < Ttd3dBridge::MAX_GAME_OPTION_STRINGS; ++Index)
+	{
+		if (std::strcmp(SharedState->native_game_option_strings[Index].name, "network.client_name") == 0)
+		{
+			Descriptor = &SharedState->native_game_option_strings[Index];
+			break;
+		}
+	}
+	if (Descriptor == nullptr || (Descriptor->flags & (1u << 0)) == 0 || Descriptor->max_length == 0 ||
+		Descriptor->max_length > sizeof(SharedState->request_network_client_name)) return false;
+
+	int32 ValueLength = 0;
+	if (bResetToDefault)
+	{
+		if ((SharedState->native_game_mode & Ttd3dBridge::NATIVE_NETWORKING_FLAG) != 0) return false;
+	}
+	else
+	{
+		FTCHARToUTF8 Utf8Value(*Value);
+		ValueLength = Utf8Value.Length();
+		if (ValueLength <= 0 || ValueLength >= static_cast<int32>(sizeof(SharedState->request_network_client_name)) ||
+			ValueLength >= static_cast<int32>(Descriptor->max_length) ||
+			std::memchr(Utf8Value.Get(), 0, ValueLength) != nullptr) return false;
+	}
+
+	FTCHARToUTF8 Utf8Value(*Value);
+	if (!AcquireRequestMutex()) return false;
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = bResetToDefault ? 1 : 0;
+	SharedState->request_y = 0;
+	SharedState->request_width = 0;
+	SharedState->request_height = 0;
+	SharedState->request_argument = 5;
+	FMemory::Memzero(SharedState->request_game_option_name, sizeof(SharedState->request_game_option_name));
+	FMemory::Memcpy(SharedState->request_game_option_name, Utf8Name.Get(), NameLength);
+	FMemory::Memzero(SharedState->request_network_client_name, sizeof(SharedState->request_network_client_name));
+	if (!bResetToDefault && ValueLength > 0)
+		FMemory::Memcpy(SharedState->request_network_client_name, Utf8Value.Get(), ValueLength);
 	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::SetNativeGameOption);
 	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
 	OutstandingSequence = Sequence;
@@ -2171,6 +2236,35 @@ bool FTtdOpenTTDClient::TryConsume(FTtdOpenTTDRegionSnapshot& OutSnapshot)
 	Snapshot.GameOptions.SetNumUninitialized(GameOptionCount);
 	if (GameOptionCount > 0) FMemory::Memcpy(Snapshot.GameOptions.GetData(), SharedState->native_game_options,
 		GameOptionCount * sizeof(Ttd3dBridge::SharedState::GameOptionRecord));
+	const uint32 StringOptionCount = SharedState->native_game_option_string_count;
+	if (StringOptionCount > Ttd3dBridge::MAX_GAME_OPTION_STRINGS || SharedState->native_game_option_strings_truncated > 1 ||
+		SharedState->native_game_option_string_total_count < StringOptionCount)
+	{
+		OutstandingSequence = 0;
+		OutstandingKind = Ttd3dBridge::RequestKind::None;
+		ReleaseRequestMutex();
+		return false;
+	}
+	Snapshot.GameOptionStringsTotalCount = SharedState->native_game_option_string_total_count;
+	Snapshot.bGameOptionStringsTruncated = SharedState->native_game_option_strings_truncated != 0;
+	Snapshot.GameOptionStrings.SetNumUninitialized(StringOptionCount);
+	for (uint32 Index = 0; Index < StringOptionCount; ++Index)
+	{
+		const auto& Record = SharedState->native_game_option_strings[Index];
+		if (std::memchr(Record.name, 0, sizeof(Record.name)) == nullptr ||
+			std::memchr(Record.title, 0, sizeof(Record.title)) == nullptr ||
+			std::memchr(Record.value, 0, sizeof(Record.value)) == nullptr ||
+			std::memchr(Record.default_value, 0, sizeof(Record.default_value)) == nullptr ||
+			std::strcmp(Record.name, "network.client_name") != 0 || Record.max_length == 0 ||
+			Record.max_length > sizeof(Record.value) || (Record.flags & ~0x501u) != 0)
+		{
+			OutstandingSequence = 0;
+			OutstandingKind = Ttd3dBridge::RequestKind::None;
+			ReleaseRequestMutex();
+			return false;
+		}
+		Snapshot.GameOptionStrings[Index] = Record;
+	}
 	Snapshot.LocalCompany = SharedState->local_company;
 	Snapshot.bCompanyValid = SharedState->company_valid != 0;
 	Snapshot.bPaused = SharedState->native_paused != 0;

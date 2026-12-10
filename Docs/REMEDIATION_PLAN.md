@@ -177,16 +177,21 @@ Protocol v85 adds OpenTTD's 0–100 snow/desert coverage, water-border preset, f
 
 ## v145 native economy inflation setting
 
-Extend the native Game Options slice with `economy.inflation`, retaining OpenTTD's setting descriptor validation and snapshot as authority. Next build a complete descriptor-driven settings catalog: expose exact names, types, ranges, current/default values, editability, scope (client/company/game/new-game), network authority and persistence, then generate controls and reset/apply workflows from that metadata. Do not claim settings parity from the two current options; key bindings, UI scale, audio, language, content and the rest of native Game Options remain open.
+Extend the native Game Options slice with `economy.inflation`, retaining OpenTTD's setting descriptor validation and snapshot as authority. At the time of this entry, a descriptor-driven catalog was still the next step. This historical follow-up was superseded by protocol v91 and the later catalog implementation; see the correction below. Key bindings, UI scale, audio, language, content, and unsupported native setting types remain open.
 
 ## v146 native disaster setting
 
-The Game Options surface now reads and changes `difficulty.disasters` through OpenTTD and enables a native-backed user control. Smoke covers the value change/readback/restore and dedicated rejection. Next replace the three-setting selector branches with a descriptor-driven, paged settings catalog that preserves native names, types, ranges, editability, storage scope and authority; connect the rest of OpenTTD's Settings windows and implement disaster event objects, alerts and response workflows separately.
+The Game Options surface now reads and changes `difficulty.disasters` through OpenTTD and enables a native-backed user control. Smoke covers the value change/readback/restore and dedicated rejection. At the time of this entry, the descriptor catalog was still planned. It was subsequently implemented (see protocol v91 and the settings row below); remaining settings gaps are documented in the correction below. Disaster events, alerts, and response workflows remain separate work.
 
 ## v146 native disaster setting
 
-Game Options now reads and changes OpenTTD's `difficulty.disasters`; native snapshots drive the Unreal toggle label. Smoke verifies change/readback/restore and dedicated rejection. Next, replace the three individually mapped options with a native descriptor catalog that carries exact setting names, types, range/current/default values, editability and storage/authority scope. Separately implement disaster objects, alert behavior and response commands; a setting alone does not satisfy the disaster workflow.
+Game Options now reads and changes OpenTTD's `difficulty.disasters`; native snapshots drive the Unreal toggle label. Smoke verifies change/readback/restore and dedicated rejection. This historical next step was superseded by the protocol v91 descriptor catalog, which currently publishes 360 integer/boolean settings and native dropdown labels. Disaster objects, alert behavior and response commands remain separate work.
 
 ## v147 runtime verification gate
 
 Do not use the current foreground Unreal process as evidence for recent source: its executable digest predates the separate diagnostic build and its HUD identifies the legacy custom simulation. The running installed OpenTTD executable is unmodified. Validate runtime only after launching the current diagnostic target, confirming the bridge-enabled companion at the configured project build path connects with the matching protocol, and observing the native Game Options surface. A Windows Security firewall prompt appeared during the attempted capture; the agent left it untouched.
+
+
+## Settings catalog follow-up correction
+
+The v145/v146 entries above preserve the plan as it stood at that time; their descriptor-catalog follow-up is complete. The merged catalog publishes 360 integer/boolean descriptors across game, client and company scopes, including native current/default/new-game values, localized title/help, bounded dropdown labels, native editability and authority semantics. The remaining typed-catalog gap is native string/list/key-binding handling. The current bounded string slice adds only `network.client_name`; other string descriptors (including credentials and server identity), list settings, key-binding persistence, and complete reset/apply/persistence workflows remain follow-ups.

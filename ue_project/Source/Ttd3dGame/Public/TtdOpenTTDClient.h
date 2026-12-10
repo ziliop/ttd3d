@@ -106,6 +106,9 @@ struct FTtdOpenTTDRegionSnapshot
 	TArray<Ttd3dBridge::SharedState::GameOptionRecord> GameOptions;
 	uint32 GameOptionsTotalCount = 0;
 	bool bGameOptionsTruncated = false;
+	TArray<Ttd3dBridge::SharedState::GameOptionStringRecord> GameOptionStrings;
+	uint32 GameOptionStringsTotalCount = 0;
+	bool bGameOptionStringsTruncated = false;
 	uint8 LocalCompany = 0xFF;
 	bool bCompanyValid = false;
 	bool bPaused = false;
@@ -285,6 +288,7 @@ public:
 	bool RequestSetEconomyInflation(bool bEnabled);
 	bool RequestSetDisastersEnabled(bool bEnabled);
 	bool RequestSetNativeGameOption(const FString& Name, int32 Value);
+	bool RequestSetNativeStringGameOption(const FString& Name, const FString& Value, bool bResetToDefault = false);
 	bool RequestFoundTown(int32 X, int32 Y);
 	bool RequestBuildEditorIndustry(int32 X, int32 Y, uint8 IndustryType, uint8 Layout = 0);
 	bool RequestBuildEditorObject(int32 X, int32 Y, uint16 ObjectType, uint8 View = 0);

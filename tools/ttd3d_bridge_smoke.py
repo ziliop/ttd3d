@@ -338,6 +338,17 @@ if ctypes.sizeof(GameOptionRecord) != 5756:
     raise RuntimeError(f"Python GameOptionRecord ABI mismatch: {ctypes.sizeof(GameOptionRecord)} != 5756")
 
 
+class GameOptionStringRecord(ctypes.Structure):
+    _fields_ = [("name", ctypes.c_char * 96), ("title", ctypes.c_char * 128),
+                ("value", ctypes.c_char * 128), ("default_value", ctypes.c_char * 128),
+                ("max_length", ctypes.c_uint32), ("flags", ctypes.c_uint16),
+                ("reserved", ctypes.c_uint16)]
+
+
+if ctypes.sizeof(GameOptionStringRecord) != 488:
+    raise RuntimeError(f"Python GameOptionStringRecord ABI mismatch: {ctypes.sizeof(GameOptionStringRecord)} != 488")
+
+
 class NewGRFRecord(ctypes.Structure):
     _fields_ = [("catalog_index", ctypes.c_uint32), ("grfid", ctypes.c_uint32),
                 ("version", ctypes.c_uint32), ("flags", ctypes.c_uint32),
@@ -717,6 +728,10 @@ class SharedState(ctypes.Structure):
         ("native_game_option_count", ctypes.c_uint32), ("native_game_option_total_count", ctypes.c_uint32),
         ("native_game_options_truncated", ctypes.c_uint32),
         ("native_game_options", GameOptionRecord * 1024),
+        ("native_game_option_string_count", ctypes.c_uint32),
+        ("native_game_option_string_total_count", ctypes.c_uint32),
+        ("native_game_option_strings_truncated", ctypes.c_uint32),
+        ("native_game_option_strings", GameOptionStringRecord * 16),
         ("scenario_preview_valid", ctypes.c_uint32),
         ("scenario_preview_checkable", ctypes.c_uint32),
         ("scenario_preview_map_width", ctypes.c_uint32),
@@ -779,8 +794,8 @@ class SharedState(ctypes.Structure):
     ]
 
 
-if ctypes.sizeof(SharedState) != 29075152:
-    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != {29075152}")
+if ctypes.sizeof(SharedState) != 29082968:
+    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != {29082968}")
 
 
 def validate_multiplayer_lobby_snapshot(state: SharedState) -> None:
@@ -823,12 +838,12 @@ def validate_multiplayer_lobby_snapshot(state: SharedState) -> None:
         previous_sequence = row.sequence
 
 
-MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v153.ScenarioFixAudit"
-REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v153.ScenarioFixAudit.RequestMutex"
-SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v153.ScenarioFixAudit.ServerMutex"
+MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v154.SettingsStringAudit"
+REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v154.SettingsStringAudit.RequestMutex"
+SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v154.SettingsStringAudit.ServerMutex"
 FILE_MAP_ALL_ACCESS = 0xF001F
 EXPECTED_MAGIC = 0x33445454
-EXPECTED_VERSION = 153
+EXPECTED_VERSION = 154
 SURFACE_SNOW = 0x20
 SURFACE_DESERT = 0x40
 SURFACE_RAINFOREST = 0x80
@@ -2571,7 +2586,7 @@ RegisterGS(Ttd3dSmokeGS());
             first_tile_info = (tile.x, tile.y, tile.tile_type, tile.slope)
             single_rail_tile = (build_tile.x, build_tile.y)
 
-            def request_command(kind: int, argument: int, x: int, y: int, end_x: int | None = None, end_y: int | None = None, filename: str | None = None, command_width: int | None = None, command_height: int | None = None, command_new_game_options: dict[str, int] | None = None, setting_name: str | None = None, directory: str | None = None, timeout_seconds: float = 5.0) -> tuple[int, int, int, int]:
+            def request_command(kind: int, argument: int, x: int, y: int, end_x: int | None = None, end_y: int | None = None, filename: str | None = None, command_width: int | None = None, command_height: int | None = None, command_new_game_options: dict[str, int] | None = None, setting_name: str | None = None, setting_string_value: str | None = None, directory: str | None = None, timeout_seconds: float = 5.0) -> tuple[int, int, int, int]:
                 nonlocal sequence
                 mutex_result = kernel32.WaitForSingleObject(request_mutex, 0)
                 if mutex_result not in (0, 0x80):
@@ -2587,6 +2602,7 @@ RegisterGS(Ttd3dSmokeGS());
                 state.request_filename = filename.encode("utf-8") if filename else b""
                 state.request_file_directory = directory.encode("utf-8") if directory else b""
                 state.request_game_option_name = setting_name.encode("utf-8") if setting_name else b""
+                state.request_network_client_name = setting_string_value.encode("utf-8") if setting_string_value is not None else b""
                 for name, value in (command_new_game_options or {}).items():
                     setattr(state.new_game_settings, name, value)
                 state.request_kind = kind
@@ -5012,6 +5028,28 @@ RegisterGS(Ttd3dSmokeGS());
                 raise RuntimeError("OpenTTD published an invalid native Game Options catalog count")
             if state.native_game_options_truncated != 0 or state.native_game_option_count != state.native_game_option_total_count:
                 raise RuntimeError("OpenTTD Game Options catalog is truncated; widen or page the native catalog before claiming coverage")
+            if (state.native_game_option_string_count > 16 or
+                    state.native_game_option_string_total_count < state.native_game_option_string_count or
+                    state.native_game_option_strings_truncated not in (0, 1) or
+                    state.native_game_option_strings_truncated != 0 or
+                    state.native_game_option_string_count != state.native_game_option_string_total_count):
+                raise RuntimeError("OpenTTD native string-setting catalog has an invalid or truncated count")
+            string_options = list(state.native_game_option_strings[:state.native_game_option_string_count])
+            string_option_names = [bytes(option.name).split(b"\0", 1)[0].decode("utf-8") for option in string_options]
+            if string_option_names != ["network.client_name"]:
+                raise RuntimeError(f"Native string-setting slice did not expose only the safe client-name descriptor: {string_option_names}")
+            client_name_setting = string_options[0]
+            client_name_title = bytes(client_name_setting.title).split(b"\0", 1)[0].decode("utf-8")
+            client_name_value_bytes = bytes(client_name_setting.value).split(b"\0", 1)[0]
+            client_name_default_bytes = bytes(client_name_setting.default_value).split(b"\0", 1)[0]
+            if (not client_name_title or client_name_setting.max_length != 25 or
+                    client_name_setting.max_length > 128 or len(client_name_value_bytes) >= client_name_setting.max_length or
+                    len(client_name_default_bytes) >= client_name_setting.max_length or
+                    not client_name_setting.flags & (1 << 8)):
+                raise RuntimeError("Native client-name string descriptor metadata violated OpenTTD's byte bound or client scope")
+            if args.mode == "singleplayer" and not client_name_setting.flags & 1:
+                raise RuntimeError("OpenTTD did not mark its standalone client-name setting as editable")
+            print(f"PASS: native string options contain the localized player-name field with {client_name_setting.max_length - 1} UTF-8 content bytes max; credential descriptors are excluded")
             if state.native_game_option_total_count <= 3:
                 raise RuntimeError("OpenTTD Game Options catalog did not expand beyond the three legacy fixed settings")
             native_options = list(state.native_game_options[:state.native_game_option_count])
@@ -5118,6 +5156,60 @@ RegisterGS(Ttd3dSmokeGS());
                 raise RuntimeError("Dedicated mode exposed company defaults as editable without a local company")
 
             if args.mode == "singleplayer":
+                original_client_name = client_name_value_bytes.decode("utf-8")
+                if client_name_setting.flags & 1:
+                    overlong_name = "X" * client_name_setting.max_length
+                    overlong_result, overlong_error, _, _ = request_command(
+                        67, 5, 0, 0, setting_name="network.client_name", setting_string_value=overlong_name)
+                    if overlong_result != 0 or overlong_error != INVALID_REQUEST:
+                        raise RuntimeError("OpenTTD accepted a client name that does not fit its UTF-8 byte buffer")
+                    denied_result, denied_error, _, _ = request_command(
+                        67, 5, 0, 0, setting_name="network.server_password", setting_string_value="fixture-only")
+                    if denied_result != 0 or denied_error != INVALID_REQUEST:
+                        raise RuntimeError("OpenTTD exposed or accepted a secret string descriptor through the public settings adapter")
+                    request_snapshot()
+                    refreshed_string_options = list(state.native_game_option_strings[:state.native_game_option_string_count])
+                    if (not refreshed_string_options or
+                            bytes(refreshed_string_options[0].value).split(b"\0", 1)[0].decode("utf-8") != original_client_name):
+                        raise RuntimeError("Rejected string-setting requests changed the native player name")
+
+                    selected_client_name = f"TTD3D-{os.getpid()}"
+                    if len(selected_client_name.encode("utf-8")) >= client_name_setting.max_length:
+                        raise RuntimeError("Generated client-name smoke value exceeds OpenTTD's native byte limit")
+                    string_result, string_error, _, _ = request_command(
+                        67, 5, 0, 0, setting_name="network.client_name", setting_string_value=selected_client_name)
+                    if string_result != 1:
+                        raise RuntimeError(f"OpenTTD rejected the valid client-name string setting: {string_error:#x}")
+                    string_deadline = time.monotonic() + 5
+                    while time.monotonic() < string_deadline:
+                        request_snapshot()
+                        refreshed_string_options = list(state.native_game_option_strings[:state.native_game_option_string_count])
+                        if refreshed_string_options and bytes(refreshed_string_options[0].value).split(b"\0", 1)[0].decode("utf-8") == selected_client_name:
+                            break
+                        time.sleep(0.05)
+                    if not refreshed_string_options or bytes(refreshed_string_options[0].value).split(b"\0", 1)[0].decode("utf-8") != selected_client_name:
+                        raise TimeoutError("Native player-name string setting did not converge to the requested value")
+                    if not refreshed_string_options[0].flags & (1 << 10):
+                        raise RuntimeError("Changed string setting did not enter the native changed-vs-default filter")
+
+                    restore_result, restore_error, _, _ = request_command(
+                        67, 5, 0 if original_client_name else 1, 0, setting_name="network.client_name",
+                        setting_string_value=original_client_name if original_client_name else None)
+                    if restore_result != 1:
+                        raise RuntimeError(f"OpenTTD rejected restoration of the player-name string setting: {restore_error:#x}")
+                    string_deadline = time.monotonic() + 5
+                    while time.monotonic() < string_deadline:
+                        request_snapshot()
+                        refreshed_string_options = list(state.native_game_option_strings[:state.native_game_option_string_count])
+                        if refreshed_string_options and bytes(refreshed_string_options[0].value).split(b"\0", 1)[0].decode("utf-8") == original_client_name:
+                            break
+                        time.sleep(0.05)
+                    if not refreshed_string_options or bytes(refreshed_string_options[0].value).split(b"\0", 1)[0].decode("utf-8") != original_client_name:
+                        raise TimeoutError("Native player-name string setting did not restore to its original value")
+                    if bool(refreshed_string_options[0].flags & (1 << 10)) != (original_client_name != client_name_default_bytes.decode("utf-8")):
+                        raise RuntimeError("Restored string setting has an incorrect changed-vs-default flag")
+                    print("PASS: editable native client-name string option changed/restored through OpenTTD; byte bounds and secret-setting rejection hold")
+
                 original_company_setting = company_setting.value
                 selected_company_setting = advance_option_value(company_setting)
                 if selected_company_setting is None:
