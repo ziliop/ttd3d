@@ -117,6 +117,22 @@ class TileRecord(ctypes.Structure):
     ]
 
 
+def tile_record_fields_differ(before: TileRecord, after: TileRecord,
+                              excluded: tuple[str, ...] = ("x", "y", "town_catchment")) -> bool:
+    """Compare native tile fields by value, including ctypes array fields."""
+    for field, _ in TileRecord._fields_:
+        if field in excluded:
+            continue
+        before_value = getattr(before, field)
+        after_value = getattr(after, field)
+        if isinstance(before_value, ctypes.Array):
+            before_value = bytes(before_value)
+            after_value = bytes(after_value)
+        if before_value != after_value:
+            return True
+    return False
+
+
 def validate_native_town_catchment(tiles, town_id: int, local_company: int) -> tuple[int, int, int, int]:
     house_count = 0
     served_count = 0
@@ -819,7 +835,8 @@ class SharedState(ctypes.Structure):
         ("map_width", ctypes.c_uint32), ("map_height", ctypes.c_uint32),
         ("request_x", ctypes.c_int32), ("request_y", ctypes.c_int32),
         ("request_width", ctypes.c_uint32), ("request_height", ctypes.c_uint32),
-        ("request_argument", ctypes.c_uint32), ("request_game_option_name", ctypes.c_char * 96),
+        ("request_argument", ctypes.c_uint32), ("request_station_id", ctypes.c_uint32),
+        ("request_game_option_name", ctypes.c_char * 96),
         ("request_network_client_name", ctypes.c_char * 25), ("tile_count", ctypes.c_uint32),
         ("vehicle_count", ctypes.c_uint32), ("vehicles_truncated", ctypes.c_uint32),
         ("server_epoch", ctypes.c_uint32),
@@ -1009,12 +1026,12 @@ def validate_multiplayer_lobby_snapshot(state: SharedState) -> None:
         previous_sequence = row.sequence
 
 
-MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v161.TownCatchmentOverlay"
-REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v161.TownCatchmentOverlay.RequestMutex"
-SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v161.TownCatchmentOverlay.ServerMutex"
+MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v162.RailStationJoin"
+REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v162.RailStationJoin.RequestMutex"
+SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v162.RailStationJoin.ServerMutex"
 FILE_MAP_ALL_ACCESS = 0xF001F
 EXPECTED_MAGIC = 0x33445454
-EXPECTED_VERSION = 161
+EXPECTED_VERSION = 162
 SURFACE_SNOW = 0x20
 SURFACE_DESERT = 0x40
 SURFACE_RAINFOREST = 0x80
@@ -1047,6 +1064,7 @@ def main() -> int:
     parser.add_argument("--canal-only", action="store_true", help="Run the native canal quote, diagonal build, and removal conformance case.")
     parser.add_argument("--lock-only", action="store_true", help="Run the native lock quote, slope-derived build, and removal conformance case.")
     parser.add_argument("--town-industry-only", action="store_true", help="Run only native town/industry detail, Local Authority quote/action round trip, and state-restoration checks.")
+    parser.add_argument("--skip-town-industry-management", action="store_true", help="Skip the town/industry management fixture while running the rest of the single-player smoke (use only when the generated map has no town-owned road fixture).")
     parser.add_argument("--intro-startup", action="store_true", help="Test native intro/menu startup and transitions; requires --new-game-only.")
     parser.add_argument("--script-setup-only", action="store_true", help="Run only the focused AI/GameScript catalog, selection, setting and validation fixture; requires --new-game-only --intro-startup.")
     parser.add_argument("--multiplayer-join", metavar="ADDRESS", help="Join an already-running OpenTTD server from intro mode and verify native network/map state.")
@@ -1428,6 +1446,7 @@ RegisterGS(Ttd3dSmokeGS());
                     state.request_width = 0
                     state.request_height = request_height
                     state.request_argument = argument
+                    state.request_station_id = 0xFFFFFFFF
                     state.request_width = request_width
                     state.request_filename = filename.encode("utf-8") if filename else b""
                     state.request_file_directory = file_directory.encode("utf-8") if file_directory else b""
@@ -2881,7 +2900,7 @@ RegisterGS(Ttd3dSmokeGS());
             first_tile_info = (tile.x, tile.y, tile.tile_type, tile.slope)
             single_rail_tile = (build_tile.x, build_tile.y)
 
-            def request_command(kind: int, argument: int, x: int, y: int, end_x: int | None = None, end_y: int | None = None, filename: str | None = None, command_width: int | None = None, command_height: int | None = None, command_new_game_options: dict[str, int] | None = None, setting_name: str | None = None, setting_string_value: str | None = None, directory: str | None = None, timeout_seconds: float = 5.0) -> tuple[int, int, int, int]:
+            def request_command(kind: int, argument: int, x: int, y: int, end_x: int | None = None, end_y: int | None = None, filename: str | None = None, command_width: int | None = None, command_height: int | None = None, command_new_game_options: dict[str, int] | None = None, setting_name: str | None = None, setting_string_value: str | None = None, directory: str | None = None, timeout_seconds: float = 5.0, station_id: int = 0xFFFFFFFF, expected_status: int = 4) -> tuple[int, int, int, int]:
                 nonlocal sequence
                 mutex_result = kernel32.WaitForSingleObject(request_mutex, 0)
                 if mutex_result not in (0, 0x80):
@@ -2894,6 +2913,7 @@ RegisterGS(Ttd3dSmokeGS());
                 state.request_width = (x if end_x is None else end_x) if command_width is None else command_width
                 state.request_height = (y if end_y is None else end_y) if command_height is None else command_height
                 state.request_argument = argument
+                state.request_station_id = station_id
                 state.request_filename = filename.encode("utf-8") if filename else b""
                 state.request_file_directory = directory.encode("utf-8") if directory else b""
                 state.request_game_option_name = setting_name.encode("utf-8") if setting_name else b""
@@ -2909,10 +2929,10 @@ RegisterGS(Ttd3dSmokeGS());
                 response_ready = state.response_sequence == sequence
                 kernel32.ReleaseMutex(request_mutex)
                 owns_request_mutex = False
-                if not response_ready or state.status != 4:
+                if not response_ready or state.status != expected_status:
                     raise TimeoutError(
                         f"Command request kind {kind} did not complete "
-                        f"(response={state.response_sequence}, sequence={sequence}, status={state.status}, "
+                        f"(response={state.response_sequence}, sequence={sequence}, status={state.status}, expected={expected_status}, "
                         f"kind={state.request_kind}, process_exit={process.poll()})"
                     )
                 return state.command_result, state.command_error, state.command_cost, state.command_extra_error
@@ -3956,7 +3976,10 @@ RegisterGS(Ttd3dSmokeGS());
                 )
 
             if not args.intro_startup and not args.file_catalogs_only and not args.canal_only and not args.lock_only and (not args.new_game_only or args.town_industry_only):
-                verify_town_and_industry_management()
+                if args.skip_town_industry_management:
+                    print("SKIP: town/industry management fixture omitted by --skip-town-industry-management")
+                else:
+                    verify_town_and_industry_management()
             if args.town_industry_only:
                 if args.mode == "singleplayer":
                     verify_native_authority_overview()
@@ -3975,10 +3998,10 @@ RegisterGS(Ttd3dSmokeGS());
                     raise RuntimeError(f"OpenTTD rejected {label} QueryCost quote: {result}/{error}/{cost}")
                 request_snapshot(x, y)
                 after_tiles = {(item.x, item.y): item for item in state.tiles[:state.tile_count]}
-                fields = tuple(name for name, _ in TileRecord._fields_ if name not in ("x", "y"))
+                # Town catchment is a read-only snapshot overlay and can refresh
+                # between quotes; it is not part of the native map footprint.
                 changed = [point for point in footprint if point not in before_tiles or point not in after_tiles or
-                           any(getattr(before_tiles[point], field) != getattr(after_tiles[point], field)
-                               for field in fields)]
+                           tile_record_fields_differ(before_tiles[point], after_tiles[point])]
                 if state.company_money != before_cash or changed:
                     raise RuntimeError(f"{label} QueryCost changed map/cash: tiles={changed[:4]}, cash={before_cash}->{state.company_money}")
                 print(f"PASS: native {label} QueryCost quote={cost} returned without map or cash changes")
@@ -6358,7 +6381,8 @@ RegisterGS(Ttd3dSmokeGS());
                     raise RuntimeError(f"Native dynamite did not clear both road tiles: {[(p, road_after_dynamite.get(p).tile_type if road_after_dynamite.get(p) else None) for p in road_pair]}")
             if args.mode == "singleplayer":
                 request_snapshot()
-                station_quote_tiles_before = {(item.x, item.y): item for item in state.tiles[:state.tile_count]}
+                station_quote_tiles_before = {(item.x, item.y): TileRecord.from_buffer_copy(bytes(item))
+                    for item in state.tiles[:state.tile_count]}
                 station_quote_cash_before = state.company_money
                 station_quote_result, station_quote_error, station_quote_cost, _ = request_command(
                     10, 4 | (1 << 16), station_rectangle[0][0], station_rectangle[0][1],
@@ -6369,14 +6393,18 @@ RegisterGS(Ttd3dSmokeGS());
                 request_snapshot()
                 station_quote_tiles_after = {(item.x, item.y): item for item in state.tiles[:state.tile_count]}
                 station_footprint = station_rectangle
-                station_fields = tuple(name for name, _ in TileRecord._fields_ if name not in ("x", "y"))
-                if state.company_money != station_quote_cash_before or any(
-                    (tile := station_quote_tiles_before.get(point)) is None or
-                    (after := station_quote_tiles_after.get(point)) is None or
-                    any(getattr(tile, field) != getattr(after, field) for field in station_fields)
-                    for point in station_footprint
-                ):
-                    raise RuntimeError("Rail station QueryCost quote changed its footprint or company cash")
+                # QueryCost can refresh the read-only town catchment overlay in
+                # the snapshot. It does not represent a native tile mutation.
+                station_quote_changes = []
+                for point in station_footprint:
+                    before = station_quote_tiles_before.get(point)
+                    after = station_quote_tiles_after.get(point)
+                    if before is None or after is None:
+                        station_quote_changes.append((point, "missing tile", before is not None, after is not None))
+                    else:
+                        if tile_record_fields_differ(before, after): station_quote_changes.append((point, "native fields"))
+                if state.company_money != station_quote_cash_before or station_quote_changes:
+                    raise RuntimeError(f"Rail station QueryCost quote changed its footprint or company cash: cash {station_quote_cash_before}->{state.company_money}; tiles={station_quote_changes[:4]}")
                 print(f"PASS: native 2-platform x 3-tile rail station QueryCost quote={station_quote_cost} returned without footprint or cash changes")
             station_result, station_error, station_cost, station_extra = request_command(
                 10, 4, station_rectangle[0][0], station_rectangle[0][1],
@@ -6424,6 +6452,160 @@ RegisterGS(Ttd3dSmokeGS());
                 directory_station = next((row for row in directory_rows if row.kind == 1 and row.id == built_station_id), None)
                 if directory_station is None or (directory_station.tile_x, directory_station.tile_y) != (built_station.tile_x, built_station.tile_y):
                     raise RuntimeError(f"Map-wide native station directory omitted or mislocated station id={built_station_id}; total={directory_total}, rows={len(directory_rows)}, region=({built_station.tile_x},{built_station.tile_y},{bytes(built_station.name)!r}), directory={None if directory_station is None else (directory_station.tile_x, directory_station.tile_y, bytes(directory_station.name))}")
+
+                # The join picker must expose the exact native nearby/spread candidate set,
+                # and its quote/probe path must remain read-only.
+                setting_on, setting_error, _, _ = request_command(
+                    67, 4, 1, 0, setting_name="station.distant_join_stations")
+                if setting_on != 1:
+                    raise RuntimeError(f"Could not enable distant station joining in the native fixture: {setting_error}")
+                join_probe_argument = 2 | (1 << 17)  # one platform, X axis, Ctrl/adjacent semantics
+                rectangle_center = station_rectangle[0]
+                nearby_clear_tiles = [tile for tile in state.tiles[:state.tile_count]
+                    if tile.tile_type == 0 and tile.slope == 0 and
+                    (tile.x, tile.y) not in station_rectangle and
+                    max(abs(tile.x - rectangle_center[0]), abs(tile.y - rectangle_center[1])) <= 10]
+                nearby_clear_tiles.sort(key=lambda tile: (abs(tile.x - rectangle_center[0]) + abs(tile.y - rectangle_center[1]), tile.y, tile.x))
+                join_site = None
+                join_candidate_ids = []
+                for tile in nearby_clear_tiles:
+                    candidate_result, candidate_error, _, _ = request_command(
+                        135, join_probe_argument, tile.x, tile.y, tile.x, tile.y, expected_status=23)
+                    candidate_rows = [row for row in state.entities[:state.entity_count]
+                        if row.kind == 1]
+                    candidate_ids = [row.id for row in candidate_rows]
+                    if candidate_result == 1 and built_station_id in candidate_ids:
+                        join_site = (tile.x, tile.y)
+                        join_candidate_ids = candidate_ids
+                        break
+                if join_site is None:
+                    raise RuntimeError("Native rail-station picker did not return the nearby owned station within classic station spread")
+                if any(row.owner != state.local_company for row in candidate_rows):
+                    raise RuntimeError("Native rail-station picker returned a station not owned by the local company")
+                create_new_result, create_new_error, _, _ = request_command(
+                    10, join_probe_argument, *join_site, *join_site, station_id=0xFFFFFFFE)
+                if create_new_result != 1:
+                    raise RuntimeError(f"Native picker Create new station choice failed: {create_new_result}/{create_new_error}")
+                request_snapshot()
+                create_new_tile = next((item for item in state.tiles[:state.tile_count]
+                    if (item.x, item.y) == join_site), None)
+                if create_new_tile is None or create_new_tile.tile_type != 5 or create_new_tile.entity_id == built_station_id:
+                    raise RuntimeError("Explicit Create new station choice appended to or reused the existing StationID")
+                remove_create_new_result, remove_create_new_error, _, _ = request_command(
+                    11, 2, *join_site, *join_site)
+                if remove_create_new_result != 1:
+                    raise RuntimeError(f"Could not clean explicit Create new station fixture: {remove_create_new_error}")
+                request_snapshot()
+                if next((item for item in state.tiles[:state.tile_count]
+                    if (item.x, item.y) == join_site), None).tile_type != 0:
+                    raise RuntimeError("Create new station fixture removal did not restore its clear tile")
+                station_quote_tiles_before = {(item.x, item.y): item for item in state.tiles[:state.tile_count]}
+                station_quote_cash_before = state.company_money
+                join_quote_result, join_quote_error, join_quote_cost, _ = request_command(
+                    10, join_probe_argument | (1 << 16), *join_site, *join_site,
+                    station_id=built_station_id)
+                if join_quote_result != 1 or join_quote_cost <= 0:
+                    raise RuntimeError(f"Native explicit station-join quote failed: {join_quote_result}/{join_quote_error}/{join_quote_cost}")
+                request_snapshot()
+                join_site_after_quote = next((item for item in state.tiles[:state.tile_count]
+                    if (item.x, item.y) == join_site), None)
+                if state.company_money != station_quote_cash_before or join_site_after_quote is None or join_site_after_quote.tile_type != 0:
+                    raise RuntimeError("Explicit station-join QueryCost mutated map tiles or company cash")
+                invalid_join_result, _, _, _ = request_command(
+                    10, join_probe_argument, *join_site, *join_site, station_id=0xFFFF)
+                if invalid_join_result != 0:
+                    raise RuntimeError("Native rail-station build accepted an invalid selected StationID")
+                request_snapshot()
+                unchanged_join_site = next((item for item in state.tiles[:state.tile_count]
+                    if (item.x, item.y) == join_site), None)
+                if unchanged_join_site is None or unchanged_join_site.tile_type != 0 or state.company_money != station_quote_cash_before:
+                    raise RuntimeError("Rejected invalid StationID changed map tiles or company cash")
+
+                distant_tile = next((tile for tile in state.tiles[:state.tile_count]
+                    if (tile.x, tile.y) == second_station_pair[0] and tile.tile_type == 0 and tile.slope == 0), None)
+                if distant_tile is None:
+                    raise RuntimeError("Spread-limit fixture tile was not clear before station joining checks")
+                distant_candidates_result, _, _, _ = request_command(
+                    135, join_probe_argument, distant_tile.x, distant_tile.y, distant_tile.x, distant_tile.y,
+                    expected_status=23)
+                distant_candidate_ids = [row.id for row in state.entities[:state.entity_count] if row.kind == 1]
+                if distant_candidates_result != 1 or built_station_id in distant_candidate_ids:
+                    raise RuntimeError("Native station picker exposed a target outside classic station spread")
+                spread_reject_result, _, _, _ = request_command(
+                    10, join_probe_argument, distant_tile.x, distant_tile.y, distant_tile.x, distant_tile.y,
+                    station_id=built_station_id)
+                if spread_reject_result != 0:
+                    raise RuntimeError("Native rail-station command accepted a distant join beyond station spread")
+
+                join_build_argument = 2 | (1 << 17)
+                join_build_result, join_build_error, join_build_cost, _ = request_command(
+                    10, join_build_argument, *join_site, *join_site, station_id=built_station_id)
+                if join_build_result != 1 or join_build_cost <= 0:
+                    raise RuntimeError(f"OpenTTD rejected native selected-station join: {join_build_result}/{join_build_error}/{join_build_cost}")
+                request_snapshot()
+                joined_tile = next((item for item in state.tiles[:state.tile_count]
+                    if (item.x, item.y) == join_site), None)
+                if joined_tile is None or joined_tile.tile_type != 5 or joined_tile.entity_id != built_station_id:
+                    raise RuntimeError("Joined station tile did not retain the selected native StationID")
+
+                adjacent_site = next(((tile.x, tile.y) for tile in state.tiles[:state.tile_count]
+                    if tile.tile_type == 0 and tile.slope == 0 and
+                    abs(tile.x - join_site[0]) + abs(tile.y - join_site[1]) == 1 and
+                    (tile.x, tile.y) not in station_rectangle), None)
+                if adjacent_site is None:
+                    raise RuntimeError("Native adjacent-join fixture did not find a clear neighboring tile")
+                adjacent_join_result, adjacent_join_error, _, _ = request_command(
+                    10, 2, *adjacent_site, *adjacent_site)  # No Ctrl: classic automatic adjacent join.
+                if adjacent_join_result != 1:
+                    raise RuntimeError(f"OpenTTD rejected automatic adjacent rail-station join: {adjacent_join_result}/{adjacent_join_error}")
+                request_snapshot()
+                adjacent_joined = next((item for item in state.tiles[:state.tile_count]
+                    if (item.x, item.y) == adjacent_site), None)
+                if adjacent_joined is None or adjacent_joined.entity_id != built_station_id:
+                    raise RuntimeError("Automatic adjacent rail-station build did not merge into the existing StationID")
+
+                # Classic disables the picker when distant joins are off. The Ctrl action
+                # creates a separate station, while explicit existing targets are rejected.
+                setting_off, setting_error, _, _ = request_command(
+                    67, 4, 0, 0, setting_name="station.distant_join_stations")
+                if setting_off != 1:
+                    raise RuntimeError(f"Could not disable distant station joining in the native fixture: {setting_error}")
+                merged_station_tiles = set(station_rectangle) | {join_site, adjacent_site}
+                fallback_sites = [tile for tile in state.tiles[:state.tile_count]
+                    if tile.tile_type == 0 and tile.slope == 0 and
+                    (tile.x, tile.y) not in merged_station_tiles and
+                    any(abs(tile.x - sx) + abs(tile.y - sy) == 1 for sx, sy in merged_station_tiles)]
+                fallback_sites.sort(key=lambda tile: (tile.y, tile.x))
+                fallback_site = None
+                for tile in fallback_sites:
+                    candidate_result, _, _, _ = request_command(
+                        135, join_probe_argument, tile.x, tile.y, tile.x, tile.y, expected_status=23)
+                    if candidate_result == 0:
+                        fallback_site = (tile.x, tile.y)
+                        break
+                if fallback_site is None:
+                    raise RuntimeError("Disabled distant station joining did not select classic no-picker fallback")
+                disabled_target_result, _, _, _ = request_command(
+                    10, join_build_argument, *fallback_site, *fallback_site, station_id=built_station_id)
+                if disabled_target_result != 0:
+                    raise RuntimeError("Native rail-station command accepted an explicit StationID with distant joining disabled")
+                new_station_result, new_station_error, _, _ = request_command(
+                    10, join_build_argument, *fallback_site, *fallback_site)
+                if new_station_result != 1:
+                    raise RuntimeError(f"Ctrl build with distant joining disabled failed classic new-station fallback: {new_station_error}")
+                request_snapshot()
+                disabled_fallback_tile = next((item for item in state.tiles[:state.tile_count]
+                    if (item.x, item.y) == fallback_site), None)
+                if disabled_fallback_tile is None or disabled_fallback_tile.entity_id == built_station_id:
+                    raise RuntimeError("Ctrl build with distant joining disabled merged into an adjacent station")
+                request_command(67, 4, 1, 0, setting_name="station.distant_join_stations")
+
+                for removal_tile in (join_site, adjacent_site, fallback_site):
+                    remove_join_piece, remove_join_error, _, _ = request_command(
+                        11, 2, *removal_tile, *removal_tile)
+                    if remove_join_piece != 1:
+                        raise RuntimeError(f"Could not clean rail-station join fixture tile {removal_tile}: {remove_join_error}")
+                print(f"PASS: native join picker returned {len(join_candidate_ids)} spread/ownership-filtered candidate(s); quote=${join_quote_cost} had no mutation; selected and adjacent joins retained StationID {built_station_id}; invalid/spread/disabled targets were rejected")
             station_remove_result, station_remove_error, station_remove_cost, station_remove_extra = request_command(
                 11, 4, station_rectangle[0][0], station_rectangle[0][1],
                 station_rectangle[5][0], station_rectangle[5][1]
@@ -7772,11 +7954,9 @@ RegisterGS(Ttd3dSmokeGS());
                     request_snapshot(candidate[0], candidate[1])
                     airport_quote_after = {(item.x, item.y): item for item in state.tiles[:state.tile_count]}
                     footprint = [(candidate[0] + dx, candidate[1] + dy) for dx in range(4) for dy in range(3)]
-                    tile_fields = tuple(name for name, _ in TileRecord._fields_ if name not in ("x", "y"))
                     changed = [point for point in footprint
-                               if point not in airport_quote_before or point not in airport_quote_after or any(
-                                   getattr(airport_quote_before[point], field) != getattr(airport_quote_after[point], field)
-                                   for field in tile_fields)]
+                               if point not in airport_quote_before or point not in airport_quote_after or
+                               tile_record_fields_differ(airport_quote_before[point], airport_quote_after[point])]
                     if state.company_money != airport_cash_before or changed:
                         raise RuntimeError(f"Airport QueryCost quote changed footprint/cash: changed={changed[:4]}, cash={airport_cash_before}->{state.company_money}")
                     airport_result, airport_error, _, _ = request_command(47, 0, candidate[0], candidate[1])
@@ -8652,11 +8832,9 @@ RegisterGS(Ttd3dSmokeGS());
                         bridge_span = [(x, y)
                                        for x in range(min(start[0], end[0]), max(start[0], end[0]) + 1)
                                        for y in range(min(start[1], end[1]), max(start[1], end[1]) + 1)]
-                        tile_fields = tuple(name for name, _ in TileRecord._fields_ if name not in ("x", "y"))
                         changed_positions = [position for position in bridge_span
-                                             if (position not in quoted_tiles or any(
-                                                 getattr(current_tiles[position], field) != getattr(quoted_tiles[position], field)
-                                                 for field in tile_fields))]
+                                             if (position not in quoted_tiles or position not in current_tiles or
+                                                 tile_record_fields_differ(current_tiles[position], quoted_tiles[position]))]
                         if changed_positions:
                             raise RuntimeError(f"Native {label} bridge quote changed map tiles {changed_positions[:4]}")
                         if state.company_money != cash_before_quote:

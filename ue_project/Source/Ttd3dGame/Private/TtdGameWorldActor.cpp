@@ -1281,6 +1281,14 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             RebuildNativeOpenTTDWorld();
     }
 
+    bool bStationJoinPlacementValid = false;
+    TArray<Ttd3dBridge::NativeEntityRecord> StationJoinCandidates;
+    if (NativeOpenTTDClient->TryConsumeRailStationJoinCandidates(bStationJoinPlacementValid, StationJoinCandidates))
+    {
+        if (ATtdPlayerController* PC = Cast<ATtdPlayerController>(GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr))
+            PC->ShowNativeRailStationJoinPicker(bStationJoinPlacementValid, StationJoinCandidates);
+    }
+
     TArray<FTtdOpenTTDSavegame> UpdatedSavegames;
     uint8 UpdatedFileType = 0;
     uint32 UpdatedFileOffset = 0;
@@ -3978,10 +3986,10 @@ bool ATtdGameWorldActor::RequestNativeFastForward(bool bEnable)
         bEnable ? TEXT("Enabling OpenTTD fast forward...") : TEXT("Restoring OpenTTD normal speed..."),
         TEXT("OpenTTD is busy; try changing game speed again."));
 }
-bool ATtdGameWorldActor::RequestNativeRailStation(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 Axis, uint8 TrackCount, bool bRemoveMode, uint8 RailType, bool bQuoteOnly)
+bool ATtdGameWorldActor::RequestNativeRailStation(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 Axis, uint8 TrackCount, bool bRemoveMode, uint8 RailType, bool bQuoteOnly, uint32 JoinStationId, bool bAdjacent, bool bQueueWhenBusy, bool bUseExactRailType)
 {
     if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient) return false;
-    RailType = GetNativeRailTypeForBuild(RailType);
+    if (!bUseExactRailType) RailType = GetNativeRailTypeForBuild(RailType);
     const int32 Length = Axis == 0 ? FMath::Abs(End.x - Start.x) + 1 : FMath::Abs(End.y - Start.y) + 1;
     const int32 Width = Axis == 0 ? FMath::Abs(End.y - Start.y) + 1 : FMath::Abs(End.x - Start.x) + 1;
     if (Axis >= 2 || TrackCount < 1 || TrackCount > 64 || Width != TrackCount || Length < 1 || Length > 64)
@@ -3989,12 +3997,17 @@ bool ATtdGameWorldActor::RequestNativeRailStation(ttd3d::sim::TileCoord Start, t
         SetToast(TEXT("Rail station rectangle must be up to 64 tiles long and wide."));
         return false;
     }
-    if (!PendingNativeActions.IsEmpty() || !NativeOpenTTDClient->RequestRailStation(Start.x, Start.y, End.x, End.y, Axis, TrackCount, bRemoveMode, RailType, bQuoteOnly))
+    if (!PendingNativeActions.IsEmpty() || !NativeOpenTTDClient->RequestRailStation(Start.x, Start.y, End.x, End.y, Axis, TrackCount, bRemoveMode, RailType, bQuoteOnly, JoinStationId, bAdjacent))
     {
+        if (!bQueueWhenBusy)
+        {
+            SetToast(TEXT("OpenTTD is busy; the selected station join was cancelled. Try again."));
+            return false;
+        }
         const FString SuccessMessage = FString::Printf(TEXT("Sent native %s request (%u platform%s, %d tiles)."),
             bQuoteOnly ? TEXT("rail station cost quote") : bRemoveMode ? TEXT("rail station removal") : TEXT("rail station construction"), TrackCount,
             TrackCount == 1 ? TEXT("") : TEXT("s"), Length);
-        if (QueueNativeAction([this, Start, End, Axis, TrackCount, bRemoveMode, RailType, bQuoteOnly]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestRailStation(Start.x, Start.y, End.x, End.y, Axis, TrackCount, bRemoveMode, RailType, bQuoteOnly); },
+        if (QueueNativeAction([this, Start, End, Axis, TrackCount, bRemoveMode, RailType, bQuoteOnly, JoinStationId, bAdjacent]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestRailStation(Start.x, Start.y, End.x, End.y, Axis, TrackCount, bRemoveMode, RailType, bQuoteOnly, JoinStationId, bAdjacent); },
                 SuccessMessage)) return true;
         SetToast(TEXT("OpenTTD is processing another request; try the station action again shortly."));
         return false;
@@ -4003,6 +4016,18 @@ bool ATtdGameWorldActor::RequestNativeRailStation(ttd3d::sim::TileCoord Start, t
         bQuoteOnly ? TEXT("rail station cost quote") : bRemoveMode ? TEXT("rail station removal") : TEXT("rail station construction"), TrackCount,
         TrackCount == 1 ? TEXT("") : TEXT("s"), Length));
     return true;
+}
+
+bool ATtdGameWorldActor::RequestNativeRailStationJoinCandidates(ttd3d::sim::TileCoord Start,
+    ttd3d::sim::TileCoord End, uint8 Axis, uint8 TrackCount, uint8 RailType)
+{
+    return bNativeOpenTTDViewActive && NativeOpenTTDClient &&
+        NativeOpenTTDClient->RequestRailStationJoinCandidates(Start.x, Start.y, End.x, End.y, Axis, TrackCount, RailType);
+}
+
+uint32 ATtdGameWorldActor::GetNativeOpenTTDServerEpoch() const
+{
+    return NativeOpenTTDClient ? NativeOpenTTDClient->GetConnectedServerEpoch() : 0;
 }
 
 bool ATtdGameWorldActor::RequestNativeRailWaypoint(ttd3d::sim::TileCoord Tile, uint8 Axis, uint8 TrackCount, bool bRemoveMode, bool bQuoteOnly)

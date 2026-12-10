@@ -23,13 +23,17 @@ static_assert(IsCurrentMultiplayerAttempt(1, 1));
 static_assert(!IsCurrentMultiplayerAttempt(1, 2));
 static_assert(!IsCurrentMultiplayerAttempt(0, 0));
 
-inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v161.TownCatchmentOverlay";
-inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v161.TownCatchmentOverlay.RequestMutex";
-inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v161.TownCatchmentOverlay.ServerMutex";
+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v162.RailStationJoin";
+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v162.RailStationJoin.RequestMutex";
+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v162.RailStationJoin.ServerMutex";
 inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-inline constexpr uint32_t VERSION = 161;
+inline constexpr uint32_t VERSION = 162;
 /** request_argument bit used by native build requests that should only quote QueryCost. */
 inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
+/** BuildRailStation: ctrl/distant-join placement permits selected adjacent join semantics. */
+inline constexpr uint32_t REQUEST_FLAG_JOIN_ADJACENT = 1u << 17;
+/** Explicit picker choice: create a new station, with Ctrl/adjacent semantics. */
+inline constexpr uint32_t RAIL_STATION_JOIN_CREATE_NEW = UINT32_MAX - 1u;
 inline constexpr uint32_t REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1u << 31;
 inline constexpr uint32_t REQUEST_FLAG_TOWN_CATCHMENT = 1u << 30;
 /** Non-depot road TileRecord::parent_id flags for OpenTTD ClosestTownFromTile authority semantics. */
@@ -161,6 +165,7 @@ enum class Status : uint32_t {
 	FileLoadCheckReady = 20,
 	ScriptCatalogReady = 21,
 	ScriptSettingsReady = 22,
+	RailStationJoinCandidatesReady = 23,
 };
 
 enum class RequestKind : uint32_t {
@@ -299,6 +304,7 @@ enum class RequestKind : uint32_t {
 	RenameTown = 132,
 	ExpandTown = 133,
 	DeleteTown = 134,
+	QueryRailStationJoinCandidates = 135,
 };
 
 enum class TownCatchmentHighlight : uint8_t {
@@ -1138,6 +1144,7 @@ struct SharedState {
 	uint32_t request_width;
 	uint32_t request_height;
 	uint32_t request_argument; // Signal commands: track[0:2], type[3:5], variant[6].
+	uint32_t request_station_id; // BuildRailStation: selected native StationID; UINT32_MAX means normal adjacency/new station.
 	char request_game_option_name[MAX_GAME_OPTION_NAME_BYTES];
 	char request_network_client_name[MAX_NETWORK_CLIENT_NAME_BYTES]; // NetworkClientName, including null terminator.
 	uint32_t tile_count;

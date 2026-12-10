@@ -486,6 +486,7 @@ void ATtdPlayerController::SetToolMode(ETtdToolMode Mode)
 
 void ATtdPlayerController::CloseAllWindows()
 {
+    CancelNativeRailStationJoinPicker();
     CloseNativeTownDetail();
     bShowNativeNewsWindow = false;
     bShowGameMenu = false;

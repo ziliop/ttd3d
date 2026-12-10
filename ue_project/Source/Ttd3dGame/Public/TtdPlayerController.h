@@ -12,6 +12,7 @@ class STtdHudWidget;
 class UInstancedStaticMeshComponent;
 class UMaterialInstanceDynamic;
 class UStaticMeshComponent;
+class SWindow;
 
 struct FTtdNativeNewsAlert
 {
@@ -87,7 +88,7 @@ public:
     ETtdToolMode GetToolMode() const { return ToolMode; }
     FString GetToolModeName() const;
 
-    void ToggleRemoveMode() { bRemoveMode = !bRemoveMode; }
+    void ToggleRemoveMode();
     bool IsRemoveMode() const { return bRemoveMode; }
 
     void CycleTrainCargo();
@@ -215,6 +216,11 @@ public:
     ATtdGameWorldActor* GetWorldActor() const;
     void SetNativeOpenTTDViewportMode(bool bEnabled);
     bool IsNativeOpenTTDViewportMode() const { return bNativeOpenTTDViewportMode; }
+    bool BeginNativeRailStationJoinPicker(ATtdGameWorldActor* WorldActor,
+        ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 Axis, uint8 TrackCount,
+        bool bQuoteOnly, uint8 RailType);
+    void ShowNativeRailStationJoinPicker(bool bPlacementValid,
+        const TArray<Ttd3dBridge::NativeEntityRecord>& Candidates);
 
 protected:
     void UpdateHoverTile();
@@ -231,12 +237,25 @@ private:
     bool bRemoveMode = false;
     uint8 SelectedCargoSlot = 1;  // Coal
     ttd3d::sim::Direction PlacementFacing = ttd3d::sim::Direction::E;
+    void CancelNativeRailStationJoinPicker();
 
     ttd3d::sim::TileCoord HoveredTile{};
     FVector HoveredWorldPoint = FVector::ZeroVector;
     bool bHasHoverTile = false;
     bool bDraggingTool = false;
     bool bNativeOpenTTDViewportMode = false;
+    bool bNativeRailStationJoinPickerPending = false;
+    TWeakObjectPtr<ATtdGameWorldActor> NativeRailStationJoinPickerWorld;
+    ttd3d::sim::TileCoord NativeRailStationJoinStart{};
+    ttd3d::sim::TileCoord NativeRailStationJoinEnd{};
+    uint32 NativeRailStationJoinMapGeneration = UINT32_MAX;
+    uint8 NativeRailStationJoinAxis = 0;
+    uint8 NativeRailStationJoinTrackCount = 1;
+    uint8 NativeRailStationJoinRailType = 0;
+    bool bNativeRailStationJoinQuoteOnly = false;
+    uint32 NativeRailStationJoinServerEpoch = 0;
+    double NativeRailStationJoinRequestStartedSeconds = 0.0;
+    TWeakPtr<SWindow> NativeRailStationJoinPickerWindow;
     uint8 NativeRoadAxis = 0;
     uint8 NativeSignalType = 0;
     uint8 NativeSignalVariant = 0;
