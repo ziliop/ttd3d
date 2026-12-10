@@ -4886,7 +4886,7 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
         // A restrained teal shallowing tint; topology only controls its blend.
         const FLinearColor ShallowSea(0.055f, 0.205f, 0.30f, 1.0f);
         const FLinearColor DeepSea(0.035f, 0.16f, 0.32f, 1.0f);
-        const FLinearColor Color = FLinearColor::Lerp(DeepSea, ShallowSea, Influence * 0.55f);
+        const FLinearColor Color = FMath::Lerp(DeepSea, ShallowSea, Influence * 0.55f);
         NativeSeaCornerColorByCoordinate.Add(Corner, Color);
         return Color;
     };
