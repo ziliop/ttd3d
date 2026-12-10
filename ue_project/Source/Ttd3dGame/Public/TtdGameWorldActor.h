@@ -632,6 +632,7 @@ private:
     FProcHandle NativeOpenTTDProcessHandle;
     uint32 NativeOpenTTDProcessId = 0;
     bool bNativeQuitRequestPending = false;
+    bool bNativeQuitRequestAccepted = false;
     FString NativeQuitFailure;
     float NativeOpenTTDWindowHideCheckSeconds = 0.0f;
     FTtdOpenTTDRegionSnapshot NativeOpenTTDSnapshot{};
@@ -831,6 +832,7 @@ private:
     float NativeConnectElapsedSeconds = 0.0f;
     float NativeOpenTTDLaunchWaitSeconds = 0.0f;
     bool bNativeOpenTTDLaunchAttempted = false;
+    bool bNativeOpenTTDConnectedOnce = false;
     bool bNativeOpenTTDLaunchTimeoutReported = false;
     float NativeRequestIntervalSeconds = 0.0f;
     float NativeMultiplayerServerPollSeconds = -1.0f;

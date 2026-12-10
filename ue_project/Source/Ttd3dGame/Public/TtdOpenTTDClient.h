@@ -445,8 +445,11 @@ public:
 
 	/** Consume the result of a completed native command. */
 	bool TryConsumeCommand(FTtdOpenTTDCommandResult& OutResult);
+	/** Consume only a completed ConfirmedQuit acknowledgement after the helper exits. */
+	bool TryConsumeConfirmedQuitResultAfterServerExit(bool& bOutSucceeded);
 
 private:
+	bool IsServerPresent(bool bForceProbe) const;
 	bool AcquireRequestMutex();
 	void ReleaseRequestMutex();
 	int32 AllocateSequence();
@@ -466,6 +469,8 @@ private:
 	uint32 ConnectedServerEpoch = 0;
 	double OutstandingSinceSeconds = 0.0;
 	bool bOwnsRequestMutex = false;
+	mutable double LastServerPresenceCheckSeconds = -1.0;
+	mutable bool bServerPresenceCached = false;
 	Ttd3dBridge::RequestKind OutstandingKind = Ttd3dBridge::RequestKind::None;
 	uint32 MultiplayerServerSearchGeneration = 0;
 	uint32 OutstandingTownCatchmentId = UINT32_MAX;
