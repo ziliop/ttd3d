@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+from contextlib import contextmanager, nullcontext
 from ctypes import wintypes
 import hashlib
 import os
@@ -4143,27 +4144,70 @@ RegisterGS(Ttd3dSmokeGS());
                     verify_native_authority_overview()
                 return 0
 
+            @contextmanager
+            def native_pause_scope():
+                """Freeze simulation ticks for a quote comparison, then restore the prior Normal pause state."""
+                request_snapshot()
+                was_paused = bool(state.native_paused)
+                try:
+                    if not was_paused:
+                        pause_result, pause_error, _, _ = request_command(12, 1, 0, 0)
+                        if pause_result != 1:
+                            raise RuntimeError(
+                                f"Could not pause native simulation for quote check: {pause_result}/{pause_error:#x}"
+                            )
+                        request_snapshot()
+                        if state.native_paused != 1:
+                            raise RuntimeError("OpenTTD did not confirm the native pause before quote comparison")
+                    yield
+                finally:
+                    if was_paused:
+                        request_snapshot()
+                        if state.native_paused != 1:
+                            raise RuntimeError("Quote check changed the caller's already-paused native game state")
+                    else:
+                        # Always send the idempotent native unpause command, even
+                        # if pause acknowledgement or the quoted assertion failed.
+                        resume_result, resume_error, _, _ = request_command(12, 0, 0, 0)
+                        if resume_result != 1:
+                            raise RuntimeError(
+                                f"Could not restore native simulation after quote check: {resume_result}/{resume_error:#x}"
+                            )
+                        request_snapshot()
+                        if state.native_paused != 0:
+                            raise RuntimeError("OpenTTD remained paused after restoring the quote check state")
+
             def verify_native_quote(kind: int, argument: int, x: int, y: int,
                                     footprint: list[tuple[int, int]], label: str,
-                                    allow_rejected: bool = False) -> int | None:
-                request_snapshot(x, y)
-                before_tiles = {(item.x, item.y): item for item in state.tiles[:state.tile_count]}
-                before_cash = state.company_money
-                result, error, cost, _ = request_command(kind, argument | (1 << 16), x, y)
-                if result != 1 or cost <= 0 or error not in (0, 65535):
-                    if allow_rejected:
-                        return None
-                    raise RuntimeError(f"OpenTTD rejected {label} QueryCost quote: {result}/{error}/{cost}")
-                request_snapshot(x, y)
-                after_tiles = {(item.x, item.y): item for item in state.tiles[:state.tile_count]}
-                # Town catchment is a read-only snapshot overlay and can refresh
-                # between quotes; it is not part of the native map footprint.
-                changed = [point for point in footprint if point not in before_tiles or point not in after_tiles or
-                           tile_record_fields_differ(before_tiles[point], after_tiles[point])]
-                if state.company_money != before_cash or changed:
-                    raise RuntimeError(f"{label} QueryCost changed map/cash: tiles={changed[:4]}, cash={before_cash}->{state.company_money}")
-                print(f"PASS: native {label} QueryCost quote={cost} returned without map or cash changes")
-                return cost
+                                    allow_rejected: bool = False,
+                                    pause_simulation: bool = False) -> int | None:
+                quote_scope = native_pause_scope() if pause_simulation else nullcontext()
+                with quote_scope:
+                    request_snapshot(x, y)
+                    before_tiles = {(item.x, item.y): item for item in state.tiles[:state.tile_count]}
+                    before_cash = state.company_money
+                    before_date = (state.calendar_year, state.calendar_month, state.calendar_day)
+                    result, error, cost, _ = request_command(kind, argument | (1 << 16), x, y)
+                    if result != 1 or cost <= 0 or error not in (0, 65535):
+                        if allow_rejected:
+                            return None
+                        raise RuntimeError(f"OpenTTD rejected {label} QueryCost quote: {result}/{error}/{cost}")
+                    request_snapshot(x, y)
+                    after_tiles = {(item.x, item.y): item for item in state.tiles[:state.tile_count]}
+                    # Town catchment is a read-only snapshot overlay and can refresh
+                    # between quotes; it is not part of the native map footprint.
+                    changed = [point for point in footprint if point not in before_tiles or point not in after_tiles or
+                               tile_record_fields_differ(before_tiles[point], after_tiles[point])]
+                    after_date = (state.calendar_year, state.calendar_month, state.calendar_day)
+                    if pause_simulation and state.native_paused != 1:
+                        raise RuntimeError(f"{label} QueryCost did not remain inside the confirmed native pause")
+                    if state.company_money != before_cash or changed or (pause_simulation and after_date != before_date):
+                        raise RuntimeError(
+                            f"{label} QueryCost changed map/cash/clock: tiles={changed[:4]}, "
+                            f"cash={before_cash}->{state.company_money}, date={before_date}->{after_date}"
+                        )
+                    print(f"PASS: native {label} QueryCost quote={cost} returned without map or cash changes")
+                    return cost
 
             def native_terrain_signature() -> tuple[tuple[int, ...], ...]:
                 return tuple(
@@ -7576,7 +7620,10 @@ RegisterGS(Ttd3dSmokeGS());
                 road_stop_type = 0 if road_vehicle_is_bus else 1
                 expected_road_station_type = 3 if road_vehicle_is_bus else 2
                 road_stop_tile = road_pair[0]
-                verify_native_quote(30, road_stop_type, road_stop_tile[0], road_stop_tile[1], [road_stop_tile], "road stop")
+                verify_native_quote(
+                    30, road_stop_type, road_stop_tile[0], road_stop_tile[1], [road_stop_tile], "road stop",
+                    pause_simulation=True,
+                )
                 road_stop_result, road_stop_error, _, _ = request_command(
                     30, road_stop_type, road_stop_tile[0], road_stop_tile[1]
                 )
@@ -8129,20 +8176,31 @@ RegisterGS(Ttd3dSmokeGS());
                             f"OpenTTD accepted out-of-range airport layout 255: "
                             f"result={invalid_layout_result}, error={invalid_layout_error}"
                         )
-                    request_snapshot(candidate[0], candidate[1])
-                    airport_quote_before = {(item.x, item.y): item for item in state.tiles[:state.tile_count]}
-                    airport_cash_before = state.company_money
-                    quote_result, quote_error, quote_cost, _ = request_command(47, 1 << 16, candidate[0], candidate[1])
-                    if quote_result != 1 or quote_cost <= 0 or quote_error not in (0, 65535):
-                        continue
-                    request_snapshot(candidate[0], candidate[1])
-                    airport_quote_after = {(item.x, item.y): item for item in state.tiles[:state.tile_count]}
-                    footprint = [(candidate[0] + dx, candidate[1] + dy) for dx in range(4) for dy in range(3)]
-                    changed = [point for point in footprint
-                               if point not in airport_quote_before or point not in airport_quote_after or
-                               tile_record_fields_differ(airport_quote_before[point], airport_quote_after[point])]
-                    if state.company_money != airport_cash_before or changed:
-                        raise RuntimeError(f"Airport QueryCost quote changed footprint/cash: changed={changed[:4]}, cash={airport_cash_before}->{state.company_money}")
+                    with native_pause_scope():
+                        request_snapshot(candidate[0], candidate[1])
+                        airport_quote_before = {(item.x, item.y): item for item in state.tiles[:state.tile_count]}
+                        airport_cash_before = state.company_money
+                        airport_date_before = (state.calendar_year, state.calendar_month, state.calendar_day)
+                        quote_result, quote_error, quote_cost, _ = request_command(
+                            47, 1 << 16, candidate[0], candidate[1]
+                        )
+                        if quote_result != 1 or quote_cost <= 0 or quote_error not in (0, 65535):
+                            continue
+                        request_snapshot(candidate[0], candidate[1])
+                        airport_quote_after = {(item.x, item.y): item for item in state.tiles[:state.tile_count]}
+                        airport_date_after = (state.calendar_year, state.calendar_month, state.calendar_day)
+                        footprint = [(candidate[0] + dx, candidate[1] + dy) for dx in range(4) for dy in range(3)]
+                        changed = [point for point in footprint
+                                   if point not in airport_quote_before or point not in airport_quote_after or
+                                   tile_record_fields_differ(airport_quote_before[point], airport_quote_after[point])]
+                        if state.native_paused != 1:
+                            raise RuntimeError("Airport QueryCost did not remain inside the confirmed native pause")
+                        if state.company_money != airport_cash_before or changed or airport_date_after != airport_date_before:
+                            raise RuntimeError(
+                                "Airport QueryCost changed footprint, cash, or date: "
+                                f"changed={changed[:4]}, cash={airport_cash_before}->{state.company_money}, "
+                                f"date={airport_date_before}->{airport_date_after}"
+                            )
                     airport_result, airport_error, _, _ = request_command(47, 0, candidate[0], candidate[1])
                     if airport_result == 1:
                         airport_site = candidate
