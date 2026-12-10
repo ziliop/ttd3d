@@ -4183,10 +4183,7 @@ bool ATtdGameWorldActor::RequestNativeFastForwardTab(bool bHeld)
 
     if (bNativeFastForwardRequestedStateValid && bNativeFastForwardRequestedState == bHeld)
     {
-        if (bHeld || !NativeOpenTTDSnapshot.bFastForward) return true;
-        // The native command was rejected or superseded. Retry the normal-speed
-        // release while the Tab hold intent remains active.
-        bNativeFastForwardRequestedStateValid = false;
+        return true;
     }
 
     if (!bNativeFastForwardRequestedStateValid && !NativeOpenTTDClient->HasOutstandingRequest() &&
