@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/PlayerController.h"
+#include "TtdNativeMouseUpModifierCapture.h"
 #include "presentation_3d/NativeNewsAlertQueue.hpp"
 #include "sim_core/Types.hpp"
 #include "ttd3d_bridge_protocol.h"
@@ -248,6 +249,7 @@ private:
     FVector HoveredWorldPoint = FVector::ZeroVector;
     bool bHasHoverTile = false;
     bool bDraggingTool = false;
+    FTtdNativeMouseUpModifierCapture NativeMouseUpModifierCapture;
     bool bNativeOpenTTDViewportMode = false;
     bool bNativeRailStationJoinPickerPending = false;
     TWeakObjectPtr<ATtdGameWorldActor> NativeRailStationJoinPickerWorld;
