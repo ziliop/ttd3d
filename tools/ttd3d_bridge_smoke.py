@@ -823,9 +823,9 @@ def validate_multiplayer_lobby_snapshot(state: SharedState) -> None:
         previous_sequence = row.sequence
 
 
-MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v153"
-REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v153.RequestMutex"
-SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v153.ServerMutex"
+MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v153.ScenarioFixAudit"
+REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v153.ScenarioFixAudit.RequestMutex"
+SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v153.ScenarioFixAudit.ServerMutex"
 FILE_MAP_ALL_ACCESS = 0xF001F
 EXPECTED_MAGIC = 0x33445454
 EXPECTED_VERSION = 153
@@ -860,6 +860,7 @@ def main() -> int:
     parser.add_argument("--lock-only", action="store_true", help="Run the native lock quote, slope-derived build, and removal conformance case.")
     parser.add_argument("--town-industry-only", action="store_true", help="Run only native town/industry detail, Local Authority quote/action round trip, and state-restoration checks.")
     parser.add_argument("--intro-startup", action="store_true", help="Test native intro/menu startup and transitions; requires --new-game-only.")
+    parser.add_argument("--script-setup-only", action="store_true", help="Run only the focused AI/GameScript catalog, selection, setting and validation fixture; requires --new-game-only --intro-startup.")
     parser.add_argument("--multiplayer-join", metavar="ADDRESS", help="Join an already-running OpenTTD server from intro mode and verify native network/map state.")
     parser.add_argument("--multiplayer-password", default="", help="Optional password for --multiplayer-join.")
     parser.add_argument("--multiplayer-client-name", default="TTD3D conformance", help="Native client name for --multiplayer-join.")
@@ -908,6 +909,8 @@ def main() -> int:
         args.multiplayer_spectator = True
     if args.intro_startup and (not args.new_game_only or args.mode != "singleplayer"):
         parser.error("--intro-startup requires --new-game-only and --mode singleplayer")
+    if args.script_setup_only and not args.intro_startup:
+        parser.error("--script-setup-only requires --new-game-only --intro-startup and --mode singleplayer")
     if args.multiplayer_join and not args.intro_startup:
         parser.error("--multiplayer-join requires --intro-startup")
     if args.multiplayer_expect_failure and not args.multiplayer_join:
@@ -1017,6 +1020,9 @@ RegisterAI(Ttd3dSmokeAI());
 }
 RegisterGS(Ttd3dSmokeGS());
 ''', encoding="ascii")
+            # OpenTTD registers scripts only when both info.nut and main.nut exist.
+            (ai_fixture_dir / "main.nut").write_text("function Start() {}\n", encoding="ascii")
+            (gs_fixture_dir / "main.nut").write_text("function Start() {}\n", encoding="ascii")
         mode_index = {"days": 0, "seconds": 1, "ticks": 2}.get(args.timetable_mode)
         # A private config must select base media explicitly. Otherwise
         # OpenTTD can stop in first-run setup before the game loop publishes
@@ -1129,10 +1135,9 @@ RegisterGS(Ttd3dSmokeGS());
         # actual SafeLoad happens later on the game loop and may fall back to a
         # generated map after reporting a loader error.
         command = [str(exe), "-d", "3", "-x", "-c", str(config), "-G", str(0x1234ABCD)]
-        if args.intro_startup:
-            # Put the temporary AI/GameScript fixtures in the user content root
-            # that OpenTTD scans, without installing them in the operator's profile.
-            command[1:1] = ["-u", str(temp_path)]
+        # The -c config is inside temp_path. OpenTTD uses the config folder as
+        # its private user/content root, so the AI and GameScript fixtures above
+        # are discovered there without a non-existent -u command-line switch.
         if not args.intro_startup:
             command.insert(3, "-g")
         if args.mode == "dedicated":
@@ -1163,7 +1168,16 @@ RegisterGS(Ttd3dSmokeGS());
                     mapping = None
                     time.sleep(0.1)
             if mapping is None:
-                raise TimeoutError(f"OpenTTD did not create {MAPPING_NAME!r} within 30 seconds")
+                stdout.flush(); stderr.flush()
+                log_path = temp_path / "openttd.log"
+                runtime_log = log_path.read_text(encoding="utf-8", errors="replace")[-8000:] if log_path.exists() else "<not created>"
+                raise TimeoutError(
+                    f"OpenTTD did not create {MAPPING_NAME!r} within 30 seconds; "
+                    f"command={command!r}; "
+                    f"stdout={Path(stdout.name).read_text(encoding='utf-8', errors='replace')[-4000:]!r}; "
+                    f"stderr={Path(stderr.name).read_text(encoding='utf-8', errors='replace')[-4000:]!r}; "
+                    f"openttd.log={runtime_log!r}"
+                )
 
             request_mutex = kernel32.CreateMutexW(None, False, REQUEST_MUTEX_NAME)
             if not request_mutex:
@@ -1294,7 +1308,10 @@ RegisterGS(Ttd3dSmokeGS());
                         matching = [state.scripts[index] for index in range(state.script_count)
                                     if bytes(state.scripts[index].name).split(b"\0", 1)[0].decode("utf-8") == script_name]
                         if len(matching) != 1 or matching[0].selected:
-                            raise RuntimeError(f"OpenTTD script catalog did not expose one unselected {script_name}")
+                            names = [(bytes(state.scripts[index].name).split(b"\0", 1)[0].decode("utf-8", errors="replace"), state.scripts[index].selected) for index in range(state.script_count)]
+                            runtime_log_path = temp_path / "openttd.log"
+                            runtime_log = runtime_log_path.read_text(encoding="utf-8", errors="replace")[-6000:] if runtime_log_path.exists() else "<not created>"
+                            raise RuntimeError(f"OpenTTD script catalog did not expose one unselected {script_name}: count={state.script_count}, total={state.script_total_count}, rows={names!r}; log={runtime_log!r}")
                         intro_request(128, x=company_slot, y=1, argument=script_kind, filename=script_name)
                         if state.status != 4 or state.command_result != 1:
                             raise RuntimeError(f"OpenTTD rejected the installed script selection {script_name}")
@@ -1324,6 +1341,9 @@ RegisterGS(Ttd3dSmokeGS());
                     print("PASS: native installed AI and GameScript selection, settings, bounds and rejection")
 
                 script_setup_smoke()
+                if args.script_setup_only:
+                    print("PASS: focused native AI/GameScript setup smoke completed")
+                    return 0
 
                 def wait_for_mode(mode: int, timeout: float = 90.0) -> None:
                     deadline = time.monotonic() + timeout
@@ -2171,7 +2191,11 @@ RegisterGS(Ttd3dSmokeGS());
                     raise RuntimeError("OpenTTD did not apply the menu-started climate and water-border settings")
                 if (state.native_newgame_map_x, state.native_newgame_map_y) != (7, 7):
                     raise RuntimeError("OpenTTD intro state did not report the selected map size")
-                intro_request(61)
+                intro_request(
+                    61, state.native_newgame_map_x, state.native_newgame_map_y,
+                    {"landscape": options["landscape"], "starting_year": options["starting_year"]},
+                    argument=0, request_width=0,
+                )
                 wait_for_mode(2)
                 intro_request(63)
                 wait_for_mode(0)
@@ -3553,8 +3577,7 @@ RegisterGS(Ttd3dSmokeGS());
                 )
 
 
-            def verify_configured_scenario_generation() -> None:
-                new_game_generation = state.map_generation
+            def verify_configured_scenario_generation() -> int:
                 previous_editor_generation = state.map_generation
                 negative_flat_height_result, negative_flat_height_error, _, _ = request_command(
                     61, 0, 7, 6, command_width=0xFFFFFFFF,
@@ -3632,6 +3655,7 @@ RegisterGS(Ttd3dSmokeGS());
                 if not any(max(corners[1:]) > 0 for corners in random_signature):
                     raise RuntimeError("Random Scenario Editor generation produced only zero-height flat terrain")
                 print("PASS: Scenario Editor generated 64x128 random tropical terrain at year 1972")
+                return state.map_generation
 
             active_newgrfs = request_newgrf_catalog(0)
             installed_newgrfs = request_newgrf_catalog(1)
@@ -4904,7 +4928,7 @@ RegisterGS(Ttd3dSmokeGS());
                 clear_rows, snow_rows, desert_rows = validate_native_tile_surface_metadata(
                     state.tiles[:state.tile_count], state.native_landscape
                 )
-                verify_configured_scenario_generation()
+                new_game_generation = verify_configured_scenario_generation()
                 editor_hq_result, editor_hq_error, _, _ = request_command(54, 0, 1, 1)
                 editor_borrow_result, editor_borrow_error, _, _ = request_command(20, 0, 0, 0)
                 editor_repay_result, editor_repay_error, _, _ = request_command(21, 0, 0, 0)

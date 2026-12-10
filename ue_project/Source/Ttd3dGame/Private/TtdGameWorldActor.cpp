@@ -711,6 +711,12 @@ ATtdGameWorldActor::ATtdGameWorldActor()
     TownHouse3Instances = make_ism(TEXT("TownHouse3Instances"));
     TownHouse4Instances = make_ism(TEXT("TownHouse4Instances"));
     TownHouse5Instances = make_ism(TEXT("TownHouse5Instances"));
+    TownHouseSnow0Instances = make_ism(TEXT("TownHouseSnow0Instances"));
+    TownHouseSnow1Instances = make_ism(TEXT("TownHouseSnow1Instances"));
+    TownHouseSnow2Instances = make_ism(TEXT("TownHouseSnow2Instances"));
+    TownHouseSnow3Instances = make_ism(TEXT("TownHouseSnow3Instances"));
+    TownHouseSnow4Instances = make_ism(TEXT("TownHouseSnow4Instances"));
+    TownHouseSnow5Instances = make_ism(TEXT("TownHouseSnow5Instances"));
     StadiumInstances = make_ism(TEXT("StadiumInstances"));
     OfficeTowerInstances = make_ism(TEXT("OfficeTowerInstances"));
     ChurchInstances = make_ism(TEXT("ChurchInstances"));
@@ -4200,6 +4206,18 @@ void ATtdGameWorldActor::SetupProceduralVisuals()
     bind_proc(TownHouse3Instances, ttd3d::presentation::TownBuildingModels::BuildMesh(ttd3d::presentation::TownBuildingArchetype::Shop));
     bind_proc(TownHouse4Instances, ttd3d::presentation::TownBuildingModels::BuildMesh(ttd3d::presentation::TownBuildingArchetype::WalkUpApartment));
     bind_proc(TownHouse5Instances, ttd3d::presentation::TownBuildingModels::BuildMesh(ttd3d::presentation::TownBuildingArchetype::GlazedLowRiseCommercial));
+    bind_proc(TownHouseSnow0Instances, ttd3d::presentation::TownBuildingModels::BuildSnowCover(
+        ttd3d::presentation::TownBuildingModels::BuildMesh(ttd3d::presentation::TownBuildingArchetype::DetachedHome)));
+    bind_proc(TownHouseSnow1Instances, ttd3d::presentation::TownBuildingModels::BuildSnowCover(
+        ttd3d::presentation::TownBuildingModels::BuildMesh(ttd3d::presentation::TownBuildingArchetype::Terrace)));
+    bind_proc(TownHouseSnow2Instances, ttd3d::presentation::TownBuildingModels::BuildSnowCover(
+        ttd3d::presentation::TownBuildingModels::BuildMesh(ttd3d::presentation::TownBuildingArchetype::Manor)));
+    bind_proc(TownHouseSnow3Instances, ttd3d::presentation::TownBuildingModels::BuildSnowCover(
+        ttd3d::presentation::TownBuildingModels::BuildMesh(ttd3d::presentation::TownBuildingArchetype::Shop)));
+    bind_proc(TownHouseSnow4Instances, ttd3d::presentation::TownBuildingModels::BuildSnowCover(
+        ttd3d::presentation::TownBuildingModels::BuildMesh(ttd3d::presentation::TownBuildingArchetype::WalkUpApartment)));
+    bind_proc(TownHouseSnow5Instances, ttd3d::presentation::TownBuildingModels::BuildSnowCover(
+        ttd3d::presentation::TownBuildingModels::BuildMesh(ttd3d::presentation::TownBuildingArchetype::GlazedLowRiseCommercial)));
     bind_proc(StadiumInstances, ttd3d::presentation::ProceduralModels::BuildStadiumMesh());
     bind_proc(OfficeTowerInstances, ttd3d::presentation::ProceduralModels::BuildOfficeTowerMesh());
     bind_proc(ChurchInstances, ttd3d::presentation::ProceduralModels::BuildChurchMesh());
@@ -4776,7 +4794,9 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
         StationPropInstances, SignalGreenInstances, SignalRedInstances, SemaphoreGreenInstances, SemaphoreRedInstances,
         TransmitterInstances, LighthouseInstances, StatueInstances, NativeObjectProxyInstances,
         TownHouse0Instances, TownHouse1Instances, TownHouse2Instances, TownHouse3Instances, TownHouse4Instances,
-        TownHouse5Instances, StadiumInstances, OfficeTowerInstances, ChurchInstances,
+        TownHouse5Instances, TownHouseSnow0Instances, TownHouseSnow1Instances, TownHouseSnow2Instances,
+        TownHouseSnow3Instances, TownHouseSnow4Instances, TownHouseSnow5Instances,
+        StadiumInstances, OfficeTowerInstances, ChurchInstances,
         ShedPlotInstances, TownFountainInstances, TownParkInstances, TallFlatsInstances, IndustryCoalInstances, IndustryWoodInstances,
         IndustryFarmInstances, IndustryFactoryInstances, IndustrySteelInstances, IndustryPowerInstances
     };
@@ -4851,6 +4871,10 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
                     TownHouse0Instances, TownHouse1Instances, TownHouse2Instances,
                     TownHouse3Instances, TownHouse4Instances, TownHouse5Instances
                 };
+                UInstancedStaticMeshComponent* const TownHouseSnowComponents[6] = {
+                    TownHouseSnow0Instances, TownHouseSnow1Instances, TownHouseSnow2Instances,
+                    TownHouseSnow3Instances, TownHouseSnow4Instances, TownHouseSnow5Instances
+                };
                 const ttd3d::presentation::NativeTownVisualKind VisualKind =
                     ttd3d::presentation::TownBuildingModels::SelectNativeTownVisualKind(Tile.entity_id, bStadium, bChurch);
                 UInstancedStaticMeshComponent* House = nullptr;
@@ -4900,6 +4924,17 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
                 if (House && bHasVisibleBuilding)
                 {
                     House->AddInstance(FTransform(FRotator::ZeroRotator, HouseLocation, HouseScale), false);
+                }
+                if (VisualKind == ttd3d::presentation::NativeTownVisualKind::Building &&
+                    (Tile.feature_flags & Ttd3dBridge::SurfaceSnow) != 0 && bHasVisibleBuilding)
+                {
+                    const size_t ArchetypeIndex = static_cast<size_t>(
+                        ttd3d::presentation::TownBuildingModels::SelectArchetypeForNativeHouseId(Tile.entity_id));
+                    if (ArchetypeIndex < UE_ARRAY_COUNT(TownHouseSnowComponents) && TownHouseSnowComponents[ArchetypeIndex])
+                    {
+                        TownHouseSnowComponents[ArchetypeIndex]->AddInstance(
+                            FTransform(FRotator::ZeroRotator, HouseLocation, HouseScale), false);
+                    }
                 }
             }
         }
@@ -5603,6 +5638,12 @@ void ATtdGameWorldActor::RebuildStaticWorldMarkers()
     TownHouse3Instances->ClearInstances();
     TownHouse4Instances->ClearInstances();
     TownHouse5Instances->ClearInstances();
+    TownHouseSnow0Instances->ClearInstances();
+    TownHouseSnow1Instances->ClearInstances();
+    TownHouseSnow2Instances->ClearInstances();
+    TownHouseSnow3Instances->ClearInstances();
+    TownHouseSnow4Instances->ClearInstances();
+    TownHouseSnow5Instances->ClearInstances();
     StadiumInstances->ClearInstances();
     OfficeTowerInstances->ClearInstances();
     ChurchInstances->ClearInstances();
@@ -5646,6 +5687,12 @@ void ATtdGameWorldActor::RebuildStaticWorldMarkers()
     TownHouse0Instances->MarkRenderStateDirty();
     TownHouse1Instances->MarkRenderStateDirty();
     TownHouse2Instances->MarkRenderStateDirty();
+    TownHouseSnow0Instances->MarkRenderStateDirty();
+    TownHouseSnow1Instances->MarkRenderStateDirty();
+    TownHouseSnow2Instances->MarkRenderStateDirty();
+    TownHouseSnow3Instances->MarkRenderStateDirty();
+    TownHouseSnow4Instances->MarkRenderStateDirty();
+    TownHouseSnow5Instances->MarkRenderStateDirty();
     StadiumInstances->MarkRenderStateDirty();
     OfficeTowerInstances->MarkRenderStateDirty();
     ChurchInstances->MarkRenderStateDirty();
