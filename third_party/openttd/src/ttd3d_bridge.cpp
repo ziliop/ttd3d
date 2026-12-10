@@ -5873,16 +5873,29 @@ void ProcessRequest() noexcept
 			shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
 		} else if (kind == Ttd3dBridge::RequestKind::MoveMultiplayerCompany) {
 			const uint32_t requested_company = shared_state->request_argument;
-			if (requested_company == 0xFFu) {
-				NetworkClientRequestMove(COMPANY_SPECTATOR);
-				shared_state->command_result = 1;
-				shared_state->command_error = INVALID_STRING_ID.base();
+			auto move_local_client = [&](CompanyID company_id) {
+				if (_network_server) {
+					/* The host has no client socket to send a move request through. Match the native
+					 * company-list UI and move the local server client directly instead. */
+					if (_network_dedicated || own_client->client_playas == company_id) return false;
+					NetworkServerDoMove(ClientID::Server, company_id);
+					return own_client->client_playas == company_id;
+				}
+				NetworkClientRequestMove(company_id);
+				return true; // The connected client request is asynchronous; the native snapshot confirms it later.
+			};
+			if (_network_server && _network_dedicated) {
+				shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+			} else if (requested_company == 0xFFu) {
+				if (move_local_client(COMPANY_SPECTATOR)) {
+					shared_state->command_result = 1;
+					shared_state->command_error = INVALID_STRING_ID.base();
+				}
 			} else if (requested_company < MAX_COMPANIES) {
 				const CompanyID company_id = static_cast<CompanyID>(requested_company);
 				const Company *company = Company::GetIfValid(company_id);
 				if (company != nullptr && company_id != own_client->client_playas && !company->is_ai &&
-					own_client->CanJoinCompany(company_id)) {
-					NetworkClientRequestMove(company_id);
+					own_client->CanJoinCompany(company_id) && move_local_client(company_id)) {
 					shared_state->command_result = 1;
 					shared_state->command_error = INVALID_STRING_ID.base();
 				}
