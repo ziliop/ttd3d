@@ -429,6 +429,7 @@ void ATtdPlayerController::UpdateNativeFastForwardTabKey(float DeltaTime)
         return;
     }
 
+    bNativeFastForwardTabHoldActive = WorldActor->IsNativeFastForwardTabActive();
     const auto& Snapshot = WorldActor->GetNativeOpenTTDSnapshot();
     if (Snapshot.bNativeNetworking)
     {

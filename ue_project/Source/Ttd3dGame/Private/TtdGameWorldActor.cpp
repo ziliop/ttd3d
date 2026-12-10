@@ -2075,7 +2075,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         {
             ResetNativeMapSigns();
             bNativeFastForwardRequestedStateValid = false;
-            NativeFastForwardTabHold.Cancel();
+            CancelNativeFastForwardTabHold();
             NativeVehiclePresentations.Reset();
             NativeVehicleInterpolationElapsed = 0.0f;
             NativeObjectSpecCatalog.Reset();
