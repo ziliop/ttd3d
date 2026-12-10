@@ -886,6 +886,18 @@ void ATtdGameWorldActor::Tick(float DeltaTime)
     {
         UpdateNativeVehiclePresentation(DeltaTime);
         UpdateNativeOpenTTDViewport(DeltaTime);
+        if (bNativeQuitRequestPending)
+        {
+            const bool bNativeProcessStopped = NativeOpenTTDProcessHandle.IsValid()
+                ? !FPlatformProcess::IsProcRunning(NativeOpenTTDProcessHandle)
+                : (!NativeOpenTTDClient || !NativeOpenTTDClient->IsConnected());
+            if (bNativeProcessStopped)
+            {
+                bNativeQuitRequestPending = false;
+                FPlatformMisc::RequestExit(false);
+                return;
+            }
+        }
         // OpenTTD is authoritative whenever native mode is selected. Keep the
         // custom simulator frozen while the bridge is connecting or recovering
         // so a stale local world can never advance behind the native view.
@@ -955,7 +967,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             NativeSessionEpoch = 0;
             bNativeRuntimeStateSeen = false;
         }
-        if (!bNativeOpenTTDLaunchAttempted && NativeConnectElapsedSeconds >= 3.0f)
+        if (!bNativeQuitRequestPending && !bNativeOpenTTDLaunchAttempted && NativeConnectElapsedSeconds >= 3.0f)
         {
             bNativeOpenTTDLaunchAttempted = true;
             TryLaunchNativeOpenTTD();
@@ -1349,6 +1361,16 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
     FTtdOpenTTDCommandResult CommandResult;
     if (NativeOpenTTDClient->TryConsumeCommand(CommandResult))
     {
+        if (CommandResult.Kind == Ttd3dBridge::RequestKind::ConfirmedQuit)
+        {
+            if (!CommandResult.bSucceeded)
+            {
+                bNativeQuitRequestPending = false;
+                NativeQuitFailure = TEXT("OpenTTD could not complete its quit request.");
+            }
+        }
+        else
+        {
         if (CommandResult.bStringGameOption && CommandResult.StringGameOptionName == TEXT("network.client_name") &&
             CommandResult.Sequence == NativeClientNameFeedbackSequence)
         {
@@ -1830,6 +1852,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 : NativeError);
         }
         NativeRequestIntervalSeconds = 1.0f;
+        }
     }
 
     // TryConsumeCommand runs first, so an authoritative response clears the
@@ -6363,6 +6386,28 @@ bool ATtdGameWorldActor::ReturnNativeToMainMenu()
         },
         TEXT("Returning to the OpenTTD main menu."),
         TEXT("OpenTTD is busy; try returning to the main menu again."));
+}
+
+bool ATtdGameWorldActor::RequestNativeQuit()
+{
+    NativeQuitFailure.Reset();
+    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || !NativeOpenTTDClient->IsConnected())
+    {
+        NativeQuitFailure = TEXT("OpenTTD is not connected. The game was not closed.");
+        return false;
+    }
+    if (bNativeQuitRequestPending || NativeOpenTTDClient->HasOutstandingRequest() || !PendingNativeActions.IsEmpty())
+    {
+        NativeQuitFailure = TEXT("OpenTTD is busy. Finish the current action before quitting.");
+        return false;
+    }
+    if (!NativeOpenTTDClient->RequestConfirmedQuit())
+    {
+        NativeQuitFailure = TEXT("The OpenTTD quit request could not be sent.");
+        return false;
+    }
+    bNativeQuitRequestPending = true;
+    return true;
 }
 
 bool ATtdGameWorldActor::ConnectNativeMultiplayer(const FString& Address, const FString& ClientName, const FString& Password, bool bJoinAsSpectator)

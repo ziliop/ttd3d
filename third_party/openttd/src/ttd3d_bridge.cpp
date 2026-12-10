@@ -1178,7 +1178,7 @@ bool EnsureMapping() noexcept
 		ReleaseMutex(request_mutex_handle);
 		return false;
 	}
-	uint32_t epoch = shared_state->magic == Ttd3dBridge::MAGIC ? shared_state->server_epoch + 1 : 1;
+	uint32_t epoch = shared_state->server_epoch + 1;
 	if (epoch == 0) epoch = 1;
 	std::memset(shared_state, 0, sizeof(*shared_state));
 	shared_state->version = Ttd3dBridge::VERSION;
@@ -6149,6 +6149,17 @@ void ProcessRequest() noexcept
 			shared_state->command_error = INVALID_STRING_ID.base();
 		}
 		PublishCommandResponse(request_sequence);
+	} else if (kind == Ttd3dBridge::RequestKind::ConfirmedQuit) {
+		shared_state->command_result = 0;
+		shared_state->command_cost = 0;
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		shared_state->command_extra_error = INVALID_STRING_ID.base();
+		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+		/* The TTD3D confirmation is the user's quit confirmation. Apply OpenTTD's native exit-save policy. */
+		HandleConfirmedExitGameRequest();
+		shared_state->command_result = 1;
+		shared_state->command_error = INVALID_STRING_ID.base();
+		PublishCommandResponse(request_sequence);
 	} else if (kind == Ttd3dBridge::RequestKind::ReturnToMenu) {
 		shared_state->command_result = 0;
 		shared_state->command_cost = 0;
@@ -6672,12 +6683,20 @@ void NotifyHostedInviteCodeUnavailable() noexcept
 	}
 }
 
+void NotifyProcessShutdown() noexcept
+{
+	if (shared_state == nullptr) return;
+	std::atomic_thread_fence(std::memory_order_release);
+	shared_state->magic = 0;
+}
+
 } // namespace TTD3DBridge
 
 #else
 
 namespace TTD3DBridge {
 void ProcessRequest() noexcept {}
+void NotifyProcessShutdown() noexcept {}
 void NotifyMapReplaced() noexcept {}
 void NotifyHostedServerStopped() noexcept {}
 void NotifyHostedServerStartFailed() noexcept {}

@@ -91,6 +91,8 @@ void AskExitToGameMenu();
 int openttd_main(std::span<std::string_view> arguments);
 void StateGameLoop();
 void HandleExitGameRequest();
+/** Handle a quit request after the TTD3D client already confirmed it. */
+void HandleConfirmedExitGameRequest();
 
 void SwitchToMode(SwitchMode new_mode);
 

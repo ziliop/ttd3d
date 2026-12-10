@@ -265,6 +265,11 @@ bool FTtdOpenTTDClient::RequestQuickLoad()
     return RequestSimpleCommand(Ttd3dBridge::RequestKind::QuickLoad);
 }
 
+bool FTtdOpenTTDClient::RequestConfirmedQuit()
+{
+	return RequestSimpleCommand(Ttd3dBridge::RequestKind::ConfirmedQuit);
+}
+
 bool FTtdOpenTTDClient::RequestStartScenarioEditor(const FTtdOpenTTDScenarioEditorOptions& Options)
 {
 	if (Options.MapX < 6 || Options.MapX > 12 || Options.MapY < 6 || Options.MapY > 12 ||
@@ -2694,7 +2699,8 @@ bool FTtdOpenTTDClient::TryConsumeCommand(FTtdOpenTTDCommandResult& OutResult)
 	const int32 ResponseSequence = std::atomic_ref<int32>(SharedState->response_sequence).load(std::memory_order_acquire);
 	if (ResponseSequence != OutstandingSequence || SharedState->status != static_cast<uint32>(Ttd3dBridge::Status::CommandComplete))
 	{
-		if (FPlatformTime::Seconds() - OutstandingSinceSeconds > 5.0) {
+		if (OutstandingKind != Ttd3dBridge::RequestKind::ConfirmedQuit &&
+			FPlatformTime::Seconds() - OutstandingSinceSeconds > 5.0) {
 			OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None;
 			OutstandingSinceSeconds = 0.0; ReleaseRequestMutex();
 		}

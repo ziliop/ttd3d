@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PATCH = ROOT / "tools" / "patches" / "openttd-16.0-RC2-ttd3d.patch"
 FILES = {
     "src/ttd3d_bridge.cpp": ROOT / "third_party" / "openttd" / "src" / "ttd3d_bridge.cpp",
+    "src/ttd3d_bridge.h": ROOT / "third_party" / "openttd" / "src" / "ttd3d_bridge.h",
     "src/ttd3d_bridge_protocol.h": ROOT / "src" / "ttd3d_bridge_protocol.h",
 }
 UPSTREAM_SOURCE_PATCH = (

@@ -185,6 +185,7 @@ void ATtdPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 void ATtdPlayerController::PlayerTick(float DeltaTime)
 {
     Super::PlayerTick(DeltaTime);
+    if (bQuitConfirmationModalActive) return;
 
     if (ATtdGameWorldActor* WorldActor = GetWorldActor(); WorldActor && WorldActor->IsNativeOpenTTDViewActive())
     {
