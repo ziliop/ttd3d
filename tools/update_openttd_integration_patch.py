@@ -38,8 +38,23 @@ def run_git(args: list[str], *, cwd: Path | None = None, input_bytes: bytes | No
     return result.stdout
 
 
-def nul_paths(data: bytes) -> list[str]:
-    return [part.decode("utf-8") for part in data.split(b"\0") if part]
+def indexed_blobs(repo: Path, prefix: str = "") -> dict[str, str]:
+    args = ["ls-files", "--stage", "-z"]
+    if prefix:
+        args.extend(["--", prefix])
+    files: dict[str, str] = {}
+    for entry in run_git(args, cwd=repo).split(b"\0"):
+        if not entry:
+            continue
+        metadata, raw_path = entry.split(b"\t", 1)
+        mode, blob, stage = metadata.split()
+        path = raw_path.decode("utf-8")
+        if stage != b"0":
+            raise RuntimeError(f"Resolve the unmerged OpenTTD index path first: {path}")
+        if mode not in (b"100644", b"100755"):
+            raise RuntimeError(f"Unsupported Git mode for OpenTTD source: {path}")
+        files[path[len(prefix):]] = blob.decode("ascii")
+    return files
 
 
 def patch_paths(patch: bytes) -> list[str]:
@@ -105,14 +120,13 @@ def main() -> None:
     if dirty:
         raise SystemExit("Pinned OpenTTD baseline must be clean; refusing to generate from a modified source tree")
 
-    tracked = nul_paths(run_git(["-C", str(ROOT), "ls-files", "-z", "--", VENDOR_PREFIX]))
     unstaged = subprocess.run(
         ["git", "-C", str(ROOT), "diff", "--quiet", "--", VENDOR_PREFIX], check=False,
     )
     if unstaged.returncode != 0:
         raise SystemExit("Stage OpenTTD vendor source changes before regenerating the patch; unstaged vendor edits are not used")
-    vendor_paths = sorted(set(tracked))
-    if not vendor_paths:
+    vendor = indexed_blobs(ROOT, VENDOR_PREFIX)
+    if not vendor:
         raise SystemExit(f"No vendored OpenTTD source paths found under {VENDOR_PREFIX}")
 
     with tempfile.TemporaryDirectory(prefix="ttd3d-openttd-patch-") as temporary:
@@ -123,24 +137,20 @@ def main() -> None:
         run_git(["-C", str(checkout), "config", "core.filemode", "false"])
         run_git(["-C", str(checkout), "checkout", "--detach", BASE_COMMIT])
 
-        upstream_paths = set(nul_paths(run_git(["-C", str(checkout), "ls-files", "-z"])))
-        vendor_relative_paths = {path[len(VENDOR_PREFIX):] for path in vendor_paths}
+        upstream = indexed_blobs(checkout)
 
-        # Remove upstream paths intentionally absent from the authoritative
-        # vendored source. These changes then appear as explicit deletions.
-        for relative in sorted(upstream_paths - vendor_relative_paths):
-            target = checkout / relative
-            if target.is_file():
-                target.unlink()
+        # A staged deletion is absent from the vendor index.
+        for relative in sorted(upstream.keys() - vendor.keys()):
+            (checkout / relative).unlink()
 
-        expected: dict[str, bytes | None] = {}
-        for vendor_path in vendor_paths:
-            relative = vendor_path[len(VENDOR_PREFIX):]
+        # The pinned checkout already has the correct bytes for matching blobs.
+        changed: dict[str, bytes] = {}
+        for relative, blob in sorted(vendor.items()):
+            if upstream.get(relative) == blob:
+                continue
+            content = run_git(["cat-file", "blob", blob], cwd=ROOT)
+            changed[relative] = content
             target = checkout / relative
-            # Missing paths are handled by the upstream-minus-index set above.
-            # A failed index read for a listed path is an error, never a deletion.
-            content = run_git(["-C", str(ROOT), "show", ":" + vendor_path])
-            expected[relative] = content
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(content)
 
@@ -160,13 +170,16 @@ def main() -> None:
         subprocess.run(["git", "apply", "-"], cwd=checkout, input=patch, check=True)
         verify_git_apply(checkout, patch, paths, reverse=True)
 
-        for relative, expected_bytes in expected.items():
-            actual_path = checkout / relative
-            if expected_bytes is None:
-                if actual_path.exists():
-                    raise RuntimeError(f"generated patch did not delete {relative}")
-            elif not actual_path.is_file() or actual_path.read_bytes() != expected_bytes:
-                raise RuntimeError(f"generated patch output differs from vendored Git worktree bytes: {relative}")
+        for relative, expected_bytes in changed.items():
+            if (checkout / relative).read_bytes() != expected_bytes:
+                raise RuntimeError(f"generated patch output differs from the staged OpenTTD blob: {relative}")
+
+        run_git(["add", "-A"], cwd=checkout)
+        applied = indexed_blobs(checkout)
+        if applied != vendor:
+            mismatch = next(path for path in sorted(applied.keys() | vendor.keys())
+                            if applied.get(path) != vendor.get(path))
+            raise RuntimeError(f"generated patch does not reproduce the staged OpenTTD tree: {mismatch}")
 
         PATCH.write_bytes(patch)
     print(f"Generated and validated {len(paths)} unique OpenTTD patch sections at {PATCH}")
