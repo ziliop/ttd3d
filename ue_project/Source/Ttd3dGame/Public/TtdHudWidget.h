@@ -123,6 +123,9 @@ private:
     mutable bool bNativeNewGameWorldOptionsInitialized = false;
     mutable bool bNativeNewGameSettingsInitialized = false;
     mutable bool bNativeScenarioRandomTerrain = false;
+    mutable uint8 NativeScenarioLandGenerator = 1;
+    mutable uint8 NativeScenarioSmoothness = 1;
+    mutable uint8 NativeScenarioVariety = 0;
     mutable uint8 NativeScenarioFlatHeight = 1;
     FText GetNativeStatusText() const;
     FText GetNativeFinancesText() const;

@@ -39,6 +39,9 @@ struct FTtdOpenTTDScenarioEditorOptions
 	uint8 MapX = 8;
 	uint8 MapY = 8;
 	uint8 Landscape = 0;
+	uint8 LandGenerator = 1;
+	uint8 Smoothness = 1;
+	uint8 Variety = 2;
 	int32 StartingYear = 1950;
 	uint8 FlatHeight = 1;
 	bool bRandomTerrain = false;
