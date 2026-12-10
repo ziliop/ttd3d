@@ -702,10 +702,10 @@ index f392064..75ec439 100644
  }
 diff --git a/src/ttd3d_bridge.cpp b/src/ttd3d_bridge.cpp
 new file mode 100644
-index 0000000..30f31b8
+index 0000000..2496861
 --- /dev/null
 +++ b/src/ttd3d_bridge.cpp
-@@ -0,0 +1,6580 @@
+@@ -0,0 +1,6581 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -5171,9 +5171,10 @@ index 0000000..30f31b8
 +					if (zone == TropicZone::Desert) out.feature_flags |= Ttd3dBridge::SurfaceDesert;
 +					else if (zone == TropicZone::Rainforest) out.feature_flags |= Ttd3dBridge::SurfaceRainforest;
 +				} else if (_settings_game.game_creation.landscape == LandscapeType::Arctic) {
-+					const uint8_t max_corner_height = std::max({out.corner_north_height, out.corner_east_height,
-+						out.corner_south_height, out.corner_west_height});
-+					if (max_corner_height >= GetSnowLine()) out.feature_flags |= Ttd3dBridge::SurfaceSnow;
++					if (Ttd3dBridge::IsTileAboveSnowLine(out.corner_north_height, out.corner_east_height,
++							out.corner_south_height, out.corner_west_height, GetSnowLine())) {
++						out.feature_flags |= Ttd3dBridge::SurfaceSnow;
++					}
 +				}
 +			}
 +
@@ -7363,10 +7364,10 @@ index 0000000..e6985b6
 +#endif // TTD3D_BRIDGE_H
 diff --git a/src/ttd3d_bridge_protocol.h b/src/ttd3d_bridge_protocol.h
 new file mode 100644
-index 0000000..c245989
+index 0000000..0f85612
 --- /dev/null
 +++ b/src/ttd3d_bridge_protocol.h
-@@ -0,0 +1,1288 @@
+@@ -0,0 +1,1296 @@
 +/*
 + * TTD3D/OpenTTD local snapshot protocol.
 + * This header is included by both the OpenTTD process and the Unreal client.
@@ -7382,9 +7383,9 @@ index 0000000..c245989
 +
 +namespace Ttd3dBridge {
 +
-+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v153";
-+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v153.RequestMutex";
-+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v153.ServerMutex";
++inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v153.ScenarioFixAudit";
++inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v153.ScenarioFixAudit.RequestMutex";
++inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v153.ScenarioFixAudit.ServerMutex";
 +inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
 +inline constexpr uint32_t VERSION = 153;
 +/** request_argument bit used by native build requests that should only quote QueryCost. */
@@ -7428,6 +7429,14 @@ index 0000000..c245989
 +	SurfaceDesert = 0x40,
 +	SurfaceRainforest = 0x80,
 +};
++/** Match OpenTTD's GetTileMaxZ(tile) > GetSnowLine() for leveled structures. */
++[[nodiscard]] inline constexpr bool IsTileAboveSnowLine(
++	uint8_t north, uint8_t east, uint8_t south, uint8_t west, int32_t snow_line) noexcept
++{
++	const auto max_height = [](uint8_t a, uint8_t b) constexpr { return a > b ? a : b; };
++	const uint8_t tile_max_z = max_height(max_height(north, east), max_height(south, west));
++	return static_cast<int32_t>(tile_max_z) > snow_line;
++}
 +inline constexpr uint8_t CLEAR_GROUND_MASK = 0x07;
 +inline constexpr uint8_t CLEAR_DENSITY_SHIFT = 3;
 +inline constexpr uint8_t CLEAR_DENSITY_MASK = 0x18;

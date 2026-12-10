@@ -4463,9 +4463,10 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 					if (zone == TropicZone::Desert) out.feature_flags |= Ttd3dBridge::SurfaceDesert;
 					else if (zone == TropicZone::Rainforest) out.feature_flags |= Ttd3dBridge::SurfaceRainforest;
 				} else if (_settings_game.game_creation.landscape == LandscapeType::Arctic) {
-					const uint8_t max_corner_height = std::max({out.corner_north_height, out.corner_east_height,
-						out.corner_south_height, out.corner_west_height});
-					if (max_corner_height >= GetSnowLine()) out.feature_flags |= Ttd3dBridge::SurfaceSnow;
+					if (Ttd3dBridge::IsTileAboveSnowLine(out.corner_north_height, out.corner_east_height,
+							out.corner_south_height, out.corner_west_height, GetSnowLine())) {
+						out.feature_flags |= Ttd3dBridge::SurfaceSnow;
+					}
 				}
 			}
 
