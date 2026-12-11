@@ -1141,6 +1141,8 @@ def main() -> int:
                         help="Verify native bridge candidates, selected builds and map generation fences.")
     parser.add_argument("--bridge-road-autoconnect-only", action="store_true",
                         help="Verify native bridge approach road/tram selection and separate construction costs.")
+    parser.add_argument("--bridge-road-autoconnect-network-only", action="store_true",
+                        help="Verify hosted bridge completion and rejection of a competitor's tram approach.")
     parser.add_argument("--waypoint-fixture-save", type=Path,
                         help="Write a temporary waypoint fixture save in singleplayer or load it in dedicated mode.")
     parser.add_argument("--map-signs-only", action="store_true",
@@ -1176,6 +1178,17 @@ def main() -> int:
         help="Choose which native scenario transition order the fixture smoke exercises.",
     )
     args = parser.parse_args()
+    if args.bridge_road_autoconnect_network_only:
+        if args.mode != "singleplayer" or any((
+            args.multiplayer_join, args.multiplayer_lobby_fixture, args.multiplayer_host_fixture,
+            args.bridge_chooser_only, args.bridge_road_autoconnect_only, args.file_catalogs_only,
+            args.map_signs_only, args.station_waypoint_labels_only, args.catenary_only,
+            args.town_industry_only, args.canal_only, args.lock_only
+        )):
+            parser.error("--bridge-road-autoconnect-network-only requires its disposable hosted fixture")
+        args.multiplayer_host_fixture = True
+        args.intro_startup = True
+        args.new_game_only = True
     if args.multiplayer_host_fixture and (not args.new_game_only or not args.intro_startup or args.mode != "singleplayer" or args.multiplayer_join):
         parser.error("--multiplayer-host-fixture requires --new-game-only --intro-startup, singleplayer mode, and no --multiplayer-join")
     if args.multiplayer_dedicated_host_check and (args.mode != "dedicated" or args.intro_startup or args.multiplayer_join):
@@ -1419,7 +1432,7 @@ RegisterGS(WaypointFixtureInfo());
 ''', encoding="ascii")
         if mode_index is not None:
             config_text += f"\n[gui]\ntimetable_mode = {mode_index}\n"
-        if args.catenary_only or args.bridge_road_autoconnect_only:
+        if args.catenary_only or args.bridge_road_autoconnect_only or args.bridge_road_autoconnect_network_only:
             # Stock OpenTTD defines the powered ELRL tram type but has no
             # stock tram vehicle or introduction date to unlock it. This
             # private fixture adds only a date to the existing type. It
@@ -1815,6 +1828,8 @@ RegisterGS(WaypointFixtureInfo());
                     host_options = {"custom_town_number": 15, "custom_industry_number": 25,
                                     "custom_terrain_type": 30, "custom_sea_level": 1,
                                     "water_border_preset": 1, "water_borders": 5, "freeform_edges": 1}
+                    if args.bridge_road_autoconnect_network_only:
+                        host_options.update(starting_year=2050, generation_seed=0x1234ABCD)
                     for native_visibility in (0, 1, 2):
                         intro_request(123, x=8, y=8, options=host_options,
                                       host_config=(native_visibility, 8, 4, "TTD3D occupied-port fixture"),
@@ -1956,6 +1971,120 @@ RegisterGS(WaypointFixtureInfo());
                         time.sleep(0.1)
                     if created_host_company is None or created_host_company == original_host_company:
                         raise TimeoutError("OpenTTD did not authoritatively assign the hosted player to its new company")
+                    if args.bridge_road_autoconnect_network_only:
+                        intro_request(1, x=1, y=1, request_width=128, request_height=128)
+                        if not any(row.type == 1 and (row.flags & 0x06) == 0x06
+                                   for row in state.road_types[:state.road_type_count]):
+                            raise RuntimeError("Hosted fixture did not introduce stock tram track")
+                        ground = {(row.x, row.y): row.corner_north_height for row in state.tiles[:state.tile_count]
+                                  if row.tile_type == 0 and row.slope == 0 and row.owner == 16}
+                        for x, y in sorted(ground):
+                            if x < 4 or y < 4:
+                                continue
+                            if all(ground.get((i, y)) == ground[x, y] for i in range(x - 1, x + 7)):
+                                start, end = (x, y), (x + 5, y)
+                                own, foreign = (x - 1, y), (x + 6, y)
+                                break
+                        else:
+                            raise RuntimeError("No clear eight-tile span for hosted bridge approaches")
+
+                        def hosted_tiles() -> dict[tuple[int, int], TileRecord]:
+                            intro_request(1, x=own[0], y=y, request_width=8, request_height=1)
+                            return {(row.x, row.y): TileRecord.from_buffer_copy(row)
+                                    for row in state.tiles[:state.tile_count]}
+
+                        def build_half_tram(point: tuple[int, int]) -> None:
+                            intro_request(4, *point, argument=0x101,
+                                          request_width=point[0], request_height=point[1])
+                            if (state.status, state.command_result, state.command_error) != (4, 1, 0xFFFF):
+                                raise RuntimeError(f"Hosted half-tram failed at {point}: {state.command_error:#x}")
+
+                        def hosted_cash(company: int) -> int:
+                            # Region snapshots update native money and calendar fields. Runtime
+                            # status alone keeps the last published region's financial values.
+                            hosted_tiles()
+                            if not state.company_valid or state.local_company != company:
+                                raise RuntimeError(f"Expected company {company}'s balance, received {state.local_company}")
+                            return int(state.company_money)
+
+                        build_half_tram(foreign)
+                        foreign_cash = hosted_cash(created_host_company)
+                        foreign_date = (state.calendar_year, state.calendar_month, state.calendar_day)
+                        intro_request(120, argument=original_host_company)
+                        wait_for_host_company(original_host_company, "building company join")
+                        build_half_tram(own)
+                        before = hosted_tiles()
+                        for point, owner in ((own, original_host_company), (foreign, created_host_company)):
+                            row = before[point]
+                            if (row.owner, row.road_type, row.road_bits, row.signal_reserved & 0x0F) != (owner, 63, 1, 1):
+                                raise RuntimeError(
+                                    f"Approach {point} must be one NW tram bit owned by {owner}: "
+                                    f"owner={row.owner}, road type={row.road_type}, bits={row.road_bits:#x}"
+                                )
+
+                        intro_request(4, *foreign, argument=0x10100,
+                                      request_width=foreign[0], request_height=foreign[1])
+                        if state.command_result or state.command_error in (0, 0xFFFF):
+                            raise RuntimeError("Native tram command permitted extending a competitor's reversing bit")
+                        owner_error = int(state.command_error)
+                        owner_text = bytes(state.command_error_text).decode("utf-8")
+                        intro_request(4, *own, argument=0x10100, request_width=own[0], request_height=own[1])
+                        if state.command_result != 1 or state.command_cost <= 0:
+                            raise RuntimeError("Could not quote one allowed flat tram bit under the building company")
+                        piece_cost = int(state.command_cost)
+
+                        intro_request(142, *start, argument=0x101, request_width=end[0], request_height=end[1],
+                                      expected_map_generation=host_sign_generation)
+                        if (state.status, state.command_result) != (26, 1) or not 0 < state.bridge_candidate_count <= 13:
+                            raise RuntimeError("Hosted chooser could not produce a native tram bridge selection")
+                        selected = BridgeCandidateRecord.from_buffer_copy(state.bridge_candidates[0])
+                        cash_before = hosted_cash(original_host_company)
+                        intro_request(58, *start, argument=0x101 | (selected.bridge_type << 1),
+                                      request_width=end[0], request_height=end[1],
+                                      expected_map_generation=host_sign_generation)
+                        if (state.status, state.command_result, state.command_error, state.command_cost) != (4, 1, 0xFFFF, selected.cost):
+                            raise RuntimeError(
+                                f"Hosted bridge completion lost the native result: "
+                                f"{state.status}/{state.command_result}/{state.command_error:#x}/{state.command_cost}"
+                            )
+
+                        # The approach road commands are separate network posts, so the
+                        # bridge completes before the network reaches their execution frame.
+                        deadline = time.monotonic() + 10
+                        while time.monotonic() < deadline:
+                            after = hosted_tiles()
+                            if after[own].signal_reserved & 0x0F == 3:
+                                break
+                            time.sleep(0.05)
+                        else:
+                            raise TimeoutError("Hosted bridge callback did not connect its own tram approach")
+                        if tile_record_fields_differ(before[foreign], after[foreign]):
+                            raise RuntimeError("Hosted callback modified the other company's tram approach")
+                        if any(after[point].tile_type != 9 or after[point].owner != original_host_company or
+                               after[point].parent_id != selected.bridge_type for point in (start, end)):
+                            raise RuntimeError("Hosted bridge heads lost the selected type or original company")
+                        if after[own].owner != original_host_company:
+                            raise RuntimeError("Hosted callback constructed the approach under the wrong company")
+                        debit = cash_before - hosted_cash(original_host_company)
+                        if debit != selected.cost + piece_cost:
+                            raise RuntimeError(f"Hosted bridge debited {debit}; expected {selected.cost} + {piece_cost}")
+                        intro_request(120, argument=created_host_company)
+                        wait_for_host_company(created_host_company, "competitor balance check")
+                        foreign_cash_after = hosted_cash(created_host_company)
+                        if foreign_cash_after != foreign_cash:
+                            end_date = (state.calendar_year, state.calendar_month, state.calendar_day)
+                            raise RuntimeError(
+                                f"Adjacent tram owner's balance changed: {foreign_cash} on {foreign_date} "
+                                f"to {foreign_cash_after} on {end_date}; bridge={selected.cost}, "
+                                f"piece={piece_cost}, owner refusal={owner_error:#x} ({owner_text})"
+                            )
+                        print(f"PASS: hosted bridge under company {original_host_company} cost {selected.cost} plus "
+                              f"one approach bit costing {piece_cost}; company {created_host_company}'s approach and cash "
+                              f"were unchanged after native ownership error {owner_error:#x} ({owner_text})")
+                        intro_request(124)
+                        wait_for_mode(0)
+                        return 0
+
                     intro_request(138, x=hosted_sign_id, y=255, filename="Hosted sign", argument=state.sign_revision,
                                   expected_map_generation=host_sign_generation)
                     if state.status != 4 or state.command_result != 1:
