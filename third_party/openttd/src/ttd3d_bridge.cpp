@@ -81,6 +81,7 @@ extern void TTD3DSetScenarioEditorRandomLand(bool random_land);
 #include "water_cmd.h"
 #include "ship_cmd.h"
 #include "terraform_cmd.h"
+#include "tunnelbridge.h"
 #include "tunnelbridge_cmd.h"
 #include "tunnelbridge_map.h"
 #include "bridge.h"
@@ -1796,53 +1797,149 @@ void ProcessBuildTunnelCommand(int32_t sequence) noexcept
 	PublishCommandResponse(sequence);
 }
 
-void ProcessBuildBridgeCommand(int32_t sequence) noexcept
+struct BridgeRequestGeometry {
+	TileIndex start;
+	TileIndex end;
+	TransportType transport;
+	RailType rail_type;
+	RoadType road_type;
+};
+
+bool DecodeBridgeRequest(BridgeRequestGeometry &geometry) noexcept
 {
 	const int32_t start_x = shared_state->request_x;
 	const int32_t start_y = shared_state->request_y;
-	const int32_t end_x = static_cast<int32_t>(shared_state->request_width);
-	const int32_t end_y = static_cast<int32_t>(shared_state->request_height);
+	const uint32_t end_x = shared_state->request_width;
+	const uint32_t end_y = shared_state->request_height;
 	const uint32_t packed = shared_state->request_argument;
 	const bool road = (packed & 1u) != 0;
-	const BridgeType bridge_type = (packed >> 1) & 0x7Fu;
-	const uint32_t type_value = (packed >> 8) & 0xFFu;
-	const bool quote_only = (packed & Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY) != 0;
+	const uint32_t type = (packed >> 8) & 0xFFu;
+	if (start_x < 0 || start_y < 0 || static_cast<uint32_t>(start_x) >= Map::SizeX() ||
+		static_cast<uint32_t>(start_y) >= Map::SizeY() || end_x >= Map::SizeX() || end_y >= Map::SizeY() ||
+		type >= static_cast<uint32_t>(road ? ROADTYPE_END : RAILTYPE_END)) return false;
+
+	geometry.start = TileXY(static_cast<uint32_t>(start_x), static_cast<uint32_t>(start_y));
+	geometry.end = TileXY(end_x, end_y);
+	geometry.transport = road ? TransportType::Road : TransportType::Rail;
+	geometry.rail_type = road ? INVALID_RAILTYPE : RailType{static_cast<uint8_t>(type)};
+	geometry.road_type = road ? static_cast<RoadType>(type) : INVALID_ROADTYPE;
+	return true;
+}
+
+void PrepareBridgeResponse(Ttd3dBridge::Status status) noexcept
+{
+	shared_state->bridge_candidate_count = 0;
 	shared_state->command_result = 0;
 	shared_state->command_cost = 0;
 	shared_state->command_error = INVALID_STRING_ID.base();
 	shared_state->command_extra_error = INVALID_STRING_ID.base();
-	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+	shared_state->status = static_cast<uint32_t>(status);
+	SetCommandErrorText(INVALID_STRING_ID, INVALID_STRING_ID);
+}
+
+bool CanHandleBridgeRequest(int32_t sequence) noexcept
+{
 	if (_networking && _network_dedicated) {
 		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+	} else if (shared_state->request_expected_map_generation == 0 ||
+			shared_state->request_expected_map_generation != map_generation) {
+		shared_state->command_error = Ttd3dBridge::BRIDGE_MAP_CHANGED;
+	} else if (_game_mode == GameMode::Editor || (_game_mode == GameMode::Normal && Company::IsValidID(_local_company))) {
+		return true;
+	} else {
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+	}
+	PublishCommandResponse(sequence);
+	return false;
+}
+
+void CopyBridgeQuoteResult(CommandCost &result) noexcept
+{
+	shared_state->command_result = result.Succeeded() ? 1u : 0u;
+	shared_state->command_cost = static_cast<int64_t>(result.GetCost());
+	shared_state->command_error = result.GetErrorMessage().base();
+	shared_state->command_extra_error = result.GetExtraErrorMessage().base();
+	SetCommandErrorText(result.GetErrorMessage(), result.GetExtraErrorMessage());
+	if (!result.GetEncodedMessage().empty()) {
+		CopyUtf8Text(shared_state->command_error_text, StripOpenTTDControlCodes(result.GetEncodedMessage().GetDecodedString()));
+	}
+}
+
+void PublishBridgeCandidates(int32_t sequence) noexcept
+{
+	static_assert(MAX_BRIDGES == Ttd3dBridge::MAX_BRIDGE_CANDIDATES);
+	PrepareBridgeResponse(Ttd3dBridge::Status::BridgeCandidatesReady);
+	if (!CanHandleBridgeRequest(sequence)) return;
+
+	BridgeRequestGeometry geometry{};
+	if ((shared_state->request_argument & ~0xFF01u) != 0 || !DecodeBridgeRequest(geometry)) {
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
 		PublishCommandResponse(sequence);
 		return;
 	}
-	if (Map::SizeX() != 0 && Map::SizeY() != 0 && start_x >= 0 && start_y >= 0 && end_x >= 0 && end_y >= 0 &&
-		static_cast<uint32_t>(start_x) < Map::SizeX() && static_cast<uint32_t>(start_y) < Map::SizeY() &&
-		static_cast<uint32_t>(end_x) < Map::SizeX() && static_cast<uint32_t>(end_y) < Map::SizeY() && bridge_type < MAX_BRIDGES && type_value < static_cast<uint32_t>(road ? ROADTYPE_END : RAILTYPE_END) &&
-		(start_x == end_x || start_y == end_y)) {
-		const TileIndex start_tile = TileXY(static_cast<uint32_t>(start_x), static_cast<uint32_t>(start_y));
-		const TileIndex end_tile = TileXY(static_cast<uint32_t>(end_x), static_cast<uint32_t>(end_y));
-		const TransportType transport = road ? TransportType::Road : TransportType::Rail;
-		const RailType rail_type{static_cast<uint8_t>(road ? 0 : type_value)};
-		const RoadType road_type = static_cast<RoadType>(road ? type_value : 0);
-		const CommandCost estimate = Command<Commands::BuildBridge>::Do(DoCommandFlag::QueryCost,
-			end_tile, start_tile, transport, bridge_type, rail_type, road_type);
-		if (quote_only) {
-			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
-			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
-			if (estimate.Failed()) { shared_state->command_error = estimate.GetErrorMessage().base(); shared_state->command_extra_error = estimate.GetExtraErrorMessage().base(); }
-			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
-			PublishCommandResponse(sequence);
-			return;
-		}
-		PostNativeCommand(sequence, estimate, [&](auto callback) {
-			return Command<Commands::BuildBridge>::Post(callback, end_tile, start_tile, transport,
-				bridge_type, rail_type, road_type);
-		});
-		return;
+
+	std::vector<BridgeBuildCandidate> candidates;
+	CommandCost estimate = QueryBridgeBuildCandidates(geometry.start, geometry.end, geometry.transport,
+		geometry.rail_type, geometry.road_type, candidates);
+	CopyBridgeQuoteResult(estimate);
+	for (const auto &candidate : candidates) {
+		auto &out = shared_state->bridge_candidates[shared_state->bridge_candidate_count++];
+		out = {};
+		out.cost = static_cast<int64_t>(candidate.cost);
+		out.speed = candidate.spec->speed;
+		out.bridge_type = static_cast<uint8_t>(candidate.index);
+		out.flags = _game_mode == GameMode::Editor ? 0 : Ttd3dBridge::BRIDGE_CANDIDATE_SHOW_COST;
+		CopyUtf8Text(out.name, StripOpenTTDControlCodes(GetString(candidate.spec->material)));
+		CopyUtf8Text(out.display_text, StripOpenTTDControlCodes(GetBridgeBuildCandidateText(candidate, geometry.transport)));
 	}
 	PublishCommandResponse(sequence);
+}
+
+void ProcessBuildBridgeCommand(int32_t sequence) noexcept
+{
+	const uint32_t packed = shared_state->request_argument;
+	const BridgeType bridge_type = (packed >> 1) & 0x7Fu;
+	PrepareBridgeResponse(Ttd3dBridge::Status::CommandComplete);
+	if (!CanHandleBridgeRequest(sequence)) return;
+
+	BridgeRequestGeometry geometry{};
+	if (bridge_type >= MAX_BRIDGES || (packed & ~(0xFFFFu | Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY)) != 0 ||
+		!DecodeBridgeRequest(geometry)) {
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		PublishCommandResponse(sequence);
+		return;
+	}
+
+	if ((packed & Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY) != 0) {
+		std::vector<BridgeBuildCandidate> candidates;
+		CommandCost estimate = QueryBridgeBuildCandidates(geometry.start, geometry.end, geometry.transport,
+			geometry.rail_type, geometry.road_type, candidates);
+		if (estimate.Succeeded()) {
+			const uint span = GetTunnelBridgeLength(geometry.start, geometry.end);
+			estimate = CheckBridgeAvailability(bridge_type, span);
+			if (estimate.Succeeded()) {
+				const auto selected = std::ranges::find(candidates, bridge_type, &BridgeBuildCandidate::index);
+				assert(selected != candidates.end());
+				estimate = CommandCost(ExpensesType::Construction, selected->cost);
+			}
+		}
+		CopyBridgeQuoteResult(estimate);
+		PublishCommandResponse(sequence);
+		return;
+	}
+
+	CommandCost estimate = Command<Commands::BuildBridge>::Do(
+		CommandFlagsToDCFlags(GetCommandFlags<Commands::BuildBridge>()), geometry.end, geometry.start,
+		geometry.transport, bridge_type, geometry.rail_type, geometry.road_type);
+	if (estimate.Failed()) {
+		CopyBridgeQuoteResult(estimate);
+		PublishCommandResponse(sequence);
+		return;
+	}
+	PostNativeCommand(sequence, estimate, [&](auto callback) {
+		return Command<Commands::BuildBridge>::Post(STR_ERROR_CAN_T_BUILD_BRIDGE_HERE, callback, geometry.end, geometry.start,
+			geometry.transport, bridge_type, geometry.rail_type, geometry.road_type);
+	});
 }
 
 void ProcessFoundTownCommand(int32_t sequence) noexcept
@@ -5725,7 +5822,7 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 
 } // namespace
 
-void OnCommandComplete(Commands, const CommandCost &result, TileIndex)
+void OnCommandComplete(Commands command, const CommandCost &result, TileIndex tile)
 {
 	if (shared_state == nullptr || active_command_sequence == 0) return;
 	const int32_t sequence = active_command_sequence;
@@ -5733,6 +5830,15 @@ void OnCommandComplete(Commands, const CommandCost &result, TileIndex)
 	const auto kind = static_cast<Ttd3dBridge::RequestKind>(shared_state->request_kind);
 	if (kind == Ttd3dBridge::RequestKind::PlaceMapSign || kind == Ttd3dBridge::RequestKind::RenameMapSign) {
 		shared_state->sign_revision = map_sign_revision;
+	}
+	if (kind == Ttd3dBridge::RequestKind::BuildBridge && command == Commands::BuildBridge && result.Succeeded() &&
+			std::atomic_ref<int32_t>(shared_state->request_sequence).load(std::memory_order_acquire) == sequence &&
+			shared_state->request_expected_map_generation == map_generation && (!_networking || IsLocalCompany())) {
+		BridgeRequestGeometry geometry{};
+		if (DecodeBridgeRequest(geometry) && geometry.end == tile) {
+			/* Run after the bridge command settles. Separate road posts leave its result and cost intact. */
+			OnBridgeBuilt(geometry.end, geometry.start, geometry.transport, geometry.road_type);
+		}
 	}
 	shared_state->command_result = result.Succeeded() ? 1u : 0u;
 	shared_state->command_cost = static_cast<int64_t>(result.GetCost());
@@ -5843,6 +5949,7 @@ void NetworkCommandComplete(Commands cmd, const CommandCost &result, TileIndex t
 	}
 	if (kind == Ttd3dBridge::RequestKind::RenameMapSign && cmd != Commands::RenameSign) return;
 	if (kind == Ttd3dBridge::RequestKind::RenameWaypoint && cmd != Commands::RenameWaypoint) return;
+	if (kind == Ttd3dBridge::RequestKind::BuildBridge && cmd != Commands::BuildBridge) return;
 	OnCommandComplete(cmd, result, tile);
 }
 
@@ -6018,6 +6125,10 @@ void ProcessRequest() noexcept
 	}
 	shared_state->sign_revision = map_sign_revision;
 	const auto kind = static_cast<Ttd3dBridge::RequestKind>(shared_state->request_kind);
+	if (kind == Ttd3dBridge::RequestKind::QueryBridgeCandidates) {
+		PublishBridgeCandidates(request_sequence);
+		return;
+	}
 	if (kind == Ttd3dBridge::RequestKind::QueryWaypointDetail) {
 		PublishWaypointDetail(request_sequence);
 		return;
