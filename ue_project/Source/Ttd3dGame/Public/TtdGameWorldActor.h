@@ -557,6 +557,17 @@ public:
     bool RequestPlaceNativeMapSign(ttd3d::sim::TileCoord Tile);
     bool RequestRenameNativeMapSign(uint32 SignId, uint32 Revision, const FString& Name, uint8 Colour);
     bool RequestNativeTownDetail(uint32 TownId, bool bForceRefresh = false);
+    bool RequestNativeWaypointDetail(uint32 WaypointId, uint32 VehicleOffset = 0, uint32 VehiclePageSize = 32);
+    bool RequestNativeWaypointRename(uint32 WaypointId, const FString& Name);
+    bool SetNativeSignPresentation(uint8 DisplayOptions, uint8 FacilityOptions);
+    const Ttd3dBridge::WaypointDetailRecord* GetNativeWaypointDetail(uint32 WaypointId) const;
+    const TArray<Ttd3dBridge::VehicleRecord>& GetNativeWaypointVehicles() const { return NativeWaypointVehicles; }
+    uint32 GetNativeWaypointVehicleTotalCount() const { return NativeWaypointVehicleTotalCount; }
+    uint32 GetNativeWaypointVehicleOffset() const { return NativeWaypointVehicleOffset; }
+    uint32 GetNativeWaypointVehicleRevision() const { return NativeWaypointVehicleRevision; }
+    bool IsNativeWaypointDetailPending() const { return bNativeWaypointDetailPending; }
+    void SetNativeWaypointCatchment(uint32 WaypointId, bool bVisible);
+    bool IsNativeWaypointCatchmentVisible(uint32 WaypointId) const { return NativeWaypointCatchmentId == WaypointId; }
     bool RequestNativeIndustryDetail(uint32 IndustryId, bool bForceRefresh = false);
     bool RequestNativeTownAction(uint32 TownId, uint8 Action, bool bQuoteOnly = false);
     bool RequestNativeTownRename(uint32 TownId, const FString& Name);
@@ -731,6 +742,27 @@ private:
     Ttd3dBridge::TownDetailRecord NativeTownDetail{};
     uint32 NativeTownAuthorityZoneTownId = UINT32_MAX;
     uint32 NativeTownCatchmentTownId = UINT32_MAX;
+    uint32 NativeWaypointCatchmentId = UINT32_MAX;
+    Ttd3dBridge::WaypointDetailRecord NativeWaypointDetail{};
+    uint32 NativeWaypointDetailId = UINT32_MAX;
+    uint32 NativeWaypointDetailRequestedId = UINT32_MAX;
+    uint32 NativeWaypointDetailRequestedOffset = 0;
+    uint32 NativeWaypointDetailRequestedPageSize = 0;
+    uint32 NativeWaypointDetailRequestedVehicleRevision = 0;
+    uint32 NativeWaypointDetailExpectedMapGeneration = 0;
+    uint32 NativeWaypointDetailExpectedServerEpoch = 0;
+    bool bNativeWaypointDetailPending = false;
+    bool bNativeWaypointDetailRequestInFlight = false;
+    uint32 NativeWaypointDetailInFlightId = UINT32_MAX;
+    uint32 NativeWaypointDetailInFlightOffset = 0;
+    uint32 NativeWaypointDetailInFlightPageSize = 0;
+    uint32 NativeWaypointDetailInFlightMapGeneration = 0;
+    uint32 NativeWaypointDetailInFlightServerEpoch = 0;
+    uint32 NativeWaypointDetailInFlightVehicleRevision = 0;
+    TArray<Ttd3dBridge::VehicleRecord> NativeWaypointVehicles;
+    uint32 NativeWaypointVehicleTotalCount = 0;
+    uint32 NativeWaypointVehicleOffset = 0;
+    uint32 NativeWaypointVehicleRevision = 0;
     uint32 NativeMapOverviewAuthorityTownId = UINT32_MAX;
     uint32 NativeMapOverviewRequestedTownId = UINT32_MAX;
     uint32 NativeMapOverviewRequestedGeneration = 0;

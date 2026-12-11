@@ -39,6 +39,33 @@ bool FTtd3dNativeSnapshotMapGenerationPublicationTest::RunTest(const FString& Pa
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FTtd3dNativeSignPresentationSnapshotPublicationTest,
+	"Ttd3d.NativeSnapshot.SignPresentationPublication",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTtd3dNativeSignPresentationSnapshotPublicationTest::RunTest(const FString& Parameters)
+{
+	FTtdOpenTTDRegionSnapshot Consolidated{};
+	FTtdOpenTTDRegionSnapshot LatestChunk{};
+	LatestChunk.NativeSignPresentation.display_options = Ttd3dBridge::LABEL_DISPLAY_STATION |
+		Ttd3dBridge::LABEL_DISPLAY_WAYPOINT | Ttd3dBridge::LABEL_DISPLAY_COMPETITOR;
+	LatestChunk.NativeSignPresentation.facility_display_options = Ttd3dBridge::LABEL_STATION_FACILITY_GHOST | 0x01;
+	LatestChunk.NativeSignPresentation.company_colours[3] = {0xAABBCCDDu, 0x10293847u};
+	LatestChunk.NativeSignPresentation.neutral_colour = {0x55667788u, 0x99AABBCCu};
+
+	TtdNativeSnapshotPublication::ApplyNativeSignPresentation(Consolidated, LatestChunk);
+	TestEqual(TEXT("Regular chunk aggregation preserves native station and waypoint options"),
+		Consolidated.NativeSignPresentation.display_options, LatestChunk.NativeSignPresentation.display_options);
+	TestEqual(TEXT("Regular chunk aggregation preserves the complete station facility mask"),
+		Consolidated.NativeSignPresentation.facility_display_options, LatestChunk.NativeSignPresentation.facility_display_options);
+	TestEqual(TEXT("Regular chunk aggregation preserves native company label colours"),
+		Consolidated.NativeSignPresentation.company_colours[3].frame_rgba, 0xAABBCCDDu);
+	TestEqual(TEXT("Regular chunk aggregation preserves neutral transparent text colour"),
+		Consolidated.NativeSignPresentation.neutral_colour.text_rgba, 0x99AABBCCu);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
     FTtd3dPlayableSmokeTest,
     "Ttd3d.PlayableSmoke",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -252,5 +279,20 @@ bool FTtd3dNativeTownRenameResultTargetTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Unrelated result does not acquire a town target id"),
 		Ttd3dNativeCommandTargetEntityId(Ttd3dBridge::RequestKind::BuildSingleRail, TownId),
 		UINT32_MAX);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FTtd3dNativeWaypointRenameResultTargetTest,
+    "Ttd3d.OpenTTD.WaypointRenameResultTarget",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTtd3dNativeWaypointRenameResultTargetTest::RunTest(const FString& Parameters)
+{
+	constexpr uint32 WaypointId = 91;
+	TestEqual(TEXT("Waypoint rename result uses the explicit StationID request field"),
+		Ttd3dNativeCommandTargetEntityId(Ttd3dBridge::RequestKind::RenameWaypoint, 0, WaypointId), WaypointId);
+	TestEqual(TEXT("Invalid waypoint rename result retains the invalid target"),
+		Ttd3dNativeCommandTargetEntityId(Ttd3dBridge::RequestKind::RenameWaypoint, 0, UINT32_MAX), UINT32_MAX);
 	return true;
 }

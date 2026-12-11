@@ -6,7 +6,8 @@
 
 /** Format OpenTTD's host invite-code lifecycle for the multiplayer HUD. */
 FText Ttd3dNativeHostInviteCodeStatusText(uint8 CodeState, const FString& InviteCode);
-uint32 Ttd3dNativeCommandTargetEntityId(Ttd3dBridge::RequestKind Kind, int32 RequestX);
+uint32 Ttd3dNativeCommandTargetEntityId(Ttd3dBridge::RequestKind Kind, int32 RequestX,
+	uint32 RequestStationId = UINT32_MAX);
 
 struct FTtdOpenTTDNewGameOptions
 {
@@ -84,6 +85,7 @@ struct FTtdOpenTTDRegionSnapshot
 	uint16 CustomIndustryNumber = 25;
 	uint32 GenerationSeed = 0;
 	uint8 NativeGameMode = 0; // OpenTTD GameMode: Menu, Normal, Editor, Bootstrap.
+	Ttd3dBridge::NativeSignPresentationRecord NativeSignPresentation{};
 	bool bNativeNetworking = false;
 	bool bNativeNetworkServer = false;
 	uint8 NativeHostState = 0;
@@ -381,6 +383,10 @@ public:
 	bool RequestPlaceMapSign(int32 X, int32 Y, uint32 ExpectedMapGeneration);
 	bool RequestRenameMapSign(uint32 SignId, const FString& Name, uint8 Colour, uint32 Revision, uint32 ExpectedMapGeneration);
 	bool RequestTownDetail(uint32 TownId);
+	bool RequestWaypointDetail(uint32 WaypointId, uint32 VehicleOffset, uint32 VehiclePageSize,
+		uint32 VehicleRevision, uint32 ExpectedMapGeneration);
+	bool RequestRenameWaypoint(uint32 WaypointId, const FString& Name, uint32 ExpectedMapGeneration);
+	bool RequestNativeSignPresentation(uint8 DisplayOptions, uint8 FacilityOptions, uint32 ExpectedMapGeneration);
 	bool RequestIndustryDetail(uint32 IndustryId);
 	bool RequestDoTownAction(uint32 TownId, uint8 Action, bool bQuoteOnly = false);
 	bool RequestRenameTown(uint32 TownId, const FString& Name);
@@ -447,6 +453,9 @@ public:
 		TArray<Ttd3dBridge::NativeEntityRecord>& OutCandidates);
 	bool TryConsumeMapSignPage(FTtdOpenTTDMapSignPage& OutPage);
 	bool TryConsumeTownDetail(Ttd3dBridge::TownDetailRecord& OutDetail);
+	bool TryConsumeWaypointDetail(Ttd3dBridge::WaypointDetailRecord& OutDetail,
+		uint32& OutVehicleTotalCount, uint32& OutVehicleOffset, uint32& OutVehicleRevision,
+		TArray<Ttd3dBridge::VehicleRecord>& OutVehicles);
 	bool TryConsumeIndustryDetail(Ttd3dBridge::IndustryDetailRecord& OutDetail);
 	bool TryConsumeObjectSpecs(uint32& OutRegisteredCount, uint32& OutAvailableCount, uint32& OutOffset,
 		bool& bOutTruncated, TArray<Ttd3dBridge::ObjectSpecRecord>& OutSpecs);
