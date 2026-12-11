@@ -249,6 +249,9 @@ protected:
     void HandleRightClick();
 
 private:
+#if WITH_DEV_AUTOMATION_TESTS
+    friend class FTtdNativeHotkeyEscapeFenceTest;
+#endif
     ttd3d::presentation::NativeNewsAlertQueue<FTtdNativeNewsAlert> NativeNewsAlertQueue;
     TArray<Ttd3dBridge::NewsRecord> NativeNewsKnownItems;
     Ttd3dBridge::NewsRecord NativeNewsAlertItem{};

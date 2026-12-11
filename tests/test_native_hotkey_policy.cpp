@@ -328,7 +328,30 @@ TEST_CASE("Slate-handled Esc consumption fence prevents double-fire and never st
     CHECK(ResolveNativeHotkey(ctx, NativeHotkeyKey::Escape, {}, tick4_suppressed) ==
           NativeHotkeyAction::ToggleGameMenu);
 
-    // Sequence 3: Session closed/reset clears any pending fence state cleanly.
+    // Sequence 3: Map-generation baseline change before that tick's hotkey pass
+    // does not erase Slate consumption; that tick still suppresses duplicate Esc
+    // and the next tick's physical Esc is not stranded.
+    fence.MarkEscapeConsumedBySlate();
+    // Simulate map-generation baseline update (must NOT call fence.Reset()).
+    REQUIRE(fence.IsEscapeConsumedBySlate());
+    const bool post_mapgen_tick_suppressed = fence.ConsumeEscapeFenceForTick();
+    REQUIRE(post_mapgen_tick_suppressed);
+    CHECK(ResolveNativeHotkey(ctx, NativeHotkeyKey::Escape, {}, post_mapgen_tick_suppressed) ==
+          NativeHotkeyAction::None);
+    const bool next_tick_suppressed = fence.ConsumeEscapeFenceForTick();
+    REQUIRE_FALSE(next_tick_suppressed);
+    CHECK(ResolveNativeHotkey(ctx, NativeHotkeyKey::Escape, {}, next_tick_suppressed) ==
+          NativeHotkeyAction::ToggleGameMenu);
+
+    // Sequence 4: Quit-modal early return still consumes/clears the fence so
+    // dismissing the modal never strands the next physical Esc press.
+    fence.MarkEscapeConsumedBySlate();
+    (void)fence.ConsumeEscapeFenceForTick();
+    CHECK_FALSE(fence.IsEscapeConsumedBySlate());
+    CHECK(ResolveNativeHotkey(ctx, NativeHotkeyKey::Escape, {}, fence.ConsumeEscapeFenceForTick()) ==
+          NativeHotkeyAction::ToggleGameMenu);
+
+    // Sequence 5: Lifecycle reset (EndPlay / viewport mode transition) clears pending fence cleanly.
     fence.MarkEscapeConsumedBySlate();
     REQUIRE(fence.IsEscapeConsumedBySlate());
     fence.Reset();

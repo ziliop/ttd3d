@@ -278,7 +278,7 @@ void ATtdPlayerController::PlayerTick(float DeltaTime)
     UpdateNativeFastForwardTabKey(DeltaTime);
     if (bQuitConfirmationModalActive)
     {
-        NativeHotkeyFence.ConsumeEscapeFenceForTick();
+        (void)NativeHotkeyFence.ConsumeEscapeFenceForTick();
         return;
     }
 
@@ -309,7 +309,6 @@ void ATtdPlayerController::PlayerTick(float DeltaTime)
             bShowNativeNewsAlert = false;
             NativeNewsAlertQueue.Clear();
             NativeNewsAlertItem = {};
-            NativeHotkeyFence.Reset();
         }
         else if (Snapshot.MapGeneration != 0)
         {
@@ -744,7 +743,10 @@ void ATtdPlayerController::OpenNativeFileDialog(uint8 FileType, bool bEditScenar
 
 void ATtdPlayerController::SetNativeOpenTTDViewportMode(bool bEnabled)
 {
-    NativeHotkeyFence.Reset();
+    if (bNativeOpenTTDViewportMode != bEnabled)
+    {
+        NativeHotkeyFence.Reset();
+    }
     bNativeOpenTTDViewportMode = bEnabled;
     if (HudWidget.IsValid())
     {

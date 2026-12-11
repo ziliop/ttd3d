@@ -1684,12 +1684,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         else if (CommandResult.Kind == Ttd3dBridge::RequestKind::PlaceMapSign ||
             CommandResult.Kind == Ttd3dBridge::RequestKind::RenameMapSign)
         {
-            const FString PreviousToast = LastToastMessage;
             CompleteNativeMapSignCommand(CommandResult);
-            if (!CommandResult.bSucceeded && LastToastMessage != PreviousToast && !LastToastMessage.IsEmpty())
-            {
-                bLastToastIsNativeError = true;
-            }
         }
         else if (CommandResult.Kind == Ttd3dBridge::RequestKind::RenameTown)
         {

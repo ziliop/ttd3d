@@ -657,6 +657,8 @@ protected:
 private:
 #if WITH_DEV_AUTOMATION_TESTS
     friend class FTtdNativeRoadVehiclePresentationSyncTest;
+    friend class FTtdNativeHotkeyErrorPresentationTest;
+    friend class FTtdNativeHotkeyEscapeFenceTest;
 #endif
     void RebuildNativeReservationMesh();
 
