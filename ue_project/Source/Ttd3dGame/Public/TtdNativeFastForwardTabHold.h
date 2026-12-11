@@ -17,10 +17,13 @@ struct FTtdNativeFastForwardTabHold
 
     bool IsActive() const { return bHeld || bReleasePending; }
     bool IsHeld() const { return bHeld; }
+    bool IsReleasePending() const { return bReleasePending; }
 
-    bool CompleteReleaseIfConverged(bool bNativeNormal, bool bRequestOutstanding, bool bQueuedSpeedAction)
+    bool CompleteReleaseIfConverged(bool bNativeNormal, bool bRequestOutstanding, bool bQueuedSpeedAction,
+        bool bRequiresAcknowledgedCorrection = false)
     {
-        if (!bReleasePending || !bNativeNormal || bRequestOutstanding || bQueuedSpeedAction) return false;
+        if (!bReleasePending || !bNativeNormal || bRequestOutstanding || bQueuedSpeedAction ||
+            bRequiresAcknowledgedCorrection) return false;
         bReleasePending = false;
         return true;
     }

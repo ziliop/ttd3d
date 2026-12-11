@@ -13,6 +13,8 @@
 #include "sim_core/SimulationEngine.hpp"
 #include "TtdOpenTTDClient.h"
 #include "TtdNativeFastForwardTabHold.h"
+#include "TtdNativeFastForwardRequestState.h"
+#include "TtdNativeFastForwardReleaseFence.h"
 #include "TtdNativeTransparency.h"
 #include "TtdNativeMapSignRequest.h"
 
@@ -636,6 +638,7 @@ private:
         uint32 TownRenameId = UINT32_MAX;
         TFunction<void()> OnDiscard;
         bool bFastForwardState = false;
+        bool bFastForwardRequestedState = false;
     };
 
     struct FNativeVehiclePresentation
@@ -650,10 +653,10 @@ private:
 
     bool QueueNativeAction(TFunction<bool()>&& Submit, const FString& SuccessMessage,
         const FString& FailureMessage = TEXT("OpenTTD could not accept the queued action."), uint32 TownRenameId = UINT32_MAX,
-        TFunction<void()> OnDiscard = {}, bool bFastForwardState = false);
+        TFunction<void()> OnDiscard = {}, bool bFastForwardState = false, bool bFastForwardRequestedState = false);
     bool SubmitOrQueueNativeAction(TFunction<bool()>&& Submit, const FString& SuccessMessage,
         const FString& FailureMessage, uint32 TownRenameId = UINT32_MAX,
-        TFunction<void()> OnDiscard = {}, bool bFastForwardState = false);
+        TFunction<void()> OnDiscard = {}, bool bFastForwardState = false, bool bFastForwardRequestedState = false);
     bool DispatchPendingNativeAction(float DeltaTime);
     void InvalidateNativeOpenTTDSession(const FString& Reason);
     void ResetNativeMapSigns();
@@ -779,9 +782,9 @@ private:
     uint8 PendingOverwriteSavegameFileType = UINT8_MAX;
     TMap<FIntPoint, FTtdOpenTTDRegionSnapshot> NativeChunkCache;
     TArray<FPendingNativeAction> PendingNativeActions;
-    bool bNativeFastForwardRequestedStateValid = false;
-    bool bNativeFastForwardRequestedState = false;
+    FTtdNativeFastForwardRequestState NativeFastForwardRequestState;
     FTtdNativeFastForwardTabHold NativeFastForwardTabHold;
+    FTtdNativeFastForwardReleaseFence NativeFastForwardReleaseFence;
     ttd3d::sim::TileCoord NativeWaypointPreviewTile{};
     uint8 NativeWaypointPreviewAxis = 0;
     uint8 NativeWaypointPreviewTrackCount = 0;
