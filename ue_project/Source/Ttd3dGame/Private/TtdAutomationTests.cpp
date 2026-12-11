@@ -4,6 +4,10 @@
 #include "TtdGameWorldActor.h"
 #include "TtdOpenTTDClient.h"
 #include "TtdNativeSnapshotPublication.h"
+#include "TtdNativeFastForwardTabHold.h"
+#include "TtdNativeFastForwardRequestState.h"
+#include "TtdNativeFastForwardReleaseFence.h"
+#include "TtdNativeCommandTimeout.h"
 
 #include "presentation_3d/ProceduralModels.hpp"
 #include "presentation_3d/StationPropRenderer.hpp"
@@ -294,5 +298,101 @@ bool FTtd3dNativeWaypointRenameResultTargetTest::RunTest(const FString& Paramete
 		Ttd3dNativeCommandTargetEntityId(Ttd3dBridge::RequestKind::RenameWaypoint, 0, WaypointId), WaypointId);
 	TestEqual(TEXT("Invalid waypoint rename result retains the invalid target"),
 		Ttd3dNativeCommandTargetEntityId(Ttd3dBridge::RequestKind::RenameWaypoint, 0, UINT32_MAX), UINT32_MAX);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FTtd3dNativeFastForwardTabReleaseRetryTest,
+	"Ttd3d.OpenTTD.FastForwardTabReleaseRetry",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTtd3dNativeFastForwardTabReleaseRetryTest::RunTest(const FString& Parameters)
+{
+	FTtdNativeFastForwardTabHold Hold;
+	FTtdNativeFastForwardRequestState RequestState;
+	FTtdNativeFastForwardReleaseFence ReleaseFence;
+	FTtdNativeCommandTimeoutEvent TimeoutEvent;
+	TestFalse(TEXT("A matching completed response is not expired"), Ttd3dNativeCommandShouldExpire(
+		Ttd3dBridge::RequestKind::SetFastForward, 6.0, true));
+	TestTrue(TEXT("A submitted speed request expires after five seconds without its result"), Ttd3dNativeCommandShouldExpire(
+		Ttd3dBridge::RequestKind::SetFastForward, 5.01, false));
+	TestFalse(TEXT("Confirmed quit remains exempt from command timeout"), Ttd3dNativeCommandShouldExpire(
+		Ttd3dBridge::RequestKind::ConfirmedQuit, 600.0, false));
+	Hold.BeginHold();
+	ReleaseFence.BeginHold();
+	TestTrue(TEXT("Tab hold records active intent"), Hold.IsActive() && Hold.IsHeld());
+
+	RequestState.TrackSubmitted(42, 7, true);
+	TestTrue(TEXT("Submitted fast request is cached"), RequestState.IsRequested(true));
+	TestTrue(TEXT("Submitted fast-on is fenced until acknowledged normal release"),
+		RequestState.IsSubmitted(42, 7, true) && ReleaseFence.RequiresAcknowledgedNormalSpeed());
+	TimeoutEvent.Record(Ttd3dBridge::RequestKind::SetFastForward, 42, 7);
+	Ttd3dBridge::RequestKind TimedOutKind = Ttd3dBridge::RequestKind::None;
+	int32 TimedOutSequence = 0;
+	uint32 TimedOutEpoch = 0;
+	TestTrue(TEXT("Client timeout event is produced for the submitted fast request"),
+		TimeoutEvent.Consume(TimedOutKind, TimedOutSequence, TimedOutEpoch));
+	TestTrue(TEXT("Timeout event retains request kind"), TimedOutKind == Ttd3dBridge::RequestKind::SetFastForward);
+	TestTrue(TEXT("Timeout of exact submitted request invalidates cached fast intent"),
+		RequestState.Timeout(TimedOutSequence, TimedOutEpoch));
+	TestFalse(TEXT("Timed out request is no longer considered submitted"), RequestState.IsRequested(true));
+	TestTrue(TEXT("Submitted timeout while held preserves active intent"), Hold.IsActive() && Hold.IsHeld());
+	Hold.BeginRelease();
+	TestFalse(TEXT("Old normal snapshot cannot complete release after submitted fast-on timed out"),
+		Hold.CompleteReleaseIfConverged(true, false, false, ReleaseFence.RequiresAcknowledgedNormalSpeed()));
+	TestFalse(TEXT("Queued fast-on drain blocks release while its correction fence is set"),
+		Hold.CompleteReleaseIfConverged(true, false, true, ReleaseFence.RequiresAcknowledgedNormalSpeed()));
+	TestFalse(TEXT("A stale timeout cannot invalidate the current request"), RequestState.Timeout(41, 7));
+	TestFalse(TEXT("Timeout event can only be consumed once"),
+		TimeoutEvent.Consume(TimedOutKind, TimedOutSequence, TimedOutEpoch));
+	TimeoutEvent.Record(Ttd3dBridge::RequestKind::SetPaused, 44, 8);
+	TestFalse(TEXT("Non-speed command timeout does not emit a Tab retry event"),
+		TimeoutEvent.Consume(TimedOutKind, TimedOutSequence, TimedOutEpoch));
+
+	RequestState.TrackSubmitted(43, 7, false);
+	TestFalse(TEXT("Old-session timeout cannot clear new-session release"), RequestState.Timeout(43, 6));
+	TestFalse(TEXT("A corrective normal-speed request stays pending until matching acknowledgement"),
+		Hold.CompleteReleaseIfConverged(true, true, false, ReleaseFence.RequiresAcknowledgedNormalSpeed()));
+	const bool bMatchingNormalCorrection = RequestState.IsSubmitted(43, 7, false);
+	const bool bMatchingNormalAcknowledgement = RequestState.Complete(43, 7, true);
+	TestTrue(TEXT("Matching normal-speed acknowledgement clears request"), bMatchingNormalAcknowledgement);
+	if (bMatchingNormalCorrection && bMatchingNormalAcknowledgement) ReleaseFence.AcknowledgeNormalSpeed();
+	TestTrue(TEXT("Normal release completes only after no older request or queued action"),
+		Hold.CompleteReleaseIfConverged(true, false, false, ReleaseFence.RequiresAcknowledgedNormalSpeed()));
+	TestFalse(TEXT("Completed release is inactive"), Hold.IsActive());
+
+	FTtdNativeFastForwardTabHold SuccessfulHold;
+	FTtdNativeFastForwardRequestState SuccessfulRequest;
+	FTtdNativeFastForwardReleaseFence SuccessfulFence;
+	SuccessfulHold.BeginHold();
+	SuccessfulFence.BeginHold();
+	SuccessfulRequest.TrackSubmitted(50, 9, true);
+	TestTrue(TEXT("Successful fast-on response matches the submitted request"),
+		SuccessfulRequest.Complete(50, 9, true));
+	SuccessfulHold.BeginRelease();
+	TestFalse(TEXT("Successful fast-on still requires off acknowledgement with stale normal snapshot"),
+		SuccessfulHold.CompleteReleaseIfConverged(true, false, false,
+			SuccessfulFence.RequiresAcknowledgedNormalSpeed()));
+	SuccessfulRequest.TrackSubmitted(51, 9, false);
+	TestFalse(TEXT("Release remains pending while corrective normal request is in flight"),
+		SuccessfulHold.CompleteReleaseIfConverged(true, true, false,
+			SuccessfulFence.RequiresAcknowledgedNormalSpeed()));
+	const bool bSuccessfulNormalCorrection = SuccessfulRequest.IsSubmitted(51, 9, false);
+	const bool bSuccessfulNormalAck = SuccessfulRequest.Complete(51, 9, true);
+	if (bSuccessfulNormalCorrection && bSuccessfulNormalAck) SuccessfulFence.AcknowledgeNormalSpeed();
+	TestTrue(TEXT("Successful fast-on hold ends only after acknowledged normal correction"),
+		SuccessfulHold.CompleteReleaseIfConverged(true, false, false,
+			SuccessfulFence.RequiresAcknowledgedNormalSpeed()));
+
+	Hold.BeginHold();
+	ReleaseFence.BeginHold();
+	Hold.BeginRelease();
+	Hold.Cancel();
+	ReleaseFence.Reset();
+	RequestState.TrackSubmitted(44, 8, true);
+	RequestState.Invalidate();
+	TestFalse(TEXT("Map/session reset clears held intent"), Hold.IsActive());
+	TestFalse(TEXT("Map/session reset clears submitted speed state"), RequestState.IsRequested(true));
+	TestFalse(TEXT("Map/session reset clears the release fence"), ReleaseFence.RequiresAcknowledgedNormalSpeed());
 	return true;
 }

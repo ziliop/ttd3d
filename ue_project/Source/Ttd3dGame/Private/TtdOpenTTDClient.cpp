@@ -140,6 +140,7 @@ bool FTtdOpenTTDClient::Connect()
 	if (NextSequence <= 0) NextSequence = 1;
 	OutstandingSequence = 0;
 	OutstandingKind = Ttd3dBridge::RequestKind::None;
+	TimedOutFastForwardCommand.Reset();
 	ConnectedServerEpoch = Candidate->server_epoch;
 	if (ConnectedServerEpoch == 0) { Disconnect(); return false; }
 	return true;
@@ -168,6 +169,7 @@ void FTtdOpenTTDClient::Disconnect()
 #endif
 	OutstandingSequence = 0;
 	OutstandingKind = Ttd3dBridge::RequestKind::None;
+	TimedOutFastForwardCommand.Reset();
 	ConnectedServerEpoch = 0;
 	OutstandingSinceSeconds = 0.0;
 	LastServerPresenceCheckSeconds = -1.0;
@@ -2992,8 +2994,9 @@ bool FTtdOpenTTDClient::TryConsumeCommand(FTtdOpenTTDCommandResult& OutResult)
 	const int32 ResponseSequence = std::atomic_ref<int32>(SharedState->response_sequence).load(std::memory_order_acquire);
 	if (ResponseSequence != OutstandingSequence || SharedState->status != static_cast<uint32>(Ttd3dBridge::Status::CommandComplete))
 	{
-		if (OutstandingKind != Ttd3dBridge::RequestKind::ConfirmedQuit &&
-			FPlatformTime::Seconds() - OutstandingSinceSeconds > 5.0) {
+		if (Ttd3dNativeCommandShouldExpire(OutstandingKind,
+			FPlatformTime::Seconds() - OutstandingSinceSeconds, false)) {
+			TimedOutFastForwardCommand.Record(OutstandingKind, OutstandingSequence, ConnectedServerEpoch);
 			OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None;
 			OutstandingSinceSeconds = 0.0; ReleaseRequestMutex();
 		}
@@ -3069,6 +3072,12 @@ bool FTtdOpenTTDClient::TryConsumeCommand(FTtdOpenTTDCommandResult& OutResult)
 	ReleaseRequestMutex();
 	return true;
 #endif
+}
+
+bool FTtdOpenTTDClient::TryConsumeTimedOutCommand(Ttd3dBridge::RequestKind& OutKind,
+	int32& OutSequence, uint32& OutServerEpoch)
+{
+	return TimedOutFastForwardCommand.Consume(OutKind, OutSequence, OutServerEpoch);
 }
 
 bool FTtdOpenTTDClient::TryConsumeRefitOptions(uint32& OutVehicleId, TArray<Ttd3dBridge::RefitOptionRecord>& OutOptions)
