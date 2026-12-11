@@ -211,6 +211,7 @@ public:
     int32 OpenStationId = -1;
     int32 OpenNativeTownId = -1;
     int32 OpenNativeIndustryId = -1;
+    int32 OpenNativeWaypointId = -1;
     uint8 SelectedNativeTownAction = 0;
     bool bShowNativeTownAuthoritySection = false;
 
@@ -218,6 +219,7 @@ public:
     void OpenNativeTownDetail(uint32 TownId, bool bJumpCamera = true);
     void CloseNativeTownDetail();
     void OpenNativeIndustryDetail(uint32 IndustryId, bool bJumpCamera = true);
+    void OpenNativeWaypointDetail(uint32 WaypointId, bool bJumpCamera = true);
     void JumpCameraToTile(ttd3d::sim::TileCoord Tile);
     bool GetNativeMapViewportOutline(TArray<FVector2D>& OutTilePoints) const;
     FString GetEstimatedToolCostText() const;
@@ -274,6 +276,16 @@ private:
     uint32 NativeRailStationJoinServerEpoch = 0;
     double NativeRailStationJoinRequestStartedSeconds = 0.0;
     TWeakPtr<SWindow> NativeRailStationJoinPickerWindow;
+    TWeakPtr<SWindow> NativeWaypointWindow;
+    uint64 NativeWaypointWindowGeneration = 0;
+    TSharedPtr<class SVerticalBox> NativeWaypointVehicleRows;
+    uint32 NativeWaypointRowsForId = UINT32_MAX;
+    uint32 NativeWaypointRowsRevision = UINT32_MAX;
+    uint32 NativeWaypointRowsOffset = UINT32_MAX;
+    uint32 NativeWaypointRowsTotalCount = UINT32_MAX;
+    int32 NativeWaypointRowsCount = INDEX_NONE;
+    bool bNativeWaypointRowsPending = false;
+    bool bNativeWaypointRowsDetailAvailable = false;
     uint8 NativeRoadAxis = 0;
     uint8 NativeSignalType = 0;
     uint8 NativeSignalVariant = 0;

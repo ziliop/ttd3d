@@ -5415,6 +5415,54 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTransparencyToolbar()
                     ]
                     + SVerticalBox::Slot().AutoHeight()
                     [ Categories ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(4.0f, 8.0f)
+                    [
+                        SNew(SVerticalBox)
+                        + SVerticalBox::Slot().AutoHeight()[SNew(STextBlock).Text(FText::FromString(TEXT("OpenTTD sign display")))]
+                        + SVerticalBox::Slot().AutoHeight()[SNew(SWrapBox)
+                            + SWrapBox::Slot()[SNew(SCheckBox)
+                                .IsChecked_Lambda([World]() { const auto* WA = World(); return WA && (WA->GetNativeOpenTTDSnapshot().NativeSignPresentation.display_options & Ttd3dBridge::LABEL_DISPLAY_TOWN) ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+                                .OnCheckStateChanged_Lambda([World](ECheckBoxState State) { if (auto* WA = World()) { const auto& P = WA->GetNativeOpenTTDSnapshot().NativeSignPresentation; uint8 D = P.display_options; D = State == ECheckBoxState::Checked ? D | Ttd3dBridge::LABEL_DISPLAY_TOWN : D & ~Ttd3dBridge::LABEL_DISPLAY_TOWN; WA->SetNativeSignPresentation(D, P.facility_display_options); } })
+                                [SNew(STextBlock).Text(FText::FromString(TEXT("Towns")))]]
+                            + SWrapBox::Slot()[SNew(SCheckBox)
+                                .IsChecked_Lambda([World]() { const auto* WA = World(); return WA && (WA->GetNativeOpenTTDSnapshot().NativeSignPresentation.display_options & Ttd3dBridge::LABEL_DISPLAY_SIGN) ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+                                .OnCheckStateChanged_Lambda([World](ECheckBoxState State) { if (auto* WA = World()) { const auto& P = WA->GetNativeOpenTTDSnapshot().NativeSignPresentation; uint8 D = P.display_options; D = State == ECheckBoxState::Checked ? D | Ttd3dBridge::LABEL_DISPLAY_SIGN : D & ~Ttd3dBridge::LABEL_DISPLAY_SIGN; WA->SetNativeSignPresentation(D, P.facility_display_options); } })
+                                [SNew(STextBlock).Text(FText::FromString(TEXT("Map signs")))]]
+                            + SWrapBox::Slot()[SNew(SCheckBox)
+                                .IsChecked_Lambda([World]() { const auto* WA = World(); return WA && (WA->GetNativeOpenTTDSnapshot().NativeSignPresentation.display_options & Ttd3dBridge::LABEL_DISPLAY_STATION) ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+                                .OnCheckStateChanged_Lambda([World](ECheckBoxState State) { if (auto* WA = World()) { const auto& P = WA->GetNativeOpenTTDSnapshot().NativeSignPresentation; uint8 D = P.display_options; D = State == ECheckBoxState::Checked ? D | Ttd3dBridge::LABEL_DISPLAY_STATION : D & ~Ttd3dBridge::LABEL_DISPLAY_STATION; WA->SetNativeSignPresentation(D, P.facility_display_options); } })
+                                [SNew(STextBlock).Text(FText::FromString(TEXT("Stations")))]]
+                            + SWrapBox::Slot()[SNew(SCheckBox)
+                                .IsChecked_Lambda([World]() { const auto* WA = World(); return WA && (WA->GetNativeOpenTTDSnapshot().NativeSignPresentation.display_options & Ttd3dBridge::LABEL_DISPLAY_WAYPOINT) ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+                                .OnCheckStateChanged_Lambda([World](ECheckBoxState State) { if (auto* WA = World()) { const auto& P = WA->GetNativeOpenTTDSnapshot().NativeSignPresentation; uint8 D = P.display_options; D = State == ECheckBoxState::Checked ? D | Ttd3dBridge::LABEL_DISPLAY_WAYPOINT : D & ~Ttd3dBridge::LABEL_DISPLAY_WAYPOINT; WA->SetNativeSignPresentation(D, P.facility_display_options); } })
+                                [SNew(STextBlock).Text(FText::FromString(TEXT("Waypoints")))]]
+                            + SWrapBox::Slot()[SNew(SCheckBox)
+                                .IsChecked_Lambda([World]() { const auto* WA = World(); return WA && (WA->GetNativeOpenTTDSnapshot().NativeSignPresentation.display_options & Ttd3dBridge::LABEL_DISPLAY_COMPETITOR) ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+                                .OnCheckStateChanged_Lambda([World](ECheckBoxState State) { if (auto* WA = World()) { const auto& P = WA->GetNativeOpenTTDSnapshot().NativeSignPresentation; uint8 D = P.display_options; D = State == ECheckBoxState::Checked ? D | Ttd3dBridge::LABEL_DISPLAY_COMPETITOR : D & ~Ttd3dBridge::LABEL_DISPLAY_COMPETITOR; WA->SetNativeSignPresentation(D, P.facility_display_options); } })
+                                [SNew(STextBlock).Text(FText::FromString(TEXT("Competitors")))]]
+                        ]
+                        + SVerticalBox::Slot().AutoHeight()[SNew(SWrapBox)
+                            + SWrapBox::Slot()[SNew(STextBlock).Text(FText::FromString(TEXT("Station facilities:")))]
+                            + SWrapBox::Slot()[SNew(SCheckBox)
+                                .IsChecked_Lambda([World]() { const auto* WA = World(); return WA && (WA->GetNativeOpenTTDSnapshot().NativeSignPresentation.facility_display_options & 1u) ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+                                .OnCheckStateChanged_Lambda([World](ECheckBoxState S) { if (auto* WA = World()) { const auto& P = WA->GetNativeOpenTTDSnapshot().NativeSignPresentation; uint8 F = P.facility_display_options; F = S == ECheckBoxState::Checked ? F | 1u : F & ~1u; WA->SetNativeSignPresentation(P.display_options, F); } }) [SNew(STextBlock).Text(FText::FromString(TEXT("Rail")))]]
+                            + SWrapBox::Slot()[SNew(SCheckBox)
+                                .IsChecked_Lambda([World]() { const auto* WA = World(); return WA && (WA->GetNativeOpenTTDSnapshot().NativeSignPresentation.facility_display_options & 2u) ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+                                .OnCheckStateChanged_Lambda([World](ECheckBoxState S) { if (auto* WA = World()) { const auto& P = WA->GetNativeOpenTTDSnapshot().NativeSignPresentation; uint8 F = P.facility_display_options; F = S == ECheckBoxState::Checked ? F | 2u : F & ~2u; WA->SetNativeSignPresentation(P.display_options, F); } }) [SNew(STextBlock).Text(FText::FromString(TEXT("Truck")))]]
+                            + SWrapBox::Slot()[SNew(SCheckBox)
+                                .IsChecked_Lambda([World]() { const auto* WA = World(); return WA && (WA->GetNativeOpenTTDSnapshot().NativeSignPresentation.facility_display_options & 4u) ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+                                .OnCheckStateChanged_Lambda([World](ECheckBoxState S) { if (auto* WA = World()) { const auto& P = WA->GetNativeOpenTTDSnapshot().NativeSignPresentation; uint8 F = P.facility_display_options; F = S == ECheckBoxState::Checked ? F | 4u : F & ~4u; WA->SetNativeSignPresentation(P.display_options, F); } }) [SNew(STextBlock).Text(FText::FromString(TEXT("Bus")))]]
+                            + SWrapBox::Slot()[SNew(SCheckBox)
+                                .IsChecked_Lambda([World]() { const auto* WA = World(); return WA && (WA->GetNativeOpenTTDSnapshot().NativeSignPresentation.facility_display_options & 8u) ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+                                .OnCheckStateChanged_Lambda([World](ECheckBoxState S) { if (auto* WA = World()) { const auto& P = WA->GetNativeOpenTTDSnapshot().NativeSignPresentation; uint8 F = P.facility_display_options; F = S == ECheckBoxState::Checked ? F | 8u : F & ~8u; WA->SetNativeSignPresentation(P.display_options, F); } }) [SNew(STextBlock).Text(FText::FromString(TEXT("Airport")))]]
+                            + SWrapBox::Slot()[SNew(SCheckBox)
+                                .IsChecked_Lambda([World]() { const auto* WA = World(); return WA && (WA->GetNativeOpenTTDSnapshot().NativeSignPresentation.facility_display_options & 16u) ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+                                .OnCheckStateChanged_Lambda([World](ECheckBoxState S) { if (auto* WA = World()) { const auto& P = WA->GetNativeOpenTTDSnapshot().NativeSignPresentation; uint8 F = P.facility_display_options; F = S == ECheckBoxState::Checked ? F | 16u : F & ~16u; WA->SetNativeSignPresentation(P.display_options, F); } }) [SNew(STextBlock).Text(FText::FromString(TEXT("Dock")))]]
+                            + SWrapBox::Slot()[SNew(SCheckBox)
+                                .IsChecked_Lambda([World]() { const auto* WA = World(); return WA && (WA->GetNativeOpenTTDSnapshot().NativeSignPresentation.facility_display_options & Ttd3dBridge::LABEL_STATION_FACILITY_GHOST) ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+                                .OnCheckStateChanged_Lambda([World](ECheckBoxState S) { if (auto* WA = World()) { const auto& P = WA->GetNativeOpenTTDSnapshot().NativeSignPresentation; uint8 F = P.facility_display_options; F = S == ECheckBoxState::Checked ? F | Ttd3dBridge::LABEL_STATION_FACILITY_GHOST : F & ~Ttd3dBridge::LABEL_STATION_FACILITY_GHOST; WA->SetNativeSignPresentation(P.display_options, F); } }) [SNew(STextBlock).Text(FText::FromString(TEXT("Ghost")))]]
+                        ]
+                    ]
                 ]
             ]
         ];
@@ -6582,7 +6630,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeEntityDirectoryWidget()
                         {
                             const auto* PC = OwnerController.Get();
                             return PC && PC->SelectedNativeEntityId != UINT32_MAX &&
-                                (PC->SelectedNativeEntityKind == 1 || PC->SelectedNativeEntityKind == 2 || PC->SelectedNativeEntityKind == 3);
+                                (PC->SelectedNativeEntityKind == 1 || PC->SelectedNativeEntityKind == 2 || PC->SelectedNativeEntityKind == 3 || PC->SelectedNativeEntityKind == 4);
                         })
                         .OnClicked_Lambda([this]() -> FReply
                         {
@@ -6603,6 +6651,10 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeEntityDirectoryWidget()
                                     PC->OpenNativeIndustryId = -1;
                                     PC->OpenStationId = static_cast<int32>(PC->SelectedNativeEntityId);
                                 }
+                                else if (PC->SelectedNativeEntityKind == 4 && PC->SelectedNativeEntityId != UINT32_MAX)
+                                {
+                                    PC->OpenNativeWaypointDetail(PC->SelectedNativeEntityId, true);
+                                }
                             }
                             return FReply::Handled();
                         })
@@ -6613,6 +6665,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeEntityDirectoryWidget()
                                 if (PC && PC->SelectedNativeEntityKind == 3) return FText::FromString(TEXT("Open Town Details"));
                                 if (PC && PC->SelectedNativeEntityKind == 2) return FText::FromString(TEXT("Open Industry Details"));
                                 if (PC && PC->SelectedNativeEntityKind == 1) return FText::FromString(TEXT("Open Station Details"));
+                                if (PC && PC->SelectedNativeEntityKind == 4) return FText::FromString(TEXT("Open Waypoint"));
                                 return FText::FromString(TEXT("Open Details"));
                             })
                         ]
@@ -9088,6 +9141,17 @@ FText STtdHudWidget::GetNativeEntityDirectoryDetailsText() const
         }
         return FText::FromString(Summary);
     }
+    if (Entity->kind == static_cast<uint8>(Ttd3dBridge::EntityKind::Waypoint))
+    {
+        const TCHAR* TypeName = Entity->metric_b == 6 ? TEXT("buoy") :
+            (Entity->metric_b == 8 ? TEXT("road waypoint") : TEXT("rail waypoint"));
+        const FString Owner = Entity->owner == 0xFF ? TEXT("neutral") : FString::Printf(TEXT("company %u"), Entity->owner + 1);
+        const auto* Detail = WA->GetNativeWaypointDetail(Entity->id);
+        const FString Rename = Detail && (Detail->flags & Ttd3dBridge::WAYPOINT_DETAIL_CAN_RENAME) != 0
+            ? TEXT("rename available") : TEXT("read-only");
+        return FText::FromString(FString::Printf(TEXT("Waypoint %s | %s | %s | owner %s | map tile (%d, %d)"),
+            UTF8_TO_TCHAR(Entity->name), TypeName, *Rename, *Owner, Entity->tile_x, Entity->tile_y));
+    }
     uint32 AcceptedCargoCount = 0;
     for (uint64 Mask = Entity->cargo_acceptance_mask; Mask != 0; Mask >>= 1) AcceptedCargoCount += Mask & 1;
     FString Details = FString::Printf(TEXT("Station %s | town %s | facilities 0x%X | waiting %u | average rating %u%% | accepted cargos %u | map tile (%d, %d)"), UTF8_TO_TCHAR(Entity->name), *ParentName, Entity->metric_a, Entity->metric_b, (Entity->metric_c * 101u) >> 8, AcceptedCargoCount, Entity->tile_x, Entity->tile_y);
@@ -9126,6 +9190,10 @@ FReply STtdHudWidget::NavigateNativeEntityDirectoryRow(int32 RowIndex)
             {
                 WA->RequestNativeIndustryDetail(Entity->id, false);
                 if (PC->OpenNativeIndustryId >= 0) PC->OpenNativeIndustryDetail(Entity->id, false);
+            }
+            else if (Entity->kind == 4 && PC->OpenNativeWaypointId >= 0)
+            {
+                PC->OpenNativeWaypointDetail(Entity->id, false);
             }
         }
     }
