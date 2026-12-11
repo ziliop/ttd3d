@@ -23,88 +23,23 @@ jobs:
     if: contains(github.event.issue.labels.*.name, 'agent:grok')
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout workflow code
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          # Pin to the commit that contains this workflow (trusted).
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
       - name: Start Grok Build cloud agent
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
-            const marker = '<!-- grok-feature-dispatch -->';
-            const { owner, repo } = context.repo;
-            const issue_number = context.issue.number;
-
-            // Resolve configured integration base. Never silently fall back to main.
-            const configured = (process.env.GROK_BASE_BRANCH || '').trim();
-            const baseBranch = configured || 'feature/native-multiplayer-hosting';
-            let baseSha;
-            try {
-              const baseRef = await github.rest.git.getRef({
-                owner,
-                repo,
-                ref: `heads/${baseBranch}`,
-              });
-              baseSha = baseRef.data.object.sha;
-            } catch (error) {
-              core.setFailed(
-                `Configured Grok base branch '${baseBranch}' could not be resolved ` +
-                `(GROK_BASE_BRANCH=${configured || '(unset, using default)'}). ` +
-                `Refusing to dispatch; will not fall back to main. ` +
-                `Error: ${error.message || error}`
-              );
-              return;
-            }
-
-            const comments = await github.paginate(github.rest.issues.listComments, {
-              owner,
-              repo,
-              issue_number,
-              per_page: 100,
+            const { dispatchGrokFeature } = require('./.github/scripts/grok-dispatch.js');
+            await dispatchGrokFeature({
+              github,
+              core,
+              context,
+              env: process.env,
             });
-
-            if (comments.some((comment) => comment.body?.includes(marker))) {
-              core.info(`Issue #${issue_number} has already been dispatched.`);
-              return;
-            }
-
-            const slug = context.payload.issue.title
-              .toLowerCase()
-              .replace(/^\[feature\]\s*/, '')
-              .replace(/[^a-z0-9]+/g, '-')
-              .replace(/^-+|-+$/g, '')
-              .slice(0, 48)
-              .replace(/-+$/g, '') || 'work';
-            const branchName = `feature/issue-${issue_number}-${slug}`;
-
-            let branchSha = baseSha;
-            let created = false;
-            try {
-              const existing = await github.rest.git.getRef({ owner, repo, ref: `heads/${branchName}` });
-              branchSha = existing.data.object.sha;
-              core.info(`Reusing existing feature branch ${branchName} at ${branchSha.slice(0, 12)}.`);
-            } catch (error) {
-              if (error.status !== 404) throw error;
-              await github.rest.git.createRef({
-                owner,
-                repo,
-                ref: `refs/heads/${branchName}`,
-                sha: baseSha,
-              });
-              created = true;
-              core.info(`Created ${branchName} from ${baseBranch} at ${baseSha.slice(0, 12)}.`);
-            }
-
-            const branchNote = created
-              ? `Created from configured base \`${baseBranch}\` at \`${baseSha.slice(0, 12)}\`.`
-              : `Reusing the existing branch at \`${branchSha.slice(0, 12)}\`.`;
-
-            const body = [
-              marker,
-              '@grok @Build Please implement this feature as the Grok Build cloud agent.',
-              '',
-              `Feature branch: \`${branchName}\`. ${branchNote} Use this exact branch; do not create another branch.`,
-              '',
-              'Read the complete issue and repository guidance. Implement the stated acceptance criteria on the prepared branch, keep changes within the issue scope, and do not include NewGRF replacement assets. Run the relevant focused tests and `git diff --check`, then open a pull request targeting `' + baseBranch + '` with `Closes #' + issue_number + '`. Leave the PR open for Codex review; do not merge it. In the PR, summarize files changed, test results, and limitations.',
-            ].join('\n');
-
-            await github.rest.issues.createComment({ owner, repo, issue_number, body });
-            core.info(`Dispatched issue #${issue_number} to Grok Build (base=${baseBranch}).`);
         env:
           GROK_BASE_BRANCH: ${{ vars.GROK_BASE_BRANCH }}
