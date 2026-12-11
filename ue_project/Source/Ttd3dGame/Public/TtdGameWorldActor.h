@@ -120,6 +120,12 @@ public:
     TObjectPtr<UInstancedStaticMeshComponent> TruckInstances;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> TankTruckInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> BoxTruckInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
     TObjectPtr<UInstancedStaticMeshComponent> ShipInstances;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
@@ -644,6 +650,9 @@ protected:
     bool TryLaunchNativeOpenTTD();
 
 private:
+#if WITH_DEV_AUTOMATION_TESTS
+    friend class FTtdNativeRoadVehiclePresentationSyncTest;
+#endif
     void RebuildNativeReservationMesh();
 
     struct FPendingNativeAction
