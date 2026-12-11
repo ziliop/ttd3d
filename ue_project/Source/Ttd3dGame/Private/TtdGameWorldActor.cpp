@@ -39,6 +39,7 @@
 #include "presentation_3d/FacilityModels.hpp"
 #include "presentation_3d/ProceduralModels.hpp"
 #include "presentation_3d/NativeRoadSurface.hpp"
+#include "presentation_3d/NativeRoadVehicleBody.hpp"
 #include "presentation_3d/NativeRailPath.hpp"
 #include "presentation_3d/NativeBridgeSpan.hpp"
 #include "presentation_3d/NativeCatenary.hpp"
@@ -708,6 +709,8 @@ ATtdGameWorldActor::ATtdGameWorldActor()
     WagonTankInstances = make_ism(TEXT("WagonTankInstances"));
     BusInstances = make_ism(TEXT("BusInstances"));
     TruckInstances = make_ism(TEXT("TruckInstances"));
+    TankTruckInstances = make_ism(TEXT("TankTruckInstances"));
+    BoxTruckInstances = make_ism(TEXT("BoxTruckInstances"));
     ShipInstances = make_ism(TEXT("ShipInstances"));
     AircraftInstances = make_ism(TEXT("AircraftInstances"));
     DepotInstances = make_ism(TEXT("DepotInstances"));
@@ -4939,6 +4942,8 @@ void ATtdGameWorldActor::SetupProceduralVisuals()
     bind_proc(WagonTankInstances, ttd3d::presentation::ProceduralModels::BuildWagonMesh(3), VehicleMat);
     bind_proc(BusInstances, ttd3d::presentation::ProceduralModels::BuildBusMesh(), VehicleMat);
     bind_proc(TruckInstances, ttd3d::presentation::ProceduralModels::BuildTruckMesh(1), VehicleMat);
+    bind_proc(TankTruckInstances, ttd3d::presentation::ProceduralModels::BuildTruckMesh(3), VehicleMat);
+    bind_proc(BoxTruckInstances, ttd3d::presentation::ProceduralModels::BuildTruckMesh(5), VehicleMat);
     bind_proc(ShipInstances, ttd3d::presentation::ProceduralModels::BuildShipMesh(), VehicleMat);
     bind_proc(AircraftInstances, ttd3d::presentation::ProceduralModels::BuildAircraftMesh(), VehicleMat);
     bind_proc(DepotInstances, ttd3d::presentation::ProceduralModels::BuildDepotMesh());
@@ -5917,7 +5922,7 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
     TArray<UInstancedStaticMeshComponent*> NativeInstances = {
         LocomotiveInstances, LocomotiveDieselInstances, LocomotiveElectricInstances,
         LocomotiveMonorailInstances, LocomotiveMaglevInstances, WagonInstances, WagonPassengerInstances,
-        WagonWoodInstances, WagonGoodsInstances, WagonTankInstances, BusInstances, TruckInstances, ShipInstances, AircraftInstances, DepotInstances,
+        WagonWoodInstances, WagonGoodsInstances, WagonTankInstances, BusInstances, TruckInstances, TankTruckInstances, BoxTruckInstances, ShipInstances, AircraftInstances, DepotInstances,
         RoadDepotInstances, BusStopInstances, TruckStopInstances, HqInstances, StationPlatformInstances, WaypointInstances, DockInstances,
         AirportInstances, AirportCityInstances, AirportInternationalInstances, AirportIntercontinentalInstances,
         HeliportInstances, HelidepotInstances, HelistationInstances, OilRigInstances,
@@ -6679,7 +6684,7 @@ void ATtdGameWorldActor::SyncNativeOpenTTDVehicles()
     const TArray<UInstancedStaticMeshComponent*> VehicleComponents = {
         LocomotiveInstances, LocomotiveDieselInstances, LocomotiveElectricInstances,
         LocomotiveMonorailInstances, LocomotiveMaglevInstances, WagonInstances, WagonPassengerInstances,
-        WagonWoodInstances, WagonGoodsInstances, WagonTankInstances, BusInstances, TruckInstances, ShipInstances, AircraftInstances
+        WagonWoodInstances, WagonGoodsInstances, WagonTankInstances, BusInstances, TruckInstances, TankTruckInstances, BoxTruckInstances, ShipInstances, AircraftInstances
     };
     const float PreviousAlpha = NativeVehicleInterpolationDuration > 0.0f
         ? FMath::Clamp(NativeVehicleInterpolationElapsed / NativeVehicleInterpolationDuration, 0.0f, 1.0f)
@@ -6729,7 +6734,20 @@ void ATtdGameWorldActor::SyncNativeOpenTTDVehicles()
         }
         else if (Vehicle.vehicle_type == 1) // Road vehicle
         {
-            Component = (Vehicle.role_flags & 0x04) != 0 ? BusInstances : TruckInstances;
+            const auto* Cargo = NativeOpenTTDSnapshot.Cargos.FindByPredicate([&Vehicle](const auto& Entry)
+                { return Entry.cargo_type == Vehicle.cargo_type; });
+            const uint16 CargoClasses = Cargo
+                ? static_cast<uint16>(Cargo->reserved[0] | (static_cast<uint16>(Cargo->reserved[1]) << 8))
+                : 0;
+            using ttd3d::presentation::NativeRoadVehicleBody;
+            using ttd3d::presentation::SelectNativeRoadVehicleBody;
+            switch (SelectNativeRoadVehicleBody(Vehicle.role_flags, CargoClasses))
+            {
+                case NativeRoadVehicleBody::Bus:        Component = BusInstances; break;
+                case NativeRoadVehicleBody::Tank:       Component = TankTruckInstances; break;
+                case NativeRoadVehicleBody::BulkTipper: Component = TruckInstances; break;
+                default:                                Component = BoxTruckInstances; break;
+            }
         }
         else if (Vehicle.vehicle_type == 2) // Ship
         {
