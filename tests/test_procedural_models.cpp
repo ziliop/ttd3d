@@ -1801,3 +1801,231 @@ TEST_CASE("Road vehicle procedural models have valid geometry, ground contact, e
         CHECK(cargo_max_z(goods) > cargo_max_z(coal) + 10.0f);
     }
 }
+
+TEST_CASE("Road facility procedural models preserve ground split, footprints, vehicle clearances, and distinct silhouettes",
+          "[presentation_3d][models][road_facilities]") {
+    struct Bounds {
+        float min_x = 1e9f, max_x = -1e9f;
+        float min_y = 1e9f, max_y = -1e9f;
+        float min_z = 1e9f, max_z = -1e9f;
+    };
+    auto compute_bounds = [](const MeshData& m) {
+        Bounds b;
+        for (const Vec3f& p : m.positions) {
+            b.min_x = std::min(b.min_x, p.x);
+            b.max_x = std::max(b.max_x, p.x);
+            b.min_y = std::min(b.min_y, p.y);
+            b.max_y = std::max(b.max_y, p.y);
+            b.min_z = std::min(b.min_z, p.z);
+            b.max_z = std::max(b.max_z, p.z);
+        }
+        return b;
+    };
+    // Conservative triangle-AABB overlap check for clearance corridors.
+    auto count_tris_overlapping_box = [](const MeshData& m, const Vec3f& bmin, const Vec3f& bmax) {
+        size_t hits = 0u;
+        for (size_t t = 0; t + 2u < m.indices.size(); t += 3u) {
+            const Vec3f& p0 = m.positions[m.indices[t + 0u]];
+            const Vec3f& p1 = m.positions[m.indices[t + 1u]];
+            const Vec3f& p2 = m.positions[m.indices[t + 2u]];
+            const float tmin_x = std::min({p0.x, p1.x, p2.x});
+            const float tmax_x = std::max({p0.x, p1.x, p2.x});
+            const float tmin_y = std::min({p0.y, p1.y, p2.y});
+            const float tmax_y = std::max({p0.y, p1.y, p2.y});
+            const float tmin_z = std::min({p0.z, p1.z, p2.z});
+            const float tmax_z = std::max({p0.z, p1.z, p2.z});
+            const bool overlap =
+                tmax_x > bmin.x && tmin_x < bmax.x &&
+                tmax_y > bmin.y && tmin_y < bmax.y &&
+                tmax_z > bmin.z && tmin_z < bmax.z;
+            if (overlap) {
+                ++hits;
+            }
+        }
+        return hits;
+    };
+
+    MeshData depot_ground;
+    const MeshData depot_above = ProceduralModels::BuildRoadDepotMesh(&depot_ground);
+    const MeshData depot_combined = ProceduralModels::BuildRoadDepotMesh(nullptr);
+
+    MeshData bus_ground;
+    const MeshData bus_above = ProceduralModels::BuildBusStopMesh(&bus_ground);
+    const MeshData bus_combined = ProceduralModels::BuildBusStopMesh(nullptr);
+
+    MeshData truck_ground;
+    const MeshData truck_above = ProceduralModels::BuildTruckStopMesh(&truck_ground);
+    const MeshData truck_combined = ProceduralModels::BuildTruckStopMesh(nullptr);
+
+    SECTION("Road depot has valid split ground, open framed +X garage entry, pitched roof, and service details") {
+        REQUIRE(CountInvalidVesselVertices(depot_above) == 0u);
+        REQUIRE(CountInvalidVesselVertices(depot_ground) == 0u);
+        REQUIRE(CountInvalidVesselVertices(depot_combined) == 0u);
+
+        MeshData depot_ground_repeat;
+        const MeshData depot_above_repeat = ProceduralModels::BuildRoadDepotMesh(&depot_ground_repeat);
+        CHECK(MeshesBitIdentical(depot_above, depot_above_repeat));
+        CHECK(MeshesBitIdentical(depot_ground, depot_ground_repeat));
+        CHECK(depot_above.positions.size() + depot_ground.positions.size() == depot_combined.positions.size());
+        CHECK(depot_above.indices.size() + depot_ground.indices.size() == depot_combined.indices.size());
+        CHECK((depot_combined.indices.size() / 3u) <= 1500u);
+
+        const Bounds gb = compute_bounds(depot_ground);
+        CHECK(gb.min_x == Approx(-380.0f).margin(1e-2f));
+        CHECK(gb.max_x == Approx(800.0f).margin(1e-2f));
+        CHECK(gb.min_y == Approx(-260.0f).margin(1e-2f));
+        CHECK(gb.max_y == Approx(260.0f).margin(1e-2f));
+        CHECK(gb.min_z == Approx(0.0f).margin(1e-2f));
+        CHECK(gb.max_z == Approx(20.0f).margin(1e-2f));
+
+        const Bounds ab = compute_bounds(depot_above);
+        CHECK(ab.min_x >= -340.0f);
+        CHECK(ab.max_x <= 380.0f);
+        CHECK(ab.min_y >= -260.0f);
+        CHECK(ab.max_y <= 260.0f);
+        CHECK(ab.min_z >= 15.0f);
+        CHECK(ab.max_z >= 410.0f);
+        CHECK(ab.max_z <= 470.0f);
+
+        // Vehicle passage from +X driveway through open garage aperture into interior bay must be unobstructed
+        // (buses/trucks are up to ~212 cm wide and ~215 cm tall).
+        CHECK(count_tris_overlapping_box(depot_above, {-240.0f, -135.0f, 22.0f}, {800.0f, 135.0f, 234.0f}) == 0u);
+        CHECK(count_tris_overlapping_box(depot_ground, {-240.0f, -135.0f, 22.0f}, {800.0f, 135.0f, 234.0f}) == 0u);
+
+        // Visible door framing: jambs flanking the opening and header lintel above it.
+        CHECK(count_tris_overlapping_box(depot_above, {270.0f, -152.0f, 40.0f}, {322.0f, -138.0f, 220.0f}) > 0u);
+        CHECK(count_tris_overlapping_box(depot_above, {270.0f,  138.0f, 40.0f}, {322.0f,  152.0f, 220.0f}) > 0u);
+        CHECK(count_tris_overlapping_box(depot_above, {270.0f, -130.0f, 238.0f}, {324.0f, 130.0f, 274.0f}) > 0u);
+
+        bool has_pitched_roof_slope = false;
+        bool has_workshop_glazing = false;
+        for (size_t i = 0; i < depot_above.positions.size(); ++i) {
+            const Vec3f& p = depot_above.positions[i];
+            const Vec3f& n = depot_above.normals[i];
+            const Vec3f& c = depot_above.colors[i];
+            if (p.z > 270.0f && std::abs(n.y) > 0.25f && n.z > 0.25f) {
+                has_pitched_roof_slope = true;
+            }
+            if (c.z > c.x + 0.20f && p.z > 140.0f && p.z < 220.0f) {
+                has_workshop_glazing = true;
+            }
+        }
+        CHECK(has_pitched_roof_slope);
+        CHECK(has_workshop_glazing);
+    }
+
+    SECTION("Bus stop has valid split ground, open +Y boarding side, glazed shelter, bench, and corner totem sign") {
+        REQUIRE(CountInvalidVesselVertices(bus_above) == 0u);
+        REQUIRE(CountInvalidVesselVertices(bus_ground) == 0u);
+        REQUIRE(CountInvalidVesselVertices(bus_combined) == 0u);
+
+        MeshData bus_ground_repeat;
+        const MeshData bus_above_repeat = ProceduralModels::BuildBusStopMesh(&bus_ground_repeat);
+        CHECK(MeshesBitIdentical(bus_above, bus_above_repeat));
+        CHECK(MeshesBitIdentical(bus_ground, bus_ground_repeat));
+        CHECK(bus_above.positions.size() + bus_ground.positions.size() == bus_combined.positions.size());
+        CHECK(bus_above.indices.size() + bus_ground.indices.size() == bus_combined.indices.size());
+        CHECK((bus_combined.indices.size() / 3u) <= 1500u);
+
+        const Bounds gb = compute_bounds(bus_ground);
+        CHECK(gb.min_x == Approx(-210.0f).margin(1e-2f));
+        CHECK(gb.max_x == Approx(210.0f).margin(1e-2f));
+        CHECK(gb.min_y == Approx(-110.0f).margin(1e-2f));
+        CHECK(gb.max_y == Approx(110.0f).margin(1e-2f));
+        CHECK(gb.min_z == Approx(0.0f).margin(1e-2f));
+        CHECK(gb.max_z == Approx(24.0f).margin(1e-2f));
+
+        const Bounds ab = compute_bounds(bus_above);
+        CHECK(ab.min_x >= -210.0f);
+        CHECK(ab.max_x <= 210.0f);
+        CHECK(ab.min_y >= -110.0f);
+        CHECK(ab.max_y <= 110.0f);
+        CHECK(ab.min_z >= 23.0f);
+        CHECK(ab.max_z >= 270.0f);
+        CHECK(ab.max_z <= 310.0f);
+
+        // Front boarding zone (+Y edge in front of shelter) must stay clear for passenger boarding.
+        CHECK(count_tris_overlapping_box(bus_above, {-130.0f, 40.0f, 25.0f}, {130.0f, 110.0f, 200.0f}) == 0u);
+        // Shelter bench exists inside shelter (-Y half, seating height).
+        CHECK(count_tris_overlapping_box(bus_above, {-100.0f, -65.0f, 48.0f}, {70.0f, -24.0f, 62.0f}) > 0u);
+        // Tall corner transit sign exists at +X, +Y corner.
+        CHECK(count_tris_overlapping_box(bus_above, {160.0f, 30.0f, 230.0f}, {198.0f, 98.0f, 290.0f}) > 0u);
+
+        bool has_shelter_glazing = false;
+        for (size_t i = 0; i < bus_above.positions.size(); ++i) {
+            const Vec3f& p = bus_above.positions[i];
+            const Vec3f& c = bus_above.colors[i];
+            if (c.z > c.x + 0.20f && p.z > 60.0f && p.z < 190.0f) {
+                has_shelter_glazing = true;
+            }
+        }
+        CHECK(has_shelter_glazing);
+    }
+
+    SECTION("Truck stop has valid split ground, unobstructed +Y loading lane, raised dock, canopy, and freight props") {
+        REQUIRE(CountInvalidVesselVertices(truck_above) == 0u);
+        REQUIRE(CountInvalidVesselVertices(truck_ground) == 0u);
+        REQUIRE(CountInvalidVesselVertices(truck_combined) == 0u);
+
+        MeshData truck_ground_repeat;
+        const MeshData truck_above_repeat = ProceduralModels::BuildTruckStopMesh(&truck_ground_repeat);
+        CHECK(MeshesBitIdentical(truck_above, truck_above_repeat));
+        CHECK(MeshesBitIdentical(truck_ground, truck_ground_repeat));
+        CHECK(truck_above.positions.size() + truck_ground.positions.size() == truck_combined.positions.size());
+        CHECK(truck_above.indices.size() + truck_ground.indices.size() == truck_combined.indices.size());
+        CHECK((truck_combined.indices.size() / 3u) <= 1500u);
+
+        const Bounds gb = compute_bounds(truck_ground);
+        CHECK(gb.min_x == Approx(-280.0f).margin(1e-2f));
+        CHECK(gb.max_x == Approx(280.0f).margin(1e-2f));
+        CHECK(gb.min_y == Approx(-220.0f).margin(1e-2f));
+        CHECK(gb.max_y == Approx(220.0f).margin(1e-2f));
+        CHECK(gb.min_z == Approx(0.0f).margin(1e-2f));
+        CHECK(gb.max_z == Approx(28.0f).margin(1e-2f));
+
+        const Bounds ab = compute_bounds(truck_above);
+        CHECK(ab.min_x >= -280.0f);
+        CHECK(ab.max_x <= 280.0f);
+        CHECK(ab.min_y >= -220.0f);
+        CHECK(ab.max_y <= 220.0f);
+        CHECK(ab.min_z >= 27.0f);
+        CHECK(ab.max_z >= 295.0f);
+        CHECK(ab.max_z <= 330.0f);
+
+        // Full +Y truck loading lane must be completely clear up to Z=248 cm (clears 215 cm trucks).
+        CHECK(count_tris_overlapping_box(truck_above, {-280.0f, -19.0f, 29.0f}, {280.0f, 220.0f, 248.0f}) == 0u);
+        CHECK(count_tris_overlapping_box(truck_ground, {-280.0f, -19.0f, 29.0f}, {280.0f, 220.0f, 248.0f}) == 0u);
+
+        // Overhanging loading canopy extends over the truck bay above Z=270 cm.
+        CHECK(count_tris_overlapping_box(truck_above, {-260.0f, 40.0f, 270.0f}, {260.0f, 75.0f, 305.0f}) > 0u);
+        // Raised freight dock exists on -Y side.
+        CHECK(count_tris_overlapping_box(truck_above, {-240.0f, -200.0f, 40.0f}, {240.0f, -35.0f, 118.0f}) > 0u);
+
+        bool has_cylindrical_cargo_drums = false;
+        for (size_t i = 0; i < truck_above.positions.size(); ++i) {
+            const Vec3f& p = truck_above.positions[i];
+            const Vec3f& n = truck_above.normals[i];
+            if (p.z > 120.0f && p.z < 180.0f && p.y < -40.0f && std::abs(n.x) > 0.25f && std::abs(n.y) > 0.25f) {
+                has_cylindrical_cargo_drums = true;
+            }
+        }
+        CHECK(has_cylindrical_cargo_drums);
+    }
+
+    SECTION("Road depot, bus stop, and truck stop have distinctive silhouettes") {
+        CHECK_FALSE(MeshesBitIdentical(depot_combined, bus_combined));
+        CHECK_FALSE(MeshesBitIdentical(depot_combined, truck_combined));
+        CHECK_FALSE(MeshesBitIdentical(bus_combined, truck_combined));
+
+        const Bounds db = compute_bounds(depot_combined);
+        const Bounds bb = compute_bounds(bus_combined);
+        const Bounds tb = compute_bounds(truck_combined);
+
+        // Road depot is longest along +X driveway and tallest at roof monitor/chimney.
+        CHECK((db.max_x - db.min_x) > (tb.max_x - tb.min_x) + 400.0f);
+        CHECK(db.max_z > tb.max_z + 80.0f);
+        // Truck stop has larger loading apron footprint than compact passenger bus stop.
+        CHECK((tb.max_x - tb.min_x) > (bb.max_x - bb.min_x) + 100.0f);
+        CHECK((tb.max_y - tb.min_y) > (bb.max_y - bb.min_y) + 180.0f);
+    }
+}
