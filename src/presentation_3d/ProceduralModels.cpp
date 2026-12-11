@@ -2003,20 +2003,105 @@ MeshData ProceduralModels::BuildDepotMesh() {
 MeshData ProceduralModels::BuildStationMesh(MeshData* ground) {
     MeshData m;
     MeshData& surface = ground ? *ground : m;
-    const Vec3f stone_col{0.76f, 0.74f, 0.69f};
-    const Vec3f stripe_col{0.94f, 0.80f, 0.20f};
-    const Vec3f canopy_col{0.22f, 0.48f, 0.78f};
-    const Vec3f post_col{0.30f, 0.32f, 0.36f};
 
-    AppendBox(surface, {0.0f, 0.0f, 45.0f}, {1320.0f, 380.0f, 90.0f}, stone_col);
-    AppendBox(surface, {0.0f, -182.0f, 92.0f}, {1320.0f, 24.0f, 8.0f}, stripe_col);
+    // Open-track twin side platforms authored with the rail centerline along
+    // local X at y = 0. The central corridor (|y| <= 150 cm ballast, 109 cm
+    // train width, 373.7 cm train height, 560 cm overhead catenary) stays
+    // completely unobstructed while platforms remain strictly within +-800 cm.
+    const Vec3f stone_col{0.68f, 0.66f, 0.62f};
+    const Vec3f plinth_col{0.44f, 0.43f, 0.40f};
+    const Vec3f coping_col{0.80f, 0.78f, 0.73f};
+    const Vec3f kerb_col{0.58f, 0.56f, 0.52f};
+    const Vec3f joint_col{0.56f, 0.54f, 0.50f};
+    const Vec3f stripe_col{0.92f, 0.77f, 0.18f};
+    const Vec3f canopy_col{0.24f, 0.42f, 0.62f};
+    const Vec3f fascia_col{0.84f, 0.82f, 0.76f};
+    const Vec3f glass_col{0.68f, 0.78f, 0.84f};
+    const Vec3f post_col{0.26f, 0.30f, 0.35f};
+    const Vec3f iron_col{0.20f, 0.22f, 0.25f};
+    const Vec3f brick_col{0.62f, 0.31f, 0.22f};
+    const Vec3f timber_col{0.48f, 0.31f, 0.18f};
+    const Vec3f lamp_col{0.96f, 0.90f, 0.68f};
+    const Vec3f sign_col{0.14f, 0.22f, 0.34f};
 
-    for (int i = -1; i <= 1; i += 2) {
-        const float px = static_cast<float>(i) * 440.0f;
-        AppendBox(m, {px, -90.0f, 190.0f}, {28.0f, 28.0f, 200.0f}, post_col);
-        AppendBox(m, {px,  90.0f, 190.0f}, {28.0f, 28.0f, 200.0f}, post_col);
+    for (const float side : {-1.0f, 1.0f}) {
+        // Ground platform deck, trackside retaining plinth, coping, safety line,
+        // and paving joints — all seated solidly at z = 0 and clear of |y| <= 150 cm.
+        AppendBox(surface, {0.0f, side * 466.0f, 44.0f}, {1584.0f, 588.0f, 88.0f}, stone_col);
+        AppendBox(surface, {0.0f, side * 183.0f, 37.0f}, {1584.0f, 26.0f, 74.0f}, plinth_col);
+        AppendBox(surface, {0.0f, side * 197.0f, 84.0f}, {1584.0f, 54.0f, 20.0f}, coping_col);
+        AppendBox(surface, {0.0f, side * 240.0f, 91.5f}, {1584.0f, 24.0f, 7.0f}, stripe_col);
+        AppendBox(surface, {0.0f, side * 744.0f, 90.0f}, {1584.0f, 32.0f, 8.0f}, kerb_col);
+        for (const float jx : {-594.0f, -198.0f, 198.0f, 594.0f}) {
+            AppendBox(surface, {jx, side * 490.0f, 88.5f}, {10.0f, 468.0f, 5.0f}, joint_col);
+        }
+
+        // Above-ground canopy columns, transverse trusses, fascia beams, pitched
+        // roof, and glazed clerestory — seated on the platform deck and staying
+        // below the 560 cm overhead catenary contact wire.
+        const float col_y = side * 470.0f;
+        for (const float px : {-480.0f, 0.0f, 480.0f}) {
+            AppendBox(m, {px, col_y, 99.0f}, {46.0f, 46.0f, 26.0f}, iron_col);
+            AppendCylinderZ(m, {px, col_y, 110.0f}, 16.0f, 13.0f, 228.0f, 10, post_col);
+            AppendBox(m, {px, col_y, 342.0f}, {42.0f, 42.0f, 16.0f}, iron_col);
+            AppendBox(m, {px, col_y, 345.0f}, {24.0f, 440.0f, 18.0f}, post_col);
+        }
+        AppendBox(m, {0.0f, side * 246.0f, 350.0f}, {1280.0f, 14.0f, 24.0f}, fascia_col);
+        AppendBox(m, {0.0f, side * 694.0f, 350.0f}, {1280.0f, 14.0f, 24.0f}, fascia_col);
+        AppendPitchedRoof(m, {0.0f, col_y, 354.0f}, 1296.0f, 468.0f, 76.0f, canopy_col);
+        AppendBox(m, {0.0f, col_y, 434.0f}, {1120.0f, 72.0f, 20.0f}, glass_col);
+        AppendBox(m, {0.0f, col_y, 448.0f}, {1136.0f, 22.0f, 8.0f}, iron_col);
+
+        // Platform-end lamp posts.
+        for (const float lx : {-710.0f, 710.0f}) {
+            const float ly = side * 520.0f;
+            AppendBox(m, {lx, ly, 97.0f}, {28.0f, 28.0f, 22.0f}, iron_col);
+            AppendCylinderZ(m, {lx, ly, 106.0f}, 9.0f, 6.5f, 198.0f, 8, iron_col);
+            AppendBox(m, {lx, ly, 314.0f}, {26.0f, 26.0f, 24.0f}, lamp_col);
+            AppendBox(m, {lx, ly, 330.0f}, {34.0f, 34.0f, 8.0f}, iron_col);
+        }
     }
-    AppendPitchedRoof(m, {0.0f, 0.0f, 290.0f}, 1160.0f, 340.0f, 95.0f, canopy_col);
+
+    // Compact brick-and-glass waiting shelter on the +Y platform.
+    AppendBox(m, {0.0f, 720.0f, 128.0f}, {440.0f, 24.0f, 84.0f}, brick_col);
+    AppendBox(m, {0.0f, 720.0f, 218.0f}, {420.0f, 16.0f, 96.0f}, glass_col);
+    AppendBox(m, {0.0f, 716.0f, 274.0f}, {456.0f, 36.0f, 16.0f}, iron_col);
+    for (const float px : {-212.0f, 0.0f, 212.0f}) {
+        AppendBox(m, {px, 720.0f, 177.0f}, {22.0f, 26.0f, 182.0f}, iron_col);
+    }
+    for (const float sx : {-212.0f, 212.0f}) {
+        AppendBox(m, {sx, 662.0f, 128.0f}, {20.0f, 116.0f, 84.0f}, brick_col);
+        AppendBox(m, {sx, 662.0f, 218.0f}, {14.0f, 108.0f, 96.0f}, glass_col);
+    }
+    AppendBox(m, {0.0f, 664.0f, 286.0f}, {468.0f, 144.0f, 14.0f}, canopy_col);
+
+    // Hanging enamel station nameboard under the +Y center canopy truss.
+    for (const float hx : {-110.0f, 110.0f}) {
+        AppendBox(m, {hx, 330.0f, 340.0f}, {8.0f, 8.0f, 28.0f}, iron_col);
+    }
+    AppendBox(m, {0.0f, 330.0f, 308.0f}, {268.0f, 16.0f, 40.0f}, sign_col);
+    AppendBox(m, {0.0f, 321.0f, 308.0f}, {248.0f, 4.0f, 10.0f}, fascia_col);
+
+    // Back-edge safety balustrade along the -Y platform.
+    for (const float rx : {-680.0f, -454.0f, -227.0f, 0.0f, 227.0f, 454.0f, 680.0f}) {
+        AppendBox(m, {rx, -732.0f, 137.0f}, {14.0f, 14.0f, 102.0f}, iron_col);
+    }
+    AppendBox(m, {0.0f, -732.0f, 184.0f}, {1374.0f, 12.0f, 10.0f}, iron_col);
+    AppendBox(m, {0.0f, -732.0f, 138.0f}, {1374.0f, 10.0f, 8.0f}, iron_col);
+
+    // Passenger benches on both platforms.
+    auto append_bench = [&](float bx, float by, float side) {
+        for (const float dx : {-58.0f, 58.0f}) {
+            AppendBox(m, {bx + dx, by, 102.0f}, {12.0f, 34.0f, 32.0f}, iron_col);
+        }
+        AppendBox(m, {bx, by, 122.0f}, {148.0f, 38.0f, 10.0f}, timber_col);
+        AppendBox(m, {bx, by + side * 16.0f, 146.0f}, {148.0f, 10.0f, 34.0f}, timber_col);
+    };
+    append_bench(-340.0f, 540.0f, 1.0f);
+    append_bench( 340.0f, 540.0f, 1.0f);
+    append_bench(-240.0f, -560.0f, -1.0f);
+    append_bench( 240.0f, -560.0f, -1.0f);
+
     return m;
 }
 
