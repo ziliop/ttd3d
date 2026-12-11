@@ -2706,9 +2706,10 @@ MeshData ProceduralModels::BuildIndustryMesh(uint8_t cargo_slot) {
             { 72.0f, 378.0f},
             {  0.0f, 372.0f},
         }};
+        constexpr int kCoolingTowerSegments = 16;
         for (float ty : {-150.0f, 150.0f}) {
-            AppendIndustryLatheZ(m, {200.0f, ty, 0.0f}, cooling_profile.data(), cooling_profile.size(), 16, false, false, tower_col);
-            AppendIndustryLatheZ(m, {200.0f, ty, 0.0f}, throat_profile.data(), throat_profile.size(), 12, false, false, throat_col);
+            AppendIndustryLatheZ(m, {200.0f, ty, 0.0f}, cooling_profile.data(), cooling_profile.size(), kCoolingTowerSegments, false, false, tower_col);
+            AppendIndustryLatheZ(m, {200.0f, ty, 0.0f}, throat_profile.data(), throat_profile.size(), kCoolingTowerSegments, false, false, throat_col);
             // Base air-intake diagonal concrete struts anchored into the basin ring
             for (int k = 0; k < 8; ++k) {
                 const float a0 = static_cast<float>(k) * (2.0f * kPi / 8.0f);

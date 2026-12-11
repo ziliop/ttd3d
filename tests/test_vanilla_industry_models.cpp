@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <vector>
 
 using Catch::Approx;
 using namespace ttd3d::presentation;
@@ -281,5 +282,80 @@ TEST_CASE("Vanilla industry families exhibit distinctive structural silhouettes"
             factory.positions.begin(), factory.positions.end(),
             [](const Vec3f& p) { return p.y > 265.0f && p.z < 1.0f; });
         CHECK(has_grounded_pipe_rack);
+    }
+}
+
+TEST_CASE("Power station cooling tower outer rim and inner throat share continuous seam edges",
+          "[presentation_3d][models][industry][vanilla_industry]") {
+    const MeshData power = ProceduralModels::BuildIndustryMesh(2u);
+
+    struct DirectedEdge {
+        Vec3f a;
+        Vec3f b;
+    };
+
+    auto near_pos = [](const Vec3f& u, const Vec3f& v) {
+        const Vec3f d = u - v;
+        return d.Length() < 1e-3f;
+    };
+
+    // Both twin cooling towers centered at (200, -150) and (200, +150) meet their inner throat
+    // along the circular top rim (r = 88, z = 452). Verify matching tessellation and exact
+    // 1-to-1 opposite-direction seam edge continuity with no mismatched chords or T-junctions.
+    for (float ty : {-150.0f, 150.0f}) {
+        auto radial_dist = [ty](const Vec3f& p) {
+            const float dx = p.x - 200.0f;
+            const float dy = p.y - ty;
+            return std::sqrt(dx * dx + dy * dy);
+        };
+        auto on_rim_seam = [&](const Vec3f& p) {
+            return std::abs(p.z - 452.0f) < 0.5f && std::abs(radial_dist(p) - 88.0f) < 0.5f;
+        };
+
+        std::vector<DirectedEdge> outer_rim_edges;
+        std::vector<DirectedEdge> inner_throat_edges;
+
+        for (size_t i = 0; i < power.indices.size(); i += 3u) {
+            const std::array<Vec3f, 3> v = {
+                power.positions[power.indices[i + 0u]],
+                power.positions[power.indices[i + 1u]],
+                power.positions[power.indices[i + 2u]],
+            };
+            for (int e = 0; e < 3; ++e) {
+                const Vec3f& a = v[e];
+                const Vec3f& b = v[(e + 1) % 3];
+                const Vec3f& opp = v[(e + 2) % 3];
+                if (!on_rim_seam(a) || !on_rim_seam(b) || (b - a).Length() < 1e-3f) {
+                    continue;
+                }
+                const float opp_r = radial_dist(opp);
+                if (opp_r > 89.0f) {
+                    outer_rim_edges.push_back({a, b});
+                } else if (opp_r < 87.0f && opp.z < 440.0f) {
+                    inner_throat_edges.push_back({a, b});
+                }
+            }
+        }
+
+        REQUIRE(outer_rim_edges.size() >= 12u);
+        REQUIRE(outer_rim_edges.size() == inner_throat_edges.size());
+
+        std::vector<bool> matched_inner(inner_throat_edges.size(), false);
+        for (const DirectedEdge& outer : outer_rim_edges) {
+            bool found = false;
+            for (size_t j = 0; j < inner_throat_edges.size(); ++j) {
+                if (!matched_inner[j] &&
+                    near_pos(outer.a, inner_throat_edges[j].b) &&
+                    near_pos(outer.b, inner_throat_edges[j].a)) {
+                    matched_inner[j] = true;
+                    found = true;
+                    break;
+                }
+            }
+            CHECK(found);
+        }
+        for (bool matched : matched_inner) {
+            CHECK(matched);
+        }
     }
 }
