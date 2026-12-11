@@ -646,6 +646,9 @@ protected:
     bool TryLaunchNativeOpenTTD();
 
 private:
+#if WITH_DEV_AUTOMATION_TESTS
+    friend class FTtdNativeRoadVehiclePresentationSyncTest;
+#endif
     void RebuildNativeReservationMesh();
 
     struct FPendingNativeAction
