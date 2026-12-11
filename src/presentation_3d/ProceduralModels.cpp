@@ -2216,117 +2216,710 @@ MeshData ProceduralModels::BuildTownHouseMesh(uint32_t variant) {
     return m;
 }
 
+namespace {
+
+/// Appends a closed rectangular structural strut/pipe/beam connecting `a` to `b`.
+void AppendIndustryStrut(
+    MeshData& mesh,
+    const Vec3f& a,
+    const Vec3f& b,
+    float half_width,
+    const Vec3f& color) {
+    const Vec3f delta = b - a;
+    const float len = delta.Length();
+    if (len <= 1e-3f || half_width <= 1e-3f) {
+        return;
+    }
+    const Vec3f dir = delta * (1.0f / len);
+    const Vec3f ref = (std::abs(dir.z) < 0.92f) ? Vec3f{0.0f, 0.0f, 1.0f} : Vec3f{1.0f, 0.0f, 0.0f};
+    const Vec3f u = Vec3f::Cross(ref, dir).Normalized() * half_width;
+    const Vec3f v = Vec3f::Cross(dir, u).Normalized() * half_width;
+
+    const Vec3f a0 = a - u - v;
+    const Vec3f a1 = a + u - v;
+    const Vec3f a2 = a + u + v;
+    const Vec3f a3 = a - u + v;
+    const Vec3f b0 = b - u - v;
+    const Vec3f b1 = b + u - v;
+    const Vec3f b2 = b + u + v;
+    const Vec3f b3 = b - u + v;
+
+    const float u_len = len / 200.0f;
+    const float w_uv = (half_width * 2.0f) / 200.0f;
+    const Vec3f nu = u.Normalized();
+    const Vec3f nv = v.Normalized();
+
+    AppendQuadUE5(mesh, a0, b0, b1, a1, nv * -1.0f, {0.0f, 0.0f}, {u_len, 0.0f}, {u_len, w_uv}, {0.0f, w_uv}, color);
+    AppendQuadUE5(mesh, a1, b1, b2, a2, nu,         {0.0f, 0.0f}, {u_len, 0.0f}, {u_len, w_uv}, {0.0f, w_uv}, color);
+    AppendQuadUE5(mesh, a2, b2, b3, a3, nv,         {0.0f, 0.0f}, {u_len, 0.0f}, {u_len, w_uv}, {0.0f, w_uv}, color);
+    AppendQuadUE5(mesh, a3, b3, b0, a0, nu * -1.0f, {0.0f, 0.0f}, {u_len, 0.0f}, {u_len, w_uv}, {0.0f, w_uv}, color);
+    AppendQuadUE5(mesh, a0, a1, a2, a3, dir * -1.0f, {0.0f, 0.0f}, {w_uv, 0.0f}, {w_uv, w_uv}, {0.0f, w_uv}, color);
+    AppendQuadUE5(mesh, b0, b3, b2, b1, dir,         {0.0f, 0.0f}, {w_uv, 0.0f}, {w_uv, w_uv}, {0.0f, w_uv}, color);
+}
+
+/// Appends a revolved surface of revolution around +Z from `(radius, z_offset)` profile points.
+void AppendIndustryLatheZ(
+    MeshData& mesh,
+    const Vec3f& base_center,
+    const Vec2f* profile,
+    size_t profile_count,
+    int segments,
+    bool cap_bottom,
+    bool cap_top,
+    const Vec3f& color) {
+    if (profile == nullptr || profile_count < 2u || segments < 3) {
+        return;
+    }
+    const float step = (2.0f * kPi) / static_cast<float>(segments);
+    float max_r = 1.0f;
+    for (size_t k = 0; k < profile_count; ++k) {
+        max_r = std::max(max_r, profile[k].x);
+    }
+    const float circ = (2.0f * kPi * max_r) / 200.0f;
+
+    for (size_t k = 0; k + 1u < profile_count; ++k) {
+        const float r0 = profile[k].x;
+        const float z0 = profile[k].y;
+        const float r1 = profile[k + 1u].x;
+        const float z1 = profile[k + 1u].y;
+        const float dr = r1 - r0;
+        const float dz = z1 - z0;
+        if (std::abs(dr) <= 1e-4f && std::abs(dz) <= 1e-4f) {
+            continue;
+        }
+        const float v0 = z0 / 200.0f;
+        const float v1 = z1 / 200.0f;
+
+        for (int i = 0; i < segments; ++i) {
+            const float a0 = static_cast<float>(i) * step;
+            const float a1 = static_cast<float>(i + 1) * step;
+            const float c0 = std::cos(a0);
+            const float s0 = std::sin(a0);
+            const float c1 = std::cos(a1);
+            const float s1 = std::sin(a1);
+            const float mx = (c0 + c1) * 0.5f;
+            const float my = (s0 + s1) * 0.5f;
+            const Vec3f n = Vec3f{mx * dz, my * dz, -dr}.Normalized();
+            const float u0 = (static_cast<float>(i) / static_cast<float>(segments)) * circ;
+            const float u1 = (static_cast<float>(i + 1) / static_cast<float>(segments)) * circ;
+
+            const Vec3f p00{base_center.x + c0 * r0, base_center.y + s0 * r0, base_center.z + z0};
+            const Vec3f p10{base_center.x + c1 * r0, base_center.y + s1 * r0, base_center.z + z0};
+            const Vec3f p11{base_center.x + c1 * r1, base_center.y + s1 * r1, base_center.z + z1};
+            const Vec3f p01{base_center.x + c0 * r1, base_center.y + s0 * r1, base_center.z + z1};
+
+            if (r0 <= 1e-3f && r1 > 1e-3f) {
+                AppendTriUE5(mesh, p00, p11, p01, n, {u0, v0}, {u1, v1}, {u0, v1}, color);
+            } else if (r1 <= 1e-3f && r0 > 1e-3f) {
+                AppendTriUE5(mesh, p00, p10, p11, n, {u0, v0}, {u1, v0}, {u1, v1}, color);
+            } else if (r0 > 1e-3f && r1 > 1e-3f) {
+                AppendQuadUE5(mesh, p00, p10, p11, p01, n, {u0, v0}, {u1, v0}, {u1, v1}, {u0, v1}, color);
+            }
+        }
+    }
+
+    if (cap_bottom && profile[0].x > 1.0f) {
+        const float r = profile[0].x;
+        const float z = base_center.z + profile[0].y;
+        const Vec3f center{base_center.x, base_center.y, z};
+        for (int i = 0; i < segments; ++i) {
+            const float a0 = static_cast<float>(i) * step;
+            const float a1 = static_cast<float>(i + 1) * step;
+            const Vec3f p0{base_center.x + std::cos(a0) * r, base_center.y + std::sin(a0) * r, z};
+            const Vec3f p1{base_center.x + std::cos(a1) * r, base_center.y + std::sin(a1) * r, z};
+            AppendTriUE5(mesh, center, p0, p1, {0.0f, 0.0f, -1.0f}, {0.5f, 0.5f}, {0.0f, 0.0f}, {1.0f, 0.0f}, color);
+        }
+    }
+    if (cap_top && profile[profile_count - 1u].x > 1.0f) {
+        const float r = profile[profile_count - 1u].x;
+        const float z = base_center.z + profile[profile_count - 1u].y;
+        const Vec3f center{base_center.x, base_center.y, z};
+        for (int i = 0; i < segments; ++i) {
+            const float a0 = static_cast<float>(i) * step;
+            const float a1 = static_cast<float>(i + 1) * step;
+            const Vec3f p0{base_center.x + std::cos(a0) * r, base_center.y + std::sin(a0) * r, z};
+            const Vec3f p1{base_center.x + std::cos(a1) * r, base_center.y + std::sin(a1) * r, z};
+            AppendTriUE5(mesh, center, p1, p0, {0.0f, 0.0f, 1.0f}, {0.5f, 0.5f}, {1.0f, 0.0f}, {0.0f, 0.0f}, color);
+        }
+    }
+}
+
+/// Appends an open spoked winding/sheave wheel oriented in the XZ plane (axle along Y).
+void AppendIndustryWheelY(
+    MeshData& mesh,
+    const Vec3f& center,
+    float outer_r,
+    float inner_r,
+    float width_y,
+    int segments,
+    int spokes,
+    const Vec3f& rim_col,
+    const Vec3f& spoke_col) {
+    const float hy = width_y * 0.5f;
+    const float step = (2.0f * kPi) / static_cast<float>(segments);
+    const float w_uv = width_y / 200.0f;
+    const float circ = (2.0f * kPi * outer_r) / 200.0f;
+
+    for (int i = 0; i < segments; ++i) {
+        const float a0 = static_cast<float>(i) * step;
+        const float a1 = static_cast<float>(i + 1) * step;
+        const float c0 = std::cos(a0);
+        const float s0 = std::sin(a0);
+        const float c1 = std::cos(a1);
+        const float s1 = std::sin(a1);
+        const float u0 = (static_cast<float>(i) / static_cast<float>(segments)) * circ;
+        const float u1 = (static_cast<float>(i + 1) / static_cast<float>(segments)) * circ;
+        const Vec3f n_out = Vec3f{(c0 + c1) * 0.5f, 0.0f, (s0 + s1) * 0.5f}.Normalized();
+
+        const Vec3f o0n{center.x + c0 * outer_r, center.y - hy, center.z + s0 * outer_r};
+        const Vec3f o0p{center.x + c0 * outer_r, center.y + hy, center.z + s0 * outer_r};
+        const Vec3f o1p{center.x + c1 * outer_r, center.y + hy, center.z + s1 * outer_r};
+        const Vec3f o1n{center.x + c1 * outer_r, center.y - hy, center.z + s1 * outer_r};
+
+        const Vec3f i0n{center.x + c0 * inner_r, center.y - hy, center.z + s0 * inner_r};
+        const Vec3f i0p{center.x + c0 * inner_r, center.y + hy, center.z + s0 * inner_r};
+        const Vec3f i1p{center.x + c1 * inner_r, center.y + hy, center.z + s1 * inner_r};
+        const Vec3f i1n{center.x + c1 * inner_r, center.y - hy, center.z + s1 * inner_r};
+
+        AppendQuadUE5(mesh, o0n, o0p, o1p, o1n, n_out,           {0.0f, u0}, {w_uv, u0}, {w_uv, u1}, {0.0f, u1}, rim_col);
+        AppendQuadUE5(mesh, i0p, i0n, i1n, i1p, n_out * -1.0f,   {0.0f, u0}, {w_uv, u0}, {w_uv, u1}, {0.0f, u1}, rim_col);
+        AppendQuadUE5(mesh, i0n, o0n, o1n, i1n, {0.0f, -1.0f, 0.0f}, {0.0f, u0}, {w_uv, u0}, {w_uv, u1}, {0.0f, u1}, rim_col);
+        AppendQuadUE5(mesh, o0p, i0p, i1p, o1p, {0.0f,  1.0f, 0.0f}, {0.0f, u0}, {w_uv, u0}, {w_uv, u1}, {0.0f, u1}, rim_col);
+    }
+
+    AppendCylinderY(mesh, center, inner_r * 0.34f, width_y + 8.0f, 10, spoke_col);
+    const float spoke_step = (2.0f * kPi) / static_cast<float>(spokes);
+    for (int s = 0; s < spokes; ++s) {
+        const float a = static_cast<float>(s) * spoke_step;
+        const Vec3f tip{center.x + std::cos(a) * (inner_r + 2.0f), center.y, center.z + std::sin(a) * (inner_r + 2.0f)};
+        AppendIndustryStrut(mesh, center, tip, 4.5f, spoke_col);
+    }
+}
+
+/// Appends a traditional two-slope gambrel barn roof along X with closed gable ends.
+void AppendIndustryGambrelRoof(
+    MeshData& mesh,
+    const Vec3f& base_center,
+    float length_x,
+    float width_y,
+    float lower_h,
+    float upper_h,
+    float mid_y_ratio,
+    const Vec3f& roof_col,
+    const Vec3f& gable_col) {
+    const float hx = length_x * 0.5f;
+    const float hy = width_y * 0.5f;
+    const float my = hy * mid_y_ratio;
+    const float z0 = base_center.z;
+    const float z1 = z0 + lower_h;
+    const float z2 = z1 + upper_h;
+    const float x0 = base_center.x - hx;
+    const float x1 = base_center.x + hx;
+    const float cy = base_center.y;
+
+    const float ux = length_x / 200.0f;
+    const float s_low = std::sqrt((hy - my) * (hy - my) + lower_h * lower_h) / 200.0f;
+    const float s_up = std::sqrt(my * my + upper_h * upper_h) / 200.0f;
+
+    const Vec3f e0n{x0, cy - hy, z0}, e1n{x1, cy - hy, z0};
+    const Vec3f m0n{x0, cy - my, z1}, m1n{x1, cy - my, z1};
+    const Vec3f p0{x0, cy, z2},       p1{x1, cy, z2};
+    const Vec3f m0p{x0, cy + my, z1}, m1p{x1, cy + my, z1};
+    const Vec3f e0p{x0, cy + hy, z0}, e1p{x1, cy + hy, z0};
+
+    const Vec3f n_low_n = Vec3f{0.0f, -lower_h, hy - my}.Normalized();
+    const Vec3f n_up_n  = Vec3f{0.0f, -upper_h, my}.Normalized();
+    const Vec3f n_up_p  = Vec3f{0.0f,  upper_h, my}.Normalized();
+    const Vec3f n_low_p = Vec3f{0.0f,  lower_h, hy - my}.Normalized();
+
+    AppendQuadUE5(mesh, e0n, e1n, m1n, m0n, n_low_n, {0.0f, 0.0f}, {ux, 0.0f}, {ux, s_low}, {0.0f, s_low}, roof_col);
+    AppendQuadUE5(mesh, m0n, m1n, p1,  p0,  n_up_n,  {0.0f, 0.0f}, {ux, 0.0f}, {ux, s_up},  {0.0f, s_up},  roof_col);
+    AppendQuadUE5(mesh, p0,  p1,  m1p, m0p, n_up_p,  {0.0f, 0.0f}, {ux, 0.0f}, {ux, s_up},  {0.0f, s_up},  roof_col);
+    AppendQuadUE5(mesh, m0p, m1p, e1p, e0p, n_low_p, {0.0f, 0.0f}, {ux, 0.0f}, {ux, s_low}, {0.0f, s_low}, roof_col);
+
+    // Closed gable walls (-X and +X)
+    AppendQuadUE5(mesh, e0p, e0n, m0n, m0p, {-1.0f, 0.0f, 0.0f}, {0.0f, 0.0f}, {1.0f, 0.0f}, {0.8f, 0.6f}, {0.2f, 0.6f}, gable_col);
+    AppendTriUE5(mesh, m0p, m0n, p0, {-1.0f, 0.0f, 0.0f}, {0.2f, 0.6f}, {0.8f, 0.6f}, {0.5f, 1.0f}, gable_col);
+    AppendQuadUE5(mesh, e1n, e1p, m1p, m1n, {1.0f, 0.0f, 0.0f}, {0.0f, 0.0f}, {1.0f, 0.0f}, {0.8f, 0.6f}, {0.2f, 0.6f}, gable_col);
+    AppendTriUE5(mesh, m1n, m1p, p1, {1.0f, 0.0f, 0.0f}, {0.2f, 0.6f}, {0.8f, 0.6f}, {0.5f, 1.0f}, gable_col);
+}
+
+}  // namespace
+
 MeshData ProceduralModels::BuildIndustryMesh(uint8_t cargo_slot) {
     MeshData m;
     if (cargo_slot == 1u || cargo_slot == 8u) {
-        const Vec3f pile_col = (cargo_slot == 1u) ? Vec3f{0.16f, 0.17f, 0.19f} : Vec3f{0.52f, 0.26f, 0.20f};
-        const Vec3f frame_col{0.23f, 0.25f, 0.28f};
-        AppendBox(m, {-220.0f, 0.0f, 180.0f}, {460.0f, 380.0f, 360.0f}, {0.50f, 0.48f, 0.45f});
-        AppendPitchedRoof(m, {-220.0f, 0.0f, 360.0f}, 480.0f, 400.0f, 90.0f, {0.32f, 0.34f, 0.38f});
-        AppendBox(m, {180.0f, -150.0f, 340.0f}, {160.0f, 160.0f, 680.0f}, {0.36f, 0.38f, 0.40f});
-        AppendCylinderZ(m, {220.0f, 220.0f, 0.0f}, 240.0f, 40.0f, 220.0f, 10, pile_col);
+        // Coal / Iron Ore Mine: winding house, open braced steel pithead headframe,
+        // spoked sheave wheel, inclined backstays, grounded conveyor gallery & ore stockpile.
+        const Vec3f pile_col = (cargo_slot == 1u) ? Vec3f{0.15f, 0.16f, 0.18f} : Vec3f{0.52f, 0.25f, 0.19f};
+        const Vec3f wall_col{0.48f, 0.45f, 0.41f};
+        const Vec3f plinth_col{0.34f, 0.34f, 0.33f};
+        const Vec3f roof_col{0.28f, 0.31f, 0.35f};
+        const Vec3f frame_col{0.22f, 0.24f, 0.27f};
+        const Vec3f wheel_col{0.30f, 0.32f, 0.35f};
+        const Vec3f glass_col{0.16f, 0.22f, 0.27f};
 
-        // Open headframe silhouette, winding wheel and the loading/conveyor
-        // side of a vanilla mine. The coarse tower remains behind the frame as
-        // the shaft enclosure; the steel members provide the readable mine
-        // landmark shape at closer camera distances.
+        // Winding / hoist house with concrete plinth, bay pilasters, clerestory windows and ridge vent
+        AppendBox(m, {-220.0f, 0.0f, 12.0f}, {476.0f, 396.0f, 24.0f}, plinth_col);
+        AppendBox(m, {-220.0f, 0.0f, 186.0f}, {460.0f, 380.0f, 324.0f}, wall_col);
+        for (float px : {-420.0f, -286.0f, -154.0f, -20.0f}) {
+            AppendBox(m, {px, -193.0f, 186.0f}, {22.0f, 12.0f, 324.0f}, plinth_col);
+            AppendBox(m, {px,  193.0f, 186.0f}, {22.0f, 12.0f, 324.0f}, plinth_col);
+        }
+        for (float wx : {-353.0f, -220.0f, -87.0f}) {
+            AppendBox(m, {wx, -192.0f, 236.0f}, {84.0f, 6.0f, 74.0f}, glass_col);
+            AppendBox(m, {wx,  192.0f, 236.0f}, {84.0f, 6.0f, 74.0f}, glass_col);
+        }
+        AppendPitchedRoof(m, {-220.0f, 0.0f, 348.0f}, 484.0f, 404.0f, 92.0f, roof_col);
+        AppendBox(m, {-220.0f, 0.0f, 444.0f}, {290.0f, 74.0f, 34.0f}, plinth_col);
+        AppendPitchedRoof(m, {-220.0f, 0.0f, 461.0f}, 306.0f, 88.0f, 26.0f, roof_col);
+
+        // Grounded shaft collar & lower cage enclosure (leaves upper headframe open lattice)
+        AppendBox(m, {180.0f, -150.0f, 14.0f}, {196.0f, 196.0f, 28.0f}, plinth_col);
+        AppendBox(m, {180.0f, -150.0f, 104.0f}, {156.0f, 156.0f, 152.0f}, {0.37f, 0.38f, 0.40f});
+        AppendBox(m, {180.0f, -229.0f, 82.0f}, {72.0f, 6.0f, 118.0f}, {0.14f, 0.15f, 0.17f});
+
+        // Open steel pithead headframe: grounded lower legs + upper corner columns
+        // (upper leg at {116,-214,470} size {16,16,330} keeps anchor corner {108,-222,305})
         for (float x : {116.0f, 244.0f}) {
             for (float y : {-214.0f, -86.0f}) {
+                AppendBox(m, {x, y, 152.5f}, {18.0f, 18.0f, 305.0f}, frame_col);
                 AppendBox(m, {x, y, 470.0f}, {16.0f, 16.0f, 330.0f}, frame_col);
+                AppendBox(m, {x, y, 660.0f}, {16.0f, 16.0f, 52.0f}, frame_col);
             }
         }
-        for (float z : {390.0f, 540.0f, 670.0f}) {
+        // Horizontal steel girts and crown platform
+        for (float z : {180.0f, 305.0f, 445.0f, 580.0f, 680.0f}) {
             AppendBox(m, {180.0f, -214.0f, z}, {144.0f, 14.0f, 14.0f}, frame_col);
-            AppendBox(m, {180.0f, -86.0f, z}, {144.0f, 14.0f, 14.0f}, frame_col);
+            AppendBox(m, {180.0f,  -86.0f, z}, {144.0f, 14.0f, 14.0f}, frame_col);
             AppendBox(m, {116.0f, -150.0f, z}, {14.0f, 144.0f, 14.0f}, frame_col);
             AppendBox(m, {244.0f, -150.0f, z}, {14.0f, 144.0f, 14.0f}, frame_col);
         }
-        AppendCylinderY(m, {180.0f, -150.0f, 690.0f}, 58.0f, 34.0f, 16, {0.28f, 0.30f, 0.32f});
-        AppendCylinderX(m, {180.0f, -150.0f, 690.0f}, 12.0f, 180.0f, 10, {0.32f, 0.34f, 0.36f});
-        for (int step = 0; step < 5; ++step) {
-            const float x = 250.0f + static_cast<float>(step) * 58.0f;
-            const float z = 116.0f + static_cast<float>(step) * 24.0f;
-            AppendBox(m, {x, -10.0f, z}, {20.0f, 16.0f, z - 24.0f}, frame_col);
-            AppendBox(m, {x, -10.0f, z + 12.0f}, {74.0f, 58.0f, 12.0f}, {0.18f, 0.19f, 0.20f});
+        // Diagonal X-bracing across the open bays on all four tower faces
+        const std::array<std::pair<float, float>, 3> brace_bays = {{{180.0f, 305.0f}, {305.0f, 445.0f}, {445.0f, 580.0f}}};
+        for (const auto& bay : brace_bays) {
+            const float z0 = bay.first;
+            const float z1 = bay.second;
+            for (float y : {-214.0f, -86.0f}) {
+                AppendIndustryStrut(m, {116.0f, y, z0}, {244.0f, y, z1}, 4.5f, frame_col);
+                AppendIndustryStrut(m, {244.0f, y, z0}, {116.0f, y, z1}, 4.5f, frame_col);
+            }
+            for (float x : {116.0f, 244.0f}) {
+                AppendIndustryStrut(m, {x, -214.0f, z0}, {x, -86.0f, z1}, 4.5f, frame_col);
+                AppendIndustryStrut(m, {x, -86.0f, z0}, {x, -214.0f, z1}, 4.5f, frame_col);
+            }
         }
-    } else if (cargo_slot == 7u) {
-        AppendBox(m, {-120.0f, 0.0f, 130.0f}, {560.0f, 340.0f, 260.0f}, {0.60f, 0.38f, 0.22f});
-        AppendPitchedRoof(m, {-120.0f, 0.0f, 260.0f}, 580.0f, 370.0f, 110.0f, {0.40f, 0.28f, 0.20f});
-        AppendCylinderX(m, {260.0f, 120.0f, 60.0f}, 55.0f, 360.0f, 10, {0.56f, 0.36f, 0.20f});
+        // Inclined A-frame steel backstays bracing the headframe into grounded concrete footings
+        for (float y : {-206.0f, -94.0f}) {
+            AppendBox(m, {16.0f, y, 12.0f}, {32.0f, 28.0f, 24.0f}, plinth_col);
+            AppendIndustryStrut(m, {118.0f, y, 668.0f}, {16.0f, y, 12.0f}, 8.5f, frame_col);
+            AppendIndustryStrut(m, {72.0f,  y, 360.0f}, {116.0f, y, 360.0f}, 5.5f, frame_col);
+        }
+        AppendIndustryStrut(m, {67.0f, -206.0f, 334.0f}, {67.0f, -94.0f, 334.0f}, 6.0f, frame_col);
+        // Hoist ropes running from hoist house roof gable up to the sheave wheel
+        AppendIndustryStrut(m, {10.0f, -134.0f, 278.0f}, {162.0f, -150.0f, 738.0f}, 3.0f, {0.16f, 0.17f, 0.19f});
+        AppendIndustryStrut(m, {10.0f, -166.0f, 248.0f}, {162.0f, -150.0f, 642.0f}, 3.0f, {0.16f, 0.17f, 0.19f});
 
-        // Sawmill log decks and lumber packs around the main mill shed.
+        // Open spoked winding wheel + axle (axle end hits anchor {90,-150,690})
+        AppendIndustryWheelY(m, {180.0f, -150.0f, 690.0f}, 62.0f, 48.0f, 26.0f, 16, 6, wheel_col, frame_col);
+        AppendCylinderX(m, {180.0f, -150.0f, 690.0f}, 12.0f, 180.0f, 10, {0.34f, 0.36f, 0.38f});
+
+        // Inclined conveyor gallery from shaft house to grounded loading bunker
+        const Vec3f conv_start{220.0f, -10.0f, 118.0f};
+        const Vec3f conv_end{472.0f, -10.0f, 224.0f};
+        AppendIndustryStrut(m, conv_start, conv_end, 16.0f, {0.20f, 0.21f, 0.23f});
+        AppendIndustryStrut(m, conv_start + Vec3f{0.0f, -26.0f, 14.0f}, conv_end + Vec3f{0.0f, -26.0f, 14.0f}, 5.0f, frame_col);
+        AppendIndustryStrut(m, conv_start + Vec3f{0.0f,  26.0f, 14.0f}, conv_end + Vec3f{0.0f,  26.0f, 14.0f}, 5.0f, frame_col);
+        for (int bent = 0; bent < 3; ++bent) {
+            const float t = 0.22f + static_cast<float>(bent) * 0.28f;
+            const float bx = conv_start.x + (conv_end.x - conv_start.x) * t;
+            const float bz = conv_start.z + (conv_end.z - conv_start.z) * t;
+            AppendBox(m, {bx, -32.0f, bz * 0.5f}, {14.0f, 14.0f, bz}, frame_col);
+            AppendBox(m, {bx,  12.0f, bz * 0.5f}, {14.0f, 14.0f, bz}, frame_col);
+            AppendBox(m, {bx, -10.0f, bz - 10.0f}, {14.0f, 58.0f, 12.0f}, frame_col);
+        }
+        // Grounded ore/coal loading hopper at conveyor discharge
+        AppendBox(m, {472.0f, -10.0f, 164.0f}, {92.0f, 88.0f, 92.0f}, {0.34f, 0.36f, 0.38f});
+        for (float lx : {434.0f, 510.0f}) {
+            for (float ly : {-46.0f, 26.0f}) {
+                AppendBox(m, {lx, ly, 60.0f}, {14.0f, 14.0f, 120.0f}, frame_col);
+            }
+        }
+
+        // Mounded coal / iron ore stockpile with concrete retaining curb
+        const std::array<Vec2f, 6> pile_profile = {{
+            {242.0f,   0.0f},
+            {226.0f,  36.0f},
+            {178.0f, 108.0f},
+            {112.0f, 178.0f},
+            { 46.0f, 224.0f},
+            {  0.0f, 236.0f},
+        }};
+        AppendIndustryLatheZ(m, {220.0f, 220.0f, 0.0f}, pile_profile.data(), pile_profile.size(), 12, false, false, pile_col);
+        AppendBox(m, {220.0f, 444.0f, 18.0f}, {260.0f, 20.0f, 36.0f}, plinth_col);
+    } else if (cargo_slot == 7u) {
+        // Sawmill: timber work shed with open saw-intake bay & ridge cupola,
+        // drying canopy with grounded lumber packs, skidded log yard & sawdust burner/cyclone.
+        const Vec3f timber_wall{0.58f, 0.37f, 0.21f};
+        const Vec3f post_col{0.36f, 0.23f, 0.14f};
+        const Vec3f roof_col{0.38f, 0.27f, 0.20f};
+        const Vec3f plinth_col{0.42f, 0.41f, 0.39f};
+        const Vec3f plank_col{0.72f, 0.54f, 0.33f};
+        const Vec3f metal_col{0.36f, 0.34f, 0.31f};
+
+        // Main mill shed on concrete foundation with structural timber posts & intake portal
+        AppendBox(m, {-120.0f, 0.0f, 9.0f}, {574.0f, 344.0f, 18.0f}, plinth_col);
+        AppendBox(m, {-120.0f, 0.0f, 138.0f}, {560.0f, 330.0f, 240.0f}, timber_wall);
+        for (float px : {-392.0f, -210.0f, -28.0f, 152.0f}) {
+            AppendBox(m, {px, -168.0f, 138.0f}, {18.0f, 12.0f, 240.0f}, post_col);
+            AppendBox(m, {px,  168.0f, 138.0f}, {18.0f, 12.0f, 240.0f}, post_col);
+        }
+        // Dark log-intake portal opening on +X gable + side clerestory windows
+        AppendBox(m, {162.0f, 52.0f, 92.0f}, {8.0f, 136.0f, 148.0f}, {0.14f, 0.11f, 0.09f});
+        AppendBox(m, {164.0f, 52.0f, 172.0f}, {16.0f, 156.0f, 16.0f}, post_col);
+        for (float wx : {-300.0f, -120.0f, 60.0f}) {
+            AppendBox(m, {wx, -167.0f, 194.0f}, {92.0f, 6.0f, 44.0f}, {0.20f, 0.25f, 0.28f});
+        }
+        AppendPitchedRoof(m, {-120.0f, 0.0f, 258.0f}, 590.0f, 376.0f, 112.0f, roof_col);
+        AppendBox(m, {-120.0f, 0.0f, 368.0f}, {220.0f, 66.0f, 32.0f}, timber_wall);
+        AppendPitchedRoof(m, {-120.0f, 0.0f, 384.0f}, 236.0f, 80.0f, 24.0f, roof_col);
+
+        // Open lean-to lumber drying canopy along +Y with grounded timber packs
+        for (float px : {-332.0f, -206.0f, -80.0f, 46.0f}) {
+            AppendBox(m, {px, 242.0f, 74.0f}, {14.0f, 14.0f, 148.0f}, post_col);
+        }
+        AppendBox(m, {-143.0f, 206.0f, 152.0f}, {410.0f, 94.0f, 12.0f}, roof_col);
+        for (int bay = 0; bay < 3; ++bay) {
+            const float bx = -270.0f + static_cast<float>(bay) * 126.0f;
+            // Grounded sleeper skids
+            AppendBox(m, {bx - 26.0f, 204.0f, 6.0f}, {12.0f, 78.0f, 12.0f}, post_col);
+            AppendBox(m, {bx + 26.0f, 204.0f, 6.0f}, {12.0f, 78.0f, 12.0f}, post_col);
+            // Tiered cut-lumber packs separated by drying stickers
+            AppendBox(m, {bx, 204.0f, 36.0f}, {86.0f, 72.0f, 48.0f}, plank_col);
+            AppendBox(m, {bx, 204.0f, 64.0f}, {86.0f, 68.0f, 8.0f}, post_col);
+            AppendBox(m, {bx, 204.0f, 90.0f}, {82.0f, 70.0f, 44.0f}, {0.66f, 0.47f, 0.28f});
+        }
+
+        // Grounded log-feed carriage deck + raw trunk entering the saw bay
+        for (float lx : {180.0f, 290.0f, 400.0f}) {
+            AppendBox(m, {lx, 120.0f, 20.0f}, {16.0f, 96.0f, 40.0f}, post_col);
+        }
+        AppendBox(m, {285.0f, 120.0f, 44.0f}, {260.0f, 88.0f, 10.0f}, metal_col);
+        AppendCylinderX(m, {290.0f, 120.0f, 86.0f}, 40.0f, 290.0f, 12, {0.54f, 0.35f, 0.19f});
+
+        // Skidded log yard stack on -Y side (row=0, tier=0 hits anchor {175,-206,26})
+        for (float sx : {198.0f, 302.0f}) {
+            AppendBox(m, {sx, -162.0f, 5.0f}, {14.0f, 134.0f, 10.0f}, post_col);
+        }
+        for (float sy : {-228.0f, -96.0f}) {
+            AppendBox(m, {205.0f, sy, 52.0f}, {12.0f, 12.0f, 104.0f}, metal_col);
+            AppendBox(m, {295.0f, sy, 52.0f}, {12.0f, 12.0f, 104.0f}, metal_col);
+        }
         for (int row = 0; row < 3; ++row) {
             const float y = -206.0f + static_cast<float>(row) * 44.0f;
             for (int tier = 0; tier < 3; ++tier) {
                 const float z = 26.0f + static_cast<float>(tier) * 34.0f;
-                const float x = 250.0f + ((row + tier) % 2) * 12.0f;
+                const float x = 250.0f + static_cast<float>((row + tier) % 2) * 12.0f;
                 AppendCylinderX(m, {x, y, z}, 17.0f, 150.0f, 10,
                     ((row + tier) & 1) == 0 ? Vec3f{0.53f, 0.34f, 0.19f} : Vec3f{0.64f, 0.43f, 0.25f});
             }
         }
-        for (int bay = 0; bay < 3; ++bay) {
-            AppendBox(m, {-250.0f + static_cast<float>(bay) * 82.0f, 188.0f, 56.0f},
-                {64.0f, 86.0f, 92.0f}, {0.53f, 0.36f, 0.22f});
-        }
-        AppendCylinderZ(m, {160.0f, -170.0f, 0.0f}, 28.0f, 18.0f, 350.0f, 10, {0.35f, 0.32f, 0.28f});
-    } else if (cargo_slot == 6u) {
-        AppendBox(m, {-160.0f, 0.0f, 150.0f}, {480.0f, 360.0f, 300.0f}, {0.76f, 0.22f, 0.18f});
-        AppendPitchedRoof(m, {-160.0f, 0.0f, 300.0f}, 500.0f, 380.0f, 120.0f, {0.40f, 0.36f, 0.34f});
-        AppendCylinderZ(m, {250.0f, 120.0f, 0.0f}, 115.0f, 115.0f, 480.0f, 12, {0.86f, 0.86f, 0.82f});
 
-        // Gabled implement sheds, silo bands and loading auger distinguish a
-        // farm complex from the generic factory fallback.
-        AppendBox(m, {210.0f, -190.0f, 92.0f}, {220.0f, 132.0f, 184.0f}, {0.63f, 0.43f, 0.25f});
-        AppendPitchedRoof(m, {210.0f, -190.0f, 184.0f}, 236.0f, 148.0f, 64.0f, {0.32f, 0.25f, 0.18f});
-        for (float z : {110.0f, 250.0f, 398.0f}) {
-            AppendCylinderZ(m, {250.0f, 120.0f, z}, 118.0f, 118.0f, 10.0f, 12, {0.70f, 0.71f, 0.68f});
-        }
-        AppendCylinderX(m, {250.0f, 120.0f, 508.0f}, 18.0f, 144.0f, 10, {0.72f, 0.73f, 0.70f});
-        AppendBox(m, {88.0f, 120.0f, 210.0f}, {174.0f, 28.0f, 20.0f}, {0.55f, 0.58f, 0.55f});
-    } else if (cargo_slot == 9u) {
-        // Steel Mill: blast furnace + hot-stove towers + rolling hall
-        AppendBox(m, {-150.0f, 0.0f, 170.0f}, {520.0f, 440.0f, 340.0f}, {0.42f, 0.36f, 0.34f});
-        AppendPitchedRoof(m, {-150.0f, 0.0f, 340.0f}, 540.0f, 460.0f, 95.0f, {0.26f, 0.28f, 0.32f});
-        AppendCylinderZ(m, {220.0f, -120.0f, 0.0f}, 110.0f, 80.0f, 520.0f, 12, {0.34f, 0.36f, 0.40f});
-        AppendCylinderZ(m, {240.0f,  140.0f, 0.0f},  68.0f, 64.0f, 460.0f, 10, {0.64f, 0.30f, 0.22f});
-        AppendCylinderZ(m, {100.0f,  160.0f, 0.0f},  58.0f, 54.0f, 430.0f, 10, {0.64f, 0.30f, 0.22f});
-        for (int stove = 0; stove < 2; ++stove) {
-            const float x = -220.0f + static_cast<float>(stove) * 92.0f;
-            AppendCylinderZ(m, {x, -176.0f, 0.0f}, 62.0f, 70.0f, 365.0f, 12, {0.49f, 0.47f, 0.43f});
-            AppendCylinderZ(m, {x, -176.0f, 350.0f}, 78.0f, 70.0f, 26.0f, 12, {0.34f, 0.36f, 0.39f});
-            AppendBox(m, {x, -176.0f, 235.0f}, {142.0f, 142.0f, 18.0f}, {0.32f, 0.33f, 0.34f});
-        }
-        AppendCylinderX(m, {-174.0f, -176.0f, 390.0f}, 20.0f, 212.0f, 12, {0.37f, 0.38f, 0.39f});
-        AppendBox(m, {210.0f, 220.0f, 52.0f}, {250.0f, 78.0f, 104.0f}, {0.54f, 0.27f, 0.17f});
-    } else if (cargo_slot == 2u) {
-        // Power Station: twin hyperboloid cooling towers + turbine hall
-        AppendBox(m, {-180.0f, 0.0f, 140.0f}, {420.0f, 380.0f, 280.0f}, {0.58f, 0.56f, 0.52f});
-        AppendCylinderZ(m, {200.0f, -150.0f, 0.0f}, 135.0f, 92.0f, 440.0f, 14, {0.72f, 0.72f, 0.70f});
-        AppendCylinderZ(m, {200.0f,  150.0f, 0.0f}, 135.0f, 92.0f, 440.0f, 14, {0.72f, 0.72f, 0.70f});
-        const Vec3f insulator{0.78f, 0.79f, 0.70f};
-        const Vec3f substation{0.39f, 0.43f, 0.44f};
-        AppendBox(m, {-190.0f, 200.0f, 48.0f}, {312.0f, 188.0f, 96.0f}, substation);
-        for (int bank = 0; bank < 3; ++bank) {
-            const float x = -290.0f + static_cast<float>(bank) * 96.0f;
-            AppendBox(m, {x, 224.0f, 122.0f}, {52.0f, 72.0f, 42.0f}, {0.52f, 0.54f, 0.52f});
-            for (float y : {190.0f, 258.0f}) {
-                AppendCylinderZ(m, {x, y, 144.0f}, 12.0f, 9.0f, 64.0f, 8, insulator);
+        // Tapered sawdust burner / cyclone tower + overhead extraction duct from mill roof
+        const std::array<Vec2f, 5> burner_profile = {{
+            {34.0f,   0.0f},
+            {28.0f, 120.0f},
+            {22.0f, 310.0f},
+            {26.0f, 326.0f},
+            {18.0f, 355.0f},
+        }};
+        AppendIndustryLatheZ(m, {146.0f, -172.0f, 0.0f}, burner_profile.data(), burner_profile.size(), 10, false, true, metal_col);
+        AppendIndustryStrut(m, {55.0f, -110.0f, 286.0f}, {146.0f, -172.0f, 245.0f}, 11.0f, {0.52f, 0.53f, 0.54f});
+    } else if (cargo_slot == 6u) {
+        // Farm: classic red gambrel-roof barn with cupola & X-braced doors,
+        // hooped domed grain silo with unloading chute/auger, and open-front implement shed.
+        const Vec3f barn_red{0.74f, 0.21f, 0.17f};
+        const Vec3f trim_col{0.91f, 0.90f, 0.86f};
+        const Vec3f stone_col{0.48f, 0.47f, 0.44f};
+        const Vec3f roof_col{0.36f, 0.33f, 0.31f};
+        const Vec3f silo_col{0.84f, 0.84f, 0.80f};
+        const Vec3f hoop_col{0.64f, 0.66f, 0.64f};
+        const Vec3f dome_col{0.72f, 0.74f, 0.76f};
+        const Vec3f shed_col{0.62f, 0.42f, 0.24f};
+
+        // Main red barn on stone foundation with gambrel roof and ventilator cupola
+        AppendBox(m, {-160.0f, 0.0f, 14.0f}, {492.0f, 372.0f, 28.0f}, stone_col);
+        AppendBox(m, {-160.0f, 0.0f, 154.0f}, {480.0f, 356.0f, 252.0f}, barn_red);
+        for (float cx : {-396.0f, 76.0f}) {
+            for (float cy : {-176.0f, 176.0f}) {
+                AppendBox(m, {cx, cy, 154.0f}, {14.0f, 14.0f, 252.0f}, trim_col);
             }
         }
-        for (float x : {-300.0f, -210.0f, -120.0f}) {
-            AppendBox(m, {x, 300.0f, 250.0f}, {10.0f, 10.0f, 230.0f}, substation);
-            AppendBox(m, {x, 300.0f, 364.0f}, {82.0f, 10.0f, 10.0f}, substation);
+        // Double sliding barn door + white X-trim on -Y yard side
+        AppendBox(m, {-160.0f, -181.0f, 94.0f}, {132.0f, 8.0f, 156.0f}, {0.58f, 0.15f, 0.12f});
+        AppendBox(m, {-160.0f, -184.0f, 172.0f}, {148.0f, 8.0f, 12.0f}, trim_col);
+        AppendBox(m, {-160.0f, -184.0f, 94.0f}, {8.0f, 8.0f, 156.0f}, trim_col);
+        AppendIndustryStrut(m, {-222.0f, -184.0f, 22.0f}, {-164.0f, -184.0f, 166.0f}, 3.5f, trim_col);
+        AppendIndustryStrut(m, {-156.0f, -184.0f, 22.0f}, { -98.0f, -184.0f, 166.0f}, 3.5f, trim_col);
+        // Hayloft door & projecting hay-track hood on +X gable
+        AppendBox(m, {83.0f, 0.0f, 314.0f}, {8.0f, 76.0f, 74.0f}, trim_col);
+        AppendBox(m, {85.0f, 0.0f, 314.0f}, {6.0f, 60.0f, 58.0f}, {0.32f, 0.12f, 0.10f});
+        AppendBox(m, {98.0f, 0.0f, 398.0f}, {36.0f, 44.0f, 14.0f}, roof_col);
+
+        AppendIndustryGambrelRoof(m, {-160.0f, 0.0f, 280.0f}, 504.0f, 384.0f, 94.0f, 52.0f, 0.56f, roof_col, barn_red);
+        // Ridge ventilator cupola
+        AppendBox(m, {-160.0f, 0.0f, 438.0f}, {74.0f, 68.0f, 42.0f}, trim_col);
+        AppendPitchedRoof(m, {-160.0f, 0.0f, 459.0f}, 88.0f, 82.0f, 32.0f, roof_col);
+
+        // Hooped cylindrical grain silo with domed roof, unloading chute & inclined auger
+        AppendCylinderZ(m, {250.0f, 120.0f, 0.0f}, 120.0f, 118.0f, 22.0f, 12, stone_col);
+        AppendCylinderZ(m, {250.0f, 120.0f, 22.0f}, 114.0f, 114.0f, 446.0f, 14, silo_col);
+        // Tension hoops (z=110, h=10 preserves anchor {250,120,120})
+        for (float z : {110.0f, 240.0f, 370.0f}) {
+            AppendCylinderZ(m, {250.0f, 120.0f, z}, 118.0f, 118.0f, 10.0f, 12, hoop_col);
         }
+        const std::array<Vec2f, 6> dome_profile = {{
+            {119.0f,   0.0f},
+            {114.0f,  18.0f},
+            { 96.0f,  46.0f},
+            { 64.0f,  68.0f},
+            { 26.0f,  80.0f},
+            {  0.0f,  84.0f},
+        }};
+        AppendIndustryLatheZ(m, {250.0f, 120.0f, 466.0f}, dome_profile.data(), dome_profile.size(), 14, false, false, dome_col);
+        // Vertical unloading chute & barn-to-silo feed connector + inclined fill auger
+        AppendBox(m, {132.0f, 120.0f, 228.0f}, {36.0f, 42.0f, 456.0f}, hoop_col);
+        AppendBox(m, {104.0f, 120.0f, 112.0f}, {64.0f, 52.0f, 224.0f}, barn_red);
+        AppendIndustryStrut(m, {108.0f, 120.0f, 36.0f}, {250.0f, 120.0f, 544.0f}, 9.5f, dome_col);
+
+        // Open-front implement / machinery shed on grounded pad
+        AppendBox(m, {210.0f, -190.0f, 6.0f}, {236.0f, 148.0f, 12.0f}, stone_col);
+        AppendBox(m, {210.0f, -248.0f, 98.0f}, {222.0f, 14.0f, 172.0f}, shed_col);
+        AppendBox(m, {104.0f, -190.0f, 98.0f}, {14.0f, 130.0f, 172.0f}, shed_col);
+        AppendBox(m, {316.0f, -190.0f, 98.0f}, {14.0f, 130.0f, 172.0f}, shed_col);
+        // Dark shaded interior backing & front support posts
+        AppendBox(m, {210.0f, -234.0f, 94.0f}, {202.0f, 16.0f, 160.0f}, {0.16f, 0.13f, 0.11f});
+        for (float px : {106.0f, 210.0f, 314.0f}) {
+            AppendBox(m, {px, -130.0f, 98.0f}, {14.0f, 14.0f, 172.0f}, {0.42f, 0.28f, 0.17f});
+        }
+        AppendPitchedRoof(m, {210.0f, -190.0f, 184.0f}, 244.0f, 156.0f, 62.0f, {0.32f, 0.26f, 0.20f});
+    } else if (cargo_slot == 9u) {
+        // Steel Mill: blast furnace with bosh/bustle/skip-hoist/downcomer,
+        // domed Cowper hot-blast stoves, smelter stacks, and heavy monitor-roofed rolling hall.
+        const Vec3f hall_col{0.40f, 0.35f, 0.33f};
+        const Vec3f roof_col{0.25f, 0.27f, 0.31f};
+        const Vec3f steel_col{0.31f, 0.33f, 0.37f};
+        const Vec3f dark_steel{0.21f, 0.22f, 0.25f};
+        const Vec3f stove_col{0.50f, 0.47f, 0.43f};
+        const Vec3f brick_col{0.62f, 0.29f, 0.21f};
+        const Vec3f glow_col{0.78f, 0.34f, 0.14f};
+
+        // Rolling mill hall shifted slightly +Y so Cowper stoves stand cleanly outside -Y wall
+        AppendBox(m, {-150.0f, 44.0f, 10.0f}, {536.0f, 356.0f, 20.0f}, dark_steel);
+        AppendBox(m, {-150.0f, 44.0f, 176.0f}, {520.0f, 340.0f, 312.0f}, hall_col);
+        for (float px : {-392.0f, -271.0f, -150.0f, -29.0f, 92.0f}) {
+            AppendBox(m, {px, -130.0f, 176.0f}, {20.0f, 14.0f, 312.0f}, dark_steel);
+            AppendBox(m, {px,  218.0f, 176.0f}, {20.0f, 14.0f, 312.0f}, dark_steel);
+        }
+        AppendBox(m, {-150.0f, 217.0f, 258.0f}, {468.0f, 6.0f, 46.0f}, {0.18f, 0.20f, 0.22f});
+        AppendPitchedRoof(m, {-150.0f, 44.0f, 332.0f}, 544.0f, 364.0f, 88.0f, roof_col);
+        // Longitudinal hot-mill roof monitor vent
+        AppendBox(m, {-150.0f, 44.0f, 424.0f}, {440.0f, 92.0f, 42.0f}, steel_col);
+        AppendPitchedRoof(m, {-150.0f, 44.0f, 445.0f}, 456.0f, 106.0f, 28.0f, roof_col);
+
+        // Sculpted blast furnace stack (hearth -> bosh -> shaft -> throat -> bleeder crown)
+        const std::array<Vec2f, 9> furnace_profile = {{
+            {112.0f,   0.0f},
+            {108.0f,  92.0f},
+            {118.0f, 128.0f},
+            {100.0f, 220.0f},
+            { 78.0f, 415.0f},
+            { 64.0f, 465.0f},
+            { 74.0f, 480.0f},
+            { 44.0f, 515.0f},
+            { 28.0f, 548.0f},
+        }};
+        AppendIndustryLatheZ(m, {220.0f, -120.0f, 0.0f}, furnace_profile.data(), furnace_profile.size(), 14, false, true, steel_col);
+        // Bustle pipe ring, external furnace support frame, and cast-house base shed
+        AppendCylinderZ(m, {220.0f, -120.0f, 114.0f}, 126.0f, 126.0f, 22.0f, 14, dark_steel);
+        for (float fx : {128.0f, 312.0f}) {
+            for (float fy : {-212.0f, -28.0f}) {
+                AppendBox(m, {fx, fy, 240.0f}, {16.0f, 16.0f, 480.0f}, dark_steel);
+            }
+        }
+        AppendBox(m, {220.0f, -120.0f, 480.0f}, {204.0f, 204.0f, 16.0f}, dark_steel);
+        AppendBox(m, {158.0f, -118.0f, 54.0f}, {154.0f, 124.0f, 108.0f}, {0.35f, 0.32f, 0.31f});
+        // Inclined skip-hoist bridge feeding ore/coke to furnace top + overhead downcomer gas pipe
+        AppendIndustryStrut(m, {76.0f, -120.0f, 120.0f}, {190.0f, -120.0f, 496.0f}, 15.0f, dark_steel);
+        AppendIndustryStrut(m, {210.0f, -120.0f, 515.0f}, {240.0f, 100.0f, 340.0f}, 14.0f, steel_col);
+
+        // Twin Cowper hot-blast stoves with domed tops & hot-blast main
+        // (stove 0 cylinder height 365 preserves anchor {-220,-176,365})
+        const std::array<Vec2f, 5> stove_dome = {{
+            {70.0f,  0.0f},
+            {66.0f, 18.0f},
+            {50.0f, 40.0f},
+            {24.0f, 54.0f},
+            { 0.0f, 58.0f},
+        }};
+        for (int stove = 0; stove < 2; ++stove) {
+            const float x = -220.0f + static_cast<float>(stove) * 116.0f;
+            AppendCylinderZ(m, {x, -176.0f, 0.0f}, 62.0f, 68.0f, 365.0f, 12, stove_col);
+            AppendIndustryLatheZ(m, {x, -176.0f, 365.0f}, stove_dome.data(), stove_dome.size(), 12, false, false, steel_col);
+            AppendBox(m, {x, -176.0f, 235.0f}, {142.0f, 142.0f, 14.0f}, dark_steel);
+        }
+        // Overhead hot-blast main linking stoves to the blast furnace
+        AppendIndustryStrut(m, {-220.0f, -176.0f, 322.0f}, {118.0f, -176.0f, 322.0f}, 16.0f, steel_col);
+        AppendIndustryStrut(m, {118.0f, -176.0f, 322.0f}, {170.0f, -120.0f, 132.0f}, 14.0f, steel_col);
+
+        // Smelter chimneys + grounded ingot/slag pouring bay
+        AppendCylinderZ(m, {240.0f, 140.0f, 0.0f}, 68.0f, 50.0f, 470.0f, 12, brick_col);
+        AppendCylinderZ(m, {104.0f, 160.0f, 0.0f}, 56.0f, 42.0f, 435.0f, 10, brick_col);
+        AppendBox(m, {212.0f, 224.0f, 52.0f}, {244.0f, 76.0f, 104.0f}, {0.42f, 0.30f, 0.24f});
+        AppendBox(m, {212.0f, 264.0f, 46.0f}, {176.0f, 6.0f, 52.0f}, glow_col);
+    } else if (cargo_slot == 2u) {
+        // Power Station: twin waisted hyperboloid cooling towers with base intake struts,
+        // pilastered turbine hall, boiler house + flue stack, and grounded HV substation.
+        const Vec3f hall_col{0.56f, 0.54f, 0.50f};
+        const Vec3f trim_col{0.38f, 0.40f, 0.42f};
+        const Vec3f glass_col{0.18f, 0.28f, 0.35f};
+        const Vec3f tower_col{0.73f, 0.73f, 0.70f};
+        const Vec3f throat_col{0.20f, 0.21f, 0.22f};
+        const Vec3f insulator_col{0.78f, 0.79f, 0.70f};
+        const Vec3f sub_col{0.39f, 0.43f, 0.44f};
+
+        // Turbine hall with concrete plinth, bay pilasters, tall turbine windows & roof clerestory
+        AppendBox(m, {-180.0f, -12.0f, 10.0f}, {436.0f, 356.0f, 20.0f}, trim_col);
+        AppendBox(m, {-180.0f, -12.0f, 148.0f}, {420.0f, 340.0f, 256.0f}, hall_col);
+        for (float px : {-376.0f, -278.0f, -180.0f, -82.0f, 16.0f}) {
+            AppendBox(m, {px, -185.0f, 148.0f}, {18.0f, 12.0f, 256.0f}, trim_col);
+            AppendBox(m, {px,  161.0f, 148.0f}, {18.0f, 12.0f, 256.0f}, trim_col);
+        }
+        for (float wx : {-327.0f, -229.0f, -131.0f, -33.0f}) {
+            AppendBox(m, {wx, -184.0f, 162.0f}, {62.0f, 6.0f, 146.0f}, glass_col);
+        }
+        // Parapet coping + longitudinal roof clerestory
+        AppendBox(m, {-180.0f, -12.0f, 281.0f}, {430.0f, 350.0f, 12.0f}, trim_col);
+        AppendBox(m, {-180.0f, -12.0f, 308.0f}, {310.0f, 124.0f, 44.0f}, hall_col);
+        AppendBox(m, {-180.0f, -12.0f, 333.0f}, {322.0f, 134.0f, 10.0f}, trim_col);
+
+        // Boiler annex & tapered flue chimney rising behind the turbine hall
+        AppendBox(m, {-310.0f, -110.0f, 308.0f}, {140.0f, 124.0f, 68.0f}, {0.48f, 0.46f, 0.44f});
+        AppendCylinderZ(m, {-330.0f, -125.0f, 336.0f}, 34.0f, 22.0f, 144.0f, 10, {0.46f, 0.44f, 0.42f});
+
+        // Twin waisted hyperboloid cooling towers (wide base -> pinched waist -> flared rim + dark throat)
+        const std::array<Vec2f, 10> cooling_profile = {{
+            {140.0f,   0.0f},
+            {136.0f,  26.0f},
+            {124.0f,  68.0f},
+            {102.0f, 148.0f},
+            { 82.0f, 232.0f},
+            { 73.0f, 308.0f},
+            { 78.0f, 368.0f},
+            { 90.0f, 424.0f},
+            { 96.0f, 446.0f},
+            { 88.0f, 452.0f},
+        }};
+        const std::array<Vec2f, 3> throat_profile = {{
+            { 88.0f, 452.0f},
+            { 72.0f, 378.0f},
+            {  0.0f, 372.0f},
+        }};
+        constexpr int kCoolingTowerSegments = 16;
+        for (float ty : {-150.0f, 150.0f}) {
+            AppendIndustryLatheZ(m, {200.0f, ty, 0.0f}, cooling_profile.data(), cooling_profile.size(), kCoolingTowerSegments, false, false, tower_col);
+            AppendIndustryLatheZ(m, {200.0f, ty, 0.0f}, throat_profile.data(), throat_profile.size(), kCoolingTowerSegments, false, false, throat_col);
+            // Base air-intake diagonal concrete struts anchored into the basin ring
+            for (int k = 0; k < 8; ++k) {
+                const float a0 = static_cast<float>(k) * (2.0f * kPi / 8.0f);
+                const float a1 = a0 + (kPi / 8.0f);
+                const Vec3f p_bot{200.0f + std::cos(a0) * 136.0f, ty + std::sin(a0) * 136.0f, 10.0f};
+                const Vec3f p_top{200.0f + std::cos(a1) * 124.0f, ty + std::sin(a1) * 124.0f, 68.0f};
+                AppendIndustryStrut(m, p_bot, p_top, 5.5f, trim_col);
+            }
+            // Cooling-water manifold pipe linking turbine hall to each tower
+            AppendIndustryStrut(m, {28.0f, ty * 0.52f, 64.0f}, {92.0f, ty, 64.0f}, 14.0f, trim_col);
+        }
+
+        // Grounded HV substation pad, transformer banks with bushings (hits anchor {-290,190,208}),
+        // and grounded steel transmission gantry portals
+        AppendBox(m, {-190.0f, 200.0f, 48.0f}, {312.0f, 188.0f, 96.0f}, sub_col);
+        for (int bank = 0; bank < 3; ++bank) {
+            const float x = -290.0f + static_cast<float>(bank) * 96.0f;
+            AppendBox(m, {x, 224.0f, 122.0f}, {56.0f, 76.0f, 52.0f}, {0.50f, 0.52f, 0.50f});
+            for (float y : {190.0f, 258.0f}) {
+                AppendCylinderZ(m, {x, y, 144.0f}, 12.0f, 9.0f, 64.0f, 8, insulator_col);
+            }
+            // Busbar conductor up to the gantry crossarm
+            AppendIndustryStrut(m, {x, 258.0f, 204.0f}, {x, 300.0f, 344.0f}, 3.0f, {0.26f, 0.28f, 0.30f});
+        }
+        // Grounded steel gantry masts (Z=0..368) and continuous top crossbeam
+        for (float x : {-300.0f, -210.0f, -120.0f}) {
+            AppendBox(m, {x, 300.0f, 184.0f}, {12.0f, 12.0f, 368.0f}, sub_col);
+        }
+        AppendBox(m, {-210.0f, 300.0f, 356.0f}, {224.0f, 14.0f, 14.0f}, sub_col);
     } else {
-        AppendBox(m, {0.0f, 0.0f, 180.0f}, {740.0f, 520.0f, 360.0f}, {0.56f, 0.52f, 0.48f});
-        AppendPitchedRoof(m, {0.0f, 0.0f, 360.0f}, 760.0f, 540.0f, 100.0f, {0.36f, 0.38f, 0.42f});
-        AppendCylinderZ(m, {-220.0f, -200.0f, 360.0f}, 48.0f, 34.0f, 360.0f, 10, {0.38f, 0.34f, 0.32f});
-        AppendCylinderZ(m, { 220.0f, -200.0f, 360.0f}, 48.0f, 34.0f, 360.0f, 10, {0.38f, 0.34f, 0.32f});
+        // Factory / Default: multi-bay production hall, loading dock & canopy,
+        // grounded clerestory/sawtooth rooflights, twin brick smokestacks, and exterior service pipework.
+        const Vec3f wall_col{0.56f, 0.51f, 0.46f};
+        const Vec3f plinth_col{0.38f, 0.38f, 0.37f};
+        const Vec3f roof_col{0.34f, 0.37f, 0.41f};
+        const Vec3f glass_col{0.20f, 0.34f, 0.40f};
+        const Vec3f stack_col{0.44f, 0.31f, 0.26f};
+        const Vec3f pipe_col{0.42f, 0.44f, 0.45f};
+        const Vec3f dark_bay{0.16f, 0.17f, 0.19f};
+
+        // Main production hall on concrete foundation with structural pilasters & window bands
+        AppendBox(m, {0.0f, 0.0f, 11.0f}, {756.0f, 520.0f, 22.0f}, plinth_col);
+        AppendBox(m, {0.0f, 0.0f, 191.0f}, {740.0f, 500.0f, 338.0f}, wall_col);
+        for (float px : {-358.0f, -215.0f, -72.0f, 72.0f, 215.0f, 358.0f}) {
+            AppendBox(m, {px, -253.0f, 191.0f}, {20.0f, 12.0f, 338.0f}, plinth_col);
+            AppendBox(m, {px,  253.0f, 191.0f}, {20.0f, 12.0f, 338.0f}, plinth_col);
+        }
+        for (float wx : {-286.0f, -143.0f, 0.0f, 143.0f, 286.0f}) {
+            AppendBox(m, {wx, -252.0f, 276.0f}, {100.0f, 6.0f, 64.0f}, glass_col);
+            AppendBox(m, {wx,  252.0f, 276.0f}, {100.0f, 6.0f, 64.0f}, glass_col);
+        }
+
+        // Loading dock apron, roll-up bay doors & cantilevered canopy on -Y face
+        AppendBox(m, {0.0f, -268.0f, 22.0f}, {560.0f, 44.0f, 44.0f}, plinth_col);
+        for (float dx : {-180.0f, 0.0f, 180.0f}) {
+            AppendBox(m, {dx, -252.0f, 112.0f}, {92.0f, 8.0f, 136.0f}, dark_bay);
+            AppendBox(m, {dx, -254.0f, 184.0f}, {104.0f, 12.0f, 12.0f}, plinth_col);
+        }
+        AppendBox(m, {0.0f, -272.0f, 200.0f}, {568.0f, 52.0f, 12.0f}, roof_col);
+        for (float rx : {-260.0f, 0.0f, 260.0f}) {
+            AppendIndustryStrut(m, {rx, -250.0f, 246.0f}, {rx, -294.0f, 204.0f}, 3.5f, plinth_col);
+        }
+
+        // Pitched main roof + 4 grounded clerestory/sawtooth rooflight monitors
+        // (cap panel at {-240,0,548} size {76,302,18} preserves anchor {-278,-151,557} and rests on monitor curb)
+        AppendPitchedRoof(m, {0.0f, 0.0f, 360.0f}, 764.0f, 528.0f, 96.0f, roof_col);
         for (float x : {-240.0f, -80.0f, 80.0f, 240.0f}) {
-            AppendBox(m, {x, 0.0f, 548.0f}, {76.0f, 302.0f, 18.0f}, {0.20f, 0.34f, 0.40f});
+            // Grounded monitor superstructure rising from the roof deck up to the skylight glazing
+            AppendBox(m, {x, 0.0f, 466.0f}, {72.0f, 296.0f, 146.0f}, {0.42f, 0.44f, 0.47f});
+            AppendBox(m, {x + 37.0f, 0.0f, 496.0f}, {6.0f, 276.0f, 74.0f}, glass_col);
+            AppendBox(m, {x, 0.0f, 548.0f}, {76.0f, 302.0f, 18.0f}, glass_col);
+        }
+
+        // Twin brick smokestacks with pedestals and upper flue collars
+        for (float sx : {-220.0f, 220.0f}) {
+            AppendBox(m, {sx, -200.0f, 386.0f}, {108.0f, 108.0f, 64.0f}, plinth_col);
+            AppendCylinderZ(m, {sx, -200.0f, 412.0f}, 46.0f, 32.0f, 308.0f, 12, stack_col);
+            AppendCylinderZ(m, {sx, -200.0f, 696.0f}, 37.0f, 36.0f, 18.0f, 12, dark_bay);
+        }
+
+        // Grounded exterior service pipework rack + scrubber stack & condenser tank on +Y side
+        for (float px : {-240.0f, -120.0f, 120.0f, 240.0f}) {
+            AppendBox(m, {px, 276.0f, 152.0f}, {14.0f, 14.0f, 304.0f}, plinth_col);
         }
         AppendBox(m, {0.0f, 276.0f, 292.0f}, {520.0f, 18.0f, 28.0f}, {0.34f, 0.35f, 0.36f});
-        AppendCylinderZ(m, {0.0f, 296.0f, 0.0f}, 38.0f, 32.0f, 520.0f, 10, {0.42f, 0.43f, 0.42f});
+        AppendCylinderX(m, {0.0f, 276.0f, 318.0f}, 11.0f, 520.0f, 10, pipe_col);
+        AppendCylinderZ(m, {0.0f, 296.0f, 0.0f}, 42.0f, 32.0f, 520.0f, 12, pipe_col);
+        AppendCylinderZ(m, {0.0f, 296.0f, 0.0f}, 50.0f, 46.0f, 26.0f, 12, plinth_col);
+        AppendIndustryStrut(m, {0.0f, 246.0f, 318.0f}, {0.0f, 296.0f, 318.0f}, 11.0f, pipe_col);
+        AppendCylinderZ(m, {170.0f, 296.0f, 0.0f}, 34.0f, 34.0f, 168.0f, 10, {0.48f, 0.50f, 0.52f});
+        AppendIndustryStrut(m, {170.0f, 296.0f, 168.0f}, {170.0f, 276.0f, 318.0f}, 9.0f, pipe_col);
     }
     return m;
 }
