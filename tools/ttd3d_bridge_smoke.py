@@ -1140,6 +1140,8 @@ def main() -> int:
     parser.add_argument("--multiplayer-expect-failure", action="store_true", help="Verify an unsuccessful password/server join never reaches networked map state.")
     parser.add_argument("--multiplayer-lobby-actions", action="store_true", help="On a disposable server, test roster publication, native company creation/spectating, and broadcast chat after joining as spectator.")
     parser.add_argument("--multiplayer-host-fixture", action="store_true", help="Verify generated-world host start/stop and client/admin listener-failure cleanup through the bridge.")
+    parser.add_argument("--native-command-errors-only", action="store_true",
+                        help="Check localized native ownership and ordinary command errors on a disposable LAN host.")
     parser.add_argument("--multiplayer-dedicated-host-check", action="store_true", help="Verify dedicated OpenTTD authority rejects a local host request without advertising a hosted client server.")
     parser.add_argument("--multiplayer-lobby-fixture", action="store_true", help="Start a temporary local dedicated OpenTTD server after the bridge-owning client starts, then exercise lobby actions. Requires --new-game-only and --intro-startup.")
     parser.add_argument("--multiplayer-reconnect-fixture", action="store_true", help="Restart a temporary local dedicated server and verify native automatic reconnect preserves one attempt, then verify server shutdown stays Failed.")
@@ -1158,6 +1160,16 @@ def main() -> int:
         help="Choose which native scenario transition order the fixture smoke exercises.",
     )
     args = parser.parse_args()
+    if args.native_command_errors_only:
+        if args.mode != "singleplayer" or any((
+            args.multiplayer_join, args.multiplayer_lobby_fixture, args.multiplayer_host_fixture,
+            args.file_catalogs_only, args.map_signs_only, args.station_waypoint_labels_only,
+            args.catenary_only, args.town_industry_only, args.canal_only, args.lock_only
+        )):
+            parser.error("--native-command-errors-only requires its disposable hosted fixture")
+        args.multiplayer_host_fixture = True
+        args.intro_startup = True
+        args.new_game_only = True
     if args.multiplayer_host_fixture and (not args.new_game_only or not args.intro_startup or args.mode != "singleplayer" or args.multiplayer_join):
         parser.error("--multiplayer-host-fixture requires --new-game-only --intro-startup, singleplayer mode, and no --multiplayer-join")
     if args.multiplayer_dedicated_host_check and (args.mode != "dedicated" or args.intro_startup or args.multiplayer_join):
@@ -1329,6 +1341,8 @@ RegisterGS(Ttd3dSmokeGS());
             "[graphicsset]\nname = OpenGFX2 Classic\nshortname = 6f676678\n"
             "\n[misc]\nsoundsset = NoSound\nmusicset = NoMusic\n"
         )
+        if args.native_command_errors_only:
+            config_text += "language = english.lng\n"
         if args.station_waypoint_labels_only:
             config_text += 'language = english.lng\n\n[game_scripts]\n"TTD3D Waypoint Fixture" =\n'
             buoy_script_dir = temp_path / "game" / "ttd3d_waypoint_fixture"
@@ -1388,7 +1402,7 @@ RegisterGS(WaypointFixtureInfo());
 ''', encoding="ascii")
         if mode_index is not None:
             config_text += f"\n[gui]\ntimetable_mode = {mode_index}\n"
-        if args.catenary_only:
+        if args.catenary_only or args.native_command_errors_only:
             # Stock OpenTTD defines the powered ELRL tram type but has no
             # stock tram vehicle or introduction date to unlock it. This
             # private fixture adds only a date to the existing type. It
@@ -1781,6 +1795,8 @@ RegisterGS(WaypointFixtureInfo());
                     host_options = {"custom_town_number": 15, "custom_industry_number": 25,
                                     "custom_terrain_type": 30, "custom_sea_level": 1,
                                     "water_border_preset": 1, "water_borders": 5, "freeform_edges": 1}
+                    if args.native_command_errors_only:
+                        host_options.update(starting_year=2050, generation_seed=0x1234ABCD)
                     for native_visibility in (0, 1, 2):
                         intro_request(123, x=8, y=8, options=host_options,
                                       host_config=(native_visibility, 8, 4, "TTD3D occupied-port fixture"),
@@ -1922,6 +1938,70 @@ RegisterGS(WaypointFixtureInfo());
                         time.sleep(0.1)
                     if created_host_company is None or created_host_company == original_host_company:
                         raise TimeoutError("OpenTTD did not authoritatively assign the hosted player to its new company")
+                    if args.native_command_errors_only:
+                        owner_name = "São Tomé Électrique"
+                        intro_request(112, filename=owner_name)
+                        if (state.status, state.command_result, state.command_error) != (4, 1, 0xFFFF):
+                            raise RuntimeError("Could not give the other company its UTF-8 fixture name")
+                        intro_request(1, x=1, y=1, request_width=128, request_height=128)
+                        if not any(row.type == 1 and (row.flags & 0x06) == 0x06
+                                   for row in state.road_types[:state.road_type_count]):
+                            raise RuntimeError("Hosted error fixture did not introduce stock tram track")
+                        ground = {(row.x, row.y) for row in state.tiles[:state.tile_count]
+                                  if row.tile_type == 0 and row.slope == 0 and row.owner == 16
+                                  and row.reserved & 7 in (0, 1) and 3 < row.x < 124 and 3 < row.y < 124}
+                        site = next(((x, y) for x, y in sorted(ground)
+                                     if (x + 1, y) in ground and (x + 2, y) in ground), None)
+                        if site is None:
+                            raise RuntimeError("No clear three-tile site for the native command error fixture")
+                        x, y = site
+                        intro_request(4, x, y, argument=0x101, request_width=x, request_height=y)
+                        if (state.status, state.command_result, state.command_error) != (4, 1, 0xFFFF):
+                            raise RuntimeError(f"Could not build the other company's single tram bit: {state.command_error:#x}")
+
+                        intro_request(120, argument=original_host_company)
+                        wait_for_host_company(original_host_company, "native error fixture company join")
+                        intro_request(1, x, y, request_width=3, request_height=1)
+                        before = TileRecord.from_buffer_copy(state.tiles[0])
+                        money_before = int(state.company_money)
+                        if (before.x, before.y, before.owner, before.signal_reserved & 0x0F) != (
+                                x, y, created_host_company, 1):
+                            raise RuntimeError("Fixture location does not have the other company's reversing bit")
+                        for argument in (0x10100, 0x100):  # fee estimate and actual construction request
+                            intro_request(4, x, y, argument=argument, request_width=x, request_height=y)
+                            error_text = bytes(state.command_error_text).decode("utf-8")
+                            if (state.status, state.command_result, state.command_error, state.command_cost) != (4, 0, 0xFAC, 0):
+                                raise RuntimeError(f"Native ownership refusal changed its result, ID or cost: {error_text!r}")
+                            if owner_name not in error_text or "(invalid parameter)" in error_text or state.command_extra_error_text:
+                                raise RuntimeError(f"Native ownership refusal read {error_text!r}; expected owner {owner_name!r}")
+                        intro_request(1, x, y, request_width=3, request_height=1)
+                        if tile_record_fields_differ(before, state.tiles[0]) or state.company_money != money_before:
+                            raise RuntimeError("Native ownership refusal changed the tram tile or local company balance")
+
+                        # Success clears both message buffers. Repeating a stock rail piece
+                        # then returns a parameter-free native error in both command modes.
+                        intro_request(2, x + 1, y, argument=0)
+                        if (state.status, state.command_result, state.command_error) != (4, 1, 0xFFFF) or (
+                            state.command_error_text or state.command_extra_error_text
+                        ):
+                            raise RuntimeError("A successful rail command kept the previous ownership text")
+                        for argument in (1 << 16, 0):
+                            intro_request(2, x + 1, y, argument=argument)
+                            if (state.status, state.command_result) != (4, 0) or (
+                                b"already built" not in state.command_error_text or state.command_extra_error_text
+                            ):
+                                raise RuntimeError(f"Unparameterized rail error changed: {state.command_error_text!r}")
+                        intro_request(2, x + 2, y, argument=1 << 16)
+                        if (state.status, state.command_result, state.command_error) != (4, 1, 0xFFFF) or (
+                            state.command_error_text or state.command_extra_error_text
+                        ):
+                            raise RuntimeError("A successful quote kept the previous rail error text")
+                        print(f"PASS: hosted quote and mutation kept owner {owner_name!r}, native error ID and cost; "
+                              "ordinary errors and success clearing round-tripped")
+                        intro_request(124)
+                        wait_for_mode(0)
+                        return 0
+
                     intro_request(138, x=hosted_sign_id, y=255, filename="Hosted sign", argument=state.sign_revision,
                                   expected_map_generation=host_sign_generation)
                     if state.status != 4 or state.command_result != 1:
