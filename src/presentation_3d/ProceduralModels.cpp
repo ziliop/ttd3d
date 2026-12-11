@@ -1867,17 +1867,136 @@ MeshData ProceduralModels::BuildWagonMesh(uint8_t cargo_slot) {
 
 MeshData ProceduralModels::BuildDepotMesh() {
     MeshData m;
-    const Vec3f brick_col{0.66f, 0.30f, 0.24f};
-    const Vec3f trim_col{0.82f, 0.80f, 0.76f};
-    const Vec3f roof_col{0.34f, 0.38f, 0.42f};
-    const Vec3f door_col{0.18f, 0.20f, 0.22f};
+    const Vec3f plinth_col{0.44f, 0.43f, 0.40f};
+    const Vec3f brick_col{0.64f, 0.28f, 0.21f};
+    const Vec3f brick_dark_col{0.52f, 0.22f, 0.17f};
+    const Vec3f trim_col{0.78f, 0.75f, 0.69f};
+    const Vec3f steel_col{0.20f, 0.23f, 0.27f};
+    const Vec3f shutter_col{0.34f, 0.37f, 0.41f};
+    const Vec3f roof_col{0.30f, 0.34f, 0.39f};
+    const Vec3f roof_trim_col{0.23f, 0.26f, 0.30f};
+    const Vec3f glass_col{0.44f, 0.64f, 0.80f};
+    const Vec3f warning_col{0.86f, 0.70f, 0.16f};
+    const Vec3f lamp_col{0.96f, 0.91f, 0.72f};
+    const Vec3f tank_col{0.48f, 0.50f, 0.52f};
+    const Vec3f coal_col{0.15f, 0.16f, 0.18f};
 
-    AppendBox(m, {0.0f, -240.0f, 180.0f}, {860.0f, 60.0f, 360.0f}, brick_col);
-    AppendBox(m, {0.0f,  240.0f, 180.0f}, {860.0f, 60.0f, 360.0f}, brick_col);
-    AppendBox(m, {-400.0f, 0.0f, 180.0f}, {60.0f, 440.0f, 360.0f}, brick_col);
-    AppendBox(m, {415.0f, 0.0f, 145.0f}, {20.0f, 340.0f, 290.0f}, door_col);
-    AppendBox(m, {420.0f, 0.0f, 315.0f}, {36.0f, 440.0f, 36.0f}, trim_col);
-    AppendPitchedRoof(m, {0.0f, 0.0f, 360.0f}, 920.0f, 580.0f, 165.0f, roof_col);
+    // Keep the central track corridor and interior bay completely unobstructed
+    // (clear Y in [-165, +165], Z in [0, 393], X in [-360, +800]) so underlying
+    // terrain/rail ballast remains visible and all scaled locomotives (including
+    // electric pantographs up to ~374 cm) and wagons pass cleanly through +X.
+
+    // Lower stone masonry plinth along side and rear walls (inner |Y| >= 201 cm).
+    AppendBox(m, {0.0f, -235.0f, 37.0f}, {876.0f, 68.0f, 74.0f}, plinth_col);
+    AppendBox(m, {0.0f,  235.0f, 37.0f}, {876.0f, 68.0f, 74.0f}, plinth_col);
+    AppendBox(m, {-405.0f, 0.0f, 37.0f}, {68.0f, 410.0f, 74.0f}, plinth_col);
+
+    // Main brick workshop side walls and closed -X rear wall above plinth.
+    AppendBox(m, {0.0f, -235.0f, 247.0f}, {870.0f, 60.0f, 346.0f}, brick_col);
+    AppendBox(m, {0.0f,  235.0f, 247.0f}, {870.0f, 60.0f, 346.0f}, brick_col);
+    AppendBox(m, {-405.0f, 0.0f, 247.0f}, {60.0f, 416.0f, 346.0f}, brick_col);
+
+    // Exterior structural brick pilasters along side and rear walls.
+    for (float px : {-420.0f, -140.0f, 140.0f, 420.0f}) {
+        AppendBox(m, {px, -270.0f, 210.0f}, {34.0f, 14.0f, 420.0f}, brick_dark_col);
+        AppendBox(m, {px,  270.0f, 210.0f}, {34.0f, 14.0f, 420.0f}, brick_dark_col);
+    }
+    for (float py : {-125.0f, 125.0f}) {
+        AppendBox(m, {-440.0f, py, 210.0f}, {14.0f, 34.0f, 420.0f}, brick_dark_col);
+    }
+
+    // Stone eave belt courses along both side walls.
+    AppendBox(m, {0.0f, -270.0f, 414.0f}, {884.0f, 16.0f, 14.0f}, trim_col);
+    AppendBox(m, {0.0f,  270.0f, 414.0f}, {884.0f, 16.0f, 14.0f}, trim_col);
+
+    // Framed multi-pane industrial workshop windows: 3 bays on -Y, 2 bays on +Y
+    // (front +Y bay holds the personnel service door so frames never overlap).
+    for (float sy : {-1.0f, 1.0f}) {
+        for (float wx : {-280.0f, 0.0f, 280.0f}) {
+            if (sy > 0.0f && wx > 200.0f) {
+                continue;
+            }
+            const float wy_outer = sy * 267.0f;
+            AppendBox(m, {wx, wy_outer, 235.0f}, {176.0f, 10.0f, 148.0f}, steel_col);
+            AppendBox(m, {wx, wy_outer + sy * 2.0f, 235.0f}, {160.0f, 8.0f, 132.0f}, glass_col);
+            AppendBox(m, {wx, wy_outer + sy * 4.0f, 235.0f}, {8.0f, 6.0f, 134.0f}, steel_col);
+            AppendBox(m, {wx, wy_outer + sy * 4.0f, 158.0f}, {188.0f, 16.0f, 12.0f}, trim_col);
+        }
+    }
+
+    // High clerestory window on the closed -X rear wall.
+    AppendBox(m, {-437.0f, 0.0f, 275.0f}, {10.0f, 176.0f, 110.0f}, steel_col);
+    AppendBox(m, {-439.0f, 0.0f, 275.0f}, {8.0f, 160.0f, 94.0f}, glass_col);
+    AppendBox(m, {-441.0f, 0.0f, 275.0f}, {6.0f, 8.0f, 96.0f}, steel_col);
+    AppendBox(m, {-441.0f, 0.0f, 217.0f}, {16.0f, 188.0f, 12.0f}, trim_col);
+
+    // Interior rear rail buffer beam flush against the -X rear wall (X <= -362 cm).
+    AppendBox(m, {-370.0f, 0.0f, 72.0f}, {10.0f, 210.0f, 26.0f}, steel_col);
+    AppendBox(m, {-364.0f, 0.0f, 72.0f}, {3.0f, 190.0f, 10.0f}, warning_col);
+
+    // Front +X portal facade with REAL OPEN FRAMED APERTURE (clear Y in [-165, +165], Z in [0, 393]).
+    // Flanking brick portal piers and stone base plinths.
+    AppendBox(m, {416.0f, -206.0f, 210.0f}, {42.0f, 62.0f, 420.0f}, brick_col);
+    AppendBox(m, {416.0f,  206.0f, 210.0f}, {42.0f, 62.0f, 420.0f}, brick_col);
+    AppendBox(m, {416.0f, -206.0f, 37.0f}, {48.0f, 66.0f, 74.0f}, plinth_col);
+    AppendBox(m, {416.0f,  206.0f, 37.0f}, {48.0f, 66.0f, 74.0f}, plinth_col);
+
+    // Heavy structural steel portal jambs framing the open locomotive passage.
+    AppendBox(m, {420.0f, -171.0f, 200.0f}, {52.0f, 12.0f, 400.0f}, steel_col);
+    AppendBox(m, {420.0f,  171.0f, 200.0f}, {52.0f, 12.0f, 400.0f}, steel_col);
+
+    // Heavy structural steel header lintel, stone fascia cap, and clearance stripe above Z=398 cm.
+    AppendBox(m, {422.0f, 0.0f, 414.0f}, {56.0f, 400.0f, 32.0f}, steel_col);
+    AppendBox(m, {426.0f, 0.0f, 434.0f}, {58.0f, 430.0f, 12.0f}, trim_col);
+    AppendBox(m, {451.0f, 0.0f, 404.0f}, {4.0f, 336.0f, 10.0f}, warning_col);
+
+    // Partially raised steel roller shutter tucked cleanly above vehicle envelope (Z >= 393 cm).
+    AppendBox(m, {404.0f, 0.0f, 404.0f}, {14.0f, 328.0f, 20.0f}, shutter_col);
+    AppendBox(m, {404.0f, 0.0f, 395.0f}, {16.0f, 328.0f, 4.0f}, steel_col);
+
+    // Overhead entrance rain hood and warm portal work lamp projecting forward of the +X gable.
+    AppendBox(m, {472.0f, 0.0f, 439.0f}, {44.0f, 380.0f, 10.0f}, steel_col);
+    AppendBox(m, {470.0f, 0.0f, 430.0f}, {18.0f, 90.0f, 8.0f}, lamp_col);
+
+    // Trackside clearance bollards flanking the +X entrance (outside |Y| <= 165 cm).
+    AppendCylinderZ(m, {456.0f, -192.0f, 0.0f}, 11.0f, 11.0f, 84.0f, 8, warning_col);
+    AppendCylinderZ(m, {456.0f,  192.0f, 0.0f}, 11.0f, 11.0f, 84.0f, 8, warning_col);
+    AppendCylinderZ(m, {456.0f, -192.0f, 84.0f}, 12.0f, 9.0f, 10.0f, 8, steel_col);
+    AppendCylinderZ(m, {456.0f,  192.0f, 84.0f}, 12.0f, 9.0f, 10.0f, 8, steel_col);
+
+    // Pitched industrial workshop roof, ridge cap, and eaves gutters.
+    AppendPitchedRoof(m, {0.0f, 0.0f, 420.0f}, 900.0f, 600.0f, 135.0f, roof_col);
+    AppendBox(m, {0.0f, 0.0f, 557.0f}, {906.0f, 26.0f, 12.0f}, roof_trim_col);
+    AppendBox(m, {0.0f, -300.0f, 418.0f}, {902.0f, 14.0f, 12.0f}, steel_col);
+    AppendBox(m, {0.0f,  300.0f, 418.0f}, {902.0f, 14.0f, 12.0f}, steel_col);
+
+    // Clerestory roof ventilation monitor straddling the ridge.
+    AppendBox(m, {-10.0f, 0.0f, 550.0f}, {480.0f, 146.0f, 48.0f}, steel_col);
+    AppendBox(m, {-10.0f, -74.0f, 554.0f}, {448.0f, 4.0f, 24.0f}, glass_col);
+    AppendBox(m, {-10.0f,  74.0f, 554.0f}, {448.0f, 4.0f, 24.0f}, glass_col);
+    AppendPitchedRoof(m, {-10.0f, 0.0f, 574.0f}, 500.0f, 168.0f, 34.0f, roof_trim_col);
+
+    // Twin engine-shed roof smoke/exhaust ventilators with rain caps.
+    for (float sx : {-295.0f, 285.0f}) {
+        AppendCylinderZ(m, {sx, 0.0f, 540.0f}, 20.0f, 17.0f, 64.0f, 10, steel_col);
+        AppendCylinderZ(m, {sx, 0.0f, 604.0f}, 28.0f, 8.0f, 14.0f, 10, roof_trim_col);
+    }
+
+    // Restrained exterior rail-yard service details along -Y side wall (outside clear bay).
+    // Elevated sand/water tank on steel cradles, low coal/sand bunker, and air-compressor cabinet.
+    AppendBox(m, {-305.0f, -302.0f, 46.0f}, {14.0f, 48.0f, 92.0f}, steel_col);
+    AppendBox(m, {-225.0f, -302.0f, 46.0f}, {14.0f, 48.0f, 92.0f}, steel_col);
+    AppendCylinderX(m, {-265.0f, -302.0f, 114.0f}, 28.0f, 128.0f, 10, tank_col);
+    AppendBox(m, {60.0f, -298.0f, 34.0f}, {110.0f, 52.0f, 68.0f}, plinth_col);
+    AppendBox(m, {60.0f, -298.0f, 66.0f}, {96.0f, 40.0f, 12.0f}, coal_col);
+    AppendBox(m, {260.0f, -292.0f, 56.0f}, {58.0f, 38.0f, 112.0f}, steel_col);
+
+    // Workshop personnel side door centered in the front +Y wall bay.
+    AppendBox(m, {280.0f, 268.0f, 106.0f}, {66.0f, 10.0f, 184.0f}, steel_col);
+    AppendBox(m, {280.0f, 270.0f, 106.0f}, {54.0f, 8.0f, 172.0f}, shutter_col);
+    AppendBox(m, {280.0f, 272.0f, 152.0f}, {32.0f, 6.0f, 36.0f}, glass_col);
+    AppendBox(m, {280.0f, 282.0f, 204.0f}, {78.0f, 28.0f, 8.0f}, steel_col);
+
     return m;
 }
 
