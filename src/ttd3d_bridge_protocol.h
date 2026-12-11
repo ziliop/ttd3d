@@ -27,7 +27,7 @@ inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v167
 inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v167.BridgeChooser.RequestMutex";
 inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v167.BridgeChooser.ServerMutex";
 inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-inline constexpr uint32_t VERSION = 167;
+inline constexpr uint32_t VERSION = 168;
 /** request_argument bit used by native build requests that should only quote QueryCost. */
 inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
 /** BuildRailStation: ctrl/distant-join placement permits selected adjacent join semantics. */
@@ -171,6 +171,7 @@ enum class Status : uint32_t {
 	MapSignsReady = 24,
 	WaypointDetailReady = 25,
 	BridgeCandidatesReady = 26,
+	VehicleServiceReady = 27,
 };
 
 enum class RequestKind : uint32_t {
@@ -317,6 +318,8 @@ enum class RequestKind : uint32_t {
 	RenameWaypoint = 140,
 	SetNativeSignPresentation = 141,
 	QueryBridgeCandidates = 142,
+	QueryVehicleService = 143,
+	ChangeServiceInterval = 144,
 };
 
 enum class TownCatchmentHighlight : uint8_t {
@@ -1207,6 +1210,30 @@ struct BridgeCandidateRecord {
 	char display_text[160]; // Localized native chooser row, including units/currency if shown.
 };
 
+
+/** Selected-vehicle servicing interval policy (protocol 168).
+ *  Additive tail record; 40-byte fleet VehicleRecord is unchanged.
+ *  Read via QueryVehicleService; write via ChangeServiceInterval.
+ *  Read-only query must not mutate. ChangeServiceInterval invokes native
+ *  CmdChangeServiceInt with normal CommandCost/error handling.
+ *  Units follow OpenTTD calendar/wallclock setting.
+ *  interval: current native service interval (days or percent).
+ *  flags bit 0: is_custom, bit 1: is_percent, bit 2: ui_enabled,
+ *            bit 3: wallclock_units, bit 4: is_primary.
+ */
+struct VehicleServiceRecord {
+	uint32_t valid;
+	uint32_t vehicle_id;
+	uint32_t interval;          // current authoritative interval
+	uint32_t company_default;   // company default for this vehicle type
+	uint16_t flags;             // see comment above
+	uint16_t reserved;
+	uint32_t min_interval;
+	uint32_t max_interval;
+	uint32_t step;
+	char display_label[64];     // native display text (e.g. "150 days" or "50%")
+};
+
 struct SharedState {
 	uint32_t magic;
 	uint32_t version;
@@ -1481,12 +1508,14 @@ struct SharedState {
 	uint32_t bridge_candidate_count;
 	uint32_t bridge_candidate_reserved;
 	BridgeCandidateRecord bridge_candidates[MAX_BRIDGE_CANDIDATES];
+	VehicleServiceRecord vehicle_service;
 };
 
 static_assert(sizeof(TileRecord) == 56);
 static_assert(offsetof(TileRecord, rail_catenary_track_bits) == 49);
 static_assert(offsetof(TileRecord, catenary_flags) == 52);
 static_assert(sizeof(VehicleRecord) == 40);
+static_assert(sizeof(VehicleServiceRecord) == 96);
 static_assert(sizeof(MultiplayerCompanyRecord) == 232);
 static_assert(sizeof(MultiplayerClientRecord) == 40);
 static_assert(sizeof(MultiplayerChatRecord) == 912);

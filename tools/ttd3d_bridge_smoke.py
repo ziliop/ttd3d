@@ -516,6 +516,21 @@ class TownActionRecord(ctypes.Structure):
     ]
 
 
+
+class VehicleServiceRecord(ctypes.Structure):
+    _fields_ = [
+        ("valid", ctypes.c_uint32),
+        ("vehicle_id", ctypes.c_uint32),
+        ("interval", ctypes.c_uint32),
+        ("company_default", ctypes.c_uint32),
+        ("flags", ctypes.c_uint16),
+        ("reserved", ctypes.c_uint16),
+        ("min_interval", ctypes.c_uint32),
+        ("max_interval", ctypes.c_uint32),
+        ("step", ctypes.c_uint32),
+        ("display_label", ctypes.c_char * 64),
+    ]
+
 class TownDetailRecord(ctypes.Structure):
     _fields_ = [
         ("valid", ctypes.c_uint32), ("town_id", ctypes.c_uint32),
@@ -1101,7 +1116,7 @@ REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v167.BridgeChooser.RequestMu
 SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v167.BridgeChooser.ServerMutex"
 FILE_MAP_ALL_ACCESS = 0xF001F
 EXPECTED_MAGIC = 0x33445454
-EXPECTED_VERSION = 167
+EXPECTED_VERSION = 168
 SURFACE_SNOW = 0x20
 SURFACE_DESERT = 0x40
 SURFACE_RAINFOREST = 0x80
