@@ -1136,16 +1136,24 @@ std::string StripOpenTTDControlCodes(std::string_view source)
 	return result;
 }
 
-void SetCommandErrorText(StringID error, StringID extra) noexcept
+void ClearCommandErrorText() noexcept
 {
+	std::memset(shared_state->command_error_text, 0, sizeof(shared_state->command_error_text));
+	std::memset(shared_state->command_extra_error_text, 0, sizeof(shared_state->command_extra_error_text));
+}
+
+void SetCommandErrorText(const CommandCost &result) noexcept
+{
+	ClearCommandErrorText();
+	if (result.Succeeded()) return;
+
 	try {
-		const std::string error_text = error == INVALID_STRING_ID ? std::string{} : GetString(error);
-		const std::string extra_text = extra == INVALID_STRING_ID ? std::string{} : GetString(extra);
-		CopyUtf8Text(shared_state->command_error_text, error_text);
-		CopyUtf8Text(shared_state->command_extra_error_text, extra_text);
+		const auto error = result.GetEncodedErrorMessage();
+		const auto extra = GetEncodedStringIfValid(result.GetExtraErrorMessage());
+		if (!error.empty()) CopyUtf8Text(shared_state->command_error_text, StripOpenTTDControlCodes(error.GetDecodedString()));
+		if (!extra.empty()) CopyUtf8Text(shared_state->command_extra_error_text, StripOpenTTDControlCodes(extra.GetDecodedString()));
 	} catch (...) {
-		std::memset(shared_state->command_error_text, 0, sizeof(shared_state->command_error_text));
-		std::memset(shared_state->command_extra_error_text, 0, sizeof(shared_state->command_extra_error_text));
+		ClearCommandErrorText();
 	}
 }
 
@@ -1153,7 +1161,7 @@ template <typename TPost>
 void PostNativeCommand(int32_t sequence, const CommandCost &estimate, TPost &&post) noexcept
 {
 	shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
-	SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+	SetCommandErrorText(estimate);
 	if (estimate.Failed()) {
 		shared_state->command_error = estimate.GetErrorMessage().base();
 		shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
@@ -1288,7 +1296,7 @@ void ProcessSingleRailCommand(int32_t sequence, bool remove) noexcept
 				shared_state->command_error = estimate.GetErrorMessage().base();
 				shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
 			}
-			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+			SetCommandErrorText(estimate);
 			PublishCommandResponse(sequence);
 			return;
 		}
@@ -1383,7 +1391,7 @@ void ProcessSignalCommand(int32_t sequence, bool remove) noexcept
 				shared_state->command_error = estimate.GetErrorMessage().base();
 				shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
 			}
-			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+			SetCommandErrorText(estimate);
 			PublishCommandResponse(sequence);
 			return;
 		}
@@ -1448,7 +1456,7 @@ void ProcessSignalTrackCommand(int32_t sequence, bool remove) noexcept
 				shared_state->command_error = estimate.GetErrorMessage().base();
 				shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
 			}
-			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+			SetCommandErrorText(estimate);
 			PublishCommandResponse(sequence);
 			return;
 		}
@@ -1557,7 +1565,7 @@ void ProcessRailStationCommand(int32_t sequence, bool remove) noexcept
 			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
 			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
 			if (estimate.Failed()) { shared_state->command_error = estimate.GetErrorMessage().base(); shared_state->command_extra_error = estimate.GetExtraErrorMessage().base(); }
-			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+			SetCommandErrorText(estimate);
 			PublishCommandResponse(sequence);
 			return;
 		}
@@ -1611,7 +1619,7 @@ void ProcessSingleRoadCommand(int32_t sequence) noexcept
 				shared_state->command_error = estimate.GetErrorMessage().base();
 				shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
 			}
-			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+			SetCommandErrorText(estimate);
 			PublishCommandResponse(sequence);
 			return;
 		}
@@ -1653,7 +1661,7 @@ void ProcessBuildRailDepotCommand(int32_t sequence) noexcept
 			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
 			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
 			if (estimate.Failed()) { shared_state->command_error = estimate.GetErrorMessage().base(); shared_state->command_extra_error = estimate.GetExtraErrorMessage().base(); }
-			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+			SetCommandErrorText(estimate);
 			PublishCommandResponse(sequence);
 			return;
 		}
@@ -1698,7 +1706,7 @@ void ProcessConvertRailAreaCommand(int32_t sequence, bool force_quote_only = fal
 				shared_state->command_error = estimate.GetErrorMessage().base();
 				shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
 			}
-			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+			SetCommandErrorText(estimate);
 			PublishCommandResponse(sequence);
 		} else {
 			PostNativeCommand(sequence, estimate, [&](auto callback) {
@@ -1743,7 +1751,7 @@ void ProcessConvertRoadAreaCommand(int32_t sequence, bool force_quote_only = fal
 				shared_state->command_error = estimate.GetErrorMessage().base();
 				shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
 			}
-			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+			SetCommandErrorText(estimate);
 			PublishCommandResponse(sequence);
 		} else {
 			PostNativeCommand(sequence, estimate, [&](auto callback) {
@@ -1784,7 +1792,7 @@ void ProcessBuildTunnelCommand(int32_t sequence) noexcept
 			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
 			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
 			if (estimate.Failed()) { shared_state->command_error = estimate.GetErrorMessage().base(); shared_state->command_extra_error = estimate.GetExtraErrorMessage().base(); }
-			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+			SetCommandErrorText(estimate);
 			PublishCommandResponse(sequence);
 			return;
 		}
@@ -1832,7 +1840,7 @@ void ProcessBuildBridgeCommand(int32_t sequence) noexcept
 			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
 			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
 			if (estimate.Failed()) { shared_state->command_error = estimate.GetErrorMessage().base(); shared_state->command_extra_error = estimate.GetExtraErrorMessage().base(); }
-			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+			SetCommandErrorText(estimate);
 			PublishCommandResponse(sequence);
 			return;
 		}
@@ -2150,7 +2158,7 @@ void ProcessBuildRoadDepotCommand(int32_t sequence) noexcept
 			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
 			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
 			if (estimate.Failed()) { shared_state->command_error = estimate.GetErrorMessage().base(); shared_state->command_extra_error = estimate.GetExtraErrorMessage().base(); }
-			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+			SetCommandErrorText(estimate);
 			PublishCommandResponse(sequence);
 			return;
 		}
@@ -2202,7 +2210,7 @@ void ProcessBuildRailWaypointCommand(int32_t sequence, bool force_quote_only = f
 			shared_state->command_error = estimate.GetErrorMessage().base();
 			shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
 		}
-		SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+		SetCommandErrorText(estimate);
 		PublishCommandResponse(sequence);
 		return;
 	}
@@ -2315,7 +2323,7 @@ void ProcessShipCommand(int32_t sequence, Ttd3dBridge::RequestKind kind) noexcep
 			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
 			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
 			if (estimate.Failed()) { shared_state->command_error = estimate.GetErrorMessage().base(); shared_state->command_extra_error = estimate.GetExtraErrorMessage().base(); }
-			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage()); PublishCommandResponse(sequence); return;
+			SetCommandErrorText(estimate); PublishCommandResponse(sequence); return;
 		}
 		PostNativeCommand(sequence, estimate, [&](auto callback) { return Command<Commands::BuildDock>::Post(callback, tile, StationID::Invalid(), false); });
 	} else if (kind == Ttd3dBridge::RequestKind::BuildShipDepot && (argument & ~Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY) < 2) {
@@ -2326,7 +2334,7 @@ void ProcessShipCommand(int32_t sequence, Ttd3dBridge::RequestKind kind) noexcep
 			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
 			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
 			if (estimate.Failed()) { shared_state->command_error = estimate.GetErrorMessage().base(); shared_state->command_extra_error = estimate.GetExtraErrorMessage().base(); }
-			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage()); PublishCommandResponse(sequence); return;
+			SetCommandErrorText(estimate); PublishCommandResponse(sequence); return;
 		}
 		PostNativeCommand(sequence, estimate, [&](auto callback) { return Command<Commands::BuildShipDepot>::Post(callback, tile, axis); });
 	} else if (kind == Ttd3dBridge::RequestKind::BuyShip) {
@@ -2363,7 +2371,7 @@ void ProcessAirCommand(int32_t sequence, Ttd3dBridge::RequestKind kind) noexcept
 			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
 			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
 			if (estimate.Failed()) { shared_state->command_error = estimate.GetErrorMessage().base(); shared_state->command_extra_error = estimate.GetExtraErrorMessage().base(); }
-			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+			SetCommandErrorText(estimate);
 			PublishCommandResponse(sequence);
 			return;
 		}
@@ -2411,7 +2419,7 @@ void ProcessBuildRoadStopCommand(int32_t sequence) noexcept
 			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
 			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
 			if (estimate.Failed()) { shared_state->command_error = estimate.GetErrorMessage().base(); shared_state->command_extra_error = estimate.GetExtraErrorMessage().base(); }
-			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage()); PublishCommandResponse(sequence); return;
+			SetCommandErrorText(estimate); PublishCommandResponse(sequence); return;
 		}
 		PostNativeCommand(sequence, estimate, [&](auto callback) {
 			return Command<Commands::BuildRoadStop>::Post(callback, tile, 1, 1, stop_type, false, entrance,
@@ -2636,7 +2644,7 @@ void ProcessQueryRailStationJoinCandidates(int32_t sequence) noexcept
 		shared_state->command_error = estimate.GetErrorMessage().base();
 		shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
 		if (!estimate.Succeeded()) {
-			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+			SetCommandErrorText(estimate);
 			shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::RailStationJoinCandidatesReady);
 			PublishCommandResponse(sequence);
 			return;
@@ -3014,7 +3022,7 @@ void ProcessDoTownActionCommand(int32_t sequence) noexcept
 	if (quote_only) {
 		shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
 		shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
-		SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+		SetCommandErrorText(estimate);
 		if (estimate.Failed()) {
 			shared_state->command_error = estimate.GetErrorMessage().base();
 			shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
@@ -3113,7 +3121,7 @@ void ProcessMapSignCommand(int32_t sequence, Ttd3dBridge::RequestKind kind) noex
 	shared_state->command_sign_id = Ttd3dBridge::MAP_SIGN_NONE;
 	shared_state->sign_revision = map_sign_revision;
 	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
-	SetCommandErrorText(INVALID_STRING_ID, INVALID_STRING_ID);
+	ClearCommandErrorText();
 
 	if (_networking && _network_dedicated) {
 		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
@@ -3312,7 +3320,7 @@ void ProcessRenameNativeWaypoint(int32_t sequence) noexcept
 	shared_state->command_error = INVALID_STRING_ID.base();
 	shared_state->command_extra_error = INVALID_STRING_ID.base();
 	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
-	SetCommandErrorText(INVALID_STRING_ID, INVALID_STRING_ID);
+	ClearCommandErrorText();
 
 	if (_networking && _network_dedicated) {
 		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
@@ -3349,7 +3357,7 @@ void ProcessSetNativeSignPresentation(int32_t sequence) noexcept
 	shared_state->command_error = INVALID_STRING_ID.base();
 	shared_state->command_extra_error = INVALID_STRING_ID.base();
 	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
-	SetCommandErrorText(INVALID_STRING_ID, INVALID_STRING_ID);
+	ClearCommandErrorText();
 
 	if (_networking && _network_dedicated) {
 		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
@@ -3856,7 +3864,7 @@ void ProcessReplaceVehicleCommand(int32_t sequence) noexcept
 				shared_state->command_error = estimate.GetErrorMessage().base();
 				shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
 			}
-			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+			SetCommandErrorText(estimate);
 			PublishCommandResponse(sequence);
 			return;
 		}
@@ -3896,7 +3904,7 @@ void ProcessReplaceDepotVehiclesCommand(int32_t sequence) noexcept
 					shared_state->command_error = estimate.GetErrorMessage().base();
 					shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
 				}
-				SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+				SetCommandErrorText(estimate);
 				PublishCommandResponse(sequence);
 				return;
 			}
@@ -4328,6 +4336,7 @@ void ProcessClearVehicleOrdersCommand(int32_t sequence) noexcept
 	shared_state->command_cost = 0;
 	shared_state->command_error = INVALID_STRING_ID.base();
 	shared_state->command_extra_error = INVALID_STRING_ID.base();
+	ClearCommandErrorText();
 	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
 	if (_networking && _network_dedicated) {
 		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
@@ -4344,6 +4353,7 @@ void ProcessClearVehicleOrdersCommand(int32_t sequence) noexcept
 				if (result.Failed()) {
 					shared_state->command_error = result.GetErrorMessage().base();
 					shared_state->command_extra_error = result.GetExtraErrorMessage().base();
+					SetCommandErrorText(result);
 					PublishCommandResponse(sequence);
 					return;
 				}
@@ -5738,7 +5748,7 @@ void OnCommandComplete(Commands, const CommandCost &result, TileIndex)
 	shared_state->command_cost = static_cast<int64_t>(result.GetCost());
 	shared_state->command_error = result.Failed() ? result.GetErrorMessage().base() : INVALID_STRING_ID.base();
 	shared_state->command_extra_error = result.Failed() ? result.GetExtraErrorMessage().base() : INVALID_STRING_ID.base();
-	SetCommandErrorText(result.GetErrorMessage(), result.GetExtraErrorMessage());
+	SetCommandErrorText(result);
 	PublishCommandResponse(sequence);
 }
 
@@ -7224,7 +7234,7 @@ void ProcessRequest() noexcept
 				DoCommandFlag::QueryCost, end_tile, start_tile, OBJECT_OWNED_LAND, 0, diagonal);
 			if ((shared_state->request_argument & 2u) != 0) {
 				shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
-				SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+				SetCommandErrorText(estimate);
 				if (estimate.Failed()) {
 					shared_state->command_error = estimate.GetErrorMessage().base();
 					shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
@@ -7265,7 +7275,7 @@ void ProcessRequest() noexcept
 				DoCommandFlag::QueryCost, end_tile, start_tile, tree_type, diagonal);
 			if (quote_only) {
 				shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
-				SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+				SetCommandErrorText(estimate);
 				if (estimate.Failed()) {
 					shared_state->command_error = estimate.GetErrorMessage().base();
 					shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
@@ -7308,7 +7318,7 @@ void ProcessRequest() noexcept
 				DoCommandFlag::QueryCost, end_tile, start_tile, water_class, diagonal);
 			if (quote_only) {
 				shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
-				SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+				SetCommandErrorText(estimate);
 				if (estimate.Failed()) {
 					shared_state->command_error = estimate.GetErrorMessage().base();
 					shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
@@ -7341,7 +7351,7 @@ void ProcessRequest() noexcept
 			const CommandCost estimate = Command<Commands::BuildLock>::Do(DoCommandFlag::QueryCost, tile);
 			if (quote_only) {
 				shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
-				SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+				SetCommandErrorText(estimate);
 				if (estimate.Failed()) {
 					shared_state->command_error = estimate.GetErrorMessage().base();
 					shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();

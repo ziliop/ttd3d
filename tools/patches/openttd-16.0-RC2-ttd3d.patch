@@ -74,6 +74,23 @@ index f0b5a7886855a4a136a119459b8dc789008848a8..1de213b2d811099fcde7a06d29aaa9ca
  
  DEF_CMD_TRAIT(Commands::AutoreplaceVehicle, CmdAutoreplaceVehicle, {}, CommandType::VehicleManagement)
  DEF_CMD_TRAIT(Commands::SetAutoreplace, CmdSetAutoReplace, {}, CommandType::VehicleManagement)
+diff --git a/src/command.cpp b/src/command.cpp
+index 0dbeeb257bc4ded8e5fc6e05bbfd7a8652277a89..5fa73a7f7c34a71cba7c2e25b41cd19ab1d50678 100644
+--- a/src/command.cpp
++++ b/src/command.cpp
+@@ -406,6 +406,12 @@ void CommandCost::AddCost(CommandCost &&ret)
+ 	}
+ }
+ 
++EncodedString CommandCost::GetEncodedErrorMessage() const
++{
++	if (!this->encoded_message.empty()) return this->encoded_message;
++	return GetEncodedStringIfValid(this->GetErrorMessage());
++}
++
+ /**
+  * Return an error status, with string and parameter.
+  * @param str StringID of error.
 diff --git a/src/command_func.h b/src/command_func.h
 index 11c88aa6c2d1f35dc38bc07d81f7f6d132a18b54..be175989896b881413d545a36e690244dd99d28d 100644
 --- a/src/command_func.h
@@ -102,6 +119,27 @@ index 11c88aa6c2d1f35dc38bc07d81f7f6d132a18b54..be175989896b881413d545a36e690244
  
  		return ExtractCommandCost(res).Succeeded();
  	}
+diff --git a/src/command_type.h b/src/command_type.h
+index e773a6b3795678c9798ace8948e8e4d08dd91dac..ff121ca199707441f67424d3e10c4a66a403b474 100644
+--- a/src/command_type.h
++++ b/src/command_type.h
+@@ -77,14 +77,8 @@ public:
+ 		this->encoded_message = std::move(message);
+ 	}
+ 
+-	/**
+-	 * Get the last encoded error message.
+-	 * @returns Reference to the encoded message.
+-	 */
+-	EncodedString &GetEncodedMessage()
+-	{
+-		return this->encoded_message;
+-	}
++	/** Return the primary error with its native arguments, without consuming it. */
++	EncodedString GetEncodedErrorMessage() const;
+ 
+ 	/**
+ 	 * Get the originator owner for this error.
 diff --git a/src/economy.cpp b/src/economy.cpp
 index bae43025672754e5f814fd68fc2a7338c99831fa..03ecb71e0c21334020832cd9c8dcbdcec0a4c3e4 100644
 --- a/src/economy.cpp
@@ -157,6 +195,38 @@ index 5d7564a8bd6e425651080ffdd38fcab2c712129c..eada1608f625e675e666573fc6752ae6
  void DrawRailCatenary(const TileInfo *ti);
  void DrawRailCatenaryOnTunnel(const TileInfo *ti);
  void DrawRailCatenaryOnBridge(const TileInfo *ti);
+diff --git a/src/error.h b/src/error.h
+index 9b68b683092943a989bb2fbeb8dcc54aba43f187..6c3b16728341ce2422d87b1b856a2ee51bc12521 100644
+--- a/src/error.h
++++ b/src/error.h
+@@ -51,7 +51,7 @@ typedef std::list<ErrorMessageData> ErrorList;
+ void ScheduleErrorMessage(ErrorList &datas);
+ void ScheduleErrorMessage(const ErrorMessageData &data);
+ 
+-void ShowErrorMessage(EncodedString &&summary_msg, int x, int y, CommandCost &cc);
++void ShowErrorMessage(EncodedString &&summary_msg, int x, int y, const CommandCost &cc);
+ void ShowErrorMessage(EncodedString &&summary_msg, EncodedString &&detailed_msg, WarningLevel wl, int x = 0, int y = 0, EncodedString &&extra_msg = {}, CompanyID company = CompanyID::Invalid());
+ bool HideActiveErrorMessage();
+ 
+diff --git a/src/error_gui.cpp b/src/error_gui.cpp
+index 2759029177e2f7ffce80b40be500f7d8867bdbac..8ff9fef09db0b66566ee331c8d3c1d714b330665 100644
+--- a/src/error_gui.cpp
++++ b/src/error_gui.cpp
+@@ -291,12 +291,9 @@ void UnshowCriticalError()
+  * @param y            World Y position (TileVirtY) of the error location. Set both x and y to 0 to just center the message when there is no related error tile.
+  * @param cc           CommandCost containing the optional detailed and extra error messages shown in the second and third lines (can be empty).
+  */
+-void ShowErrorMessage(EncodedString &&summary_msg, int x, int y, CommandCost &cc)
++void ShowErrorMessage(EncodedString &&summary_msg, int x, int y, const CommandCost &cc)
+ {
+-	EncodedString error = std::move(cc.GetEncodedMessage());
+-	if (error.empty()) error = GetEncodedStringIfValid(cc.GetErrorMessage());
+-
+-	ShowErrorMessage(std::move(summary_msg), std::move(error), WarningLevel::Info, x, y,
++	ShowErrorMessage(std::move(summary_msg), cc.GetEncodedErrorMessage(), WarningLevel::Info, x, y,
+ 		GetEncodedStringIfValid(cc.GetExtraErrorMessage()), cc.GetErrorOwner());
+ }
+ 
 diff --git a/src/fios_gui.cpp b/src/fios_gui.cpp
 index 390c485c5adacc2db2832d29792f191298a2f069..378c02311c84b38c0da321dad8473e6798e6340b 100644
 --- a/src/fios_gui.cpp
@@ -1416,10 +1486,10 @@ index 2a2af7cd54f5b219e6de842fbda38df2e52a9b61..8de9eb1c93fd65a7ab228a6f57761564
  #endif /* STATION_GUI_H */
 diff --git a/src/ttd3d_bridge.cpp b/src/ttd3d_bridge.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d75077a03
+index 0000000000000000000000000000000000000000..51e045bab4f27bb2c026b2189d3d383eec606ca2
 --- /dev/null
 +++ b/src/ttd3d_bridge.cpp
-@@ -0,0 +1,7533 @@
+@@ -0,0 +1,7543 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -2558,16 +2628,24 @@ index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d
 +	return result;
 +}
 +
-+void SetCommandErrorText(StringID error, StringID extra) noexcept
++void ClearCommandErrorText() noexcept
 +{
++	std::memset(shared_state->command_error_text, 0, sizeof(shared_state->command_error_text));
++	std::memset(shared_state->command_extra_error_text, 0, sizeof(shared_state->command_extra_error_text));
++}
++
++void SetCommandErrorText(const CommandCost &result) noexcept
++{
++	ClearCommandErrorText();
++	if (result.Succeeded()) return;
++
 +	try {
-+		const std::string error_text = error == INVALID_STRING_ID ? std::string{} : GetString(error);
-+		const std::string extra_text = extra == INVALID_STRING_ID ? std::string{} : GetString(extra);
-+		CopyUtf8Text(shared_state->command_error_text, error_text);
-+		CopyUtf8Text(shared_state->command_extra_error_text, extra_text);
++		const auto error = result.GetEncodedErrorMessage();
++		const auto extra = GetEncodedStringIfValid(result.GetExtraErrorMessage());
++		if (!error.empty()) CopyUtf8Text(shared_state->command_error_text, StripOpenTTDControlCodes(error.GetDecodedString()));
++		if (!extra.empty()) CopyUtf8Text(shared_state->command_extra_error_text, StripOpenTTDControlCodes(extra.GetDecodedString()));
 +	} catch (...) {
-+		std::memset(shared_state->command_error_text, 0, sizeof(shared_state->command_error_text));
-+		std::memset(shared_state->command_extra_error_text, 0, sizeof(shared_state->command_extra_error_text));
++		ClearCommandErrorText();
 +	}
 +}
 +
@@ -2575,7 +2653,7 @@ index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d
 +void PostNativeCommand(int32_t sequence, const CommandCost &estimate, TPost &&post) noexcept
 +{
 +	shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
-+	SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
++	SetCommandErrorText(estimate);
 +	if (estimate.Failed()) {
 +		shared_state->command_error = estimate.GetErrorMessage().base();
 +		shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
@@ -2710,7 +2788,7 @@ index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d
 +				shared_state->command_error = estimate.GetErrorMessage().base();
 +				shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
 +			}
-+			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
++			SetCommandErrorText(estimate);
 +			PublishCommandResponse(sequence);
 +			return;
 +		}
@@ -2805,7 +2883,7 @@ index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d
 +				shared_state->command_error = estimate.GetErrorMessage().base();
 +				shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
 +			}
-+			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
++			SetCommandErrorText(estimate);
 +			PublishCommandResponse(sequence);
 +			return;
 +		}
@@ -2870,7 +2948,7 @@ index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d
 +				shared_state->command_error = estimate.GetErrorMessage().base();
 +				shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
 +			}
-+			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
++			SetCommandErrorText(estimate);
 +			PublishCommandResponse(sequence);
 +			return;
 +		}
@@ -2979,7 +3057,7 @@ index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d
 +			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
 +			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
 +			if (estimate.Failed()) { shared_state->command_error = estimate.GetErrorMessage().base(); shared_state->command_extra_error = estimate.GetExtraErrorMessage().base(); }
-+			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
++			SetCommandErrorText(estimate);
 +			PublishCommandResponse(sequence);
 +			return;
 +		}
@@ -3033,7 +3111,7 @@ index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d
 +				shared_state->command_error = estimate.GetErrorMessage().base();
 +				shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
 +			}
-+			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
++			SetCommandErrorText(estimate);
 +			PublishCommandResponse(sequence);
 +			return;
 +		}
@@ -3075,7 +3153,7 @@ index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d
 +			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
 +			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
 +			if (estimate.Failed()) { shared_state->command_error = estimate.GetErrorMessage().base(); shared_state->command_extra_error = estimate.GetExtraErrorMessage().base(); }
-+			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
++			SetCommandErrorText(estimate);
 +			PublishCommandResponse(sequence);
 +			return;
 +		}
@@ -3120,7 +3198,7 @@ index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d
 +				shared_state->command_error = estimate.GetErrorMessage().base();
 +				shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
 +			}
-+			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
++			SetCommandErrorText(estimate);
 +			PublishCommandResponse(sequence);
 +		} else {
 +			PostNativeCommand(sequence, estimate, [&](auto callback) {
@@ -3165,7 +3243,7 @@ index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d
 +				shared_state->command_error = estimate.GetErrorMessage().base();
 +				shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
 +			}
-+			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
++			SetCommandErrorText(estimate);
 +			PublishCommandResponse(sequence);
 +		} else {
 +			PostNativeCommand(sequence, estimate, [&](auto callback) {
@@ -3206,7 +3284,7 @@ index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d
 +			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
 +			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
 +			if (estimate.Failed()) { shared_state->command_error = estimate.GetErrorMessage().base(); shared_state->command_extra_error = estimate.GetExtraErrorMessage().base(); }
-+			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
++			SetCommandErrorText(estimate);
 +			PublishCommandResponse(sequence);
 +			return;
 +		}
@@ -3254,7 +3332,7 @@ index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d
 +			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
 +			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
 +			if (estimate.Failed()) { shared_state->command_error = estimate.GetErrorMessage().base(); shared_state->command_extra_error = estimate.GetExtraErrorMessage().base(); }
-+			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
++			SetCommandErrorText(estimate);
 +			PublishCommandResponse(sequence);
 +			return;
 +		}
@@ -3572,7 +3650,7 @@ index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d
 +			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
 +			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
 +			if (estimate.Failed()) { shared_state->command_error = estimate.GetErrorMessage().base(); shared_state->command_extra_error = estimate.GetExtraErrorMessage().base(); }
-+			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
++			SetCommandErrorText(estimate);
 +			PublishCommandResponse(sequence);
 +			return;
 +		}
@@ -3624,7 +3702,7 @@ index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d
 +			shared_state->command_error = estimate.GetErrorMessage().base();
 +			shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
 +		}
-+		SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
++		SetCommandErrorText(estimate);
 +		PublishCommandResponse(sequence);
 +		return;
 +	}
@@ -3737,7 +3815,7 @@ index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d
 +			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
 +			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
 +			if (estimate.Failed()) { shared_state->command_error = estimate.GetErrorMessage().base(); shared_state->command_extra_error = estimate.GetExtraErrorMessage().base(); }
-+			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage()); PublishCommandResponse(sequence); return;
++			SetCommandErrorText(estimate); PublishCommandResponse(sequence); return;
 +		}
 +		PostNativeCommand(sequence, estimate, [&](auto callback) { return Command<Commands::BuildDock>::Post(callback, tile, StationID::Invalid(), false); });
 +	} else if (kind == Ttd3dBridge::RequestKind::BuildShipDepot && (argument & ~Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY) < 2) {
@@ -3748,7 +3826,7 @@ index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d
 +			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
 +			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
 +			if (estimate.Failed()) { shared_state->command_error = estimate.GetErrorMessage().base(); shared_state->command_extra_error = estimate.GetExtraErrorMessage().base(); }
-+			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage()); PublishCommandResponse(sequence); return;
++			SetCommandErrorText(estimate); PublishCommandResponse(sequence); return;
 +		}
 +		PostNativeCommand(sequence, estimate, [&](auto callback) { return Command<Commands::BuildShipDepot>::Post(callback, tile, axis); });
 +	} else if (kind == Ttd3dBridge::RequestKind::BuyShip) {
@@ -3785,7 +3863,7 @@ index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d
 +			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
 +			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
 +			if (estimate.Failed()) { shared_state->command_error = estimate.GetErrorMessage().base(); shared_state->command_extra_error = estimate.GetExtraErrorMessage().base(); }
-+			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
++			SetCommandErrorText(estimate);
 +			PublishCommandResponse(sequence);
 +			return;
 +		}
@@ -3833,7 +3911,7 @@ index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d
 +			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
 +			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
 +			if (estimate.Failed()) { shared_state->command_error = estimate.GetErrorMessage().base(); shared_state->command_extra_error = estimate.GetExtraErrorMessage().base(); }
-+			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage()); PublishCommandResponse(sequence); return;
++			SetCommandErrorText(estimate); PublishCommandResponse(sequence); return;
 +		}
 +		PostNativeCommand(sequence, estimate, [&](auto callback) {
 +			return Command<Commands::BuildRoadStop>::Post(callback, tile, 1, 1, stop_type, false, entrance,
@@ -4058,7 +4136,7 @@ index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d
 +		shared_state->command_error = estimate.GetErrorMessage().base();
 +		shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
 +		if (!estimate.Succeeded()) {
-+			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
++			SetCommandErrorText(estimate);
 +			shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::RailStationJoinCandidatesReady);
 +			PublishCommandResponse(sequence);
 +			return;
@@ -4436,7 +4514,7 @@ index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d
 +	if (quote_only) {
 +		shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
 +		shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
-+		SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
++		SetCommandErrorText(estimate);
 +		if (estimate.Failed()) {
 +			shared_state->command_error = estimate.GetErrorMessage().base();
 +			shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
@@ -4535,7 +4613,7 @@ index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d
 +	shared_state->command_sign_id = Ttd3dBridge::MAP_SIGN_NONE;
 +	shared_state->sign_revision = map_sign_revision;
 +	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
-+	SetCommandErrorText(INVALID_STRING_ID, INVALID_STRING_ID);
++	ClearCommandErrorText();
 +
 +	if (_networking && _network_dedicated) {
 +		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
@@ -4734,7 +4812,7 @@ index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d
 +	shared_state->command_error = INVALID_STRING_ID.base();
 +	shared_state->command_extra_error = INVALID_STRING_ID.base();
 +	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
-+	SetCommandErrorText(INVALID_STRING_ID, INVALID_STRING_ID);
++	ClearCommandErrorText();
 +
 +	if (_networking && _network_dedicated) {
 +		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
@@ -4771,7 +4849,7 @@ index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d
 +	shared_state->command_error = INVALID_STRING_ID.base();
 +	shared_state->command_extra_error = INVALID_STRING_ID.base();
 +	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
-+	SetCommandErrorText(INVALID_STRING_ID, INVALID_STRING_ID);
++	ClearCommandErrorText();
 +
 +	if (_networking && _network_dedicated) {
 +		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
@@ -5278,7 +5356,7 @@ index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d
 +				shared_state->command_error = estimate.GetErrorMessage().base();
 +				shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
 +			}
-+			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
++			SetCommandErrorText(estimate);
 +			PublishCommandResponse(sequence);
 +			return;
 +		}
@@ -5318,7 +5396,7 @@ index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d
 +					shared_state->command_error = estimate.GetErrorMessage().base();
 +					shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
 +				}
-+				SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
++				SetCommandErrorText(estimate);
 +				PublishCommandResponse(sequence);
 +				return;
 +			}
@@ -5750,6 +5828,7 @@ index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d
 +	shared_state->command_cost = 0;
 +	shared_state->command_error = INVALID_STRING_ID.base();
 +	shared_state->command_extra_error = INVALID_STRING_ID.base();
++	ClearCommandErrorText();
 +	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
 +	if (_networking && _network_dedicated) {
 +		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
@@ -5766,6 +5845,7 @@ index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d
 +				if (result.Failed()) {
 +					shared_state->command_error = result.GetErrorMessage().base();
 +					shared_state->command_extra_error = result.GetExtraErrorMessage().base();
++					SetCommandErrorText(result);
 +					PublishCommandResponse(sequence);
 +					return;
 +				}
@@ -7160,7 +7240,7 @@ index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d
 +	shared_state->command_cost = static_cast<int64_t>(result.GetCost());
 +	shared_state->command_error = result.Failed() ? result.GetErrorMessage().base() : INVALID_STRING_ID.base();
 +	shared_state->command_extra_error = result.Failed() ? result.GetExtraErrorMessage().base() : INVALID_STRING_ID.base();
-+	SetCommandErrorText(result.GetErrorMessage(), result.GetExtraErrorMessage());
++	SetCommandErrorText(result);
 +	PublishCommandResponse(sequence);
 +}
 +
@@ -8646,7 +8726,7 @@ index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d
 +				DoCommandFlag::QueryCost, end_tile, start_tile, OBJECT_OWNED_LAND, 0, diagonal);
 +			if ((shared_state->request_argument & 2u) != 0) {
 +				shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
-+				SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
++				SetCommandErrorText(estimate);
 +				if (estimate.Failed()) {
 +					shared_state->command_error = estimate.GetErrorMessage().base();
 +					shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
@@ -8687,7 +8767,7 @@ index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d
 +				DoCommandFlag::QueryCost, end_tile, start_tile, tree_type, diagonal);
 +			if (quote_only) {
 +				shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
-+				SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
++				SetCommandErrorText(estimate);
 +				if (estimate.Failed()) {
 +					shared_state->command_error = estimate.GetErrorMessage().base();
 +					shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
@@ -8730,7 +8810,7 @@ index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d
 +				DoCommandFlag::QueryCost, end_tile, start_tile, water_class, diagonal);
 +			if (quote_only) {
 +				shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
-+				SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
++				SetCommandErrorText(estimate);
 +				if (estimate.Failed()) {
 +					shared_state->command_error = estimate.GetErrorMessage().base();
 +					shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
@@ -8763,7 +8843,7 @@ index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d
 +			const CommandCost estimate = Command<Commands::BuildLock>::Do(DoCommandFlag::QueryCost, tile);
 +			if (quote_only) {
 +				shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
-+				SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
++				SetCommandErrorText(estimate);
 +				if (estimate.Failed()) {
 +					shared_state->command_error = estimate.GetErrorMessage().base();
 +					shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
