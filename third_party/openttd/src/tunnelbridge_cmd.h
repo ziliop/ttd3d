@@ -16,11 +16,26 @@
 #include "road_type.h"
 #include "transport_type.h"
 
+#include <vector>
+
 CommandCost CmdBuildBridge(DoCommandFlags flags, TileIndex tile_end, TileIndex tile_start, TransportType transport_type, BridgeType bridge_type, RailType railtype, RoadType roadtype);
 CommandCost CmdBuildTunnel(DoCommandFlags flags, TileIndex start_tile, TransportType transport_type, RailType railtype, RoadType roadtype);
 
 DEF_CMD_TRAIT(Commands::BuildBridge, CmdBuildBridge, CommandFlags({CommandFlag::Deity, CommandFlag::Auto, CommandFlag::NoWater}), CommandType::LandscapeConstruction)
 DEF_CMD_TRAIT(Commands::BuildTunnel, CmdBuildTunnel, CommandFlags({CommandFlag::Deity, CommandFlag::Auto}),                       CommandType::LandscapeConstruction)
+
+struct BridgeSpec;
+
+/** A bridge choice and the price displayed by the classic chooser. */
+struct BridgeBuildCandidate {
+	BridgeType index;
+	const BridgeSpec *spec;
+	Money cost;
+};
+
+CommandCost QueryBridgeBuildCandidates(TileIndex start, TileIndex end, TransportType transport_type, RailType railtype,
+		RoadType roadtype, std::vector<BridgeBuildCandidate> &candidates);
+std::string GetBridgeBuildCandidateText(const BridgeBuildCandidate &candidate, TransportType transport_type);
 
 void CcBuildBridge(Commands, const CommandCost &result, TileIndex end_tile, TileIndex tile_start, TransportType transport_type, BridgeType, RailType, RoadType);
 

@@ -74,6 +74,165 @@ index f0b5a7886855a4a136a119459b8dc789008848a8..1de213b2d811099fcde7a06d29aaa9ca
  
  DEF_CMD_TRAIT(Commands::AutoreplaceVehicle, CmdAutoreplaceVehicle, {}, CommandType::VehicleManagement)
  DEF_CMD_TRAIT(Commands::SetAutoreplace, CmdSetAutoReplace, {}, CommandType::VehicleManagement)
+diff --git a/src/bridge_gui.cpp b/src/bridge_gui.cpp
+index 8c9204398d36b1381baf0d255c0c92b52e02280f..806b6a349ab8aedbad8e6155293db2c7b37f1c30 100644
+--- a/src/bridge_gui.cpp
++++ b/src/bridge_gui.cpp
+@@ -36,16 +36,7 @@ static BridgeType _last_railbridge_type = 0;
+ /** The type of the last built road bridge */
+ static BridgeType _last_roadbridge_type = 0;
+ 
+-/**
+- * Carriage for the data we need if we want to build a bridge
+- */
+-struct BuildBridgeData {
+-	BridgeType index;
+-	const BridgeSpec *spec;
+-	Money cost;
+-};
+-
+-typedef GUIList<BuildBridgeData> GUIBridgeList; ///< List of bridges, used in #BuildBridgeWindow.
++typedef GUIList<BridgeBuildCandidate> GUIBridgeList; ///< List of bridges, used in #BuildBridgeWindow.
+ 
+ /**
+  * Callback executed after a build Bridge CMD has been called
+@@ -69,6 +60,21 @@ void CcBuildBridge(Commands, const CommandCost &result, TileIndex end_tile, Tile
+ 	}
+ }
+ 
++std::string GetBridgeBuildCandidateText(const BridgeBuildCandidate &bridge_data, TransportType transport_type)
++{
++	/* If the bridge has no meaningful speed limit, don't display it. */
++	if (bridge_data.spec->speed == UINT16_MAX) {
++		return _game_mode == GameMode::Editor
++			? GetString(STR_SELECT_BRIDGE_INFO_NAME, bridge_data.spec->material)
++			: GetString(STR_SELECT_BRIDGE_INFO_NAME_COST, bridge_data.spec->material, bridge_data.cost);
++	}
++
++	uint64_t packed_velocity = PackVelocity(bridge_data.spec->speed, static_cast<VehicleType>(transport_type));
++	return _game_mode == GameMode::Editor
++		? GetString(STR_SELECT_BRIDGE_INFO_NAME_MAX_SPEED, bridge_data.spec->material, packed_velocity)
++		: GetString(STR_SELECT_BRIDGE_INFO_NAME_MAX_SPEED_COST, bridge_data.spec->material, packed_velocity, bridge_data.cost);
++}
++
+ /** Window class for handling the bridge-build GUI. */
+ class BuildBridgeWindow : public Window {
+ private:
+@@ -93,19 +99,19 @@ private:
+ 	Scrollbar *vscroll = nullptr;
+ 
+ 	/** Sort the bridges by their index. @copydoc GUIList::Sorter */
+-	static bool BridgeIndexSorter(const BuildBridgeData &a, const BuildBridgeData &b)
++	static bool BridgeIndexSorter(const BridgeBuildCandidate &a, const BridgeBuildCandidate &b)
+ 	{
+ 		return a.index < b.index;
+ 	}
+ 
+ 	/** Sort the bridges by their price. @copydoc GUIList::Sorter */
+-	static bool BridgePriceSorter(const BuildBridgeData &a, const BuildBridgeData &b)
++	static bool BridgePriceSorter(const BridgeBuildCandidate &a, const BridgeBuildCandidate &b)
+ 	{
+ 		return a.cost < b.cost;
+ 	}
+ 
+ 	/** Sort the bridges by their maximum speed. @copydoc GUIList::Sorter */
+-	static bool BridgeSpeedSorter(const BuildBridgeData &a, const BuildBridgeData &b)
++	static bool BridgeSpeedSorter(const BridgeBuildCandidate &a, const BridgeBuildCandidate &b)
+ 	{
+ 		return a.spec->speed < b.spec->speed;
+ 	}
+@@ -139,19 +145,9 @@ private:
+ 	 * @param bridge_data the bridge to get the StringID of.
+ 	 * @return the StringID.
+ 	 */
+-	std::string GetBridgeSelectString(const BuildBridgeData &bridge_data) const
++	std::string GetBridgeSelectString(const BridgeBuildCandidate &bridge_data) const
+ 	{
+-		/* If the bridge has no meaningful speed limit, don't display it. */
+-		if (bridge_data.spec->speed == UINT16_MAX) {
+-			return _game_mode == GameMode::Editor
+-				? GetString(STR_SELECT_BRIDGE_INFO_NAME, bridge_data.spec->material)
+-				: GetString(STR_SELECT_BRIDGE_INFO_NAME_COST, bridge_data.spec->material, bridge_data.cost);
+-		}
+-
+-		uint64_t packed_velocity = PackVelocity(bridge_data.spec->speed, static_cast<VehicleType>(this->transport_type));
+-		return _game_mode == GameMode::Editor
+-			? GetString(STR_SELECT_BRIDGE_INFO_NAME_MAX_SPEED, bridge_data.spec->material, packed_velocity)
+-			: GetString(STR_SELECT_BRIDGE_INFO_NAME_MAX_SPEED_COST, bridge_data.spec->material, packed_velocity, bridge_data.cost);
++		return GetBridgeBuildCandidateText(bridge_data, this->transport_type);
+ 	}
+ 
+ public:
+@@ -214,7 +210,7 @@ public:
+ 			case WID_BBS_BRIDGE_LIST: {
+ 				Dimension sprite_dim = {0, 0}; // Biggest bridge sprite dimension
+ 				Dimension text_dim   = {0, 0}; // Biggest text dimension
+-				for (const BuildBridgeData &bridge_data : this->bridges) {
++				for (const BridgeBuildCandidate &bridge_data : this->bridges) {
+ 					sprite_dim = maxdim(sprite_dim, GetScaledSpriteSize(bridge_data.spec->sprite));
+ 					text_dim = maxdim(text_dim, GetStringBoundingBox(GetBridgeSelectString(bridge_data)));
+ 				}
+@@ -391,59 +387,8 @@ void ShowBuildBridgeWindow(TileIndex start, TileIndex end, TransportType transpo
+ 		return;
+ 	}
+ 
+-	/* only query bridge building possibility once, result is the same for all bridges!
+-	 * returns CMD_ERROR on failure, and price on success */
+-	CommandCost ret = Command<Commands::BuildBridge>::Do(CommandFlagsToDCFlags(GetCommandFlags<Commands::BuildBridge>()) | DoCommandFlag::QueryCost, end, start, transport_type, 0, railtype, roadtype);
+-
+ 	GUIBridgeList bl;
+-	if (!ret.Failed()) {
+-		/* check which bridges can be built */
+-		const uint tot_bridgedata_len = CalcBridgeLenCostFactor(bridge_len + 2);
+-
+-		Money infra_cost = 0;
+-		switch (transport_type) {
+-			case TransportType::Road: {
+-				/* In case we add a new road type as well, we must be aware of those costs. */
+-				RoadType road_rt = INVALID_ROADTYPE;
+-				RoadType tram_rt = INVALID_ROADTYPE;
+-				if (IsBridgeTile(start)) {
+-					road_rt = GetRoadTypeRoad(start);
+-					tram_rt = GetRoadTypeTram(start);
+-				}
+-				if (RoadTypeIsRoad(roadtype)) {
+-					road_rt = roadtype;
+-				} else {
+-					tram_rt = roadtype;
+-				}
+-
+-				if (road_rt != INVALID_ROADTYPE) infra_cost += (bridge_len + 2) * 2 * RoadBuildCost(road_rt);
+-				if (tram_rt != INVALID_ROADTYPE) infra_cost += (bridge_len + 2) * 2 * RoadBuildCost(tram_rt);
+-
+-				break;
+-			}
+-			case TransportType::Rail: infra_cost = (bridge_len + 2) * RailBuildCost(railtype); break;
+-			default: break;
+-		}
+-
+-		bool any_available = false;
+-		CommandCost type_check;
+-		/* loop for all bridgetypes */
+-		for (BridgeType brd_type = 0; brd_type != MAX_BRIDGES; brd_type++) {
+-			type_check = CheckBridgeAvailability(brd_type, bridge_len);
+-			if (type_check.Succeeded()) {
+-				/* bridge is accepted, add to list */
+-				BuildBridgeData &item = bl.emplace_back();
+-				item.index = brd_type;
+-				item.spec = GetBridgeSpec(brd_type);
+-				/* Add to terraforming & bulldozing costs the cost of the
+-				 * bridge itself (not computed with DoCommandFlag::QueryCost) */
+-				item.cost = ret.GetCost() + (((int64_t)tot_bridgedata_len * _price[Price::BuildBridge] * item.spec->price) >> 8) + infra_cost;
+-				any_available = true;
+-			}
+-		}
+-		/* give error cause if no bridges available here*/
+-		if (!any_available) ret = std::move(type_check);
+-	}
++	CommandCost ret = QueryBridgeBuildCandidates(start, end, transport_type, railtype, roadtype, bl);
+ 
+ 	if (!bl.empty()) {
+ 		new BuildBridgeWindow(_build_bridge_desc, start, end, transport_type, railtype, roadtype, std::move(bl));
 diff --git a/src/command_func.h b/src/command_func.h
 index 11c88aa6c2d1f35dc38bc07d81f7f6d132a18b54..be175989896b881413d545a36e690244dd99d28d 100644
 --- a/src/command_func.h
@@ -1416,10 +1575,10 @@ index 2a2af7cd54f5b219e6de842fbda38df2e52a9b61..8de9eb1c93fd65a7ab228a6f57761564
  #endif /* STATION_GUI_H */
 diff --git a/src/ttd3d_bridge.cpp b/src/ttd3d_bridge.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d75077a03
+index 0000000000000000000000000000000000000000..d51cefb4a06b1631d46a4fc4da5d646b71d7f1ad
 --- /dev/null
 +++ b/src/ttd3d_bridge.cpp
-@@ -0,0 +1,7533 @@
+@@ -0,0 +1,7635 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -1503,6 +1662,7 @@ index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d
 +#include "water_cmd.h"
 +#include "ship_cmd.h"
 +#include "terraform_cmd.h"
++#include "tunnelbridge.h"
 +#include "tunnelbridge_cmd.h"
 +#include "tunnelbridge_map.h"
 +#include "bridge.h"
@@ -3218,53 +3378,149 @@ index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d
 +	PublishCommandResponse(sequence);
 +}
 +
-+void ProcessBuildBridgeCommand(int32_t sequence) noexcept
++struct BridgeRequestGeometry {
++	TileIndex start;
++	TileIndex end;
++	TransportType transport;
++	RailType rail_type;
++	RoadType road_type;
++};
++
++bool DecodeBridgeRequest(BridgeRequestGeometry &geometry) noexcept
 +{
 +	const int32_t start_x = shared_state->request_x;
 +	const int32_t start_y = shared_state->request_y;
-+	const int32_t end_x = static_cast<int32_t>(shared_state->request_width);
-+	const int32_t end_y = static_cast<int32_t>(shared_state->request_height);
++	const uint32_t end_x = shared_state->request_width;
++	const uint32_t end_y = shared_state->request_height;
 +	const uint32_t packed = shared_state->request_argument;
 +	const bool road = (packed & 1u) != 0;
-+	const BridgeType bridge_type = (packed >> 1) & 0x7Fu;
-+	const uint32_t type_value = (packed >> 8) & 0xFFu;
-+	const bool quote_only = (packed & Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY) != 0;
++	const uint32_t type = (packed >> 8) & 0xFFu;
++	if (start_x < 0 || start_y < 0 || static_cast<uint32_t>(start_x) >= Map::SizeX() ||
++		static_cast<uint32_t>(start_y) >= Map::SizeY() || end_x >= Map::SizeX() || end_y >= Map::SizeY() ||
++		type >= static_cast<uint32_t>(road ? ROADTYPE_END : RAILTYPE_END)) return false;
++
++	geometry.start = TileXY(static_cast<uint32_t>(start_x), static_cast<uint32_t>(start_y));
++	geometry.end = TileXY(end_x, end_y);
++	geometry.transport = road ? TransportType::Road : TransportType::Rail;
++	geometry.rail_type = road ? INVALID_RAILTYPE : RailType{static_cast<uint8_t>(type)};
++	geometry.road_type = road ? static_cast<RoadType>(type) : INVALID_ROADTYPE;
++	return true;
++}
++
++void PrepareBridgeResponse(Ttd3dBridge::Status status) noexcept
++{
++	shared_state->bridge_candidate_count = 0;
 +	shared_state->command_result = 0;
 +	shared_state->command_cost = 0;
 +	shared_state->command_error = INVALID_STRING_ID.base();
 +	shared_state->command_extra_error = INVALID_STRING_ID.base();
-+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
++	shared_state->status = static_cast<uint32_t>(status);
++	SetCommandErrorText(INVALID_STRING_ID, INVALID_STRING_ID);
++}
++
++bool CanHandleBridgeRequest(int32_t sequence) noexcept
++{
 +	if (_networking && _network_dedicated) {
 +		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
++	} else if (shared_state->request_expected_map_generation == 0 ||
++			shared_state->request_expected_map_generation != map_generation) {
++		shared_state->command_error = Ttd3dBridge::BRIDGE_MAP_CHANGED;
++	} else if (_game_mode == GameMode::Editor || (_game_mode == GameMode::Normal && Company::IsValidID(_local_company))) {
++		return true;
++	} else {
++		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
++	}
++	PublishCommandResponse(sequence);
++	return false;
++}
++
++void CopyBridgeQuoteResult(CommandCost &result) noexcept
++{
++	shared_state->command_result = result.Succeeded() ? 1u : 0u;
++	shared_state->command_cost = static_cast<int64_t>(result.GetCost());
++	shared_state->command_error = result.GetErrorMessage().base();
++	shared_state->command_extra_error = result.GetExtraErrorMessage().base();
++	SetCommandErrorText(result.GetErrorMessage(), result.GetExtraErrorMessage());
++	if (!result.GetEncodedMessage().empty()) {
++		CopyUtf8Text(shared_state->command_error_text, StripOpenTTDControlCodes(result.GetEncodedMessage().GetDecodedString()));
++	}
++}
++
++void PublishBridgeCandidates(int32_t sequence) noexcept
++{
++	static_assert(MAX_BRIDGES == Ttd3dBridge::MAX_BRIDGE_CANDIDATES);
++	PrepareBridgeResponse(Ttd3dBridge::Status::BridgeCandidatesReady);
++	if (!CanHandleBridgeRequest(sequence)) return;
++
++	BridgeRequestGeometry geometry{};
++	if ((shared_state->request_argument & ~0xFF01u) != 0 || !DecodeBridgeRequest(geometry)) {
++		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
 +		PublishCommandResponse(sequence);
 +		return;
 +	}
-+	if (Map::SizeX() != 0 && Map::SizeY() != 0 && start_x >= 0 && start_y >= 0 && end_x >= 0 && end_y >= 0 &&
-+		static_cast<uint32_t>(start_x) < Map::SizeX() && static_cast<uint32_t>(start_y) < Map::SizeY() &&
-+		static_cast<uint32_t>(end_x) < Map::SizeX() && static_cast<uint32_t>(end_y) < Map::SizeY() && bridge_type < MAX_BRIDGES && type_value < static_cast<uint32_t>(road ? ROADTYPE_END : RAILTYPE_END) &&
-+		(start_x == end_x || start_y == end_y)) {
-+		const TileIndex start_tile = TileXY(static_cast<uint32_t>(start_x), static_cast<uint32_t>(start_y));
-+		const TileIndex end_tile = TileXY(static_cast<uint32_t>(end_x), static_cast<uint32_t>(end_y));
-+		const TransportType transport = road ? TransportType::Road : TransportType::Rail;
-+		const RailType rail_type{static_cast<uint8_t>(road ? 0 : type_value)};
-+		const RoadType road_type = static_cast<RoadType>(road ? type_value : 0);
-+		const CommandCost estimate = Command<Commands::BuildBridge>::Do(DoCommandFlag::QueryCost,
-+			end_tile, start_tile, transport, bridge_type, rail_type, road_type);
-+		if (quote_only) {
-+			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
-+			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
-+			if (estimate.Failed()) { shared_state->command_error = estimate.GetErrorMessage().base(); shared_state->command_extra_error = estimate.GetExtraErrorMessage().base(); }
-+			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
-+			PublishCommandResponse(sequence);
-+			return;
-+		}
-+		PostNativeCommand(sequence, estimate, [&](auto callback) {
-+			return Command<Commands::BuildBridge>::Post(callback, end_tile, start_tile, transport,
-+				bridge_type, rail_type, road_type);
-+		});
-+		return;
++
++	std::vector<BridgeBuildCandidate> candidates;
++	CommandCost estimate = QueryBridgeBuildCandidates(geometry.start, geometry.end, geometry.transport,
++		geometry.rail_type, geometry.road_type, candidates);
++	CopyBridgeQuoteResult(estimate);
++	for (const auto &candidate : candidates) {
++		auto &out = shared_state->bridge_candidates[shared_state->bridge_candidate_count++];
++		out = {};
++		out.cost = static_cast<int64_t>(candidate.cost);
++		out.speed = candidate.spec->speed;
++		out.bridge_type = static_cast<uint8_t>(candidate.index);
++		out.flags = _game_mode == GameMode::Editor ? 0 : Ttd3dBridge::BRIDGE_CANDIDATE_SHOW_COST;
++		CopyUtf8Text(out.name, StripOpenTTDControlCodes(GetString(candidate.spec->material)));
++		CopyUtf8Text(out.display_text, StripOpenTTDControlCodes(GetBridgeBuildCandidateText(candidate, geometry.transport)));
 +	}
 +	PublishCommandResponse(sequence);
++}
++
++void ProcessBuildBridgeCommand(int32_t sequence) noexcept
++{
++	const uint32_t packed = shared_state->request_argument;
++	const BridgeType bridge_type = (packed >> 1) & 0x7Fu;
++	PrepareBridgeResponse(Ttd3dBridge::Status::CommandComplete);
++	if (!CanHandleBridgeRequest(sequence)) return;
++
++	BridgeRequestGeometry geometry{};
++	if (bridge_type >= MAX_BRIDGES || (packed & ~(0xFFFFu | Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY)) != 0 ||
++		!DecodeBridgeRequest(geometry)) {
++		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
++		PublishCommandResponse(sequence);
++		return;
++	}
++
++	if ((packed & Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY) != 0) {
++		std::vector<BridgeBuildCandidate> candidates;
++		CommandCost estimate = QueryBridgeBuildCandidates(geometry.start, geometry.end, geometry.transport,
++			geometry.rail_type, geometry.road_type, candidates);
++		if (estimate.Succeeded()) {
++			const uint span = GetTunnelBridgeLength(geometry.start, geometry.end);
++			estimate = CheckBridgeAvailability(bridge_type, span);
++			if (estimate.Succeeded()) {
++				const auto selected = std::ranges::find(candidates, bridge_type, &BridgeBuildCandidate::index);
++				assert(selected != candidates.end());
++				estimate = CommandCost(ExpensesType::Construction, selected->cost);
++			}
++		}
++		CopyBridgeQuoteResult(estimate);
++		PublishCommandResponse(sequence);
++		return;
++	}
++
++	CommandCost estimate = Command<Commands::BuildBridge>::Do(
++		CommandFlagsToDCFlags(GetCommandFlags<Commands::BuildBridge>()), geometry.end, geometry.start,
++		geometry.transport, bridge_type, geometry.rail_type, geometry.road_type);
++	if (estimate.Failed()) {
++		CopyBridgeQuoteResult(estimate);
++		PublishCommandResponse(sequence);
++		return;
++	}
++	PostNativeCommand(sequence, estimate, [&](auto callback) {
++		return Command<Commands::BuildBridge>::Post(STR_ERROR_CAN_T_BUILD_BRIDGE_HERE, callback, geometry.end, geometry.start,
++			geometry.transport, bridge_type, geometry.rail_type, geometry.road_type);
++	});
 +}
 +
 +void ProcessFoundTownCommand(int32_t sequence) noexcept
@@ -7265,6 +7521,7 @@ index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d
 +	}
 +	if (kind == Ttd3dBridge::RequestKind::RenameMapSign && cmd != Commands::RenameSign) return;
 +	if (kind == Ttd3dBridge::RequestKind::RenameWaypoint && cmd != Commands::RenameWaypoint) return;
++	if (kind == Ttd3dBridge::RequestKind::BuildBridge && cmd != Commands::BuildBridge) return;
 +	OnCommandComplete(cmd, result, tile);
 +}
 +
@@ -7440,6 +7697,10 @@ index 0000000000000000000000000000000000000000..8f064886eeff70237a4daf59fdc4975d
 +	}
 +	shared_state->sign_revision = map_sign_revision;
 +	const auto kind = static_cast<Ttd3dBridge::RequestKind>(shared_state->request_kind);
++	if (kind == Ttd3dBridge::RequestKind::QueryBridgeCandidates) {
++		PublishBridgeCandidates(request_sequence);
++		return;
++	}
 +	if (kind == Ttd3dBridge::RequestKind::QueryWaypointDetail) {
 +		PublishWaypointDetail(request_sequence);
 +		return;
@@ -9043,10 +9304,10 @@ index 0000000000000000000000000000000000000000..88efe28992bec3200db8b90bd6e42d94
 +#endif // TTD3D_BRIDGE_H
 diff --git a/src/ttd3d_bridge_protocol.h b/src/ttd3d_bridge_protocol.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..f412feaf1df6b7b14503e58d2716584106b150bd
+index 0000000000000000000000000000000000000000..b3049c17512618f941b689f99c3100bc0dcf739a
 --- /dev/null
 +++ b/src/ttd3d_bridge_protocol.h
-@@ -0,0 +1,1539 @@
+@@ -0,0 +1,1561 @@
 +/*
 + * TTD3D/OpenTTD local snapshot protocol.
 + * This header is included by both the OpenTTD process and the Unreal client.
@@ -9072,11 +9333,11 @@ index 0000000000000000000000000000000000000000..f412feaf1df6b7b14503e58d27165841
 +static_assert(!IsCurrentMultiplayerAttempt(1, 2));
 +static_assert(!IsCurrentMultiplayerAttempt(0, 0));
 +
-+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v166.WaypointView";
-+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v166.WaypointView.RequestMutex";
-+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v166.WaypointView.ServerMutex";
++inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v167.BridgeChooser";
++inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v167.BridgeChooser.RequestMutex";
++inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v167.BridgeChooser.ServerMutex";
 +inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-+inline constexpr uint32_t VERSION = 166;
++inline constexpr uint32_t VERSION = 167;
 +/** request_argument bit used by native build requests that should only quote QueryCost. */
 +inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
 +/** BuildRailStation: ctrl/distant-join placement permits selected adjacent join semantics. */
@@ -9190,6 +9451,7 @@ index 0000000000000000000000000000000000000000..f412feaf1df6b7b14503e58d27165841
 +inline constexpr uint32_t SAVE_OVERWRITE_CONFIRM_REQUIRED = 0xFFFFFFFCu;
 +inline constexpr uint32_t INVALID_REQUEST = 0xFFFFFFFBu;
 +inline constexpr uint32_t RAIL_STATION_MAP_CHANGED = 0xFFFFFFFAu;
++inline constexpr uint32_t BRIDGE_MAP_CHANGED = 0xFFFFFFF9u;
 +
 +enum class Status : uint32_t {
 +	Unavailable = 0,
@@ -9218,6 +9480,7 @@ index 0000000000000000000000000000000000000000..f412feaf1df6b7b14503e58d27165841
 +	RailStationJoinCandidatesReady = 23,
 +	MapSignsReady = 24,
 +	WaypointDetailReady = 25,
++	BridgeCandidatesReady = 26,
 +};
 +
 +enum class RequestKind : uint32_t {
@@ -9363,6 +9626,7 @@ index 0000000000000000000000000000000000000000..f412feaf1df6b7b14503e58d27165841
 +	QueryWaypointDetail = 139,
 +	RenameWaypoint = 140,
 +	SetNativeSignPresentation = 141,
++	QueryBridgeCandidates = 142,
 +};
 +
 +enum class TownCatchmentHighlight : uint8_t {
@@ -10240,6 +10504,19 @@ index 0000000000000000000000000000000000000000..f412feaf1df6b7b14503e58d27165841
 +	char name[MAX_ENTITY_NAME_BYTES];
 +};
 +
++inline constexpr uint32_t MAX_BRIDGE_CANDIDATES = 13; // Native MAX_BRIDGES.
++inline constexpr uint8_t BRIDGE_CANDIDATE_SHOW_COST = 0x01;
++
++struct BridgeCandidateRecord {
++	int64_t cost; // Native chooser price, including terrain, material and infrastructure.
++	uint16_t speed; // Native BridgeSpec speed. UINT16_MAX means unlimited.
++	uint8_t bridge_type;
++	uint8_t flags; // BRIDGE_CANDIDATE_*
++	uint8_t reserved[4];
++	char name[96]; // Localized native bridge material.
++	char display_text[160]; // Localized native chooser row, including units/currency if shown.
++};
++
 +struct SharedState {
 +	uint32_t magic;
 +	uint32_t version;
@@ -10498,7 +10775,7 @@ index 0000000000000000000000000000000000000000..f412feaf1df6b7b14503e58d27165841
 +	char multiplayer_host_error[128]; // UTF-8 host-start diagnostic.
 +	MultiplayerHostConfigRecord request_host_config;
 +	char request_host_password[MAX_MULTIPLAYER_HOST_PASSWORD_BYTES]; // UTF-8, cleared by OpenTTD after submission.
-+	uint32_t request_expected_map_generation; // Picker-origin station, map sign, and waypoint operations.
++	uint32_t request_expected_map_generation; // Picker-origin station, map sign, waypoint, and bridge operations.
 +	uint32_t sign_revision; // Nonzero version of the native sign directory associated with this response.
 +	uint32_t sign_count;
 +	uint32_t sign_next_cursor; // Next ordered directory offset, or MAP_SIGN_NONE.
@@ -10511,6 +10788,9 @@ index 0000000000000000000000000000000000000000..f412feaf1df6b7b14503e58d27165841
 +	uint32_t waypoint_vehicle_offset;
 +	VehicleRecord waypoint_vehicles[MAX_WAYPOINT_VEHICLE_PAGE];
 +	uint32_t waypoint_vehicle_revision; // Opaque fence for the ordered page membership; zero without a vehicle page.
++	uint32_t bridge_candidate_count;
++	uint32_t bridge_candidate_reserved;
++	BridgeCandidateRecord bridge_candidates[MAX_BRIDGE_CANDIDATES];
 +};
 +
 +static_assert(sizeof(TileRecord) == 56);
@@ -10581,8 +10861,113 @@ index 0000000000000000000000000000000000000000..f412feaf1df6b7b14503e58d27165841
 +static_assert(offsetof(SharedState, waypoint_detail) == 29290000);
 +static_assert(offsetof(SharedState, waypoint_vehicles) == 29290140);
 +static_assert(offsetof(SharedState, waypoint_vehicle_revision) == 29300380);
-+static_assert(sizeof(SharedState) == 29300384);
++static_assert(sizeof(BridgeCandidateRecord) == 272);
++static_assert(offsetof(SharedState, bridge_candidate_count) == 29300384);
++static_assert(offsetof(SharedState, bridge_candidates) == 29300392);
++static_assert(sizeof(SharedState) == 29303928);
 +
 +} // namespace Ttd3dBridge
 +
 +#endif // TTD3D_BRIDGE_PROTOCOL_H
+diff --git a/src/tunnelbridge_cmd.cpp b/src/tunnelbridge_cmd.cpp
+index 63ae8a278c5eb4b585c2c183ebb4a5b4f658bf83..15f13a28009da4ef3614e60129be671f1b5f54bf 100644
+--- a/src/tunnelbridge_cmd.cpp
++++ b/src/tunnelbridge_cmd.cpp
+@@ -632,6 +632,65 @@ CommandCost CmdBuildBridge(DoCommandFlags flags, TileIndex tile_end, TileIndex t
+ }
+ 
+ 
++/** Query the same available bridge choices and displayed costs as the classic chooser. */
++CommandCost QueryBridgeBuildCandidates(TileIndex start, TileIndex end, TransportType transport_type, RailType railtype,
++		RoadType roadtype, std::vector<BridgeBuildCandidate> &candidates)
++{
++	/* only query bridge building possibility once, result is the same for all bridges!
++	 * returns CMD_ERROR on failure, and price on success */
++	CommandCost ret = Command<Commands::BuildBridge>::Do(CommandFlagsToDCFlags(GetCommandFlags<Commands::BuildBridge>()) | DoCommandFlag::QueryCost, end, start, transport_type, 0, railtype, roadtype);
++
++	candidates.clear();
++	if (ret.Failed()) return ret;
++
++	const uint bridge_len = GetTunnelBridgeLength(start, end);
++	/* check which bridges can be built */
++	const uint tot_bridgedata_len = CalcBridgeLenCostFactor(bridge_len + 2);
++
++	Money infra_cost = 0;
++	switch (transport_type) {
++		case TransportType::Road: {
++			/* In case we add a new road type as well, we must be aware of those costs. */
++			RoadType road_rt = INVALID_ROADTYPE;
++			RoadType tram_rt = INVALID_ROADTYPE;
++			if (IsBridgeTile(start)) {
++				road_rt = GetRoadTypeRoad(start);
++				tram_rt = GetRoadTypeTram(start);
++			}
++			if (RoadTypeIsRoad(roadtype)) {
++				road_rt = roadtype;
++			} else {
++				tram_rt = roadtype;
++			}
++
++			if (road_rt != INVALID_ROADTYPE) infra_cost += (bridge_len + 2) * 2 * RoadBuildCost(road_rt);
++			if (tram_rt != INVALID_ROADTYPE) infra_cost += (bridge_len + 2) * 2 * RoadBuildCost(tram_rt);
++
++			break;
++		}
++		case TransportType::Rail: infra_cost = (bridge_len + 2) * RailBuildCost(railtype); break;
++		default: break;
++	}
++
++	CommandCost type_check;
++	/* loop for all bridgetypes */
++	for (BridgeType brd_type = 0; brd_type != MAX_BRIDGES; brd_type++) {
++		type_check = CheckBridgeAvailability(brd_type, bridge_len);
++		if (type_check.Succeeded()) {
++			/* bridge is accepted, add to list */
++			BridgeBuildCandidate &item = candidates.emplace_back();
++			item.index = brd_type;
++			item.spec = GetBridgeSpec(brd_type);
++			/* Add to terraforming & bulldozing costs the cost of the
++			 * bridge itself (not computed with DoCommandFlag::QueryCost) */
++			item.cost = ret.GetCost() + (((int64_t)tot_bridgedata_len * _price[Price::BuildBridge] * item.spec->price) >> 8) + infra_cost;
++		}
++	}
++	/* give error cause if no bridges available here*/
++	if (candidates.empty()) ret = std::move(type_check);
++	return ret;
++}
++
+ /**
+  * Build Tunnel.
+  * @param flags type of operation
+diff --git a/src/tunnelbridge_cmd.h b/src/tunnelbridge_cmd.h
+index 02a874b61eede7f469996175ffb61be5494a4da8..7c0a564be4fb24b9dfe6ae9b3eccc2a5de828b60 100644
+--- a/src/tunnelbridge_cmd.h
++++ b/src/tunnelbridge_cmd.h
+@@ -16,12 +16,27 @@
+ #include "road_type.h"
+ #include "transport_type.h"
+ 
++#include <vector>
++
+ CommandCost CmdBuildBridge(DoCommandFlags flags, TileIndex tile_end, TileIndex tile_start, TransportType transport_type, BridgeType bridge_type, RailType railtype, RoadType roadtype);
+ CommandCost CmdBuildTunnel(DoCommandFlags flags, TileIndex start_tile, TransportType transport_type, RailType railtype, RoadType roadtype);
+ 
+ DEF_CMD_TRAIT(Commands::BuildBridge, CmdBuildBridge, CommandFlags({CommandFlag::Deity, CommandFlag::Auto, CommandFlag::NoWater}), CommandType::LandscapeConstruction)
+ DEF_CMD_TRAIT(Commands::BuildTunnel, CmdBuildTunnel, CommandFlags({CommandFlag::Deity, CommandFlag::Auto}),                       CommandType::LandscapeConstruction)
+ 
++struct BridgeSpec;
++
++/** A bridge choice and the price displayed by the classic chooser. */
++struct BridgeBuildCandidate {
++	BridgeType index;
++	const BridgeSpec *spec;
++	Money cost;
++};
++
++CommandCost QueryBridgeBuildCandidates(TileIndex start, TileIndex end, TransportType transport_type, RailType railtype,
++		RoadType roadtype, std::vector<BridgeBuildCandidate> &candidates);
++std::string GetBridgeBuildCandidateText(const BridgeBuildCandidate &candidate, TransportType transport_type);
++
+ void CcBuildBridge(Commands, const CommandCost &result, TileIndex end_tile, TileIndex tile_start, TransportType transport_type, BridgeType, RailType, RoadType);
+ 
+ #endif /* TUNNELBRIDGE_CMD_H */
