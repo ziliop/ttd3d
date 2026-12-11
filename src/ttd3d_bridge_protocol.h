@@ -1461,6 +1461,7 @@ struct SharedState {
 	uint32_t waypoint_vehicle_count;
 	uint32_t waypoint_vehicle_offset;
 	VehicleRecord waypoint_vehicles[MAX_WAYPOINT_VEHICLE_PAGE];
+	uint32_t waypoint_vehicle_revision; // Opaque fence for the ordered page membership; zero without a vehicle page.
 };
 
 static_assert(sizeof(TileRecord) == 56);
@@ -1530,6 +1531,7 @@ static_assert(sizeof(WaypointDetailRecord) == 128);
 static_assert(offsetof(SharedState, native_sign_presentation) == 29289868);
 static_assert(offsetof(SharedState, waypoint_detail) == 29290000);
 static_assert(offsetof(SharedState, waypoint_vehicles) == 29290140);
+static_assert(offsetof(SharedState, waypoint_vehicle_revision) == 29300380);
 static_assert(sizeof(SharedState) == 29300384);
 
 } // namespace Ttd3dBridge
