@@ -76,14 +76,13 @@ DepotApertureSummary InspectRailDepotAperture(const MeshData& mesh) {
     Bounds2D rear_bounds{};
     for (size_t i = 0; i < mesh.positions.size(); ++i) {
         const Vec3f& p = mesh.positions[i];
-        const Vec3f& c = mesh.colors[i];
-        // BuildDepotMesh() places the dark depot door at x ~= +415 (door_col ~= 0.18, 0.20, 0.22).
-        if (p.x > 400.0f && c.x < 0.25f && c.y < 0.25f && c.z < 0.25f) {
+        // BuildDepotMesh() frames the open +X locomotive portal with steel jambs and header lintel (x > 400).
+        if (p.x > 400.0f && std::abs(p.y) <= 210.0f && p.z <= 440.0f) {
             entrance_bounds.Expand(p.x, p.y);
             ++out.entrance_vertex_count;
         }
-        // Rear brick wall sits at x ~= -400 across the central bay.
-        if (p.x < -360.0f && std::abs(p.y) <= 225.0f && p.z <= 361.0f) {
+        // Rear brick wall closes the -X end (x < -360) across the central bay.
+        if (p.x < -360.0f && std::abs(p.y) <= 225.0f && p.z <= 425.0f) {
             rear_bounds.Expand(p.x, p.y);
             ++out.rear_wall_vertex_count;
         }
@@ -164,6 +163,14 @@ TEST_CASE("Procedural rail and road depot models open along local +X without mir
     CHECK(rail.rear_wall_center.x < -380.0f);
     CHECK(rail.entrance_center.y == Approx(0.0f).margin(1e-3f));
     CHECK(rail.rear_wall_center.y == Approx(0.0f).margin(1e-3f));
+
+    // Verify rail depot has a real open +X locomotive aperture and a closed -X rear wall.
+    const size_t rail_front_aperture_obstructions = CountTrianglesInBox(
+        rail_depot, {350.0f, -150.0f, 0.0f}, {800.0f, 150.0f, 380.0f});
+    const size_t rail_rear_wall_triangles = CountTrianglesInBox(
+        rail_depot, {-440.0f, -150.0f, 20.0f}, {-370.0f, 150.0f, 380.0f});
+    CHECK(rail_front_aperture_obstructions == 0u);
+    CHECK(rail_rear_wall_triangles > 0u);
 
     MeshData road_depot_ground;
     const MeshData road_depot = ProceduralModels::BuildRoadDepotMesh(&road_depot_ground);
