@@ -39,6 +39,7 @@
 #include "presentation_3d/FacilityModels.hpp"
 #include "presentation_3d/ProceduralModels.hpp"
 #include "presentation_3d/NativeRoadSurface.hpp"
+#include "presentation_3d/NativeIndustryVisual.hpp"
 #include "presentation_3d/NativeRoadVehicleBody.hpp"
 #include "presentation_3d/NativeRailPath.hpp"
 #include "presentation_3d/NativeBridgeSpan.hpp"
@@ -759,7 +760,9 @@ ATtdGameWorldActor::ATtdGameWorldActor()
     TownParkInstances = make_ism(TEXT("TownParkInstances"));
     TallFlatsInstances = make_ism(TEXT("TallFlatsInstances"));
     IndustryCoalInstances = make_ism(TEXT("IndustryCoalInstances"));
+    IndustryIronInstances = make_ism(TEXT("IndustryIronInstances"));
     IndustryWoodInstances = make_ism(TEXT("IndustryWoodInstances"));
+    IndustryForestInstances = make_ism(TEXT("IndustryForestInstances"));
     IndustryFarmInstances = make_ism(TEXT("IndustryFarmInstances"));
     IndustryFactoryInstances = make_ism(TEXT("IndustryFactoryInstances"));
     IndustrySteelInstances = make_ism(TEXT("IndustrySteelInstances"));
@@ -4997,6 +5000,7 @@ void ATtdGameWorldActor::SetupProceduralVisuals()
     bind_proc(TownParkInstances, ttd3d::presentation::ProceduralModels::BuildTownParkMesh());
     bind_proc(TallFlatsInstances, ttd3d::presentation::ProceduralModels::BuildTallFlatsMesh());
     bind_proc(IndustryCoalInstances, ttd3d::presentation::ProceduralModels::BuildIndustryMesh(1));
+    bind_proc(IndustryIronInstances, ttd3d::presentation::ProceduralModels::BuildIndustryMesh(8));
     bind_proc(IndustryWoodInstances, ttd3d::presentation::ProceduralModels::BuildIndustryMesh(7));
     bind_proc(IndustryFarmInstances, ttd3d::presentation::ProceduralModels::BuildIndustryMesh(6));
     bind_proc(IndustryFactoryInstances, ttd3d::presentation::ProceduralModels::BuildIndustryMesh(5));
@@ -5012,6 +5016,12 @@ void ATtdGameWorldActor::SetupProceduralVisuals()
                 ttd3d::presentation::ProceduralModels::BuildNativeTreeMesh(Family, Variant),
                 FoliageMat);
         }
+    }
+    if (const UInstancedStaticMeshComponent* Conifer =
+        GetNativeTreeInstances(ttd3d::presentation::NativeTreeFamily::Conifer, 0))
+    {
+        IndustryForestInstances->SetStaticMesh(Conifer->GetStaticMesh());
+        IndustryForestInstances->SetMaterial(0, Conifer->GetMaterial(0));
     }
 
     if (StationPropInstances && CubeMesh)
@@ -5138,8 +5148,9 @@ void ATtdGameWorldActor::ApplyNativeTransparency()
         TownFountainInstances.Get(), TownParkInstances.Get(), TallFlatsInstances.Get()})
         Apply(ETtdTransparencyCategory::Houses, Component);
 
-    for (UInstancedStaticMeshComponent* Component : {IndustryCoalInstances.Get(), IndustryWoodInstances.Get(),
-        IndustryFarmInstances.Get(), IndustryFactoryInstances.Get(), IndustrySteelInstances.Get(),
+    for (UInstancedStaticMeshComponent* Component : {IndustryCoalInstances.Get(), IndustryIronInstances.Get(),
+        IndustryWoodInstances.Get(), IndustryForestInstances.Get(), IndustryFarmInstances.Get(),
+        IndustryFactoryInstances.Get(), IndustrySteelInstances.Get(),
         IndustryPowerInstances.Get(), OilRigInstances.Get()})
         Apply(ETtdTransparencyCategory::Industries, Component);
 
@@ -5933,8 +5944,9 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
         TownHouse5Instances, TownHouseSnow0Instances, TownHouseSnow1Instances, TownHouseSnow2Instances,
         TownHouseSnow3Instances, TownHouseSnow4Instances, TownHouseSnow5Instances,
         StadiumInstances, OfficeTowerInstances, ChurchInstances,
-        ShedPlotInstances, TownFountainInstances, TownParkInstances, TallFlatsInstances, IndustryCoalInstances, IndustryWoodInstances,
-        IndustryFarmInstances, IndustryFactoryInstances, IndustrySteelInstances, IndustryPowerInstances
+        ShedPlotInstances, TownFountainInstances, TownParkInstances, TallFlatsInstances, IndustryCoalInstances,
+        IndustryIronInstances, IndustryWoodInstances, IndustryForestInstances, IndustryFarmInstances,
+        IndustryFactoryInstances, IndustrySteelInstances, IndustryPowerInstances
     };
     for (UInstancedStaticMeshComponent* TreeVariantComponent : NativeTreeVariantInstances)
     {
@@ -5973,6 +5985,9 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
     TMap<uint32, FObservedOilRigIndustry> ObservedOilRigIndustries;
     std::vector<ttd3d::presentation::OilRigStationInput> ObservedOilRigStations;
     TSet<uint8> SeenHeadquarters;
+    using ttd3d::presentation::NativeIndustryVisual;
+    static_assert(static_cast<uint8>(ttd3d::presentation::OpenTtdIndustryType::OilRig) ==
+        ttd3d::presentation::FacilityModels::kOpenTtdIndustryTypeOilRig);
     for (const Ttd3dBridge::TileRecord& Tile : NativeOpenTTDSnapshot.Tiles)
     {
         const float X = static_cast<float>(Tile.x) * TileSize;
@@ -5980,6 +5995,9 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
         const float Z = (HeightZ(Tile.corner_north_height) + HeightZ(Tile.corner_east_height) +
             HeightZ(Tile.corner_south_height) + HeightZ(Tile.corner_west_height)) * 0.25f;
         const FTransform Transform(FRotator::ZeroRotator, FVector(X + TileSize * 0.5f, Y + TileSize * 0.5f, Z), FVector::OneVector);
+        const bool bIndustryTile = Tile.tile_type == 8 && Tile.entity_id != UINT32_MAX;
+        const NativeIndustryVisual IndustryKind = bIndustryTile
+            ? ttd3d::presentation::SelectNativeIndustryVisual(Tile.reserved) : NativeIndustryVisual::Factory;
         if (Tile.tile_type == 3)
         {
             const float ZN = HeightZ(Tile.corner_north_height);
@@ -6290,8 +6308,19 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
             const float DepotYaw = ttd3d::presentation::NativeDiagDirectionToUnrealYawDegrees(Tile.reserved);
             RoadDepotInstances->AddInstance(FTransform(FRotator(0.0f, DepotYaw, 0.0f), Transform.GetLocation(), FVector::OneVector), false);
         }
-        else if (Tile.tile_type == 8 && Tile.entity_id != 0xFFFFFFFFu &&
-            Tile.reserved == ttd3d::presentation::FacilityModels::kOpenTtdIndustryTypeOilRig)
+        else if (IndustryKind == NativeIndustryVisual::Forest)
+        {
+            for (const auto& Tree : ttd3d::presentation::PlaceNativeForestTrees(Tile.entity_id, Tile.x, Tile.y))
+            {
+                const float GroundZ = ttd3d::presentation::SampleNativeTileTerrainZ(Tree.tile_u, Tree.tile_v,
+                    HeightZ(Tile.corner_north_height), HeightZ(Tile.corner_east_height),
+                    HeightZ(Tile.corner_south_height), HeightZ(Tile.corner_west_height));
+                const FVector Location(X + Tree.tile_u * TileSize, Y + Tree.tile_v * TileSize, GroundZ);
+                IndustryForestInstances->AddInstance(
+                    FTransform(FRotator(0.0f, Tree.yaw_degrees, 0.0f), Location, FVector(Tree.scale)), false);
+            }
+        }
+        else if (IndustryKind == NativeIndustryVisual::OilRig)
         {
             // OpenTTD IT_OIL_RIG occupies a 2x3 native industry layout whose (0,0) tile
             // becomes StationType::Oilrig / AT_OILRIG. Aggregate observed industry tiles
@@ -6317,19 +6346,19 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
                 Agg.GroundZCm = Z;
             }
         }
-        else if (Tile.tile_type == 8 && Tile.entity_id != 0xFFFFFFFFu && !SeenIndustries.Contains(Tile.entity_id))
+        else if (bIndustryTile && !SeenIndustries.Contains(Tile.entity_id))
         {
             SeenIndustries.Add(Tile.entity_id);
             UInstancedStaticMeshComponent* IndustryVisual = IndustryFactoryInstances;
-            switch (Tile.reserved)
+            switch (IndustryKind)
             {
-                case 0: IndustryVisual = IndustryCoalInstances; break; // OpenTTD IT_COAL_MINE
-                case 1: IndustryVisual = IndustryPowerInstances; break; // OpenTTD IT_POWER_STATION
-                case 3: IndustryVisual = IndustryWoodInstances; break; // OpenTTD IT_FOREST
-                case 6: IndustryVisual = IndustryFactoryInstances; break; // OpenTTD IT_FACTORY
-                case 8: IndustryVisual = IndustrySteelInstances; break; // OpenTTD IT_STEEL_MILL
-                case 9: IndustryVisual = IndustryFarmInstances; break; // OpenTTD IT_FARM
-                default: break; // Unknown and NewGRF types retain a visible fallback.
+                case NativeIndustryVisual::CoalMine: IndustryVisual = IndustryCoalInstances; break;
+                case NativeIndustryVisual::IronMine: IndustryVisual = IndustryIronInstances; break;
+                case NativeIndustryVisual::PowerStation: IndustryVisual = IndustryPowerInstances; break;
+                case NativeIndustryVisual::Sawmill: IndustryVisual = IndustryWoodInstances; break;
+                case NativeIndustryVisual::SteelMill: IndustryVisual = IndustrySteelInstances; break;
+                case NativeIndustryVisual::Farm: IndustryVisual = IndustryFarmInstances; break;
+                default: break;
             }
             FTransform IndustryTransform = Transform;
             if (const auto* IndustryEntity = NativeOpenTTDSnapshot.Entities.FindByPredicate([&Tile](const auto& Entity)
@@ -6897,7 +6926,9 @@ void ATtdGameWorldActor::RebuildStaticWorldMarkers()
     TallFlatsInstances->MarkRenderStateDirty();
 
     IndustryCoalInstances->ClearInstances();
+    IndustryIronInstances->ClearInstances();
     IndustryWoodInstances->ClearInstances();
+    IndustryForestInstances->ClearInstances();
     IndustryFarmInstances->ClearInstances();
     IndustryFactoryInstances->ClearInstances();
     IndustrySteelInstances->ClearInstances();
@@ -6930,7 +6961,9 @@ void ATtdGameWorldActor::RebuildStaticWorldMarkers()
         }
     }
     IndustryCoalInstances->MarkRenderStateDirty();
+    IndustryIronInstances->MarkRenderStateDirty();
     IndustryWoodInstances->MarkRenderStateDirty();
+    IndustryForestInstances->MarkRenderStateDirty();
     IndustryFarmInstances->MarkRenderStateDirty();
     IndustryFactoryInstances->MarkRenderStateDirty();
     IndustrySteelInstances->MarkRenderStateDirty();
