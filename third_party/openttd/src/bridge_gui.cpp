@@ -39,25 +39,25 @@ static BridgeType _last_roadbridge_type = 0;
 typedef GUIList<BridgeBuildCandidate> GUIBridgeList; ///< List of bridges, used in #BuildBridgeWindow.
 
 /**
- * Callback executed after a build Bridge CMD has been called
- *
- * @param result Whether the build succeeded
- * @param end_tile End tile of the bridge.
- * @param tile_start start tile
- * @param transport_type transport type.
+ * Apply the classic confirmation and road connections after a successful bridge build.
+ * @param road_type Type to connect, or INVALID_ROADTYPE to use the road toolbar's current type.
  */
-void CcBuildBridge(Commands, const CommandCost &result, TileIndex end_tile, TileIndex tile_start, TransportType transport_type, BridgeType, RailType, RoadType)
+void OnBridgeBuilt(TileIndex end_tile, TileIndex start_tile, TransportType transport_type, RoadType road_type)
 {
-	if (result.Failed()) return;
 	if (_settings_client.sound.confirm) SndPlayTileFx(SND_27_CONSTRUCTION_BRIDGE, end_tile);
 
 	if (transport_type == TransportType::Road) {
 		DiagDirection end_direction = ReverseDiagDir(GetTunnelBridgeDirection(end_tile));
-		ConnectRoadToStructure(end_tile, end_direction);
+		ConnectRoadToStructure(end_tile, end_direction, road_type);
 
-		DiagDirection start_direction = ReverseDiagDir(GetTunnelBridgeDirection(tile_start));
-		ConnectRoadToStructure(tile_start, start_direction);
+		DiagDirection start_direction = ReverseDiagDir(GetTunnelBridgeDirection(start_tile));
+		ConnectRoadToStructure(start_tile, start_direction, road_type);
 	}
+}
+
+void CcBuildBridge(Commands, const CommandCost &result, TileIndex end_tile, TileIndex start_tile, TransportType transport_type, BridgeType, RailType, RoadType)
+{
+	if (result.Succeeded()) OnBridgeBuilt(end_tile, start_tile, transport_type, INVALID_ROADTYPE);
 }
 
 std::string GetBridgeBuildCandidateText(const BridgeBuildCandidate &bridge_data, TransportType transport_type)

@@ -37,6 +37,7 @@ CommandCost QueryBridgeBuildCandidates(TileIndex start, TileIndex end, Transport
 		RoadType roadtype, std::vector<BridgeBuildCandidate> &candidates);
 std::string GetBridgeBuildCandidateText(const BridgeBuildCandidate &candidate, TransportType transport_type);
 
+void OnBridgeBuilt(TileIndex end_tile, TileIndex start_tile, TransportType transport_type, RoadType road_type);
 void CcBuildBridge(Commands, const CommandCost &result, TileIndex end_tile, TileIndex tile_start, TransportType transport_type, BridgeType, RailType, RoadType);
 
 #endif /* TUNNELBRIDGE_CMD_H */

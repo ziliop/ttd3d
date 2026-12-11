@@ -1139,6 +1139,8 @@ def main() -> int:
                         help="Verify native station and waypoint labels, viewport options, waypoint details, rename and ghosts.")
     parser.add_argument("--bridge-chooser-only", action="store_true",
                         help="Verify native bridge candidates, selected builds and map generation fences.")
+    parser.add_argument("--bridge-road-autoconnect-only", action="store_true",
+                        help="Verify native bridge approach road/tram selection and separate construction costs.")
     parser.add_argument("--waypoint-fixture-save", type=Path,
                         help="Write a temporary waypoint fixture save in singleplayer or load it in dedicated mode.")
     parser.add_argument("--map-signs-only", action="store_true",
@@ -1237,6 +1239,14 @@ def main() -> int:
         args.canal_only or args.town_industry_only or args.catenary_only or args.map_signs_only or args.station_waypoint_labels_only
     ):
         parser.error("--bridge-chooser-only requires an ordinary gameplay or dedicated fixture")
+    if args.bridge_road_autoconnect_only:
+        if args.mode != "singleplayer" or args.bridge_chooser_only or any((
+            args.intro_startup, args.new_game_only, args.file_catalogs_only, args.lock_only,
+            args.canal_only, args.town_industry_only, args.catenary_only, args.map_signs_only,
+            args.station_waypoint_labels_only
+        )):
+            parser.error("--bridge-road-autoconnect-only requires an ordinary singleplayer fixture")
+        args.bridge_chooser_only = True
     waypoint_fixture_save = args.waypoint_fixture_save
     if waypoint_fixture_save is not None:
         waypoint_fixture_save = waypoint_fixture_save.resolve()
@@ -1409,7 +1419,7 @@ RegisterGS(WaypointFixtureInfo());
 ''', encoding="ascii")
         if mode_index is not None:
             config_text += f"\n[gui]\ntimetable_mode = {mode_index}\n"
-        if args.catenary_only:
+        if args.catenary_only or args.bridge_road_autoconnect_only:
             # Stock OpenTTD defines the powered ELRL tram type but has no
             # stock tram vehicle or introduction date to unlock it. This
             # private fixture adds only a date to the existing type. It
@@ -1430,6 +1440,9 @@ RegisterGS(WaypointFixtureInfo());
                 "\n[station]\nnever_expire_airports = true\n"
                 f"\n[newgrf]\n{catenary_fixture.name} =\n"
             )
+        if args.bridge_road_autoconnect_only:
+            # Construction remains authorized while the clock is paused for exact cash comparisons.
+            config_text += "\n[construction]\ncommand_pause_level = 3\n"
         host_fixture_port = None
         host_fixture_occupier = None
         host_fixture_occupier_v6 = None
@@ -4854,6 +4867,130 @@ RegisterGS(WaypointFixtureInfo());
                     ):
                         raise RuntimeError("Dedicated authority permitted the local bridge chooser or build")
                     print("PASS: dedicated rejects local bridge candidates and selected mutation without returning stale rows")
+                    return 0
+
+                if args.bridge_road_autoconnect_only:
+                    with native_pause_scope():
+                        # A flat isolated span with perpendicular roads outside each head would
+                        # need a single inward approach bit at either end.
+                        request_snapshot()
+                        ground = {(row.x, row.y): row.corner_north_height for row in state.tiles[:state.tile_count]
+                                  if row.tile_type == 0 and row.slope == 0 and row.owner == 16}
+                        if not any(row.type == 1 and (row.flags & 0x06) == 0x06
+                                   for row in state.road_types[:state.road_type_count]):
+                            raise RuntimeError("The metadata-only fixture did not introduce stock tram track")
+                        used = set()
+                        for road_type, approaches in ((0, ((0, 1), (0,))), (1, ((0,), (0, 1)))):
+                            for x, y in sorted(ground):
+                                if x < 4 or y < 4:
+                                    continue
+                                start, end = (x, y), (x + 5, y)
+                                outside = ((x - 1, y), (x + 6, y))
+                                need = {(i, y) for i in range(x - 1, x + 7)}
+                                need.update((i, j) for i, _ in outside for j in (y - 1, y + 1))
+                                if need & used or any(ground.get(point) != ground[start] for point in need):
+                                    continue
+                                used.update(need)
+                                break
+                            else:
+                                raise RuntimeError("No isolated flat span with road approaches was found")
+
+                            for (i, j), types in zip(outside, approaches):
+                                for existing_type in types:
+                                    result, error, _, _ = request_command(
+                                        4, (existing_type << 8) | 1, i, j - 1, i, j + 1
+                                    )
+                                    if result != 1:
+                                        raise RuntimeError(f"Could not prepare approach {(i, j)}: {existing_type}/{error}")
+
+                            request_snapshot()
+                            before = {(row.x, row.y): TileRecord.from_buffer_copy(row)
+                                      for row in state.tiles[:state.tile_count] if (row.x, row.y) in outside}
+                            if any(before[point].road_bits != 0x05 or before[point].road_type != 0 or
+                                   (before[point].signal_reserved & 0x0F) != (0x05 if 1 in types else 0)
+                                   for point, types in zip(outside, approaches)):
+                                raise RuntimeError("Approaches must start with perpendicular road and only the specified tram")
+
+                            # A one-tile X road quote adds the inward NE bit on the right
+                            # approach. Flat left-side SW has the same one-piece cost.
+                            quote_result, quote_error, piece_cost, _ = request_command(
+                                4, (road_type << 8) | (1 << 16), *outside[1]
+                            )
+                            if quote_result != 1 or piece_cost <= 0:
+                                raise RuntimeError(f"Could not quote the inward approach piece: {quote_result}/{quote_error}")
+                            _, _, choices = query_bridges(start, end, (road_type << 8) | 1, bridge_generation)
+                            if not choices:
+                                raise RuntimeError("Stock chooser returned no bridge for the road approach fixture")
+                            selected = choices[0]
+                            cash_before = int(state.company_money)
+                            date_before = (state.calendar_year, state.calendar_month, state.calendar_day)
+                            argument = (road_type << 8) | (selected.bridge_type << 1) | 1
+                            result, error, cost, _ = request_command(58, argument, *start, *end)
+                            if (result, error, cost) != (1, 0xFFFF, selected.cost):
+                                raise RuntimeError(f"Approach posts changed bridge completion: {result}/{error}/{cost}")
+                            request_snapshot()
+                            after = {(row.x, row.y): row for row in state.tiles[:state.tile_count]
+                                     if (row.x, row.y) in (*outside, start, end)}
+                            for point, types, inward in zip(outside, approaches, (0x02, 0x08)):
+                                expected = 0x05 | (inward if road_type in types else 0)
+                                expected_tram = (0x05 | (inward if road_type == 1 else 0)) if 1 in types else 0
+                                if (after[point].road_type, after[point].road_bits,
+                                        after[point].signal_reserved & 0x0F) != (0, expected, expected_tram):
+                                    raise RuntimeError(
+                                        f"Bridge approach {point} applied the wrong subtype/direction for {road_type}: "
+                                        f"combined={after[point].road_bits:#x} tram={after[point].signal_reserved & 0x0F:#x}"
+                                    )
+                            if any(after[point].tile_type != 9 for point in (start, end)):
+                                raise RuntimeError("Road approach posts did not preserve the bridge endpoints")
+                            expected_total = selected.cost + sum(road_type in types for types in approaches) * piece_cost
+                            actual_total = cash_before - state.company_money
+                            if (not state.native_paused or actual_total != expected_total or
+                                (state.calendar_year, state.calendar_month, state.calendar_day) != date_before):
+                                raise RuntimeError(f"Bridge + approach cash debit {actual_total}, expected {expected_total}")
+                            print(f"PASS: native bridge road type {road_type} preserves the other subtype; "
+                                  f"bridge={selected.cost}, approach piece={piece_cost}, total={actual_total}")
+
+                        # Raising an outside tile's south corner leaves the bridge head flat.
+                        # Its existing road points SE, but the inward NE bit needs an invalid
+                        # junction on this slope. Use the same road command for the refusal probe.
+                        for x, y in sorted(ground):
+                            if x < 4 or y < 4:
+                                continue
+                            start, end, blocked = (x, y), (x + 5, y), (x + 6, y)
+                            need = {(i, j) for i in range(x, x + 9) for j in range(y - 1, y + 4)}
+                            if need & used or any(ground.get(point) != ground[start] for point in need):
+                                continue
+                            break
+                        else:
+                            raise RuntimeError("No isolated span for a sloped road approach was found")
+                        if request_command(19, 0x102, *blocked)[0] != 1:
+                            raise RuntimeError("Could not raise the outside road's south corner")
+                        if request_command(4, 1, *blocked, blocked[0], blocked[1] + 1)[0] != 1:
+                            raise RuntimeError("Could not lay the outside road away from the span")
+                        request_snapshot()
+                        before = next(TileRecord.from_buffer_copy(row) for row in state.tiles[:state.tile_count]
+                                      if (row.x, row.y) == blocked)
+                        if before.slope != 0x02 or before.road_type != 0 or before.road_bits != 0x04:
+                            raise RuntimeError(f"Outside slope fixture has slope={before.slope}, road={before.road_bits:#x}")
+                        result, error, _, _ = request_command(4, 1 << 16, *blocked)
+                        if result or error in (0, 0xFFFF):
+                            raise RuntimeError("Native road command did not reject the inward bit on the slope")
+                        _, _, choices = query_bridges(start, end, 1, bridge_generation)
+                        if not choices:
+                            raise RuntimeError("Outside slope blocked the bridge chooser itself")
+                        selected = choices[0]
+                        cash_before = int(state.company_money)
+                        result, error, cost, _ = request_command(58, (selected.bridge_type << 1) | 1, *start, *end)
+                        if (result, error, cost) != (1, 0xFFFF, selected.cost):
+                            raise RuntimeError(f"Rejected approach changed bridge completion: {result}/{error}/{cost}")
+                        request_snapshot()
+                        after = {(row.x, row.y): row for row in state.tiles[:state.tile_count]
+                                 if (row.x, row.y) in (blocked, start, end)}
+                        if (tile_record_fields_differ(before, after[blocked]) or
+                            any(after[point].tile_type != 9 for point in (start, end)) or
+                            cash_before - state.company_money != selected.cost):
+                            raise RuntimeError("Rejected slope approach changed its tile, bridge heads, or charged cash")
+                        print("PASS: native slope refusal leaves the approach unchanged and charges only the completed bridge")
                     return 0
 
                 specs = {}

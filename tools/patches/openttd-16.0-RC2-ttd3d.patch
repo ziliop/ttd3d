@@ -75,10 +75,10 @@ index f0b5a7886855a4a136a119459b8dc789008848a8..1de213b2d811099fcde7a06d29aaa9ca
  DEF_CMD_TRAIT(Commands::AutoreplaceVehicle, CmdAutoreplaceVehicle, {}, CommandType::VehicleManagement)
  DEF_CMD_TRAIT(Commands::SetAutoreplace, CmdSetAutoReplace, {}, CommandType::VehicleManagement)
 diff --git a/src/bridge_gui.cpp b/src/bridge_gui.cpp
-index 8c9204398d36b1381baf0d255c0c92b52e02280f..806b6a349ab8aedbad8e6155293db2c7b37f1c30 100644
+index 8c9204398d36b1381baf0d255c0c92b52e02280f..1f1b5743146315be75bea5f25549ad89bc222427 100644
 --- a/src/bridge_gui.cpp
 +++ b/src/bridge_gui.cpp
-@@ -36,16 +36,7 @@ static BridgeType _last_railbridge_type = 0;
+@@ -36,39 +36,45 @@ static BridgeType _last_railbridge_type = 0;
  /** The type of the last built road bridge */
  static BridgeType _last_roadbridge_type = 0;
  
@@ -95,11 +95,38 @@ index 8c9204398d36b1381baf0d255c0c92b52e02280f..806b6a349ab8aedbad8e6155293db2c7
 +typedef GUIList<BridgeBuildCandidate> GUIBridgeList; ///< List of bridges, used in #BuildBridgeWindow.
  
  /**
-  * Callback executed after a build Bridge CMD has been called
-@@ -69,6 +60,21 @@ void CcBuildBridge(Commands, const CommandCost &result, TileIndex end_tile, Tile
+- * Callback executed after a build Bridge CMD has been called
+- *
+- * @param result Whether the build succeeded
+- * @param end_tile End tile of the bridge.
+- * @param tile_start start tile
+- * @param transport_type transport type.
++ * Apply the classic confirmation and road connections after a successful bridge build.
++ * @param road_type Type to connect, or INVALID_ROADTYPE to use the road toolbar's current type.
+  */
+-void CcBuildBridge(Commands, const CommandCost &result, TileIndex end_tile, TileIndex tile_start, TransportType transport_type, BridgeType, RailType, RoadType)
++void OnBridgeBuilt(TileIndex end_tile, TileIndex start_tile, TransportType transport_type, RoadType road_type)
+ {
+-	if (result.Failed()) return;
+ 	if (_settings_client.sound.confirm) SndPlayTileFx(SND_27_CONSTRUCTION_BRIDGE, end_tile);
+ 
+ 	if (transport_type == TransportType::Road) {
+ 		DiagDirection end_direction = ReverseDiagDir(GetTunnelBridgeDirection(end_tile));
+-		ConnectRoadToStructure(end_tile, end_direction);
++		ConnectRoadToStructure(end_tile, end_direction, road_type);
+ 
+-		DiagDirection start_direction = ReverseDiagDir(GetTunnelBridgeDirection(tile_start));
+-		ConnectRoadToStructure(tile_start, start_direction);
++		DiagDirection start_direction = ReverseDiagDir(GetTunnelBridgeDirection(start_tile));
++		ConnectRoadToStructure(start_tile, start_direction, road_type);
  	}
  }
  
++void CcBuildBridge(Commands, const CommandCost &result, TileIndex end_tile, TileIndex start_tile, TransportType transport_type, BridgeType, RailType, RoadType)
++{
++	if (result.Succeeded()) OnBridgeBuilt(end_tile, start_tile, transport_type, INVALID_ROADTYPE);
++}
++
 +std::string GetBridgeBuildCandidateText(const BridgeBuildCandidate &bridge_data, TransportType transport_type)
 +{
 +	/* If the bridge has no meaningful speed limit, don't display it. */
@@ -1504,6 +1531,45 @@ index f7d42ad3c93446f70cb5492f67f20978cf22fb65..68401f375f52cddf19eaa6f90f621501
  bool HasRoadTypeAvail(CompanyID company, RoadType roadtype);
  bool ValParamRoadType(RoadType roadtype);
  RoadTypes GetCompanyRoadTypes(CompanyID company, bool introduces = true);
+diff --git a/src/road_gui.cpp b/src/road_gui.cpp
+index 8dea2ca9330c9f9698baafb1f43d9cccf74e2e36..b2f9cde640fc07536850a7b80156c87ce7441b06 100644
+--- a/src/road_gui.cpp
++++ b/src/road_gui.cpp
+@@ -162,15 +162,14 @@ void CcBuildRoadTunnel(Commands, const CommandCost &result, TileIndex start_tile
+  * If required, connects a new structure to an existing road or tram by building the missing roadbit.
+  * @param tile Tile containing the structure to connect.
+  * @param direction Direction to check.
++ * @param road_type Type to connect, or INVALID_ROADTYPE to use the road toolbar's current type.
+  */
+-void ConnectRoadToStructure(TileIndex tile, DiagDirection direction)
++void ConnectRoadToStructure(TileIndex tile, DiagDirection direction, RoadType road_type)
+ {
+-	tile += TileOffsByDiagDir(direction);
+-	/* if there is a roadpiece just outside of the station entrance, build a connecting route */
+-	if (IsNormalRoadTile(tile)) {
+-		if (GetRoadBits(tile, GetRoadTramType(_cur_roadtype)).Any()) {
+-			Command<Commands::BuildRoad>::Post(tile, DiagDirToRoadBits(ReverseDiagDir(direction)), _cur_roadtype, {}, TownID::Invalid());
+-		}
++	if (road_type == INVALID_ROADTYPE) road_type = _cur_roadtype;
++	tile = AddTileIndexDiffCWrap(tile, TileIndexDiffCByDiagDir(direction));
++	if (tile != INVALID_TILE && IsNormalRoadTile(tile) && GetRoadBits(tile, GetRoadTramType(road_type)).Any()) {
++		Command<Commands::BuildRoad>::Post(tile, DiagDirToRoadBits(ReverseDiagDir(direction)), road_type, {}, TownID::Invalid());
+ 	}
+ }
+ 
+diff --git a/src/road_gui.h b/src/road_gui.h
+index 8d8d7b907008132a052cd83e48c96090cb0c4d69..5c0e365ec299d0f00c2f5b4ebf214fd163bb4bb8 100644
+--- a/src/road_gui.h
++++ b/src/road_gui.h
+@@ -17,7 +17,7 @@
+ 
+ struct Window *ShowBuildRoadToolbar(RoadType roadtype);
+ struct Window *ShowBuildRoadScenToolbar(RoadType roadtype);
+-void ConnectRoadToStructure(TileIndex tile, DiagDirection direction);
++void ConnectRoadToStructure(TileIndex tile, DiagDirection direction, RoadType road_type = INVALID_ROADTYPE);
+ DropDownList GetRoadTypeDropDownList(RoadTramTypes rtts, bool for_replacement = false, bool all_option = false);
+ DropDownList GetScenRoadTypeDropDownList(RoadTramTypes rtts);
+ void SetDefaultRoadGui();
 diff --git a/src/signs.cpp b/src/signs.cpp
 index 97a8a2613db8370128b1b41dacd8ec89d76da606..a83b6641c499bb341fcb54599b26381c1f7e3079 100644
 --- a/src/signs.cpp
@@ -1575,10 +1641,10 @@ index 2a2af7cd54f5b219e6de842fbda38df2e52a9b61..8de9eb1c93fd65a7ab228a6f57761564
  #endif /* STATION_GUI_H */
 diff --git a/src/ttd3d_bridge.cpp b/src/ttd3d_bridge.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..d51cefb4a06b1631d46a4fc4da5d646b71d7f1ad
+index 0000000000000000000000000000000000000000..8be987dbfe448b3b9b583f60d14687df5a121aa2
 --- /dev/null
 +++ b/src/ttd3d_bridge.cpp
-@@ -0,0 +1,7635 @@
+@@ -0,0 +1,7644 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -7403,7 +7469,7 @@ index 0000000000000000000000000000000000000000..d51cefb4a06b1631d46a4fc4da5d646b
 +
 +} // namespace
 +
-+void OnCommandComplete(Commands, const CommandCost &result, TileIndex)
++void OnCommandComplete(Commands command, const CommandCost &result, TileIndex tile)
 +{
 +	if (shared_state == nullptr || active_command_sequence == 0) return;
 +	const int32_t sequence = active_command_sequence;
@@ -7411,6 +7477,15 @@ index 0000000000000000000000000000000000000000..d51cefb4a06b1631d46a4fc4da5d646b
 +	const auto kind = static_cast<Ttd3dBridge::RequestKind>(shared_state->request_kind);
 +	if (kind == Ttd3dBridge::RequestKind::PlaceMapSign || kind == Ttd3dBridge::RequestKind::RenameMapSign) {
 +		shared_state->sign_revision = map_sign_revision;
++	}
++	if (kind == Ttd3dBridge::RequestKind::BuildBridge && command == Commands::BuildBridge && result.Succeeded() &&
++			std::atomic_ref<int32_t>(shared_state->request_sequence).load(std::memory_order_acquire) == sequence &&
++			shared_state->request_expected_map_generation == map_generation && (!_networking || IsLocalCompany())) {
++		BridgeRequestGeometry geometry{};
++		if (DecodeBridgeRequest(geometry) && geometry.end == tile) {
++			/* Run after the bridge command settles. Separate road posts leave its result and cost intact. */
++			OnBridgeBuilt(geometry.end, geometry.start, geometry.transport, geometry.road_type);
++		}
 +	}
 +	shared_state->command_result = result.Succeeded() ? 1u : 0u;
 +	shared_state->command_cost = static_cast<int64_t>(result.GetCost());
@@ -10940,10 +11015,10 @@ index 63ae8a278c5eb4b585c2c183ebb4a5b4f658bf83..15f13a28009da4ef3614e60129be671f
   * Build Tunnel.
   * @param flags type of operation
 diff --git a/src/tunnelbridge_cmd.h b/src/tunnelbridge_cmd.h
-index 02a874b61eede7f469996175ffb61be5494a4da8..7c0a564be4fb24b9dfe6ae9b3eccc2a5de828b60 100644
+index 02a874b61eede7f469996175ffb61be5494a4da8..793b56f30442822dbed5a2cbdc42d35c64871c44 100644
 --- a/src/tunnelbridge_cmd.h
 +++ b/src/tunnelbridge_cmd.h
-@@ -16,12 +16,27 @@
+@@ -16,12 +16,28 @@
  #include "road_type.h"
  #include "transport_type.h"
  
@@ -10968,6 +11043,7 @@ index 02a874b61eede7f469996175ffb61be5494a4da8..7c0a564be4fb24b9dfe6ae9b3eccc2a5
 +		RoadType roadtype, std::vector<BridgeBuildCandidate> &candidates);
 +std::string GetBridgeBuildCandidateText(const BridgeBuildCandidate &candidate, TransportType transport_type);
 +
++void OnBridgeBuilt(TileIndex end_tile, TileIndex start_tile, TransportType transport_type, RoadType road_type);
  void CcBuildBridge(Commands, const CommandCost &result, TileIndex end_tile, TileIndex tile_start, TransportType transport_type, BridgeType, RailType, RoadType);
  
  #endif /* TUNNELBRIDGE_CMD_H */

@@ -5822,7 +5822,7 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 
 } // namespace
 
-void OnCommandComplete(Commands, const CommandCost &result, TileIndex)
+void OnCommandComplete(Commands command, const CommandCost &result, TileIndex tile)
 {
 	if (shared_state == nullptr || active_command_sequence == 0) return;
 	const int32_t sequence = active_command_sequence;
@@ -5830,6 +5830,15 @@ void OnCommandComplete(Commands, const CommandCost &result, TileIndex)
 	const auto kind = static_cast<Ttd3dBridge::RequestKind>(shared_state->request_kind);
 	if (kind == Ttd3dBridge::RequestKind::PlaceMapSign || kind == Ttd3dBridge::RequestKind::RenameMapSign) {
 		shared_state->sign_revision = map_sign_revision;
+	}
+	if (kind == Ttd3dBridge::RequestKind::BuildBridge && command == Commands::BuildBridge && result.Succeeded() &&
+			std::atomic_ref<int32_t>(shared_state->request_sequence).load(std::memory_order_acquire) == sequence &&
+			shared_state->request_expected_map_generation == map_generation && (!_networking || IsLocalCompany())) {
+		BridgeRequestGeometry geometry{};
+		if (DecodeBridgeRequest(geometry) && geometry.end == tile) {
+			/* Run after the bridge command settles. Separate road posts leave its result and cost intact. */
+			OnBridgeBuilt(geometry.end, geometry.start, geometry.transport, geometry.road_type);
+		}
 	}
 	shared_state->command_result = result.Succeeded() ? 1u : 0u;
 	shared_state->command_cost = static_cast<int64_t>(result.GetCost());
