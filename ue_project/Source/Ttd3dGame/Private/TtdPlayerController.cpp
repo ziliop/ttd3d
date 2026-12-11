@@ -960,7 +960,7 @@ void ATtdPlayerController::SubmitNativeBridgeChoice(uint8 BridgeType, bool bQuot
 
     WorldActor->RequestNativeBridge({Token.StartX, Token.StartY, 0}, {Token.EndX, Token.EndY, 0}, Token.bRoad,
         BridgeType, Token.bRoad ? 0 : Token.TransportType, Token.bRoad ? Token.TransportType : 0,
-        bQuoteOnly, Token.MapGeneration);
+        bQuoteOnly, Token.MapGeneration, true);
 }
 
 void ATtdPlayerController::CancelNativeBridgeChooser()

@@ -35,6 +35,23 @@ bool FTtd3dNativeBridgeChooserStateTest::RunTest(const FString& Parameters)
 		TtdNativeBridgeChooser::HasCandidateType(Candidates, 2));
 	TestFalse(TEXT("Unavailable remembered bridge falls back to the chooser"),
 		TtdNativeBridgeChooser::HasCandidateType(Candidates, 12));
+
+	TArray<Ttd3dBridge::RailTypeRecord> RailTypes;
+	Ttd3dBridge::RailTypeRecord CapturedRailType{};
+	CapturedRailType.type = 3;
+	CapturedRailType.flags = 0x02;
+	Ttd3dBridge::RailTypeRecord OtherAvailableRailType{};
+	OtherAvailableRailType.type = 1;
+	OtherAvailableRailType.flags = 0x02;
+	RailTypes = {CapturedRailType, OtherAvailableRailType};
+	TestTrue(TEXT("Captured rail type is available at query time"),
+		TtdNativeBridgeChooser::HasAvailableTransportType(RailTypes, 3));
+	RailTypes[0].flags = 0;
+	TestFalse(TEXT("An availability change rejects the captured type instead of substituting another available type"),
+		TtdNativeBridgeChooser::HasAvailableTransportType(RailTypes, 3));
+	TestTrue(TEXT("The other rail type remains available but cannot satisfy the captured type"),
+		TtdNativeBridgeChooser::HasAvailableTransportType(RailTypes, 1));
+
 	TtdNativeBridgeChooser::SortCandidates(Candidates, TtdNativeBridgeChooser::ESortMode::Cost, false);
 	TestEqual(TEXT("Cost sorting compares complete native int64 prices"), Candidates[0].bridge_type, uint8(4));
 	TestEqual(TEXT("Cost sorting preserves distinct high prices"), Candidates[2].bridge_type, uint8(2));

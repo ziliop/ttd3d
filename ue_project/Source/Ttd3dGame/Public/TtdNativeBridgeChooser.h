@@ -66,4 +66,11 @@ namespace TtdNativeBridgeChooser
 		return Candidates.ContainsByPredicate([BridgeType](const auto& Candidate)
 			{ return Candidate.bridge_type == BridgeType; });
 	}
+
+	template <typename TTransportRecord>
+	inline bool HasAvailableTransportType(const TArray<TTransportRecord>& Types, uint8 TransportType)
+	{
+		return Types.ContainsByPredicate([TransportType](const auto& Type)
+			{ return Type.type == TransportType && (Type.flags & 0x02) != 0; });
+	}
 }

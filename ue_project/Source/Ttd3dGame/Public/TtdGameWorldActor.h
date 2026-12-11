@@ -409,7 +409,7 @@ public:
     bool RequestNativeRail(ttd3d::sim::TileCoord Tile, uint8 Track, bool bRemoveMode, uint8 RailType = 0, bool bQuoteOnly = false);
     bool RequestNativeRailDepot(ttd3d::sim::TileCoord Tile, uint8 Direction, uint8 RailType = 0, bool bQuoteOnly = false);
     bool RequestNativeTunnel(ttd3d::sim::TileCoord Tile, bool bRoad, uint8 RailType = 0, uint8 RoadType = 0, bool bQuoteOnly = false);
-    bool RequestNativeBridge(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, bool bRoad, uint8 BridgeType = 0, uint8 RailType = 0, uint8 RoadType = 0, bool bQuoteOnly = false, uint32 ExpectedMapGeneration = 0);
+    bool RequestNativeBridge(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, bool bRoad, uint8 BridgeType = 0, uint8 RailType = 0, uint8 RoadType = 0, bool bQuoteOnly = false, uint32 ExpectedMapGeneration = 0, bool bRequireExactTransportType = false);
     bool RequestNativeBridgeCandidates(const TtdNativeBridgeChooser::FToken& Token);
     void CancelNativeBridgeCandidates(const TtdNativeBridgeChooser::FToken& Token);
     bool ConsumeNativeBridgeCandidates(TtdNativeBridgeChooser::FToken& OutToken, FTtdOpenTTDBridgeCandidates& OutResponse);
