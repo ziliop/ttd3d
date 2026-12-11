@@ -42,6 +42,7 @@
 #include "presentation_3d/NativeBridgeSpan.hpp"
 #include "presentation_3d/NativeCatenary.hpp"
 #include "presentation_3d/NativeTerrainAppearance.hpp"
+#include "presentation_3d/NativeDiagDirection.hpp"
 #include "presentation_3d/NativeVehiclePresentation.hpp"
 #include "presentation_3d/TownBuildingModels.hpp"
 
@@ -6089,12 +6090,12 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
         }
         if ((Tile.feature_flags & 0x08) != 0 && DepotInstances)
         {
-            const float DepotYaw = 45.0f + static_cast<float>(Tile.reserved % 4) * 90.0f;
+            const float DepotYaw = ttd3d::presentation::NativeDiagDirectionToUnrealYawDegrees(Tile.reserved);
             DepotInstances->AddInstance(FTransform(FRotator(0.0f, DepotYaw, 0.0f), Transform.GetLocation(), FVector::OneVector), false);
         }
         if ((Tile.feature_flags & 0x10) != 0 && RoadDepotInstances)
         {
-            const float DepotYaw = 45.0f + static_cast<float>(Tile.reserved % 4) * 90.0f;
+            const float DepotYaw = ttd3d::presentation::NativeDiagDirectionToUnrealYawDegrees(Tile.reserved);
             RoadDepotInstances->AddInstance(FTransform(FRotator(0.0f, DepotYaw, 0.0f), Transform.GetLocation(), FVector::OneVector), false);
         }
         else if (Tile.tile_type == 8 && Tile.entity_id != 0xFFFFFFFFu &&
