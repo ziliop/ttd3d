@@ -238,6 +238,7 @@ public:
 
 protected:
     void UpdateHoverTile();
+    void UpdateNativeFastForwardTabKey(float DeltaTime);
     void HandleOpenTtdHotkeys();
     void HandleLeftPressed();
     void HandleLeftReleased();
@@ -259,6 +260,8 @@ private:
     bool bDraggingTool = false;
     FTtdNativeMouseUpModifierCapture NativeMouseUpModifierCapture;
     bool bNativeOpenTTDViewportMode = false;
+    bool bNativeFastForwardTabHoldActive = false;
+    float NativeFastForwardTabRetrySeconds = 0.0f;
     bool bNativeRailStationJoinPickerPending = false;
     TWeakObjectPtr<ATtdGameWorldActor> NativeRailStationJoinPickerWorld;
     ttd3d::sim::TileCoord NativeRailStationJoinStart{};

@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "ttd3d_bridge_protocol.h"
+#include "TtdNativeCommandTimeout.h"
 
 /** Format OpenTTD's host invite-code lifecycle for the multiplayer HUD. */
 FText Ttd3dNativeHostInviteCodeStatusText(uint8 CodeState, const FString& InviteCode);
@@ -462,6 +463,8 @@ public:
 
 	/** Consume the result of a completed native command. */
 	bool TryConsumeCommand(FTtdOpenTTDCommandResult& OutResult);
+	/** Consume the exact speed command that expired without an authoritative response. */
+	bool TryConsumeTimedOutCommand(Ttd3dBridge::RequestKind& OutKind, int32& OutSequence, uint32& OutServerEpoch);
 	/** Consume only a completed ConfirmedQuit acknowledgement after the helper exits. */
 	bool TryConsumeConfirmedQuitResultAfterServerExit(bool& bOutSucceeded);
 
@@ -489,6 +492,7 @@ private:
 	mutable double LastServerPresenceCheckSeconds = -1.0;
 	mutable bool bServerPresenceCached = false;
 	Ttd3dBridge::RequestKind OutstandingKind = Ttd3dBridge::RequestKind::None;
+	FTtdNativeCommandTimeoutEvent TimedOutFastForwardCommand;
 	uint32 MultiplayerServerSearchGeneration = 0;
 	uint32 OutstandingTownCatchmentId = UINT32_MAX;
 };
