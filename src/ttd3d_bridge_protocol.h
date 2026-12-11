@@ -23,9 +23,9 @@ static_assert(IsCurrentMultiplayerAttempt(1, 1));
 static_assert(!IsCurrentMultiplayerAttempt(1, 2));
 static_assert(!IsCurrentMultiplayerAttempt(0, 0));
 
-inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v167.BridgeChooser";
-inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v167.BridgeChooser.RequestMutex";
-inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v167.BridgeChooser.ServerMutex";
+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v168.BridgeChooser";
+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v168.BridgeChooser.RequestMutex";
+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v168.BridgeChooser.ServerMutex";
 inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
 inline constexpr uint32_t VERSION = 168;
 /** request_argument bit used by native build requests that should only quote QueryCost. */

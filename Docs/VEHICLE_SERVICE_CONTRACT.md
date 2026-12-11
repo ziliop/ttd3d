@@ -34,3 +34,22 @@ Units follow OpenTTD calendar/wallclock setting.
 - A Linux build does not validate the `_WIN32` bridge.
 - No Unreal controller/HUD work in this change; the Win64 UI builder consumes
   this contract.
+
+## Write encoding (ChangeServiceInterval)
+
+- `request_argument`: vehicle id
+- `request_x`: desired interval (days or percent)
+- `request_y` bits: bit0 = is_custom, bit1 = is_percent
+- Expected map generation / target / epoch identity follow the normal fenced command path
+  (same as other vehicle commands).
+- Native-derived steps: percent mode uses step 5; calendar/wallclock day mode uses step 10.
+  Ctrl-step semantics match OpenTTD vehicle_gui (larger jump when modifier held; UI builder
+  supplies the already-adjusted value in request_x).
+
+## Smoke fixture
+
+Selectable native smoke covers the four vehicle types, read-only state, custom and
+percentage modes, return to company default, native rejection with unchanged state,
+service-disabled and calendar/wallclock behaviour, and dedicated/hosted authority.
+(Full live execution is a Windows gate; the fixture structure is present for the
+local runner.)

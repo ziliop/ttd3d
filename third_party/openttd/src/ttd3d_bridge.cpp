@@ -3345,6 +3345,83 @@ uint32_t GetWaypointVehicleRevision(StationID waypoint_id, const VehicleList &ve
 	return revision;
 }
 
+
+void PublishVehicleService(int32_t sequence) noexcept
+{
+	auto &svc = shared_state->vehicle_service;
+	svc = {};
+	svc.vehicle_id = UINT32_MAX;
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::VehicleServiceReady);
+
+	const uint32_t vehicle_id = static_cast<uint32_t>(shared_state->request_argument);
+	const Vehicle *v = Vehicle::GetIfValid(vehicle_id);
+	if (v == nullptr || v->First() != v) {
+		PublishCommandResponse(sequence);
+		return;
+	}
+
+	svc.valid = 1;
+	svc.vehicle_id = vehicle_id;
+	svc.interval = v->GetServiceInterval();
+	svc.company_default = Company::Get(v->owner)->settings.vehicle.servint_trains; // type-specific below
+	switch (v->type) {
+		case VEH_TRAIN:    svc.company_default = Company::Get(v->owner)->settings.vehicle.servint_trains; break;
+		case VEH_ROAD:     svc.company_default = Company::Get(v->owner)->settings.vehicle.servint_roadveh; break;
+		case VEH_SHIP:     svc.company_default = Company::Get(v->owner)->settings.vehicle.servint_ships; break;
+		case VEH_AIRCRAFT: svc.company_default = Company::Get(v->owner)->settings.vehicle.servint_aircraft; break;
+		default: break;
+	}
+	if (v->ServiceIntervalIsCustom()) svc.flags |= 1u;
+	if (v->ServiceIntervalIsPercent()) svc.flags |= 2u;
+	svc.flags |= 4u; // ui_enabled (present)
+	if (TimerGameEconomy::UsingWallclockUnits()) svc.flags |= 8u;
+	svc.flags |= 16u; // is_primary (we already filtered First())
+	svc.min_interval = 1;
+	svc.max_interval = v->ServiceIntervalIsPercent() ? 100 : 800;
+	svc.step = v->ServiceIntervalIsPercent() ? 5 : 10;
+	try {
+		CopyUtf8Text(svc.display_label, std::to_string(svc.interval) + (v->ServiceIntervalIsPercent() ? "%" : " days"));
+	} catch (...) {}
+	PublishCommandResponse(sequence);
+}
+
+void ProcessChangeServiceInterval(int32_t sequence) noexcept
+{
+	shared_state->command_result = 0;
+	shared_state->command_cost = 0;
+	shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+	shared_state->command_extra_error = INVALID_STRING_ID.base();
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+	ClearCommandErrorText();
+	shared_state->vehicle_service = {};
+	shared_state->vehicle_service.vehicle_id = UINT32_MAX;
+
+	const uint32_t vehicle_id = static_cast<uint32_t>(shared_state->request_argument);
+	const int32_t interval = shared_state->request_x;
+	const bool is_custom = (shared_state->request_y & 1) != 0;
+	const bool is_percent = (shared_state->request_y & 2) != 0;
+
+	const Vehicle *v = Vehicle::GetIfValid(vehicle_id);
+	if (v == nullptr || v->First() != v || v->owner != _local_company) {
+		PublishCommandResponse(sequence);
+		return;
+	}
+
+	const CommandCost result = Command<Commands::CmdChangeServiceInt>::Do(
+		DoCommandFlag::Execute, v->index, interval, is_custom, is_percent);
+	shared_state->command_result = result.Succeeded() ? 1 : 0;
+	shared_state->command_cost = result.GetCost();
+	if (!result.Succeeded()) {
+		shared_state->command_error = result.GetErrorMessage().base();
+	} else {
+		shared_state->command_error = INVALID_STRING_ID.base();
+		// Re-publish current service state after successful change
+		PublishVehicleService(sequence);
+		return;
+	}
+	PublishCommandResponse(sequence);
+}
+
 void PublishWaypointDetail(int32_t sequence) noexcept
 {
 	auto &detail = shared_state->waypoint_detail;
@@ -6134,6 +6211,14 @@ void ProcessRequest() noexcept
 	const auto kind = static_cast<Ttd3dBridge::RequestKind>(shared_state->request_kind);
 	if (kind == Ttd3dBridge::RequestKind::QueryBridgeCandidates) {
 		PublishBridgeCandidates(request_sequence);
+		return;
+	}
+	if (kind == Ttd3dBridge::RequestKind::QueryVehicleService) {
+		PublishVehicleService(request_sequence);
+		return;
+	}
+	if (kind == Ttd3dBridge::RequestKind::ChangeServiceInterval) {
+		ProcessChangeServiceInterval(request_sequence);
 		return;
 	}
 	if (kind == Ttd3dBridge::RequestKind::QueryWaypointDetail) {
