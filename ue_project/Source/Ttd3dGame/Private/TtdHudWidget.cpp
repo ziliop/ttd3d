@@ -8957,7 +8957,11 @@ FReply STtdHudWidget::OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& In
     if (bShowQuitConfirmation)
     {
         if (InKeyEvent.GetKey() == EKeys::Escape)
+        {
+            if (ATtdPlayerController* PC = OwnerController.Get())
+                PC->MarkNativeEscapeConsumedBySlate();
             return bQuitConfirmationWaitingForNative ? FReply::Handled() : CancelQuitConfirmation();
+        }
         if (InKeyEvent.GetKey() == EKeys::Tab && QuitConfirmationCancelButton.IsValid() && QuitConfirmationQuitButton.IsValid())
         {
             const TSharedPtr<SWidget> Focused = FSlateApplication::IsInitialized()
@@ -8974,6 +8978,7 @@ FReply STtdHudWidget::OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& In
     ATtdPlayerController* PC = OwnerController.Get();
     if (PC && GetNativeTitleVisibility() == EVisibility::Visible && InKeyEvent.GetKey() == EKeys::Escape)
     {
+        PC->MarkNativeEscapeConsumedBySlate();
         if (NativeTitlePage != ENativeTitlePage::Home)
         {
             PC->bShowHighScoreTable = false;
@@ -8990,6 +8995,7 @@ FReply STtdHudWidget::OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& In
     if (!bShowQuitConfirmation && PC && InKeyEvent.GetKey() == EKeys::Escape &&
         PC->OpenNativeMapSignId != Ttd3dBridge::MAP_SIGN_NONE)
     {
+        PC->MarkNativeEscapeConsumedBySlate();
         PC->CloseNativeMapSignEditor();
         return FReply::Handled();
     }

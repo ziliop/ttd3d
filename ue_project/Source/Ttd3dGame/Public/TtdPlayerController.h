@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/PlayerController.h"
 #include "TtdNativeMouseUpModifierCapture.h"
+#include "presentation_3d/NativeHotkeyPolicy.hpp"
 #include "presentation_3d/NativeNewsAlertQueue.hpp"
 #include "sim_core/Types.hpp"
 #include "ttd3d_bridge_protocol.h"
@@ -86,6 +87,7 @@ public:
     using APlayerController::InputKey;
     virtual bool InputKey(const FInputKeyEventArgs& Params) override;
     bool HandleNativeTransparencyKey(const FKey& Key, const FModifierKeysState& Modifiers, bool bIsRepeat);
+    void MarkNativeEscapeConsumedBySlate();
 
     void SetToolMode(ETtdToolMode Mode);
     void OpenNativeSaveLoadDialog(bool bSaving);
@@ -260,6 +262,8 @@ private:
     FVector HoveredWorldPoint = FVector::ZeroVector;
     bool bHasHoverTile = false;
     bool bDraggingTool = false;
+    ttd3d::presentation::NativeHotkeyContext BuildNativeHotkeyContext(const ATtdGameWorldActor* WorldActor) const;
+    ttd3d::presentation::NativeHotkeyInputFence NativeHotkeyFence;
     FTtdNativeMouseUpModifierCapture NativeMouseUpModifierCapture;
     bool bNativeOpenTTDViewportMode = false;
     bool bNativeFastForwardTabHoldActive = false;

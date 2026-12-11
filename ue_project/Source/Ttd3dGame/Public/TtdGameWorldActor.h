@@ -617,7 +617,10 @@ public:
     bool CanBuildRailOnTile(ttd3d::sim::TileCoord TileA, ttd3d::sim::TileCoord TileB) const;
     bool CanBuildRoadOnTile(ttd3d::sim::TileCoord Tile) const;
     void SetToast(const FString& Msg);
+    void SetNativeErrorToast(const FString& Msg);
     void SetNativeConnectionToast(const FString& Msg);
+    bool HasActiveNativeErrorPresentation() const { return bLastToastIsNativeError && !LastToastMessage.IsEmpty(); }
+    bool DismissNativeErrorPresentation();
 
     UMaterialInterface* GetGhostMaterial() const;
     UStaticMesh* GetPreviewMeshForTool(uint8 ToolModeIndex) const;
@@ -700,6 +703,7 @@ private:
     bool bNativeQuitRequestAccepted = false;
     uint32 NativeQuitRequestEpoch = 0;
     bool bLastToastIsNativeConnectionStatus = false;
+    bool bLastToastIsNativeError = false;
     FString NativeQuitFailure;
     float NativeOpenTTDWindowHideCheckSeconds = 0.0f;
     FTtdOpenTTDRegionSnapshot NativeOpenTTDSnapshot{};

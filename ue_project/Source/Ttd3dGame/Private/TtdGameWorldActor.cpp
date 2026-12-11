@@ -1409,7 +1409,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         else if (ContentState == Ttd3dBridge::NewGRFContentFailed &&
             PreviousContentState != Ttd3dBridge::NewGRFContentFailed)
         {
-            SetToast(TEXT("OpenTTD could not load or download NewGRF content."));
+            SetNativeErrorToast(TEXT("OpenTTD could not load or download NewGRF content."));
         }
     }
     if (NativeNewGRFOnlineContentState != Ttd3dBridge::NewGRFContentIdle &&
@@ -1593,7 +1593,8 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 NativeClientNameFeedback = TEXT("OpenTTD rejected the client name. Review the value and try again.");
             }
             NativeClientNameFeedbackSequence = 0;
-            SetToast(NativeClientNameFeedback);
+            if (CommandResult.bSucceeded) SetToast(NativeClientNameFeedback);
+            else SetNativeErrorToast(NativeClientNameFeedback);
         }
         if ((CommandResult.Kind == Ttd3dBridge::RequestKind::ReplaceVehicle ||
             CommandResult.Kind == Ttd3dBridge::RequestKind::ReplaceDepotVehicles) && CommandResult.bQuoteOnly)
@@ -1626,9 +1627,10 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         else if ((CommandResult.Kind == Ttd3dBridge::RequestKind::ReplaceVehicle ||
             CommandResult.Kind == Ttd3dBridge::RequestKind::ReplaceDepotVehicles) && CommandResult.bQuoteOnly)
         {
-            SetToast(CommandResult.bSucceeded
-                ? FString::Printf(TEXT("OpenTTD replacement quote: %lld"), CommandResult.Cost)
-                : (CommandResult.ErrorMessage.IsEmpty() ? TEXT("OpenTTD could not quote this replacement.") : CommandResult.ErrorMessage));
+            if (CommandResult.bSucceeded)
+                SetToast(FString::Printf(TEXT("OpenTTD replacement quote: %lld"), CommandResult.Cost));
+            else
+                SetNativeErrorToast(CommandResult.ErrorMessage.IsEmpty() ? TEXT("OpenTTD could not quote this replacement.") : CommandResult.ErrorMessage);
         }
         else if (CommandResult.Kind == Ttd3dBridge::RequestKind::DoTownAction)
         {
@@ -1651,9 +1653,10 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 NativeTownActionQuoteError = CommandResult.bSucceeded
                     ? FString()
                     : (NativeError.IsEmpty() ? TEXT("OpenTTD reports this Local Authority action is currently unavailable.") : NativeError);
-                SetToast(CommandResult.bSucceeded
-                    ? FString::Printf(TEXT("OpenTTD Local Authority quote: $%lld (not executed)"), CommandResult.Cost)
-                    : NativeTownActionQuoteError);
+                if (CommandResult.bSucceeded)
+                    SetToast(FString::Printf(TEXT("OpenTTD Local Authority quote: $%lld (not executed)"), CommandResult.Cost));
+                else
+                    SetNativeErrorToast(NativeTownActionQuoteError);
             }
             else
             {
@@ -1674,13 +1677,19 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                         ? TEXT("OpenTTD Local Authority rejected this action.")
                         : NativeError;
                 }
-                SetToast(NativeTownActionFeedback);
+                if (CommandResult.bSucceeded) SetToast(NativeTownActionFeedback);
+                else SetNativeErrorToast(NativeTownActionFeedback);
             }
         }
         else if (CommandResult.Kind == Ttd3dBridge::RequestKind::PlaceMapSign ||
             CommandResult.Kind == Ttd3dBridge::RequestKind::RenameMapSign)
         {
+            const FString PreviousToast = LastToastMessage;
             CompleteNativeMapSignCommand(CommandResult);
+            if (!CommandResult.bSucceeded && LastToastMessage != PreviousToast && !LastToastMessage.IsEmpty())
+            {
+                bLastToastIsNativeError = true;
+            }
         }
         else if (CommandResult.Kind == Ttd3dBridge::RequestKind::RenameTown)
         {
@@ -1696,7 +1705,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             {
                 NativeTownRenamePendingNames.Remove(CommandResult.TargetEntityId);
                 NativeTownRenameAwaitingReadbackIds.Remove(CommandResult.TargetEntityId);
-                SetToast(CommandResult.ErrorMessage.IsEmpty()
+                SetNativeErrorToast(CommandResult.ErrorMessage.IsEmpty()
                     ? TEXT("OpenTTD rejected the town name.") : CommandResult.ErrorMessage);
             }
         }
@@ -1711,7 +1720,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             }
             else
             {
-                SetToast(CommandResult.ErrorMessage.IsEmpty()
+                SetNativeErrorToast(CommandResult.ErrorMessage.IsEmpty()
                     ? TEXT("OpenTTD rejected the waypoint name.") : CommandResult.ErrorMessage);
             }
         }
@@ -1753,7 +1762,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                     RequestNativeTownDetail(CommandResult.TargetEntityId, true);
                 RequestNativeEntityDirectory();
             }
-            else SetToast(CommandResult.ErrorMessage.IsEmpty() ? TEXT("OpenTTD rejected the town editor command.") : CommandResult.ErrorMessage);
+            else SetNativeErrorToast(CommandResult.ErrorMessage.IsEmpty() ? TEXT("OpenTTD rejected the town editor command.") : CommandResult.ErrorMessage);
         }
         else if (CommandResult.bSucceeded)
         {
@@ -2093,20 +2102,20 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         }
         else if (CommandResult.ErrorStringId == Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED)
         {
-            SetToast(TEXT("Direct bridge commands are disabled in network games; commands must use OpenTTD network authority."));
+            SetNativeErrorToast(TEXT("Direct bridge commands are disabled in network games; commands must use OpenTTD network authority."));
         }
         else if (CommandResult.ErrorStringId == Ttd3dBridge::RAIL_STATION_MAP_CHANGED &&
             (CommandResult.Kind == Ttd3dBridge::RequestKind::BuildRailStation ||
              CommandResult.Kind == Ttd3dBridge::RequestKind::RemoveRailStation))
         {
-            SetToast(TEXT("The map changed while choosing a station. Retry the station build."));
+            SetNativeErrorToast(TEXT("The map changed while choosing a station. Retry the station build."));
         }
         else if (CommandResult.ErrorStringId == Ttd3dBridge::SAVE_OVERWRITE_CONFIRM_REQUIRED)
         {
             PendingOverwriteSavegameName = PendingNativeSavegameName;
             PendingOverwriteSavegameDirectory = PendingNativeSavegameDirectory;
             PendingOverwriteSavegameFileType = PendingNativeSavegameFileType;
-            SetToast(FString::Printf(TEXT("%s already exists. Click Save as again to confirm overwrite."), *PendingNativeSavegameName));
+            SetNativeErrorToast(FString::Printf(TEXT("%s already exists. Click Save as again to confirm overwrite."), *PendingNativeSavegameName));
         }
         else if (CommandResult.ErrorStringId == Ttd3dBridge::SAVE_LOAD_FAILED)
         {
@@ -2115,19 +2124,19 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 FString NativeError = CommandResult.ErrorMessage;
                 if (!CommandResult.ExtraErrorMessage.IsEmpty())
                     NativeError = FString::Printf(TEXT("%s: %s"), *NativeError, *CommandResult.ExtraErrorMessage);
-                SetToast(NativeError);
+                SetNativeErrorToast(NativeError);
             }
             else if (CommandResult.Kind == Ttd3dBridge::RequestKind::QuickLoad)
             {
-                SetToast(TEXT("OpenTTD quick save could not be loaded."));
+                SetNativeErrorToast(TEXT("OpenTTD quick save could not be loaded."));
             }
             else if (CommandResult.Kind == Ttd3dBridge::RequestKind::SaveNamed && PendingNativeSavegameFileType == 2)
             {
-                SetToast(TEXT("OpenTTD could not export the heightmap."));
+                SetNativeErrorToast(TEXT("OpenTTD could not export the heightmap."));
             }
             else
             {
-                SetToast(!NativeOpenTTDSnapshot.bCompanyValid
+                SetNativeErrorToast(!NativeOpenTTDSnapshot.bCompanyValid
                     ? TEXT("OpenTTD could not save the scenario.")
                     : TEXT("OpenTTD could not save the game."));
             }
@@ -2139,7 +2148,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 NativeError = NativeError.IsEmpty()
                     ? CommandResult.ExtraErrorMessage
                     : FString::Printf(TEXT("%s: %s"), *NativeError, *CommandResult.ExtraErrorMessage);
-            SetToast(NativeError.IsEmpty()
+            SetNativeErrorToast(NativeError.IsEmpty()
                 ? FString::Printf(TEXT("OpenTTD rejected the command (error string %u)"), CommandResult.ErrorStringId)
                 : NativeError);
         }
@@ -2166,11 +2175,11 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         NativeClientNameFeedbackSequence = 0;
         bNativeClientNameFeedbackSucceeded = false;
         NativeClientNameFeedback = TEXT("OpenTTD did not respond to the client name request. Review the value and retry.");
-        SetToast(NativeClientNameFeedback);
+        SetNativeErrorToast(NativeClientNameFeedback);
     }
 
     if (NativeMapSignRequest.ExpireLostSubmission(NativeOpenTTDClient->GetOutstandingSequence()))
-        SetToast(TEXT("OpenTTD did not complete the sign request."));
+        SetNativeErrorToast(TEXT("OpenTTD did not complete the sign request."));
 
     FTtdOpenTTDRegionSnapshot NewSnapshot;
     if (NativeOpenTTDClient->TryConsume(NewSnapshot))
@@ -9260,10 +9269,27 @@ void ATtdGameWorldActor::SetToast(const FString& Msg)
 {
     LastToastMessage = Msg;
     bLastToastIsNativeConnectionStatus = false;
+    bLastToastIsNativeError = false;
+}
+
+void ATtdGameWorldActor::SetNativeErrorToast(const FString& Msg)
+{
+    LastToastMessage = Msg;
+    bLastToastIsNativeConnectionStatus = false;
+    bLastToastIsNativeError = !Msg.IsEmpty();
 }
 
 void ATtdGameWorldActor::SetNativeConnectionToast(const FString& Msg)
 {
     LastToastMessage = Msg;
     bLastToastIsNativeConnectionStatus = true;
+    bLastToastIsNativeError = false;
+}
+
+bool ATtdGameWorldActor::DismissNativeErrorPresentation()
+{
+    if (!HasActiveNativeErrorPresentation()) return false;
+    LastToastMessage.Reset();
+    bLastToastIsNativeError = false;
+    return true;
 }
