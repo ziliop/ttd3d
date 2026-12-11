@@ -4950,10 +4950,25 @@ RegisterGS(WaypointFixtureInfo());
                     raise RuntimeError("Selected build accepted a bridge excluded by native year/length")
                 for transport, choices in ((0, rail_choices), (1, road_choices)):
                     selected = max(choices, key=lambda row: row.speed)
+                    # Demolishing the rail bridge can change the road bridge's clearing cost.
+                    # Reopen the chooser on the actual footprint immediately before purchasing.
+                    result, error, current_choices = query_bridges(start, end, transport, bridge_generation)
+                    current = next((row for row in current_choices if row.bridge_type == selected.bridge_type), None)
+                    if result != 1 or current is None:
+                        raise RuntimeError(
+                            f"Native bridge selection disappeared before build: transport={transport}, "
+                            f"type={selected.bridge_type}, result={result}, error={error}"
+                        )
                     argument = (selected.bridge_type << 1) | transport
                     result, error, actual_cost, _ = request_command(58, argument, *start, *end)
-                    if result != 1 or actual_cost != selected.cost:
-                        raise RuntimeError(f"Native selected bridge build did not match chosen price: {result}/{error}/{actual_cost}")
+                    if (result, error, actual_cost) != (1, 0xFFFF, current.cost):
+                        raise RuntimeError(
+                            f"Native selected bridge build did not match chosen price: transport={transport}, "
+                            f"type={selected.bridge_type}, initial={selected.cost}, current={current.cost}, "
+                            f"actual={actual_cost}, result={result}, error={error}"
+                        )
+                    print(f"PASS: native bridge transport={transport} type={selected.bridge_type} "
+                          f"initial={selected.cost} current={current.cost} built={actual_cost}")
                     request_snapshot()
                     heads = {(row.x, row.y): row for row in state.tiles[:state.tile_count]
                              if (row.x, row.y) in (start, end)}
