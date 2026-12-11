@@ -8,4 +8,10 @@ namespace TtdNativeSnapshotPublication
 	{
 		Snapshot.MapGeneration = MapGeneration;
 	}
+
+	inline void ApplyNativeSignPresentation(FTtdOpenTTDRegionSnapshot& Snapshot,
+		const FTtdOpenTTDRegionSnapshot& LatestChunk)
+	{
+		Snapshot.NativeSignPresentation = LatestChunk.NativeSignPresentation;
+	}
 }

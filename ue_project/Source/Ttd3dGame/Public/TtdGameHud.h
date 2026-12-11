@@ -17,6 +17,9 @@ public:
     bool TryHitNativeTownViewportLabel(const FVector2D& ScreenPosition,
         const class ATtdGameWorldActor* ExpectedWorld, uint32 ExpectedMapGeneration,
         uint32 ExpectedServerEpoch, uint32& OutTownId) const;
+    bool TryHitNativeStationWaypointLabel(const FVector2D& ScreenPosition,
+        const class ATtdGameWorldActor* ExpectedWorld, uint32 ExpectedMapGeneration,
+        uint32 ExpectedServerEpoch, uint8& OutKind, uint32& OutEntityId) const;
 
 private:
     void DrawNativeMapSigns(const class ATtdGameWorldActor& WorldActor);
@@ -42,6 +45,27 @@ private:
         FString Label;
     };
     TArray<FNativeTownLabelCacheEntry> NativeTownLabelCache;
+    struct FNativeStationWaypointLabelCacheEntry
+    {
+        uint32 EntityId = UINT32_MAX;
+        uint8 Kind = 0;
+        FVector WorldPosition = FVector::ZeroVector;
+        FString Label;
+        FLinearColor FrameColor = FLinearColor::Black;
+        FLinearColor TextColor = FLinearColor::White;
+        bool bClickable = true;
+    };
+    struct FNativeStationWaypointLabelHitTarget
+    {
+        uint32 EntityId = UINT32_MAX;
+        uint8 Kind = 0;
+        FBox2D ScreenBounds;
+    };
+    TArray<FNativeStationWaypointLabelCacheEntry> NativeStationWaypointLabelCache;
+    TArray<FNativeStationWaypointLabelHitTarget> NativeStationWaypointLabelHitTargets;
+    TWeakObjectPtr<class ATtdGameWorldActor> NativeStationWaypointLabelWorld;
+    uint32 NativeStationWaypointLabelMapGeneration = 0;
+    uint32 NativeStationWaypointLabelServerEpoch = 0;
     TWeakObjectPtr<class ATtdGameWorldActor> NativeTownLabelCacheWorld;
     uint32 NativeTownLabelCacheMapGeneration = 0;
     uint32 NativeTownLabelCacheServerEpoch = 0;

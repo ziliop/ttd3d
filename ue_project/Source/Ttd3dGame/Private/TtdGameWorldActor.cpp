@@ -1,5 +1,6 @@
 #include "TtdGameWorldActor.h"
 #include "TtdNativeSnapshotPublication.h"
+#include "TtdNativeWaypointRequestToken.h"
 #include "presentation_3d/NativeTownAuthorityZone.hpp"
 #include "presentation_3d/NativeStartupFraming.hpp"
 #include "presentation_3d/NativeHeightmapOptions.hpp"
@@ -1189,6 +1190,88 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         }
     }
 
+    if (bNativeWaypointDetailPending && (NativeWaypointDetailExpectedMapGeneration != NativeOpenTTDSnapshot.MapGeneration ||
+        NativeWaypointDetailExpectedServerEpoch != GetNativeOpenTTDServerEpoch()))
+    {
+        bNativeWaypointDetailPending = false;
+        NativeWaypointDetailRequestedId = UINT32_MAX;
+        NativeWaypointDetailRequestedVehicleRevision = 0;
+        NativeWaypointDetailExpectedServerEpoch = 0;
+        NativeWaypointDetail = Ttd3dBridge::WaypointDetailRecord{};
+        NativeWaypointDetailId = UINT32_MAX;
+        NativeWaypointVehicles.Reset();
+    }
+    if (bNativeWaypointDetailRequestInFlight && !NativeOpenTTDClient->HasOutstandingRequest())
+    {
+        bNativeWaypointDetailRequestInFlight = false;
+        NativeWaypointDetailInFlightId = UINT32_MAX;
+    }
+    if (bNativeWaypointDetailPending && !bNativeWaypointDetailRequestInFlight && !NativeOpenTTDClient->HasOutstandingRequest() &&
+        NativeWaypointDetailRequestedId != UINT32_MAX)
+    {
+        if (NativeOpenTTDClient->RequestWaypointDetail(
+            NativeWaypointDetailRequestedId, NativeWaypointDetailRequestedOffset,
+            NativeWaypointDetailRequestedPageSize, NativeWaypointDetailRequestedVehicleRevision,
+            NativeWaypointDetailExpectedMapGeneration))
+        {
+            bNativeWaypointDetailRequestInFlight = true;
+            NativeWaypointDetailInFlightId = NativeWaypointDetailRequestedId;
+            NativeWaypointDetailInFlightOffset = NativeWaypointDetailRequestedOffset;
+            NativeWaypointDetailInFlightPageSize = NativeWaypointDetailRequestedPageSize;
+            NativeWaypointDetailInFlightMapGeneration = NativeWaypointDetailExpectedMapGeneration;
+            NativeWaypointDetailInFlightServerEpoch = GetNativeOpenTTDServerEpoch();
+            NativeWaypointDetailInFlightVehicleRevision = NativeWaypointDetailRequestedVehicleRevision;
+        }
+    }
+    if (bNativeWaypointDetailRequestInFlight)
+    {
+        Ttd3dBridge::WaypointDetailRecord Detail{};
+        uint32 TotalCount = 0, VehicleOffset = 0, VehicleRevision = 0;
+        TArray<Ttd3dBridge::VehicleRecord> Vehicles;
+        if (NativeOpenTTDClient->TryConsumeWaypointDetail(Detail, TotalCount, VehicleOffset, VehicleRevision, Vehicles))
+        {
+            const uint32 CompletedId = NativeWaypointDetailInFlightId;
+            const uint32 CompletedOffset = NativeWaypointDetailInFlightOffset;
+            const uint32 CompletedMapGeneration = NativeWaypointDetailInFlightMapGeneration;
+            const uint32 CompletedServerEpoch = NativeWaypointDetailInFlightServerEpoch;
+            bNativeWaypointDetailRequestInFlight = false;
+            NativeWaypointDetailInFlightId = UINT32_MAX;
+            const TtdNativeWaypointRequestToken::FToken Submitted{
+                CompletedId, CompletedOffset, NativeWaypointDetailInFlightPageSize,
+                NativeWaypointDetailInFlightVehicleRevision, CompletedMapGeneration, CompletedServerEpoch};
+            const TtdNativeWaypointRequestToken::FToken Desired{
+                NativeWaypointDetailRequestedId, NativeWaypointDetailRequestedOffset,
+                NativeWaypointDetailRequestedPageSize, NativeWaypointDetailRequestedVehicleRevision,
+                NativeWaypointDetailExpectedMapGeneration, NativeWaypointDetailExpectedServerEpoch};
+            const bool bStillDesired = bNativeWaypointDetailPending && TtdNativeWaypointRequestToken::IsStillDesired(
+                Submitted, Desired, NativeOpenTTDSnapshot.MapGeneration, GetNativeOpenTTDServerEpoch());
+            if (bStillDesired && (Detail.flags & Ttd3dBridge::WAYPOINT_DETAIL_VALID) != 0 &&
+                Detail.id == CompletedId && VehicleRevision != 0 && VehicleOffset == CompletedOffset)
+            {
+                bNativeWaypointDetailPending = false;
+                NativeWaypointDetail = Detail;
+                NativeWaypointDetailId = Detail.id;
+                NativeWaypointVehicleTotalCount = TotalCount;
+                NativeWaypointVehicleOffset = VehicleOffset;
+                NativeWaypointVehicleRevision = VehicleRevision;
+                NativeWaypointVehicles = MoveTemp(Vehicles);
+            }
+            else if (bStillDesired)
+            {
+                bNativeWaypointDetailPending = false;
+                NativeWaypointDetail = Ttd3dBridge::WaypointDetailRecord{};
+                NativeWaypointDetailId = UINT32_MAX;
+                NativeWaypointVehicles.Reset();
+            }
+            if (bStillDesired) NativeWaypointDetailRequestedId = UINT32_MAX;
+        }
+        else if (!NativeOpenTTDClient->HasOutstandingRequest())
+        {
+            bNativeWaypointDetailRequestInFlight = false;
+            NativeWaypointDetailInFlightId = UINT32_MAX;
+        }
+    }
+
     uint32 ObjectSpecRegisteredCount = 0;
     uint32 ObjectSpecAvailableCount = 0;
     uint32 ObjectSpecOffset = 0;
@@ -1607,6 +1690,21 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 NativeTownRenameAwaitingReadbackIds.Remove(CommandResult.TargetEntityId);
                 SetToast(CommandResult.ErrorMessage.IsEmpty()
                     ? TEXT("OpenTTD rejected the town name.") : CommandResult.ErrorMessage);
+            }
+        }
+        else if (CommandResult.Kind == Ttd3dBridge::RequestKind::RenameWaypoint)
+        {
+            if (CommandResult.bSucceeded)
+            {
+                SetToast(TEXT("OpenTTD renamed the waypoint."));
+                if (CommandResult.TargetEntityId != UINT32_MAX)
+                    RequestNativeWaypointDetail(CommandResult.TargetEntityId, 0, 32);
+                RequestNativeEntityDirectory();
+            }
+            else
+            {
+                SetToast(CommandResult.ErrorMessage.IsEmpty()
+                    ? TEXT("OpenTTD rejected the waypoint name.") : CommandResult.ErrorMessage);
             }
         }
         else if (CommandResult.Kind == Ttd3dBridge::RequestKind::ExpandTown || CommandResult.Kind == Ttd3dBridge::RequestKind::DeleteTown)
@@ -2394,6 +2492,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                     NativeOpenTTDSnapshot.bObjectSpecsTruncated = Latest->bObjectSpecsTruncated;
                     NativeOpenTTDSnapshot.HighScores = Latest->HighScores;
                     NativeOpenTTDSnapshot.News = Latest->News;
+                    TtdNativeSnapshotPublication::ApplyNativeSignPresentation(NativeOpenTTDSnapshot, *Latest);
                 }
                 TArray<FIntPoint> ChunkKeys;
                 NativeChunkCache.GetKeys(ChunkKeys);
@@ -3819,6 +3918,18 @@ void ATtdGameWorldActor::ResetNativeTownIndustryDetailCache()
     NativeIndustryDetailId = UINT32_MAX;
     NativeIndustryDetailRequestedId = UINT32_MAX;
     bNativeIndustryDetailPending = false;
+    NativeWaypointCatchmentId = UINT32_MAX;
+    NativeWaypointDetail = Ttd3dBridge::WaypointDetailRecord{};
+    NativeWaypointDetailId = UINT32_MAX;
+    NativeWaypointDetailRequestedId = UINT32_MAX;
+    NativeWaypointDetailRequestedOffset = 0;
+    NativeWaypointDetailRequestedPageSize = 0;
+    NativeWaypointDetailRequestedVehicleRevision = 0;
+    NativeWaypointDetailExpectedMapGeneration = 0;
+    NativeWaypointDetailExpectedServerEpoch = 0;
+    bNativeWaypointDetailPending = false;
+    NativeWaypointVehicles.Reset();
+    NativeWaypointVehicleTotalCount = NativeWaypointVehicleOffset = NativeWaypointVehicleRevision = 0;
     NativeTownActionQuoteTownId = UINT32_MAX;
     NativeTownActionQuoteAction = UINT8_MAX;
     NativeTownActionQuoteCost = 0;
@@ -3827,6 +3938,79 @@ void ATtdGameWorldActor::ResetNativeTownIndustryDetailCache()
     NativeTownActionQuoteError.Reset();
     NativeTownActionFeedbackTownId = UINT32_MAX;
     NativeTownActionFeedback.Reset();
+}
+
+bool ATtdGameWorldActor::RequestNativeWaypointDetail(uint32 WaypointId, uint32 VehicleOffset, uint32 VehiclePageSize)
+{
+    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || WaypointId > UINT16_MAX ||
+        NativeOpenTTDSnapshot.MapGeneration == 0 || VehiclePageSize == 0 ||
+        VehiclePageSize > Ttd3dBridge::MAX_WAYPOINT_VEHICLE_PAGE) return false;
+    if (VehicleOffset > 0 && (NativeWaypointDetailId != WaypointId || NativeWaypointVehicleRevision == 0 ||
+        VehicleOffset > NativeWaypointVehicleTotalCount)) return false;
+    if (bNativeWaypointDetailPending && NativeWaypointDetailRequestedId == WaypointId &&
+        NativeWaypointDetailRequestedOffset == VehicleOffset &&
+        NativeWaypointDetailExpectedMapGeneration == NativeOpenTTDSnapshot.MapGeneration) return true;
+    NativeWaypointDetailRequestedId = WaypointId;
+    NativeWaypointDetailRequestedOffset = VehicleOffset;
+    NativeWaypointDetailRequestedPageSize = VehiclePageSize;
+    NativeWaypointDetailRequestedVehicleRevision = VehicleOffset == 0 ? 0 : NativeWaypointVehicleRevision;
+    NativeWaypointDetailExpectedMapGeneration = NativeOpenTTDSnapshot.MapGeneration;
+    NativeWaypointDetailExpectedServerEpoch = GetNativeOpenTTDServerEpoch();
+    bNativeWaypointDetailPending = true;
+    if (VehicleOffset == 0 || NativeWaypointDetailId != WaypointId)
+    {
+        NativeWaypointDetail = Ttd3dBridge::WaypointDetailRecord{};
+        NativeWaypointDetailId = UINT32_MAX;
+        NativeWaypointVehicles.Reset();
+        NativeWaypointVehicleTotalCount = NativeWaypointVehicleOffset = NativeWaypointVehicleRevision = 0;
+    }
+    return true;
+}
+
+void ATtdGameWorldActor::ClearNativeWaypointDetailRequest(uint32 WaypointId)
+{
+    if (NativeWaypointDetailRequestedId != WaypointId) return;
+    NativeWaypointDetailRequestedId = UINT32_MAX;
+    NativeWaypointDetailRequestedOffset = 0;
+    NativeWaypointDetailRequestedPageSize = 0;
+    NativeWaypointDetailRequestedVehicleRevision = 0;
+    bNativeWaypointDetailPending = false;
+}
+
+const Ttd3dBridge::WaypointDetailRecord* ATtdGameWorldActor::GetNativeWaypointDetail(uint32 WaypointId) const
+{
+    return NativeWaypointDetailId == WaypointId &&
+        (NativeWaypointDetail.flags & Ttd3dBridge::WAYPOINT_DETAIL_VALID) != 0 ? &NativeWaypointDetail : nullptr;
+}
+
+bool ATtdGameWorldActor::RequestNativeWaypointRename(uint32 WaypointId, const FString& Name)
+{
+    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || !GetNativeWaypointDetail(WaypointId) ||
+        (NativeWaypointDetail.flags & Ttd3dBridge::WAYPOINT_DETAIL_CAN_RENAME) == 0 ||
+        NativeOpenTTDSnapshot.MapGeneration == 0) return false;
+    const uint32 ExpectedMapGeneration = NativeWaypointDetailExpectedMapGeneration;
+    if (ExpectedMapGeneration == 0 || ExpectedMapGeneration != NativeOpenTTDSnapshot.MapGeneration) return false;
+    return SubmitOrQueueNativeAction(
+        [this, WaypointId, Name, ExpectedMapGeneration]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestRenameWaypoint(
+            WaypointId, Name, ExpectedMapGeneration); },
+        TEXT("Submitted OpenTTD waypoint rename."), TEXT("OpenTTD rejected the waypoint rename or is busy."), WaypointId);
+}
+
+bool ATtdGameWorldActor::SetNativeSignPresentation(uint8 DisplayOptions, uint8 FacilityOptions)
+{
+    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || NativeOpenTTDSnapshot.MapGeneration == 0) return false;
+    const uint32 ExpectedMapGeneration = NativeOpenTTDSnapshot.MapGeneration;
+    return SubmitOrQueueNativeAction([this, DisplayOptions, FacilityOptions, ExpectedMapGeneration]()
+        { return NativeOpenTTDClient && NativeOpenTTDClient->RequestNativeSignPresentation(
+            DisplayOptions, FacilityOptions, ExpectedMapGeneration); },
+        TEXT("Updated OpenTTD sign display options."), TEXT("OpenTTD could not update sign display options."));
+}
+
+void ATtdGameWorldActor::SetNativeWaypointCatchment(uint32 WaypointId, bool bVisible)
+{
+    if (bVisible) NativeWaypointCatchmentId = WaypointId;
+    else if (NativeWaypointCatchmentId == WaypointId) NativeWaypointCatchmentId = UINT32_MAX;
+    RebuildNativeOpenTTDWorld();
 }
 
 void ATtdGameWorldActor::SetNativeTownAuthorityZone(uint32 TownId, bool bVisible)
@@ -5150,6 +5334,8 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
         const bool bInAuthorityZone = NativeAuthorityZoneTiles.Contains(FIntPoint(Tile.x, Tile.y));
         const bool bTownCatchmentVisible = NativeTownCatchmentTownId != UINT32_MAX &&
             Tile.town_catchment != static_cast<uint8>(Ttd3dBridge::TownCatchmentHighlight::None);
+        const bool bWaypointCatchmentVisible = NativeWaypointCatchmentId != UINT32_MAX &&
+            Tile.entity_id == NativeWaypointCatchmentId && Tile.station_type != 0;
         FLinearColor CatchmentColor = FLinearColor::White;
         switch (static_cast<Ttd3dBridge::TownCatchmentHighlight>(Tile.town_catchment))
         {
@@ -5165,9 +5351,10 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
             default:
                 break;
         }
+        if (bWaypointCatchmentVisible) CatchmentColor = FLinearColor(0.06f, 0.30f, 0.96f, 1.0f);
         const FLinearColor GroundColor = bInAuthorityZone
             ? FLinearColor::LerpUsingHSV(NativeGroundColor, FLinearColor(0.72f, 0.035f, 0.025f, 1.0f), 0.38f)
-            : (bTownCatchmentVisible
+            : ((bTownCatchmentVisible || bWaypointCatchmentVisible)
                 ? FLinearColor::LerpUsingHSV(NativeGroundColor, CatchmentColor, 0.72f)
                 : NativeGroundColor);
         const bool bBlendGroundTint = Tile.tile_type == 0 || Tile.tile_type == 3 || Tile.tile_type == 4 ||
@@ -5181,7 +5368,7 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
         const FLinearColor EastColor = bBlendGroundTint && !bInAuthorityZone && !bTownCatchmentVisible
             ? BlendedTerrainCornerColor(Tile.x, Tile.y + 1, GroundColor) : GroundColor;
         const bool bEligibleSeaWater = ttd3d::presentation::IsNativeEligibleSeaWater(Tile.tile_type, Tile.reserved);
-        const bool bTintSeaCorners = bEligibleSeaWater && !bInAuthorityZone && !bTownCatchmentVisible;
+        const bool bTintSeaCorners = bEligibleSeaWater && !bInAuthorityZone && !bTownCatchmentVisible && !bWaypointCatchmentVisible;
         const FLinearColor NorthSurfaceColor = bTintSeaCorners ? NativeSeaCornerColor(Tile.x, Tile.y)
             : (Tile.tile_type == 6 ? GroundColor : NorthColor);
         const FLinearColor WestSurfaceColor = bTintSeaCorners ? NativeSeaCornerColor(Tile.x + 1, Tile.y)
@@ -5195,7 +5382,7 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
             NorthSurfaceColor, WestSurfaceColor, SouthSurfaceColor, TerrainUVScale);
         AppendNativeTriangle(SurfaceMesh, North, South, East,
             NorthSurfaceColor, SouthSurfaceColor, EastSurfaceColor, TerrainUVScale);
-        if (bTownCatchmentVisible)
+        if (bTownCatchmentVisible || bWaypointCatchmentVisible)
         {
             // The edge shows service status over the authority zone tint and
             // stays readable around houses and stations that hide the ground.

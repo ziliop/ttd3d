@@ -406,6 +406,12 @@ void CommandCost::AddCost(CommandCost &&ret)
 	}
 }
 
+EncodedString CommandCost::GetEncodedErrorMessage() const
+{
+	if (!this->encoded_message.empty()) return this->encoded_message;
+	return GetEncodedStringIfValid(this->GetErrorMessage());
+}
+
 /**
  * Return an error status, with string and parameter.
  * @param str StringID of error.
