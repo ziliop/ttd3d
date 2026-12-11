@@ -1123,6 +1123,8 @@ def main() -> int:
     parser.add_argument("--lock-only", action="store_true", help="Run the native lock quote, slope-derived build, and removal conformance case.")
     parser.add_argument("--station-waypoint-labels-only", action="store_true",
                         help="Verify native station and waypoint labels, viewport options, waypoint details, rename and ghosts.")
+    parser.add_argument("--waypoint-fixture-save", type=Path,
+                        help="Write a temporary waypoint fixture save in singleplayer or load it in dedicated mode.")
     parser.add_argument("--map-signs-only", action="store_true",
                         help="Verify native map sign readback, commands, and map and list fences.")
     parser.add_argument("--catenary-only", action="store_true",
@@ -1209,10 +1211,20 @@ def main() -> int:
                                 args.file_catalogs_only or args.lock_only or args.canal_only or args.town_industry_only):
         parser.error("--map-signs-only requires an ordinary gameplay or dedicated fixture")
     if args.station_waypoint_labels_only and (
-        args.mode != "singleplayer" or args.intro_startup or args.new_game_only or args.file_catalogs_only or
-        args.lock_only or args.canal_only or args.town_industry_only or args.catenary_only or args.map_signs_only
+        args.intro_startup or args.new_game_only or args.file_catalogs_only or args.lock_only or args.canal_only or
+        args.town_industry_only or args.catenary_only or args.map_signs_only or
+        (args.mode == "dedicated" and args.waypoint_fixture_save is None)
     ):
-        parser.error("--station-waypoint-labels-only requires an ordinary singleplayer fixture")
+        parser.error("--station-waypoint-labels-only requires a gameplay fixture, with a saved fixture in dedicated mode")
+    waypoint_fixture_save = args.waypoint_fixture_save
+    if waypoint_fixture_save is not None:
+        waypoint_fixture_save = waypoint_fixture_save.resolve()
+        if not args.station_waypoint_labels_only or waypoint_fixture_save.suffix.lower() != ".sav":
+            parser.error("--waypoint-fixture-save requires --station-waypoint-labels-only and a .sav path")
+        if args.mode == "singleplayer" and (waypoint_fixture_save.exists() or not waypoint_fixture_save.parent.is_dir()):
+            parser.error("Waypoint fixture save output must be a new file in an existing directory")
+        if args.mode == "dedicated" and not waypoint_fixture_save.is_file():
+            parser.error("Dedicated waypoint fixture requires the save produced by the singleplayer run")
     exe = args.openttd_exe.resolve(strict=True)
     runtime = exe.parent
     for folder in ("lang", "baseset"):
@@ -1324,7 +1336,7 @@ RegisterGS(Ttd3dSmokeGS());
             (buoy_script_dir / "info.nut").write_text('''class WaypointFixtureInfo extends GSInfo {
     function GetAuthor() { return "TTD3D smoke"; }
     function GetName() { return "TTD3D Waypoint Fixture"; }
-    function GetDescription() { return "Temporary stock buoy fixture"; }
+    function GetDescription() { return "Temporary stock buoy and train order fixture"; }
     function GetVersion() { return 1; }
     function GetDate() { return "2026-12-11"; }
     function GetShortName() { return "T3DW"; }
@@ -1334,18 +1346,43 @@ RegisterGS(Ttd3dSmokeGS());
 RegisterGS(WaypointFixtureInfo());
 ''', encoding="ascii")
             (buoy_script_dir / "main.nut").write_text('''class WaypointFixture extends GSController {
-    function Start() {
-        while (GSCompany.ResolveCompanyID(0) == GSCompany.COMPANY_INVALID) this.Sleep(5);
-        local company = GSCompanyMode(0);
+    function BuildFixtureBuoy() {
         for (local y = 1; y < 129; y++) {
             for (local x = 1; x < 129; x++) {
                 local tile = GSMap.GetTileIndex(x, y);
-                if (GSTile.IsWaterTile(tile) && !GSTile.IsCoastTile(tile) && GSMarine.BuildBuoy(tile)) {
-                    while (true) this.Sleep(250);
-                }
+                if (GSTile.IsWaterTile(tile) && !GSTile.IsCoastTile(tile) && GSMarine.BuildBuoy(tile)) return;
             }
         }
         GSLog.Warning("No water tile supported the temporary buoy fixture");
+    }
+
+    function FindRailWaypoint() {
+        for (local y = 1; y < 129; y++) {
+            for (local x = 1; x < 129; x++) {
+                local tile = GSMap.GetTileIndex(x, y);
+                if (GSRail.IsRailWaypointTile(tile)) return tile;
+            }
+        }
+        return null;
+    }
+
+    function Start() {
+        while (GSCompany.ResolveCompanyID(0) == GSCompany.COMPANY_INVALID) this.Sleep(5);
+        local company = GSCompanyMode(0);
+        this.BuildFixtureBuoy();
+        local waypoint = null;
+        while (true) {
+            local vehicles = GSVehicleList();
+            foreach (vehicle, value in vehicles) {
+                if (GSVehicle.GetVehicleType(vehicle) != GSVehicle.VT_RAIL) continue;
+                local label = GSVehicle.GetName(vehicle);
+                if (label != "TTD3D waypoint train A" && label != "TTD3D waypoint train B") continue;
+                if (GSOrder.GetOrderCount(vehicle) != 0) continue;
+                if (waypoint == null) waypoint = this.FindRailWaypoint();
+                if (waypoint != null) GSOrder.AppendOrder(vehicle, waypoint, GSOrder.OF_NONE);
+            }
+            this.Sleep(10);
+        }
     }
 }
 ''', encoding="ascii")
@@ -1496,6 +1533,8 @@ RegisterGS(WaypointFixtureInfo());
         # are discovered there without a non-existent -u command-line switch.
         if not args.intro_startup:
             command.insert(3, "-g")
+            if waypoint_fixture_save is not None and args.mode == "dedicated":
+                command.insert(4, str(waypoint_fixture_save))
         if args.mode == "dedicated":
             command.insert(1, "-D")
         process = subprocess.Popen(
@@ -3595,7 +3634,40 @@ RegisterGS(WaypointFixtureInfo());
                         )
 
             if args.station_waypoint_labels_only:
-                station_anchor = station_pair[0]
+                generation = int(state.map_generation)
+
+                def query_waypoint(identifier: int, fence: int = generation, limit: int = 0,
+                                   offset: int = 0, revision: int = 0) -> WaypointDetailRecord:
+                    request_command(139, limit, offset, revision, expected_status=25,
+                                    station_id=identifier, expected_map_generation=fence)
+                    return WaypointDetailRecord.from_buffer_copy(state.waypoint_detail)
+
+                if args.mode == "dedicated":
+                    request_snapshot()
+                    for subtype, vehicle_type in ((7, 0), (6, 2)):
+                        waypoint_id = next((row.id for row in state.entities[:state.entity_count]
+                                            if row.kind == 4 and row.metric_b == subtype), None)
+                        if waypoint_id is None:
+                            raise RuntimeError(f"Dedicated save is missing native waypoint subtype {subtype}")
+                        detail = query_waypoint(waypoint_id, limit=1)
+                        if (detail.id, detail.flags, detail.vehicle_type) != (waypoint_id, 3, vehicle_type):
+                            raise RuntimeError("Dedicated authority did not publish a read-only native waypoint")
+                        if subtype == 7 and (
+                            state.waypoint_vehicle_total_count != 2 or state.waypoint_vehicle_count != 1 or
+                            state.waypoint_vehicles[0].vehicle_type != 0
+                        ):
+                            raise RuntimeError("Dedicated waypoint read did not include the saved scheduled trains")
+                        result, error, _, _ = request_command(140, 0, 0, 0, station_id=waypoint_id,
+                                                               expected_map_generation=generation, filename="Not permitted")
+                        if result != 0 or error != NETWORK_COMMAND_NOT_SUPPORTED:
+                            raise RuntimeError("Dedicated authority accepted a waypoint rename")
+                    result, error, _, _ = request_command(141, 0, 0, 0)
+                    if result != 0 or error != NETWORK_COMMAND_NOT_SUPPORTED:
+                        raise RuntimeError("Dedicated authority accepted a viewport preference change")
+                    print("PASS: dedicated reads rail waypoint and buoy detail while rejecting rename and local viewport settings")
+                    return 0
+
+                station_left, station_anchor, station_right = station_rectangle[:3]
                 commands = (
                     (2, 0, single_rail_tile, "rail track"),
                     (79, 0, single_rail_tile, "rail waypoint"),
@@ -3661,7 +3733,6 @@ RegisterGS(WaypointFixtureInfo());
                     f"{waypoint.id} {waypoint_name!r} at {single_rail_tile}; station directories retain their scope"
                 )
 
-                generation = int(state.map_generation)
                 request_snapshot()
                 presentation = NativeSignPresentationRecord.from_buffer_copy(state.native_sign_presentation)
                 display_flags = presentation.display_options
@@ -3694,12 +3765,6 @@ RegisterGS(WaypointFixtureInfo());
                     if set_label_options(display_flags, facility_flags) != 1:
                         raise RuntimeError("Native viewport preferences could not be restored")
                 print("PASS: native viewport labels use company palette colours and preserve separate waypoint and ghost display controls")
-
-                def query_waypoint(identifier: int, fence: int = generation, limit: int = 0,
-                                   offset: int = 0, revision: int = 0) -> WaypointDetailRecord:
-                    request_command(139, limit, offset, revision, expected_status=25,
-                                    station_id=identifier, expected_map_generation=fence)
-                    return WaypointDetailRecord.from_buffer_copy(state.waypoint_detail)
 
                 active = query_waypoint(waypoint.id, limit=1)
                 if (active.id, active.parent_id, active.flags, active.station_type, active.vehicle_type,
@@ -3770,10 +3835,106 @@ RegisterGS(WaypointFixtureInfo());
                     raise RuntimeError(f"Native buoy rename rejected an active company: {result}/{error}")
                 print("PASS: native neutral buoy publishes ship details and can be renamed by a valid company")
 
-                for kind, argument, point in ((11, 1 << 1, station_anchor), (80, 0, single_rail_tile)):
-                    result, error, _, _ = request_command(kind, argument, *point)
+                request_command(32, 0, 0, 0, expected_status=6)
+                locomotive = next((row.id for row in state.engines[:state.engine_count]
+                                   if row.vehicle_type == 0 and not (row.flags & 1)), None)
+                if locomotive is None:
+                    raise RuntimeError("The waypoint fixture has no available native locomotive")
+                depot_result, depot_error, _, _ = request_command(22, 0, *depot_tile)
+                if depot_result != 1:
+                    raise RuntimeError(f"Waypoint fixture rail depot build failed: {depot_result}/{depot_error}")
+                trains = []
+                for train_name in ("TTD3D waypoint train A", "TTD3D waypoint train B", "TTD3D unordered train"):
+                    result, error, _, _ = request_command(23, locomotive, *depot_tile)
                     if result != 1:
-                        raise RuntimeError(f"Native ghost fixture could not remove facility at {point}: {result}/{error}")
+                        raise RuntimeError(f"Waypoint fixture could not buy a native train: {result}/{error}")
+                    request_snapshot(*depot_tile, max_region_side=1)
+                    new_trains = [row.id for row in state.vehicles[:state.vehicle_count]
+                                  if row.owner == state.local_company and row.vehicle_type == 0 and row.role_flags & 1
+                                  and row.id not in trains]
+                    if len(new_trains) != 1:
+                        raise RuntimeError(f"Expected one new depot train, got {new_trains}")
+                    trains.append(new_trains[0])
+                    if request_command(38, 0, trains[-1], 0, filename=train_name)[0] != 1:
+                        raise RuntimeError("Native fixture could not distinguish its scheduled and unscheduled trains")
+
+                order_deadline = time.monotonic() + 25
+                while time.monotonic() < order_deadline:
+                    first_page = query_waypoint(waypoint.id, limit=1)
+                    if first_page.flags == 7 and state.waypoint_vehicle_total_count == 2:
+                        break
+                    time.sleep(0.1)
+                else:
+                    raise RuntimeError(
+                        f"Native scripts did not schedule both fixture trains: expected={trains[:2]}, "
+                        f"published total={state.waypoint_vehicle_total_count}"
+                    )
+
+                page_revision = int(state.waypoint_vehicle_revision)
+                page_vehicle_ids = []
+                for offset in (0, 1):
+                    detail = query_waypoint(waypoint.id, limit=1, offset=offset, revision=page_revision)
+                    first = state.waypoint_vehicles[0]
+                    if (detail.flags, state.waypoint_vehicle_total_count, state.waypoint_vehicle_count,
+                        state.waypoint_vehicle_offset, state.waypoint_vehicle_revision, first.vehicle_type,
+                        first.owner) != (7, 2, 1, offset, page_revision, 0, waypoint.owner):
+                        raise RuntimeError("Waypoint vehicle page did not match its native total, offset, type or revision")
+                    page_vehicle_ids.append(first.id)
+                if set(page_vehicle_ids) != set(trains[:2]) or page_revision == 0:
+                    raise RuntimeError(f"Native waypoint vehicle membership was wrong: {page_vehicle_ids} vs {trains[:2]}")
+                if (query_waypoint(waypoint.id, limit=1, offset=2, revision=page_revision).flags != 7 or
+                    state.waypoint_vehicle_count or state.waypoint_vehicle_offset != 2):
+                    raise RuntimeError("Waypoint vehicle paging rejected the exact empty end page")
+
+                if waypoint_fixture_save is not None:
+                    save_name = "ttd3d_waypoint_dedicated_fixture"
+                    if request_command(17, 0, 0, 0, filename=save_name)[0] != 1:
+                        raise RuntimeError("Native waypoint fixture could not save a dedicated test world")
+                    fixture_file = temp_path / "save" / f"{save_name}.sav"
+                    save_deadline = time.monotonic() + 15
+                    while not fixture_file.is_file() and time.monotonic() < save_deadline:
+                        time.sleep(0.1)
+                    saved_world = fixture_file.read_bytes()
+                    if not saved_world:
+                        raise RuntimeError("The waypoint fixture produced an empty save")
+                    with waypoint_fixture_save.open("xb") as destination:
+                        destination.write(saved_world)
+
+                removed_train, remaining_train = trains[:2]
+                if (request_command(38, 0, removed_train, 0, filename="TTD3D cleared train")[0] != 1 or
+                    request_command(27, 0, removed_train, 0)[0] != 1):
+                    raise RuntimeError("Native fixture could not clear one train's real waypoint order")
+                stale = query_waypoint(waypoint.id, limit=1, offset=1, revision=page_revision)
+                if stale.flags or state.waypoint_vehicle_count or state.waypoint_vehicle_revision:
+                    raise RuntimeError("Waypoint paging reused an old membership revision after an actual order removal")
+                fresh = query_waypoint(waypoint.id, limit=1)
+                if (fresh.flags != 7 or state.waypoint_vehicle_total_count != 1 or state.waypoint_vehicle_count != 1 or
+                    state.waypoint_vehicles[0].id != remaining_train or state.waypoint_vehicle_revision == page_revision):
+                    raise RuntimeError("Native waypoint list did not converge to the train that retained its waypoint order")
+                print(f"PASS: native waypoint paged scheduled trains {page_vehicle_ids}, excluded {trains[2]}, and fenced removal of {removed_train}")
+
+                for end in (station_left, station_right):
+                    result, error, _, _ = request_command(10, (1 << 17) | (1 << 1), *end, station_id=station.id,
+                                                           expected_map_generation=generation)
+                    if result != 1:
+                        raise RuntimeError(f"Could not extend native station across its future label gap: {result}/{error}")
+                result, error, _, _ = request_command(11, 1 << 1, *station_anchor)
+                if result != 1:
+                    raise RuntimeError(f"Could not remove the center station tile: {result}/{error}")
+                request_snapshot(*station_anchor, max_region_side=1)
+                gap_labels = [row for row in state.entities[:state.entity_count]
+                              if row.kind == 1 and row.id == station.id]
+                if (state.tile_count != 1 or state.tiles[0].tile_type == 5 or len(gap_labels) != 1 or
+                    (gap_labels[0].tile_x, gap_labels[0].tile_y, gap_labels[0].metric_a, bytes(gap_labels[0].name)) !=
+                    (*station_anchor, 1, bytes(station.name))):
+                    raise RuntimeError("Native active station label disappeared from its non-facility anchor")
+                print(f"PASS: live station label {station.id} was published at non-facility anchor {station_anchor}")
+
+                station_remove = request_command(11, 1 << 1, *station_left, *station_right)
+                waypoint_remove = request_command(80, 0, *single_rail_tile)
+                if station_remove[0] != 1 or waypoint_remove[0] != 1:
+                    raise RuntimeError(f"Native ghost fixture could not remove the final station/waypoint tiles: "
+                                       f"station={station_remove[:2]}, waypoint={waypoint_remove[:2]}")
                 for item, point, facilities in ((station, station_anchor, 0x00), (waypoint, single_rail_tile, 0x80)):
                     request_snapshot(*point, max_region_side=1)
                     relevant = [row for row in state.entities[:state.entity_count]
