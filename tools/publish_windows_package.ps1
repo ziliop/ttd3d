@@ -117,9 +117,13 @@ try {
     Remove-PublicationDirectory $next
     Copy-PublicationFiles $archive $next @('/XJ', '/XD', 'Saved', '/XF', 'openttd.cfg', 'private.cfg', 'secrets.cfg', 'windows.cfg')
     if (Test-Path -LiteralPath $runtime) {
-        # Carry forward local files absent from the staged package, including
-        # Saved data and config. Copy links themselves if a user redirected them.
-        Copy-PublicationFiles $runtime $next @('/XC', '/XN', '/XO', '/SL', '/SJ')
+        # Carry forward local saves and config, including junctions. Only the
+        # new archive supplies cooked containers and executable runtime files.
+        Copy-PublicationFiles $runtime $next @(
+            '/XC', '/XN', '/XO', '/SL', '/SJ', '/XF',
+            '*.ucas', '*.utoc', '*.pak', '*.sig', '*.exe', '*.dll', '*.pdb', '*.target', '*.modules',
+            'Manifest_*_Win64.txt'
+        )
     }
     foreach ($file in $requiredFiles) {
         $pendingHash = (Get-FileHash -LiteralPath (Join-Path $next $file) -Algorithm SHA256).Hash
