@@ -41,6 +41,7 @@
 #include "presentation_3d/NativeRoadSurface.hpp"
 #include "presentation_3d/NativeRoadVehicleBody.hpp"
 #include "presentation_3d/NativeRailPath.hpp"
+#include "presentation_3d/NativeRailStationPresentation.hpp"
 #include "presentation_3d/NativeBridgeSpan.hpp"
 #include "presentation_3d/NativeCatenary.hpp"
 #include "presentation_3d/NativeTerrainAppearance.hpp"
@@ -6197,7 +6198,12 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
         }
         else if (Tile.tile_type == 5 && Tile.station_type == 0 && StationPlatformInstances)
         {
-            StationPlatformInstances->AddInstance(Transform, false);
+            const float StationYaw = ttd3d::presentation::NativeRailStationYawDegrees(Tile.rail_track_bits);
+            const FTransform StationTransform(
+                FRotator(0.0f, StationYaw, 0.0f),
+                Transform.GetLocation(),
+                Transform.GetScale3D());
+            StationPlatformInstances->AddInstance(StationTransform, false);
         }
         else if (Tile.tile_type == 5 && Tile.station_type == 7 && WaypointInstances)
         {
@@ -7123,8 +7129,12 @@ void ATtdGameWorldActor::SyncDynamicEntities()
         }
         else
         {
+            const ttd3d::presentation::Vec3f LegacyOffset = ttd3d::presentation::LegacyRailStationCenterOffsetCm();
+            const float LegacyYaw = ttd3d::presentation::LegacyRailStationYawDegrees();
             StationPlatformInstances->AddInstance(
-                FTransform(FRotator::ZeroRotator, Center + FVector(0.0f, 340.0f, 0.0f), FVector::OneVector),
+                FTransform(FRotator(0.0f, LegacyYaw, 0.0f),
+                    Center + FVector(LegacyOffset.x, LegacyOffset.y, LegacyOffset.z),
+                    FVector::OneVector),
                 false);
         }
     }
