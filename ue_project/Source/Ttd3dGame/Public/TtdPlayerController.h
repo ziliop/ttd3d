@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/PlayerController.h"
 #include "TtdNativeMouseUpModifierCapture.h"
+#include "TtdNativeBridgeChooser.h"
 #include "presentation_3d/NativeNewsAlertQueue.hpp"
 #include "sim_core/Types.hpp"
 #include "ttd3d_bridge_protocol.h"
@@ -15,6 +16,7 @@ class UInstancedStaticMeshComponent;
 class UMaterialInstanceDynamic;
 class UStaticMeshComponent;
 class SWindow;
+struct FTtdOpenTTDBridgeCandidates;
 
 struct FTtdNativeNewsAlert
 {
@@ -255,6 +257,12 @@ private:
     uint8 SelectedCargoSlot = 1;  // Coal
     ttd3d::sim::Direction PlacementFacing = ttd3d::sim::Direction::E;
     void CancelNativeRailStationJoinPicker();
+    bool BeginNativeBridgeChooser(ATtdGameWorldActor* WorldActor, ttd3d::sim::TileCoord Start,
+        ttd3d::sim::TileCoord End, bool bRoad, uint8 TransportType, bool bControlDown, bool bShiftDown);
+    void ShowNativeBridgeChooser(const TtdNativeBridgeChooser::FToken& Token,
+        FTtdOpenTTDBridgeCandidates&& Response);
+    void CancelNativeBridgeChooser();
+    void SubmitNativeBridgeChoice(uint8 BridgeType, bool bQuoteOnly);
 
     ttd3d::sim::TileCoord HoveredTile{};
     FVector HoveredWorldPoint = FVector::ZeroVector;
@@ -276,6 +284,20 @@ private:
     uint32 NativeRailStationJoinServerEpoch = 0;
     double NativeRailStationJoinRequestStartedSeconds = 0.0;
     TWeakPtr<SWindow> NativeRailStationJoinPickerWindow;
+    bool bNativeBridgeChooserPending = false;
+    bool bNativeBridgeChooserControlDown = false;
+    bool bNativeBridgeChooserQuoteOnly = false;
+    uint8 NativeBridgeChooserRememberedType = 0;
+    uint8 NativeBridgeChooserSelectedType = 0;
+    TtdNativeBridgeChooser::FToken NativeBridgeChooserToken;
+    TWeakObjectPtr<ATtdGameWorldActor> NativeBridgeChooserWorld;
+    double NativeBridgeChooserStartedSeconds = 0.0;
+    TWeakPtr<SWindow> NativeBridgeChooserWindow;
+    uint64 NativeBridgeChooserWindowGeneration = 0;
+    uint64 NativeBridgeChooserRequestId = 0;
+    uint8 NativeLastRailBridgeType = 0;
+    uint8 NativeLastRoadBridgeType = 0;
+    TArray<uint8> NativeBridgeChooserCandidateTypes;
     TWeakPtr<SWindow> NativeWaypointWindow;
     uint64 NativeWaypointWindowGeneration = 0;
     TSharedPtr<class SVerticalBox> NativeWaypointVehicleRows;

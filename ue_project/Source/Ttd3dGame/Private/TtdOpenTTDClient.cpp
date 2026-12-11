@@ -968,12 +968,12 @@ bool FTtdOpenTTDClient::RequestBuildTunnel(int32 X, int32 Y, bool bRoad, uint8 T
 	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::BuildTunnel, X, Y, (bRoad ? 1u : 0u) | (static_cast<uint32>(TransportTypeId) << 8) | (bQuoteOnly ? Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY : 0u));
 }
 
-bool FTtdOpenTTDClient::RequestBuildBridge(int32 StartX, int32 StartY, int32 EndX, int32 EndY, bool bRoad, uint8 BridgeType, uint8 TransportTypeId, bool bQuoteOnly)
+bool FTtdOpenTTDClient::RequestBuildBridge(int32 StartX, int32 StartY, int32 EndX, int32 EndY, bool bRoad, uint8 BridgeType, uint8 TransportTypeId, bool bQuoteOnly, uint32 ExpectedMapGeneration)
 {
 #if !PLATFORM_WINDOWS
 	return false;
 #else
-	if (SharedState == nullptr || OutstandingSequence != 0 || StartX < 0 || StartY < 0 || EndX < 0 || EndY < 0 || BridgeType >= 16 || TransportTypeId >= Ttd3dBridge::MAX_RAIL_TYPE_RECORDS)
+	if (SharedState == nullptr || OutstandingSequence != 0 || StartX < 0 || StartY < 0 || EndX < 0 || EndY < 0 || BridgeType >= Ttd3dBridge::MAX_BRIDGE_CANDIDATES || TransportTypeId >= (bRoad ? Ttd3dBridge::MAX_ROAD_TYPE_RECORDS : Ttd3dBridge::MAX_RAIL_TYPE_RECORDS) || ExpectedMapGeneration == 0)
 		return false;
 	if (!AcquireRequestMutex()) return false;
 	const int32 Sequence = AllocateSequence();
@@ -982,11 +982,37 @@ bool FTtdOpenTTDClient::RequestBuildBridge(int32 StartX, int32 StartY, int32 End
 	SharedState->request_width = static_cast<uint32>(EndX);
 	SharedState->request_height = static_cast<uint32>(EndY);
 	SharedState->request_argument = (static_cast<uint32>(TransportTypeId) << 8) | (static_cast<uint32>(BridgeType) << 1) | (bRoad ? 1u : 0u) | (bQuoteOnly ? Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY : 0u);
+	SharedState->request_expected_map_generation = ExpectedMapGeneration;
 	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::BuildBridge);
 	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
 	OutstandingSequence = Sequence;
 	OutstandingSinceSeconds = FPlatformTime::Seconds();
 	OutstandingKind = Ttd3dBridge::RequestKind::BuildBridge;
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::RequestBridgeCandidates(int32 StartX, int32 StartY, int32 EndX, int32 EndY,
+	bool bRoad, uint8 TransportTypeId, uint32 ExpectedMapGeneration)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || StartX < 0 || StartY < 0 || EndX < 0 || EndY < 0 ||
+		ExpectedMapGeneration == 0 || TransportTypeId >= (bRoad ? Ttd3dBridge::MAX_ROAD_TYPE_RECORDS : Ttd3dBridge::MAX_RAIL_TYPE_RECORDS)) return false;
+	if (!AcquireRequestMutex()) return false;
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = StartX;
+	SharedState->request_y = StartY;
+	SharedState->request_width = static_cast<uint32>(EndX);
+	SharedState->request_height = static_cast<uint32>(EndY);
+	SharedState->request_argument = (static_cast<uint32>(TransportTypeId) << 8) | (bRoad ? 1u : 0u);
+	SharedState->request_expected_map_generation = ExpectedMapGeneration;
+	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::QueryBridgeCandidates);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Ttd3dBridge::RequestKind::QueryBridgeCandidates;
 	return true;
 #endif
 }
@@ -2980,12 +3006,81 @@ bool FTtdOpenTTDClient::TryConsumeScriptSettings(FTtdOpenTTDScriptSettings& OutS
 #endif
 }
 
+bool FTtdOpenTTDClient::TryConsumeBridgeCandidates(FTtdOpenTTDBridgeCandidates& OutCandidates)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence == 0 || OutstandingKind != Ttd3dBridge::RequestKind::QueryBridgeCandidates) return false;
+	if (!IsConnected()) { Disconnect(); return false; }
+	const int32 ResponseSequence = std::atomic_ref<int32>(SharedState->response_sequence).load(std::memory_order_acquire);
+	if (ResponseSequence != OutstandingSequence) {
+		if (FPlatformTime::Seconds() - OutstandingSinceSeconds <= 8.0) return false;
+		OutCandidates = {};
+		OutCandidates.bTimedOut = true;
+		OutCandidates.Sequence = OutstandingSequence;
+		OutCandidates.ExpectedMapGeneration = SharedState->request_expected_map_generation;
+		OutstandingSequence = 0;
+		OutstandingKind = Ttd3dBridge::RequestKind::None;
+		OutstandingSinceSeconds = 0.0;
+		ReleaseRequestMutex();
+		return true;
+	}
+
+	OutCandidates = {};
+	OutCandidates.Sequence = OutstandingSequence;
+	OutCandidates.ExpectedMapGeneration = SharedState->request_expected_map_generation;
+	OutCandidates.ResponseMapGeneration = SharedState->map_generation;
+	OutCandidates.bSucceeded = SharedState->command_result != 0;
+	OutCandidates.ErrorStringId = SharedState->command_error;
+	OutCandidates.ExtraErrorStringId = SharedState->command_extra_error;
+	OutCandidates.Cost = SharedState->command_cost;
+	const bool bErrorTextTerminated = std::memchr(SharedState->command_error_text, '\0', sizeof(SharedState->command_error_text)) != nullptr;
+	const bool bExtraErrorTextTerminated = std::memchr(SharedState->command_extra_error_text, '\0', sizeof(SharedState->command_extra_error_text)) != nullptr;
+	bool bValid = SharedState->status == static_cast<uint32>(Ttd3dBridge::Status::BridgeCandidatesReady) &&
+		SharedState->bridge_candidate_count <= Ttd3dBridge::MAX_BRIDGE_CANDIDATES &&
+		SharedState->bridge_candidate_reserved == 0 && bErrorTextTerminated && bExtraErrorTextTerminated;
+	TSet<uint8> SeenTypes;
+	for (uint32 Index = 0; bValid && Index < SharedState->bridge_candidate_count; ++Index)
+	{
+		const Ttd3dBridge::BridgeCandidateRecord& Candidate = SharedState->bridge_candidates[Index];
+		bValid = Candidate.bridge_type < Ttd3dBridge::MAX_BRIDGE_CANDIDATES &&
+			(Candidate.flags & ~Ttd3dBridge::BRIDGE_CANDIDATE_SHOW_COST) == 0 &&
+			Candidate.reserved[0] == 0 && Candidate.reserved[1] == 0 && Candidate.reserved[2] == 0 && Candidate.reserved[3] == 0 &&
+			std::memchr(Candidate.name, '\0', sizeof(Candidate.name)) != nullptr &&
+			std::memchr(Candidate.display_text, '\0', sizeof(Candidate.display_text)) != nullptr &&
+			!SeenTypes.Contains(Candidate.bridge_type);
+		if (bValid) {
+			SeenTypes.Add(Candidate.bridge_type);
+			OutCandidates.Candidates.Add(Candidate);
+		}
+	}
+	if (bErrorTextTerminated) OutCandidates.ErrorMessage = UTF8_TO_TCHAR(SharedState->command_error_text);
+	if (bExtraErrorTextTerminated) OutCandidates.ExtraErrorMessage = UTF8_TO_TCHAR(SharedState->command_extra_error_text);
+	if (!bValid) {
+		OutCandidates.bSucceeded = false;
+		OutCandidates.Candidates.Reset();
+		OutCandidates.ErrorMessage = TEXT("OpenTTD returned invalid bridge choices. Retry the bridge selection.");
+	}
+	if (std::atomic_ref<int32>(SharedState->response_sequence).load(std::memory_order_acquire) != ResponseSequence) {
+		OutCandidates = {};
+		OutCandidates.bSucceeded = false;
+		OutCandidates.ErrorMessage = TEXT("The bridge choices changed before they could be read. Retry the selection.");
+	}
+	OutstandingSequence = 0;
+	OutstandingKind = Ttd3dBridge::RequestKind::None;
+	OutstandingSinceSeconds = 0.0;
+	ReleaseRequestMutex();
+	return true;
+#endif
+}
+
 bool FTtdOpenTTDClient::TryConsumeCommand(FTtdOpenTTDCommandResult& OutResult)
 {
 #if !PLATFORM_WINDOWS
 	return false;
 #else
-	if (SharedState == nullptr || OutstandingSequence == 0 || OutstandingKind == Ttd3dBridge::RequestKind::RegionSnapshot || OutstandingKind == Ttd3dBridge::RequestKind::FleetSnapshot)
+	if (SharedState == nullptr || OutstandingSequence == 0 || OutstandingKind == Ttd3dBridge::RequestKind::RegionSnapshot || OutstandingKind == Ttd3dBridge::RequestKind::FleetSnapshot || OutstandingKind == Ttd3dBridge::RequestKind::QueryBridgeCandidates)
 	{
 		return false;
 	}

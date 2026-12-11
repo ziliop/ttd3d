@@ -1452,6 +1452,28 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 bStationJoinMapChanged);
     }
 
+    FTtdOpenTTDBridgeCandidates BridgeCandidateResponse;
+    if (NativeOpenTTDClient->TryConsumeBridgeCandidates(BridgeCandidateResponse))
+    {
+        bNativeBridgeCandidatesInFlight = false;
+        const bool bStillDesired = TtdNativeBridgeChooser::IsCurrent(NativeBridgeCandidatesSubmitted,
+            NativeBridgeCandidatesDesired, NativeOpenTTDSnapshot.MapGeneration,
+            NativeOpenTTDClient->GetConnectedServerEpoch());
+        if (bStillDesired && BridgeCandidateResponse.Sequence != 0 &&
+            BridgeCandidateResponse.ExpectedMapGeneration == NativeBridgeCandidatesSubmitted.MapGeneration)
+        {
+            if (!BridgeCandidateResponse.bTimedOut &&
+                BridgeCandidateResponse.ResponseMapGeneration != NativeBridgeCandidatesSubmitted.MapGeneration)
+            {
+                BridgeCandidateResponse.bSucceeded = false;
+                BridgeCandidateResponse.ErrorStringId = Ttd3dBridge::BRIDGE_MAP_CHANGED;
+                BridgeCandidateResponse.ErrorMessage = TEXT("The map changed while checking bridge choices. Retry the drag.");
+            }
+            NativeBridgeCandidatesResult = MoveTemp(BridgeCandidateResponse);
+            bNativeBridgeCandidatesResultReady = true;
+        }
+    }
+
     TArray<FTtdOpenTTDSavegame> UpdatedSavegames;
     uint8 UpdatedFileType = 0;
     uint32 UpdatedFileOffset = 0;
@@ -2186,6 +2208,10 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             (PreviousMapGeneration != 0 && PreviousMapGeneration != NativeMapGeneration);
         if (bMapReplaced)
         {
+            NativeBridgeCandidatesDesired = {};
+            bNativeBridgeCandidatesNeedsDispatch = false;
+            bNativeBridgeCandidatesResultReady = false;
+            NativeBridgeCandidatesResult = {};
             ResetNativeMapSigns();
             NativeFastForwardRequestState.Invalidate();
             NativeFastForwardReleaseFence.Reset();
@@ -2638,6 +2664,29 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         bNativeAuthorityOverviewRefreshPending = true;
     }
 
+    if (bNativeBridgeCandidatesNeedsDispatch && !bNativeBridgeCandidatesInFlight &&
+        PendingNativeActions.IsEmpty() && !NativeOpenTTDClient->HasOutstandingRequest())
+    {
+        if (FPlatformTime::Seconds() - NativeBridgeCandidatesStartedSeconds > 8.0)
+        {
+            NativeBridgeCandidatesResult = {};
+            NativeBridgeCandidatesResult.bTimedOut = true;
+            NativeBridgeCandidatesResult.ExpectedMapGeneration = NativeBridgeCandidatesDesired.MapGeneration;
+            NativeBridgeCandidatesResult.ErrorMessage = TEXT("OpenTTD stayed busy before bridge choices could be checked. Retry the drag.");
+            NativeBridgeCandidatesSubmitted = NativeBridgeCandidatesDesired;
+            bNativeBridgeCandidatesNeedsDispatch = false;
+            bNativeBridgeCandidatesResultReady = true;
+        }
+        else if (NativeOpenTTDClient->RequestBridgeCandidates(NativeBridgeCandidatesDesired.StartX,
+            NativeBridgeCandidatesDesired.StartY, NativeBridgeCandidatesDesired.EndX,
+            NativeBridgeCandidatesDesired.EndY, NativeBridgeCandidatesDesired.bRoad,
+            NativeBridgeCandidatesDesired.TransportType, NativeBridgeCandidatesDesired.MapGeneration))
+        {
+            NativeBridgeCandidatesSubmitted = NativeBridgeCandidatesDesired;
+            bNativeBridgeCandidatesNeedsDispatch = false;
+            bNativeBridgeCandidatesInFlight = true;
+        }
+    }
     if (DispatchPendingNativeAction(DeltaTime)) return;
 
     NativeRequestIntervalSeconds += DeltaTime;
@@ -3353,6 +3402,12 @@ void ATtdGameWorldActor::InvalidateNativeOpenTTDSession(const FString& Reason)
     NativeFastForwardReleaseFence.Reset();
     NativeTownRenamePendingNames.Reset();
     NativeTownRenameAwaitingReadbackIds.Reset();
+    NativeBridgeCandidatesDesired = {};
+    NativeBridgeCandidatesSubmitted = {};
+    bNativeBridgeCandidatesInFlight = false;
+    bNativeBridgeCandidatesNeedsDispatch = false;
+    bNativeBridgeCandidatesResultReady = false;
+    NativeBridgeCandidatesResult = {};
     NativeClientNameFeedback.Reset();
     bNativeClientNameFeedbackSucceeded = false;
     NativeClientNameFeedbackSequence = 0;
@@ -3453,19 +3508,66 @@ bool ATtdGameWorldActor::RequestNativeTunnel(ttd3d::sim::TileCoord Tile, bool bR
     return true;
 }
 
-bool ATtdGameWorldActor::RequestNativeBridge(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, bool bRoad, uint8 BridgeType, uint8 RailType, uint8 RoadType, bool bQuoteOnly)
+bool ATtdGameWorldActor::RequestNativeBridge(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, bool bRoad, uint8 BridgeType, uint8 RailType, uint8 RoadType, bool bQuoteOnly, uint32 ExpectedMapGeneration)
 {
     const uint8 TransportTypeId = bRoad ? GetNativeRoadTypeForBuild(RoadType) : GetNativeRailTypeForBuild(RailType);
-    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient ||
-        !PendingNativeActions.IsEmpty() || !NativeOpenTTDClient->RequestBuildBridge(Start.x, Start.y, End.x, End.y, bRoad, BridgeType, TransportTypeId, bQuoteOnly))
+    if (ExpectedMapGeneration == 0) ExpectedMapGeneration = NativeOpenTTDSnapshot.MapGeneration;
+    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient) return false;
+    if (ExpectedMapGeneration == 0 || ExpectedMapGeneration != NativeOpenTTDSnapshot.MapGeneration)
+    {
+        SetToast(TEXT("The map changed before the bridge request was submitted. Retry the drag."));
+        return false;
+    }
+    if (!PendingNativeActions.IsEmpty() || !NativeOpenTTDClient->RequestBuildBridge(Start.x, Start.y, End.x, End.y, bRoad, BridgeType, TransportTypeId, bQuoteOnly, ExpectedMapGeneration))
     {
         if (bNativeOpenTTDViewActive && QueueNativeAction(
-                [this, Start, End, bRoad, BridgeType, TransportTypeId, bQuoteOnly]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestBuildBridge(Start.x, Start.y, End.x, End.y, bRoad, BridgeType, TransportTypeId, bQuoteOnly); },
+                [this, Start, End, bRoad, BridgeType, TransportTypeId, bQuoteOnly, ExpectedMapGeneration]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestBuildBridge(Start.x, Start.y, End.x, End.y, bRoad, BridgeType, TransportTypeId, bQuoteOnly, ExpectedMapGeneration); },
                 bQuoteOnly ? TEXT("OpenTTD is pricing this bridge span.") : bRoad ? TEXT("OpenTTD is validating the road bridge span and type.") : TEXT("OpenTTD is validating the rail bridge span and type."))) return true;
         SetToast(TEXT("OpenTTD is busy or the bridge request could not be queued."));
         return false;
     }
     SetToast(bQuoteOnly ? TEXT("OpenTTD is pricing this bridge span.") : bRoad ? TEXT("OpenTTD is validating the road bridge span and type.") : TEXT("OpenTTD is validating the rail bridge span and type."));
+    return true;
+}
+
+bool ATtdGameWorldActor::RequestNativeBridgeCandidates(const TtdNativeBridgeChooser::FToken& Token)
+{
+    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || Token.MapGeneration == 0 || Token.ServerEpoch == 0 || Token.RequestId == 0 ||
+        Token.MapGeneration != NativeOpenTTDSnapshot.MapGeneration ||
+        Token.ServerEpoch != NativeOpenTTDClient->GetConnectedServerEpoch() ||
+        Token.StartX < 0 || Token.StartY < 0 || Token.EndX < 0 || Token.EndY < 0) return false;
+    NativeBridgeCandidatesDesired = Token;
+    bNativeBridgeCandidatesNeedsDispatch = true;
+    NativeBridgeCandidatesStartedSeconds = FPlatformTime::Seconds();
+    bNativeBridgeCandidatesResultReady = false;
+    NativeBridgeCandidatesResult = {};
+    return true;
+}
+
+void ATtdGameWorldActor::CancelNativeBridgeCandidates(const TtdNativeBridgeChooser::FToken& Token)
+{
+    if (NativeBridgeCandidatesDesired.MapGeneration == Token.MapGeneration &&
+        NativeBridgeCandidatesDesired.ServerEpoch == Token.ServerEpoch &&
+        NativeBridgeCandidatesDesired.StartX == Token.StartX && NativeBridgeCandidatesDesired.StartY == Token.StartY &&
+        NativeBridgeCandidatesDesired.EndX == Token.EndX && NativeBridgeCandidatesDesired.EndY == Token.EndY &&
+        NativeBridgeCandidatesDesired.bRoad == Token.bRoad && NativeBridgeCandidatesDesired.TransportType == Token.TransportType &&
+        NativeBridgeCandidatesDesired.RequestId == Token.RequestId)
+    {
+        NativeBridgeCandidatesDesired = {};
+        bNativeBridgeCandidatesNeedsDispatch = false;
+        bNativeBridgeCandidatesResultReady = false;
+        NativeBridgeCandidatesResult = {};
+    }
+}
+
+bool ATtdGameWorldActor::ConsumeNativeBridgeCandidates(TtdNativeBridgeChooser::FToken& OutToken,
+    FTtdOpenTTDBridgeCandidates& OutResponse)
+{
+    if (!bNativeBridgeCandidatesResultReady) return false;
+    OutToken = NativeBridgeCandidatesSubmitted;
+    OutResponse = MoveTemp(NativeBridgeCandidatesResult);
+    NativeBridgeCandidatesResult = {};
+    bNativeBridgeCandidatesResultReady = false;
     return true;
 }
 
