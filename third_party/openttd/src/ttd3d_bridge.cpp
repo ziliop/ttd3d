@@ -74,6 +74,10 @@ extern void TTD3DSetScenarioEditorRandomLand(bool random_land);
 #include "station_gui.h"
 #include "waypoint_base.h"
 #include "waypoint_cmd.h"
+#include "transparency.h"
+#include "vehiclelist.h"
+#include "viewport_kdtree.h"
+#include "palette_func.h"
 #include "water_cmd.h"
 #include "ship_cmd.h"
 #include "terraform_cmd.h"
@@ -249,6 +253,27 @@ void CopyCargoLegendColour(const CargoSpec &cargo, uint8_t &red, uint8_t &green,
 	green = colour.g;
 	blue = colour.b;
 	alpha = colour.a;
+}
+
+uint32_t SignColourRgba(Colours colour, Shade shade) noexcept
+{
+	const auto &entry = _cur_palette.palette[GetColourGradient(colour, shade).p];
+	return (static_cast<uint32_t>(entry.r) << 24) | (static_cast<uint32_t>(entry.g) << 16) |
+		(static_cast<uint32_t>(entry.b) << 8) | UINT8_MAX;
+}
+
+void CopyNativeSignPresentation() noexcept
+{
+	auto &out = shared_state->native_sign_presentation;
+	out.display_options = _display_opt.base() & Ttd3dBridge::LABEL_DISPLAY_MASK;
+	out.facility_display_options = _facility_display_opt.base() & Ttd3dBridge::LABEL_STATION_FACILITY_MASK;
+	out.neutral_colour = {SignColourRgba(Colours::Grey, Shade::Light), SignColourRgba(Colours::Grey, Shade::Lighter)};
+	static_assert(MAX_COMPANIES == Ttd3dBridge::MAX_LABEL_COMPANIES);
+	for (uint8_t i = 0; i < MAX_COMPANIES; ++i) {
+		const CompanyID company{i};
+		const Colours colour = Company::IsValidID(company) ? _company_colours[company] : Colours::Grey;
+		out.company_colours[i] = {SignColourRgba(colour, Shade::Light), SignColourRgba(colour, Shade::Lighter)};
+	}
 }
 
 class Ttd3dNewGRFContentCallback final : public ContentCallback {
@@ -3137,6 +3162,211 @@ void ProcessMapSignCommand(int32_t sequence, Ttd3dBridge::RequestKind kind) noex
 	PublishCommandResponse(sequence);
 }
 
+StationType GetNativeWaypointType(const Waypoint &waypoint) noexcept
+{
+	if (waypoint.string_id != STR_SV_STNAME_WAYPOINT) return StationType::Buoy;
+	return HasBit(waypoint.waypoint_flags, WPF_ROAD) ? StationType::RoadWaypoint : StationType::RailWaypoint;
+}
+
+VehicleType GetNativeWaypointVehicleType(StationType type) noexcept
+{
+	if (type == StationType::RailWaypoint) return VehicleType::Train;
+	if (type == StationType::RoadWaypoint) return VehicleType::Road;
+	return VehicleType::Ship;
+}
+
+const Waypoint *GetRequestedNativeWaypoint() noexcept
+{
+	const uint32_t id = shared_state->request_station_id;
+	if ((_game_mode != GameMode::Normal && _game_mode != GameMode::Editor) ||
+		shared_state->request_expected_map_generation == 0 ||
+		shared_state->request_expected_map_generation != map_generation || id >= StationID::End().base()) return nullptr;
+	return Waypoint::GetIfValid(StationID{static_cast<uint16_t>(id)});
+}
+
+bool CanRenameNativeWaypoint(const Waypoint &waypoint) noexcept
+{
+	return !(_networking && _network_dedicated) && waypoint.IsInUse() &&
+		(_game_mode != GameMode::Normal || Company::IsValidID(_local_company)) &&
+		(waypoint.owner == _local_company || waypoint.owner == OWNER_NONE);
+}
+
+void CopyVehicleRecord(const Vehicle &vehicle, Ttd3dBridge::VehicleRecord &out) noexcept
+{
+	out.id = vehicle.index.base();
+	out.x = vehicle.x_pos;
+	out.y = vehicle.y_pos;
+	out.z = vehicle.z_pos;
+	out.speed = vehicle.cur_speed;
+	out.engine_id = vehicle.engine_type.base();
+	out.cargo_capacity = vehicle.cargo_cap;
+	out.cargo_type = static_cast<uint16_t>(vehicle.cargo_type);
+	out.vehicle_type = static_cast<uint8_t>(vehicle.type);
+	out.direction = static_cast<uint8_t>(vehicle.direction);
+	out.owner = vehicle.owner.base();
+	out.cargo_subtype = vehicle.cargo_subtype;
+	out.role_flags = 0;
+	if (vehicle.IsFrontEngine()) out.role_flags |= 0x01;
+	if (vehicle.IsArticulatedPart()) out.role_flags |= 0x02;
+	if (vehicle.type == VehicleType::Road && RoadVehicle::From(&vehicle)->IsBus()) out.role_flags |= 0x04;
+	if (vehicle.type == VehicleType::Train && Train::From(&vehicle)->IsFreeWagon()) out.role_flags |= 0x08;
+	out.reserved = 0;
+	out.group_id = vehicle.group_id.base();
+	if (vehicle.type == VehicleType::Train && vehicle.IsFrontEngine()) {
+		if (const Engine *engine = Engine::Get(vehicle.engine_type); engine != nullptr)
+			out.reserved = static_cast<uint8_t>(engine->VehInfo<RailVehicleInfo>().engclass);
+	}
+	out.consist_head_id = vehicle.type == VehicleType::Train
+		? Train::From(&vehicle)->First()->index.base() : UINT32_MAX;
+	const Vehicle *next_part = vehicle.type == VehicleType::Train ? vehicle.GetNextVehicle() : nullptr;
+	out.next_vehicle_id = next_part != nullptr ? next_part->index.base() : UINT32_MAX;
+}
+
+uint32_t GetWaypointVehicleRevision(StationID waypoint_id, const VehicleList &vehicles)
+{
+	/* Fence an ordered page so an order edit, shared-order change, or
+	 * replacement cannot shift entries between successive requests. */
+	static StationID previous_waypoint = StationID::Invalid();
+	static uint32_t previous_map_generation = 0;
+	static uint32_t revision = 0;
+	static std::vector<VehicleID> previous_ids;
+	const auto vehicle_id = [](const Vehicle *vehicle) { return vehicle->index; };
+	if (map_generation != previous_map_generation || waypoint_id != previous_waypoint ||
+		!std::ranges::equal(previous_ids, vehicles, {}, std::identity{}, vehicle_id)) {
+		previous_map_generation = map_generation;
+		previous_waypoint = waypoint_id;
+		previous_ids.clear();
+		previous_ids.reserve(vehicles.size());
+		for (const Vehicle *vehicle : vehicles) previous_ids.push_back(vehicle_id(vehicle));
+		if (++revision == 0) revision = 1;
+	}
+	return revision;
+}
+
+void PublishWaypointDetail(int32_t sequence) noexcept
+{
+	auto &detail = shared_state->waypoint_detail;
+	detail = {};
+	detail.id = UINT32_MAX;
+	shared_state->waypoint_vehicle_count = 0;
+	shared_state->waypoint_vehicle_total_count = 0;
+	shared_state->waypoint_vehicle_offset = 0;
+	shared_state->waypoint_vehicle_revision = 0;
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::WaypointDetailReady);
+
+	const Waypoint *waypoint = GetRequestedNativeWaypoint();
+	const int32_t offset = shared_state->request_x;
+	const uint32_t expected_revision = static_cast<uint32_t>(shared_state->request_y);
+	const uint32_t limit = shared_state->request_argument;
+	if (waypoint == nullptr || !IsValidTile(waypoint->xy) || offset < 0 ||
+		limit > Ttd3dBridge::MAX_WAYPOINT_VEHICLE_PAGE || (offset != 0 && (limit == 0 || expected_revision == 0)) ||
+		(limit == 0 && expected_revision != 0)) {
+		PublishCommandResponse(sequence);
+		return;
+	}
+
+	const StationType type = GetNativeWaypointType(*waypoint);
+	const VehicleType vehicle_type = GetNativeWaypointVehicleType(type);
+	const bool in_use = waypoint->IsInUse();
+	VehicleList vehicles;
+	if (limit != 0) {
+		if (in_use) {
+			GenerateVehicleSortList(&vehicles, {VehicleListType::Station, vehicle_type, waypoint->owner, waypoint->index.base()});
+		}
+		const uint32_t revision = GetWaypointVehicleRevision(waypoint->index, vehicles);
+		/* offset == size is the valid empty end page. */
+		if ((expected_revision != 0 && revision != expected_revision) || static_cast<size_t>(offset) > vehicles.size()) {
+			PublishCommandResponse(sequence);
+			return;
+		}
+		shared_state->waypoint_vehicle_revision = revision;
+		shared_state->waypoint_vehicle_offset = static_cast<uint32_t>(offset);
+		shared_state->waypoint_vehicle_total_count = static_cast<uint32_t>(vehicles.size());
+		for (size_t i = static_cast<size_t>(offset); i < vehicles.size() && shared_state->waypoint_vehicle_count < limit; ++i) {
+			CopyVehicleRecord(*vehicles[i], shared_state->waypoint_vehicles[shared_state->waypoint_vehicle_count++]);
+		}
+	}
+
+	const TileIndex center = in_use ? waypoint->GetTileArea(type).GetCentreTile() : waypoint->xy;
+	detail.id = waypoint->index.base();
+	detail.parent_id = waypoint->town != nullptr ? waypoint->town->index.base() : UINT32_MAX;
+	detail.anchor_x = TileX(waypoint->xy);
+	detail.anchor_y = TileY(waypoint->xy);
+	detail.center_x = TileX(center);
+	detail.center_y = TileY(center);
+	detail.station_type = to_underlying(type);
+	detail.vehicle_type = to_underlying(vehicle_type);
+	detail.owner = waypoint->owner.base();
+	detail.facilities = waypoint->facilities.base();
+	detail.flags = Ttd3dBridge::WAYPOINT_DETAIL_VALID;
+	if (in_use) detail.flags |= Ttd3dBridge::WAYPOINT_DETAIL_IN_USE;
+	if (CanRenameNativeWaypoint(*waypoint)) detail.flags |= Ttd3dBridge::WAYPOINT_DETAIL_CAN_RENAME;
+	CopyUtf8Text(detail.name, waypoint->GetCachedName());
+	PublishCommandResponse(sequence);
+}
+
+void ProcessRenameNativeWaypoint(int32_t sequence) noexcept
+{
+	shared_state->command_result = 0;
+	shared_state->command_cost = 0;
+	shared_state->command_error = INVALID_STRING_ID.base();
+	shared_state->command_extra_error = INVALID_STRING_ID.base();
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+	SetCommandErrorText(INVALID_STRING_ID, INVALID_STRING_ID);
+
+	if (_networking && _network_dedicated) {
+		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+		PublishCommandResponse(sequence);
+		return;
+	}
+
+	const Waypoint *waypoint = GetRequestedNativeWaypoint();
+	const size_t length = strnlen(shared_state->request_filename, sizeof(shared_state->request_filename));
+	if (waypoint == nullptr || !CanRenameNativeWaypoint(*waypoint) || length == sizeof(shared_state->request_filename)) {
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		PublishCommandResponse(sequence);
+		return;
+	}
+	const std::string name(shared_state->request_filename, length);
+	if (StrMakeValid(name) != name) {
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		PublishCommandResponse(sequence);
+		return;
+	}
+	const StationID waypoint_id = waypoint->index;
+	const CommandCost estimate = Command<Commands::RenameWaypoint>::Do(DoCommandFlag::QueryCost, waypoint_id, name);
+	PostNativeCommand(sequence, estimate, [&](auto callback) {
+		return Command<Commands::RenameWaypoint>::Post(STR_ERROR_CAN_T_CHANGE_WAYPOINT_NAME, callback, waypoint_id, name);
+	});
+}
+
+void ProcessSetNativeSignPresentation(int32_t sequence) noexcept
+{
+	const uint32_t display = static_cast<uint32_t>(shared_state->request_x);
+	const uint32_t facilities = static_cast<uint32_t>(shared_state->request_y);
+	shared_state->command_result = 0;
+	shared_state->command_cost = 0;
+	shared_state->command_error = INVALID_STRING_ID.base();
+	shared_state->command_extra_error = INVALID_STRING_ID.base();
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+	SetCommandErrorText(INVALID_STRING_ID, INVALID_STRING_ID);
+
+	if (_networking && _network_dedicated) {
+		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+	} else if ((display & ~static_cast<uint32_t>(Ttd3dBridge::LABEL_DISPLAY_MASK)) != 0 ||
+		(facilities & ~static_cast<uint32_t>(Ttd3dBridge::LABEL_STATION_FACILITY_MASK)) != 0) {
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+	} else {
+		const uint8_t preserved = _display_opt.base() & ~Ttd3dBridge::LABEL_DISPLAY_MASK;
+		_display_opt = DisplayOptions{static_cast<uint8_t>(preserved | display)};
+		_facility_display_opt = StationFacilities{static_cast<uint8_t>(facilities)};
+		CopyNativeSignPresentation();
+		MarkWholeScreenDirty();
+		shared_state->command_result = 1;
+	}
+	PublishCommandResponse(sequence);
+}
+
 void ProcessRenameTownCommand(int32_t sequence) noexcept
 {
 	const int32_t town_value = shared_state->request_x;
@@ -4757,6 +4987,60 @@ bool IsWaypointLabelStationType(StationType type) noexcept
 	return type == StationType::RailWaypoint || type == StationType::RoadWaypoint || type == StationType::Buoy;
 }
 
+void PublishRegionStation(const Station &station) noexcept
+{
+	const bool publish_cargo_details = !HasNativeEntity(Ttd3dBridge::EntityKind::Station, station.index.base());
+	uint64_t accepted_mask = 0;
+	uint64_t rated_mask = 0;
+	uint64_t waiting_total = 0;
+	uint64_t rating_total = 0;
+	uint32_t rating_count = 0;
+	for (uint8_t cargo = 0; cargo < static_cast<uint8_t>(NUM_CARGO); ++cargo) {
+		const GoodsEntry &goods = station.goods[cargo];
+		const uint64_t bit = uint64_t{1} << cargo;
+		const bool accepted = station.always_accepted.Test(static_cast<CargoType>(cargo)) || goods.status.Test(GoodsEntry::State::Acceptance);
+		const uint32_t waiting = goods.TotalCount();
+		const bool has_rating = goods.HasRating();
+		if (accepted) accepted_mask |= bit;
+		waiting_total += waiting;
+		if (has_rating) { rated_mask |= bit; rating_total += goods.rating; ++rating_count; }
+		if (publish_cargo_details && (accepted || waiting != 0 || has_rating)) {
+			if (shared_state->station_cargo_count < Ttd3dBridge::MAX_STATION_CARGO_RECORDS) {
+				auto &cargo_out = shared_state->station_cargo[shared_state->station_cargo_count++];
+				cargo_out.station_id = station.index.base();
+				cargo_out.waiting = waiting;
+				cargo_out.cargo_type = cargo;
+				cargo_out.rating = goods.rating;
+				cargo_out.flags = (accepted ? 0x01 : 0) | (has_rating ? 0x02 : 0);
+				cargo_out.reserved = 0;
+			} else {
+				shared_state->station_cargo_truncated = 1;
+			}
+		}
+	}
+	AddNativeEntity(Ttd3dBridge::EntityKind::Station, station.index.base(),
+		station.town != nullptr ? station.town->index.base() : 0xFFFFFFFFu,
+		station.facilities.base(), static_cast<uint32_t>(std::min<uint64_t>(waiting_total, UINT32_MAX)),
+		station.owner.base(), station.GetCachedName(),
+		rating_count == 0 ? 0 : static_cast<uint32_t>(rating_total / rating_count), rating_count,
+		accepted_mask, rated_mask, TileX(station.xy), TileY(station.xy));
+}
+
+void AppendRegionWaypoint(Ttd3dBridge::SharedState &state, const Waypoint &waypoint, StationType type) noexcept
+{
+	auto &out = state.entities[state.entity_count++];
+	std::memset(&out, 0, sizeof(out));
+	out.kind = static_cast<uint8_t>(Ttd3dBridge::EntityKind::Waypoint);
+	out.id = waypoint.index.base();
+	out.parent_id = waypoint.town != nullptr ? waypoint.town->index.base() : UINT32_MAX;
+	out.metric_a = waypoint.facilities.base();
+	out.metric_b = to_underlying(type);
+	out.owner = waypoint.owner.base();
+	out.tile_x = TileX(waypoint.xy);
+	out.tile_y = TileY(waypoint.xy);
+	CopyUtf8Text(out.name, waypoint.GetCachedName());
+}
+
 void PublishRegionWaypoints(Ttd3dBridge::SharedState &state, uint32_t tile_count) noexcept
 {
 	/* Keep the existing station, industry and town rows ahead of waypoint
@@ -4775,22 +5059,60 @@ void PublishRegionWaypoints(Ttd3dBridge::SharedState &state, uint32_t tile_count
 		if (waypoint == nullptr) continue;
 
 		published.set(id);
-		auto &out = state.entities[state.entity_count++];
-		std::memset(&out, 0, sizeof(out));
-		out.kind = static_cast<uint8_t>(Ttd3dBridge::EntityKind::Waypoint);
-		out.id = waypoint->index.base();
-		out.parent_id = waypoint->town != nullptr ? waypoint->town->index.base() : UINT32_MAX;
-		out.metric_a = waypoint->facilities.base();
-		out.metric_b = tile.station_type;
-		out.owner = waypoint->owner.base();
-		out.tile_x = TileX(waypoint->xy);
-		out.tile_y = TileY(waypoint->xy);
-		CopyUtf8Text(out.name, waypoint->GetCachedName());
+		AppendRegionWaypoint(state, *waypoint, type);
 	}
+}
+
+void PublishRegionAnchorLabels(int32_t x, int32_t y, uint32_t width, uint32_t height) noexcept
+{
+	if (shared_state->entity_count >= Ttd3dBridge::MAX_REGION_ENTITIES || _game_mode == GameMode::Menu) return;
+
+	std::bitset<static_cast<size_t>(UINT16_MAX) + 1> published;
+	for (uint32_t i = 0; i < shared_state->entity_count; ++i) {
+		const auto &row = shared_state->entities[i];
+		if (row.kind == to_underlying(Ttd3dBridge::EntityKind::Station) ||
+			row.kind == to_underlying(Ttd3dBridge::EntityKind::Waypoint)) published.set(row.id);
+	}
+
+	const int32_t max_x = x + static_cast<int32_t>(width) - 1;
+	const int32_t max_y = y + static_cast<int32_t>(height) - 1;
+	const int32_t x_min_world = x * TILE_SIZE;
+	const int32_t y_min_world = y * TILE_SIZE;
+	const int32_t x_max_world = max_x * TILE_SIZE;
+	const int32_t y_max_world = max_y * TILE_SIZE;
+	/* The viewport index stores projected label origins. Bound the entire
+	 * tile rectangle across terrain heights and include the classic 48-pixel
+	 * maximum sign lift. The final anchor test removes projection overreach. */
+	const Point left = RemapCoords(x_max_world, y_min_world, 0);
+	const Point right = RemapCoords(x_min_world, y_max_world, 0);
+	const Point top = RemapCoords(x_min_world, y_min_world, (MAX_TILE_HEIGHT + 2) * TILE_HEIGHT);
+	const Point bottom = RemapCoords(x_max_world, y_max_world, 0);
+	_viewport_sign_kdtree.FindContained(left.x, top.y - 48 * ZOOM_BASE, right.x + 1, bottom.y + 1,
+		[&](const ViewportSignKdtreeItem &item) {
+			if (shared_state->entity_count >= Ttd3dBridge::MAX_REGION_ENTITIES ||
+				(item.type != ViewportSignKdtreeItem::VKI_STATION && item.type != ViewportSignKdtreeItem::VKI_WAYPOINT)) return;
+
+			const StationID id = std::get<StationID>(item.id);
+			if (published.test(id.base())) return;
+			const BaseStation *station = BaseStation::GetIfValid(id);
+			if (station == nullptr || !IsValidTile(station->xy)) return;
+			const int32_t anchor_x = TileX(station->xy);
+			const int32_t anchor_y = TileY(station->xy);
+			if (anchor_x < x || anchor_x > max_x || anchor_y < y || anchor_y > max_y) return;
+
+			published.set(id.base());
+			if (Station::IsExpected(station)) {
+				PublishRegionStation(*Station::From(station));
+			} else {
+				const auto &waypoint = *Waypoint::From(station);
+				AppendRegionWaypoint(*shared_state, waypoint, GetNativeWaypointType(waypoint));
+			}
+		});
 }
 
 void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 {
+	CopyNativeSignPresentation();
 	shared_state->industry_type_count = 0;
 	shared_state->industry_types_truncated = 0;
 	shared_state->group_count = 0;
@@ -5038,41 +5360,7 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 						out.raw_type = station->airport.type;
 						out.reserved = static_cast<uint8_t>(station->airport.rotation);
 					}
-					const bool publish_cargo_details = !HasNativeEntity(Ttd3dBridge::EntityKind::Station, station->index.base());
-					uint64_t accepted_mask = 0;
-					uint64_t rated_mask = 0;
-					uint64_t waiting_total = 0;
-					uint64_t rating_total = 0;
-					uint32_t rating_count = 0;
-					for (uint8_t cargo = 0; cargo < static_cast<uint8_t>(NUM_CARGO); ++cargo) {
-						const GoodsEntry &goods = station->goods[cargo];
-						const uint64_t bit = uint64_t{1} << cargo;
-						const bool accepted = station->always_accepted.Test(static_cast<CargoType>(cargo)) || goods.status.Test(GoodsEntry::State::Acceptance);
-						const uint32_t waiting = goods.TotalCount();
-						const bool has_rating = goods.HasRating();
-						if (accepted) accepted_mask |= bit;
-						waiting_total += waiting;
-						if (has_rating) { rated_mask |= bit; rating_total += goods.rating; ++rating_count; }
-						if (publish_cargo_details && (accepted || waiting != 0 || has_rating)) {
-							if (shared_state->station_cargo_count < Ttd3dBridge::MAX_STATION_CARGO_RECORDS) {
-								auto &cargo_out = shared_state->station_cargo[shared_state->station_cargo_count++];
-								cargo_out.station_id = station->index.base();
-								cargo_out.waiting = waiting;
-								cargo_out.cargo_type = cargo;
-								cargo_out.rating = goods.rating;
-								cargo_out.flags = (accepted ? 0x01 : 0) | (has_rating ? 0x02 : 0);
-								cargo_out.reserved = 0;
-							} else {
-								shared_state->station_cargo_truncated = 1;
-							}
-						}
-					}
-					AddNativeEntity(Ttd3dBridge::EntityKind::Station, station->index.base(),
-						station->town != nullptr ? station->town->index.base() : 0xFFFFFFFFu,
-						station->facilities.base(), static_cast<uint32_t>(std::min<uint64_t>(waiting_total, UINT32_MAX)),
-						station->owner.base(), station->GetCachedName(),
-						rating_count == 0 ? 0 : static_cast<uint32_t>(rating_total / rating_count), rating_count,
-						accepted_mask, rated_mask, TileX(station->xy), TileY(station->xy));
+					PublishRegionStation(*station);
 				}
 			} else if (tile_type == TileType::Industry) {
 				out.entity_id = GetIndustryIndex(tile).base();
@@ -5153,6 +5441,7 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 	}
 
 	if (has_waypoint_tiles) PublishRegionWaypoints(*shared_state, tile_count);
+	if (!fleet_only) PublishRegionAnchorLabels(x, y, width, height);
 
 	uint32_t vehicle_count = 0;
 	bool vehicles_truncated = false;
@@ -5167,34 +5456,7 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 			break;
 		}
 
-		Ttd3dBridge::VehicleRecord &out = shared_state->vehicles[vehicle_count++];
-		out.id = vehicle->index.base();
-		out.x = vehicle->x_pos;
-		out.y = vehicle->y_pos;
-		out.z = vehicle->z_pos;
-		out.speed = vehicle->cur_speed;
-		out.engine_id = vehicle->engine_type.base();
-		out.cargo_capacity = vehicle->cargo_cap;
-		out.cargo_type = static_cast<uint16_t>(vehicle->cargo_type);
-		out.vehicle_type = static_cast<uint8_t>(vehicle->type);
-		out.direction = static_cast<uint8_t>(vehicle->direction);
-		out.owner = vehicle->owner.base();
-		out.cargo_subtype = vehicle->cargo_subtype;
-		out.role_flags = 0;
-		if (vehicle->IsFrontEngine()) out.role_flags |= 0x01;
-		if (vehicle->IsArticulatedPart()) out.role_flags |= 0x02;
-		if (vehicle->type == VehicleType::Road && RoadVehicle::From(vehicle)->IsBus()) out.role_flags |= 0x04;
-		if (vehicle->type == VehicleType::Train && Train::From(vehicle)->IsFreeWagon()) out.role_flags |= 0x08;
-		out.reserved = 0;
-		out.group_id = vehicle->group_id.base();
-		if (vehicle->type == VehicleType::Train && vehicle->IsFrontEngine()) {
-			if (const Engine *engine = Engine::Get(vehicle->engine_type); engine != nullptr)
-				out.reserved = static_cast<uint8_t>(engine->VehInfo<RailVehicleInfo>().engclass);
-		}
-		out.consist_head_id = vehicle->type == VehicleType::Train
-			? Train::From(vehicle)->First()->index.base() : UINT32_MAX;
-		Vehicle *next_part = vehicle->type == VehicleType::Train ? vehicle->GetNextVehicle() : nullptr;
-		out.next_vehicle_id = next_part != nullptr ? next_part->index.base() : UINT32_MAX;
+		CopyVehicleRecord(*vehicle, shared_state->vehicles[vehicle_count++]);
 		if (vehicle->IsPrimaryVehicle()) {
 			if (shared_state->vehicle_detail_count < Ttd3dBridge::MAX_VEHICLE_DETAILS) {
 				auto &detail = shared_state->vehicle_details[shared_state->vehicle_detail_count++];
@@ -5580,6 +5842,7 @@ void NetworkCommandComplete(Commands cmd, const CommandCost &result, TileIndex t
 		return;
 	}
 	if (kind == Ttd3dBridge::RequestKind::RenameMapSign && cmd != Commands::RenameSign) return;
+	if (kind == Ttd3dBridge::RequestKind::RenameWaypoint && cmd != Commands::RenameWaypoint) return;
 	OnCommandComplete(cmd, result, tile);
 }
 
@@ -5755,6 +6018,18 @@ void ProcessRequest() noexcept
 	}
 	shared_state->sign_revision = map_sign_revision;
 	const auto kind = static_cast<Ttd3dBridge::RequestKind>(shared_state->request_kind);
+	if (kind == Ttd3dBridge::RequestKind::QueryWaypointDetail) {
+		PublishWaypointDetail(request_sequence);
+		return;
+	}
+	if (kind == Ttd3dBridge::RequestKind::RenameWaypoint) {
+		ProcessRenameNativeWaypoint(request_sequence);
+		return;
+	}
+	if (kind == Ttd3dBridge::RequestKind::SetNativeSignPresentation) {
+		ProcessSetNativeSignPresentation(request_sequence);
+		return;
+	}
 	if (kind == Ttd3dBridge::RequestKind::ListMapSigns) {
 		PublishMapSigns(request_sequence);
 		return;
@@ -5861,6 +6136,7 @@ void ProcessRequest() noexcept
 		shared_state->native_game_mode = static_cast<uint32_t>(_game_mode) | (_networking ? Ttd3dBridge::NATIVE_NETWORKING_FLAG : 0u);
 		PopulateMultiplayerStatus();
 		PopulateMultiplayerLobbySnapshot();
+		CopyNativeSignPresentation();
 		shared_state->native_vehicle_breakdowns = to_underlying(_settings_game.difficulty.vehicle_breakdowns);
 		shared_state->native_economy_inflation = _settings_game.economy.inflation ? 1 : 0;
 		shared_state->native_difficulty_disasters = _settings_game.difficulty.disasters ? 1 : 0;
