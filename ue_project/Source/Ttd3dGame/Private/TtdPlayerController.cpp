@@ -207,6 +207,7 @@ void ATtdPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 void ATtdPlayerController::PlayerTick(float DeltaTime)
 {
     Super::PlayerTick(DeltaTime);
+    UpdateNativeFastForwardTabKey(DeltaTime);
     if (bQuitConfirmationModalActive) return;
 
     const bool bJoinPickerPending = bNativeRailStationJoinPickerPending;
@@ -412,6 +413,73 @@ void ATtdPlayerController::PlayerTick(float DeltaTime)
         {
             HandleRightClick();
         }
+    }
+}
+
+void ATtdPlayerController::UpdateNativeFastForwardTabKey(float DeltaTime)
+{
+    ATtdGameWorldActor* WorldActor = GetWorldActor();
+    const bool bNativeGameActive = WorldActor && WorldActor->IsNativeOpenTTDViewActive() &&
+        !WorldActor->IsNativeMainMenu();
+    if (!bNativeGameActive)
+    {
+        if (WorldActor) WorldActor->CancelNativeFastForwardTabHold();
+        bNativeFastForwardTabHoldActive = false;
+        NativeFastForwardTabRetrySeconds = 0.0f;
+        return;
+    }
+
+    bNativeFastForwardTabHoldActive = WorldActor->IsNativeFastForwardTabActive();
+    const auto& Snapshot = WorldActor->GetNativeOpenTTDSnapshot();
+    if (Snapshot.bNativeNetworking)
+    {
+        WorldActor->CancelNativeFastForwardTabHold();
+        bNativeFastForwardTabHoldActive = false;
+        NativeFastForwardTabRetrySeconds = 0.0f;
+        return;
+    }
+    const bool bAltDown = IsInputKeyDown(EKeys::LeftAlt) || IsInputKeyDown(EKeys::RightAlt);
+    const bool bInputModalOpen = bQuitConfirmationModalActive || bShowGameMenu || bShowHighScoreTable ||
+        bShowNativeSaveLoadWindow || bShowOptionsWindow || bShowNativeNewGRFManager || bNativeScenarioEditDialog ||
+        NativeRailStationJoinPickerWindow.IsValid();
+    const bool bViewportFocused = GEngine && GEngine->GameViewport && GEngine->GameViewport->Viewport &&
+        GEngine->GameViewport->IsFocused(GEngine->GameViewport->Viewport);
+    const bool bShouldHold = !Snapshot.bNativeNetworking && !bInputModalOpen && !IsSlateTextEntryFocused() &&
+        bViewportFocused && !bAltDown && IsInputKeyDown(EKeys::Tab);
+    NativeFastForwardTabRetrySeconds = FMath::Max(0.0f, NativeFastForwardTabRetrySeconds - DeltaTime);
+
+    if (bShouldHold)
+    {
+        if (NativeFastForwardTabRetrySeconds <= 0.0f &&
+            (!WorldActor->IsNativeFastForwardTabHeld() || !Snapshot.bFastForward))
+        {
+            WorldActor->RequestNativeFastForwardTab(true);
+            bNativeFastForwardTabHoldActive = WorldActor->IsNativeFastForwardTabActive();
+            if (!bNativeFastForwardTabHoldActive)
+            {
+                NativeFastForwardTabRetrySeconds = 0.25f;
+            }
+        }
+        else
+        {
+            bNativeFastForwardTabHoldActive = WorldActor->IsNativeFastForwardTabActive();
+        }
+        return;
+    }
+
+    if (!bNativeFastForwardTabHoldActive && !WorldActor->IsNativeFastForwardTabActive()) return;
+    if (NativeFastForwardTabRetrySeconds > 0.0f) return;
+    // Classic OpenTTD restores normal speed when the focused local Tab hold ends,
+    // even if fast-forward had been selected from the speed toolbar beforehand.
+    WorldActor->RequestNativeFastForwardTab(false);
+    bNativeFastForwardTabHoldActive = WorldActor->IsNativeFastForwardTabActive();
+    if (!bNativeFastForwardTabHoldActive)
+    {
+        NativeFastForwardTabRetrySeconds = 0.0f;
+    }
+    else
+    {
+        NativeFastForwardTabRetrySeconds = 0.25f;
     }
 }
 
@@ -1856,13 +1924,11 @@ void ATtdPlayerController::HandleOpenTtdHotkeys()
                 Cam->CenterOnWorldLocation(NativeWorld->TileToWorldCenter(HoveredTile));
             }
         }
-        if (WasInputKeyJustPressed(EKeys::SpaceBar) || WasInputKeyJustPressed(EKeys::F1))
+        const bool bShiftDown = IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift);
+        if (WasInputKeyJustPressed(EKeys::SpaceBar) ||
+            (WasInputKeyJustPressed(EKeys::F1) && !bShiftDown))
         {
             NativeWorld->RequestNativePause(!NativeWorld->GetNativeOpenTTDSnapshot().bPaused);
-        }
-        if (WasInputKeyJustPressed(EKeys::Tab))
-        {
-            NativeWorld->RequestNativeFastForward(!NativeWorld->GetNativeOpenTTDSnapshot().bFastForward);
         }
         return;
     }
