@@ -266,7 +266,13 @@ public:
     TObjectPtr<UInstancedStaticMeshComponent> IndustryCoalInstances;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> IndustryIronInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
     TObjectPtr<UInstancedStaticMeshComponent> IndustryWoodInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> IndustryForestInstances;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
     TObjectPtr<UInstancedStaticMeshComponent> IndustryFarmInstances;
