@@ -1582,3 +1582,222 @@ TEST_CASE("Town fountain procedural model is paved, deterministic, grounded, and
     CHECK((max_y - min_y) <= 1100.0f);
     CHECK(has_water_blue);
 }
+
+TEST_CASE("Road vehicle procedural models have valid geometry, ground contact, envelopes, and cargo-distinct bodies",
+          "[presentation_3d][models][road_vehicles]") {
+    struct Bounds {
+        float min_x = 1e9f, max_x = -1e9f;
+        float min_y = 1e9f, max_y = -1e9f;
+        float min_z = 1e9f, max_z = -1e9f;
+    };
+    auto compute_bounds = [](const MeshData& m) {
+        Bounds b;
+        for (const Vec3f& p : m.positions) {
+            b.min_x = std::min(b.min_x, p.x);
+            b.max_x = std::max(b.max_x, p.x);
+            b.min_y = std::min(b.min_y, p.y);
+            b.max_y = std::max(b.max_y, p.y);
+            b.min_z = std::min(b.min_z, p.z);
+            b.max_z = std::max(b.max_z, p.z);
+        }
+        return b;
+    };
+
+    SECTION("Bus mesh has raked windshield, side window rows, curb-side doors, lamps, crowned roof, and grounded axles") {
+        const MeshData bus = ProceduralModels::BuildBusMesh();
+        REQUIRE(CountInvalidVesselVertices(bus) == 0u);
+        CHECK(MeshesBitIdentical(bus, ProceduralModels::BuildBusMesh()));
+
+        const size_t tri_count = bus.indices.size() / 3u;
+        CHECK(tri_count >= 1000u);
+        CHECK(tri_count <= 2400u);
+
+        const Bounds b = compute_bounds(bus);
+        CHECK((b.max_x - b.min_x) >= 420.0f);
+        CHECK((b.max_x - b.min_x) <= 465.0f);
+        CHECK((b.max_y - b.min_y) >= 190.0f);
+        CHECK((b.max_y - b.min_y) <= 212.0f);
+        CHECK(std::abs(b.min_y) <= 106.0f);
+        CHECK(std::abs(b.max_y) <= 106.0f);
+        CHECK(b.min_z == Approx(0.0f).margin(1e-2f));
+        CHECK(b.max_z >= 185.0f);
+        CHECK(b.max_z <= 205.0f);
+
+        size_t front_tire_contact = 0u;
+        size_t rear_tire_contact = 0u;
+        size_t stray_low_verts = 0u;
+        bool has_raked_windshield = false;
+        bool has_left_side_windows = false;
+        bool has_right_side_windows = false;
+        bool has_curb_lower_door_glass = false;
+        bool has_offside_lower_door_glass = false;
+        bool has_front_headlights = false;
+        bool has_rear_taillights = false;
+        float roof_top_half_y = 0.0f;
+
+        for (size_t i = 0; i < bus.positions.size(); ++i) {
+            const Vec3f& p = bus.positions[i];
+            const Vec3f& n = bus.normals[i];
+            const Vec3f& c = bus.colors[i];
+
+            if (p.z < 5.0f) {
+                if (std::abs(p.x - 132.0f) < 35.0f && std::abs(p.y) > 60.0f) {
+                    ++front_tire_contact;
+                } else if (std::abs(p.x + 132.0f) < 35.0f && std::abs(p.y) > 60.0f) {
+                    ++rear_tire_contact;
+                } else {
+                    ++stray_low_verts;
+                }
+            }
+            const bool is_glass = (c.z > c.x + 0.15f && c.z < 0.50f);
+            if (is_glass && p.x > 192.0f && p.z >= 104.0f && p.z <= 156.0f && n.x > 0.80f && n.z > 0.10f) {
+                has_raked_windshield = true;
+            }
+            if (is_glass && p.z >= 110.0f && p.z <= 155.0f && p.x > -200.0f && p.x < 185.0f) {
+                if (p.y < -88.0f) has_left_side_windows = true;
+                if (p.y > 88.0f) has_right_side_windows = true;
+            }
+            if (is_glass && p.z >= 55.0f && p.z <= 92.0f && p.x > -30.0f && p.x < 190.0f) {
+                if (p.y > 88.0f) has_curb_lower_door_glass = true;
+                if (p.y < -88.0f) has_offside_lower_door_glass = true;
+            }
+            if (p.x > 208.0f && c.x > 0.90f && c.y > 0.90f && c.z > 0.60f) {
+                has_front_headlights = true;
+            }
+            if (p.x < -215.0f && c.x > 0.85f && c.y < 0.25f && c.z < 0.25f) {
+                has_rear_taillights = true;
+            }
+            if (p.z >= 174.0f && p.z <= 176.0f) {
+                roof_top_half_y = std::max(roof_top_half_y, std::abs(p.y));
+            }
+        }
+
+        CHECK(front_tire_contact >= 4u);
+        CHECK(rear_tire_contact >= 4u);
+        CHECK(stray_low_verts == 0u);
+        CHECK(has_raked_windshield);
+        CHECK(has_left_side_windows);
+        CHECK(has_right_side_windows);
+        CHECK(has_curb_lower_door_glass);
+        CHECK_FALSE(has_offside_lower_door_glass);
+        CHECK(has_front_headlights);
+        CHECK(has_rear_taillights);
+        // Crowned roof narrows cleanly relative to the 90 cm beltline half-width.
+        CHECK(roof_top_half_y > 65.0f);
+        CHECK(roof_top_half_y < 82.0f);
+    }
+
+    SECTION("Truck meshes are valid, grounded on 3 axles, and structurally distinct per cargo class") {
+        const std::array<uint8_t, 5> kCargoSlots = {1u, 3u, 5u, 7u, 8u};
+        std::vector<MeshData> trucks;
+        trucks.reserve(kCargoSlots.size());
+
+        for (uint8_t slot : kCargoSlots) {
+            MeshData truck = ProceduralModels::BuildTruckMesh(slot);
+            REQUIRE(CountInvalidVesselVertices(truck) == 0u);
+            CHECK(MeshesBitIdentical(truck, ProceduralModels::BuildTruckMesh(slot)));
+
+            const size_t tri_count = truck.indices.size() / 3u;
+            CHECK(tri_count >= 1100u);
+            CHECK(tri_count <= 2500u);
+
+            const Bounds b = compute_bounds(truck);
+            CHECK((b.max_x - b.min_x) >= 420.0f);
+            CHECK((b.max_x - b.min_x) <= 460.0f);
+            CHECK((b.max_y - b.min_y) >= 190.0f);
+            CHECK((b.max_y - b.min_y) <= 212.0f);
+            CHECK(std::abs(b.min_y) <= 106.0f);
+            CHECK(std::abs(b.max_y) <= 106.0f);
+            CHECK(b.min_z == Approx(0.0f).margin(1e-2f));
+            CHECK(b.max_z >= 195.0f);
+            CHECK(b.max_z <= 215.0f);
+
+            size_t front_contact = 0u;
+            size_t mid_contact = 0u;
+            size_t rear_contact = 0u;
+            size_t stray_low = 0u;
+            bool has_raked_cab_windshield = false;
+            bool has_headlights = false;
+            bool has_taillights = false;
+
+            for (size_t i = 0; i < truck.positions.size(); ++i) {
+                const Vec3f& p = truck.positions[i];
+                const Vec3f& n = truck.normals[i];
+                const Vec3f& c = truck.colors[i];
+                if (p.z < 5.0f) {
+                    if (std::abs(p.x - 144.0f) < 35.0f && std::abs(p.y) > 60.0f) ++front_contact;
+                    else if (std::abs(p.x + 76.0f) < 35.0f && std::abs(p.y) > 60.0f) ++mid_contact;
+                    else if (std::abs(p.x + 154.0f) < 35.0f && std::abs(p.y) > 60.0f) ++rear_contact;
+                    else ++stray_low;
+                }
+                if (c.z > c.x + 0.15f && c.z < 0.50f && p.x > 190.0f && p.z >= 112.0f && p.z <= 156.0f &&
+                    n.x > 0.80f && n.z > 0.10f) {
+                    has_raked_cab_windshield = true;
+                }
+                if (p.x > 215.0f && c.x > 0.90f && c.y > 0.90f && c.z > 0.60f) {
+                    has_headlights = true;
+                }
+                if (p.x < -216.0f && c.x > 0.85f && c.y < 0.25f && c.z < 0.25f) {
+                    has_taillights = true;
+                }
+            }
+
+            CHECK(front_contact >= 4u);
+            CHECK(mid_contact >= 4u);
+            CHECK(rear_contact >= 4u);
+            CHECK(stray_low == 0u);
+            CHECK(has_raked_cab_windshield);
+            CHECK(has_headlights);
+            CHECK(has_taillights);
+
+            trucks.push_back(std::move(truck));
+        }
+
+        const MeshData& coal = trucks[0];
+        const MeshData& tanker = trucks[1];
+        const MeshData& goods = trucks[2];
+        const MeshData& timber = trucks[3];
+        const MeshData& ore = trucks[4];
+
+        // Every cargo archetype produces a distinct mesh.
+        CHECK_FALSE(MeshesBitIdentical(coal, tanker));
+        CHECK_FALSE(MeshesBitIdentical(coal, goods));
+        CHECK_FALSE(MeshesBitIdentical(coal, timber));
+        CHECK_FALSE(MeshesBitIdentical(coal, ore));
+        CHECK_FALSE(MeshesBitIdentical(tanker, goods));
+        CHECK_FALSE(MeshesBitIdentical(tanker, timber));
+        CHECK_FALSE(MeshesBitIdentical(goods, timber));
+
+        // Distinct structural geometry across body types.
+        CHECK(coal.indices.size() != tanker.indices.size());
+        CHECK(tanker.indices.size() != goods.indices.size());
+        CHECK(timber.indices.size() != coal.indices.size());
+
+        auto count_curved_cargo_verts = [](const MeshData& m) {
+            size_t count = 0u;
+            for (size_t i = 0; i < m.positions.size(); ++i) {
+                const Vec3f& p = m.positions[i];
+                const Vec3f& n = m.normals[i];
+                if (p.x < 50.0f && p.z > 75.0f && std::abs(n.y) > 0.25f && std::abs(n.z) > 0.25f) {
+                    ++count;
+                }
+            }
+            return count;
+        };
+        auto cargo_max_z = [](const MeshData& m) {
+            float mz = -1e9f;
+            for (const Vec3f& p : m.positions) {
+                if (p.x < 50.0f) {
+                    mz = std::max(mz, p.z);
+                }
+            }
+            return mz;
+        };
+
+        // Tanker and timber carry cylindrical curved cargo forms; enclosed box van is flat-sided and taller.
+        CHECK(count_curved_cargo_verts(tanker) >= 100u);
+        CHECK(count_curved_cargo_verts(timber) >= 100u);
+        CHECK(count_curved_cargo_verts(goods) == 0u);
+        CHECK(cargo_max_z(goods) > cargo_max_z(coal) + 10.0f);
+    }
+}
