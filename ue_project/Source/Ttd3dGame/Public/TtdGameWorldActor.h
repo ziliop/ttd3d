@@ -5,6 +5,7 @@
 #include "HAL/PlatformProcess.h"
 
 #include "presentation_3d/PresentationTypes.hpp"
+#include "presentation_3d/FileLoadCheckPolicy.hpp"
 #include "presentation_3d/ProceduralModels.hpp"
 #include "presentation_3d/StationPropRenderer.hpp"
 #include "presentation_3d/TerrainMeshBuilder.hpp"
@@ -390,6 +391,8 @@ public:
     const FString& GetNativeScenarioPreviewPath() const { return NativeScenarioPreviewPath; }
     bool IsNativeScenarioPreviewPending() const { return bNativeScenarioPreviewPending; }
     bool RequestNativeFileLoadCheck(uint8 FileType, int32 Index);
+    bool DispatchDesiredFileLoadCheck();
+    void InvalidateFileLoadCheck();
     const FTtdOpenTTDLoadCheck& GetNativeFileLoadCheck() const { return NativeFileLoadCheck; }
     bool BrowseNativeFileDirectory(uint8 FileType, int32 Index);
     bool SaveNativeSavegame(const FString& Name);
@@ -726,10 +729,7 @@ private:
     FString NativeScenarioPreviewPath;
     bool bNativeScenarioPreviewPending = false;
     FTtdOpenTTDLoadCheck NativeFileLoadCheck{};
-    FString NativeFileLoadCheckRequestedName;
-    FString NativeFileLoadCheckRequestedDirectory;
-    uint8 NativeFileLoadCheckRequestedType = UINT8_MAX;
-    bool bNativeFileLoadCheckPending = false;
+    ttd3d::presentation::FileLoadCheckPolicy<FString> NativeFileLoadCheckPolicy;
     uint32 NativeFileOffsets[3]{};
     FString NativeFileDirectories[3];
     uint32 NativeFileTotalCounts[3]{};
