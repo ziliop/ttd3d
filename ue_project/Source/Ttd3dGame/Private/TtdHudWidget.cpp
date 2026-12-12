@@ -3102,7 +3102,7 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
                             .ButtonColorAndOpacity(FLinearColor(0.15f, 0.18f, 0.22f, 1.0f))
                             .OnClicked_Lambda([this]() -> FReply
                             {
-                                if (ATtdPlayerController* PC = OwnerController.Get()) PC->bShowFinancesWindow = !PC->bShowFinancesWindow;
+                                if (ATtdPlayerController* PC = OwnerController.Get()) PC->SetFinancesWindowVisible(!PC->bShowFinancesWindow);
                                 return FReply::Handled();
                             })
                             [ SNew(STextBlock).Text(FText::FromString(TEXT("Finances (F)"))) ]
@@ -4181,7 +4181,7 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
                 .Visibility(this, &STtdHudWidget::GetNativeCompanyHudVisibility)
                 .OnClicked_Lambda([this]() -> FReply
                 {
-                    if (ATtdPlayerController* PC = OwnerController.Get()) PC->bShowFinancesWindow = !PC->bShowFinancesWindow;
+                    if (ATtdPlayerController* PC = OwnerController.Get()) PC->SetFinancesWindowVisible(!PC->bShowFinancesWindow);
                     return FReply::Handled();
                 })
                 [ SNew(STextBlock).Text(FText::FromString(TEXT("Company Finances (F8)"))) ]
@@ -4210,7 +4210,7 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
                 {
                     if (auto* PC = OwnerController.Get())
                     {
-                        PC->bShowNativeMapWindow = !PC->bShowNativeMapWindow;
+                        PC->SetNativeMapWindowVisible(!PC->bShowNativeMapWindow);
                         if (PC->bShowNativeMapWindow)
                             if (auto* WA = PC->GetWorldActor(); WA && WA->GetNativeOpenTTDSnapshot().MapOverview.IsEmpty())
                                 WA->RequestNativeMapOverview();
@@ -5657,7 +5657,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildGameMenu()
                             {
                                 if (ATtdPlayerController* PC = OwnerController.Get())
                                 {
-                                    PC->bShowFinancesWindow = true;
+                                    PC->SetFinancesWindowVisible(true);
                                     PC->bShowGameMenu = false;
                                 }
                                 return FReply::Handled();
@@ -8715,7 +8715,7 @@ EVisibility STtdHudWidget::GetNativeMapOverviewVisibility() const
 {
     const ATtdPlayerController* PC = OwnerController.Get();
     const ATtdGameWorldActor* WA = PC ? PC->GetWorldActor() : nullptr;
-    return PC && WA && WA->IsNativeOpenTTDViewActive() && PC->bShowNativeMapWindow
+    return PC && WA && WA->IsNativeOpenTTDViewActive() && !WA->IsNativeMainMenu() && PC->bShowNativeMapWindow
         ? EVisibility::Visible : EVisibility::Collapsed;
 }
 
