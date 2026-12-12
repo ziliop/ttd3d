@@ -255,4 +255,63 @@ inline double ComputeStartupArmLength(const WorldBounds3d &bounds,
 	return high;
 }
 
+
+// Prefer the current view, steepening only when it reduces sky or off-map pixels.
+inline double ChooseStartupPitch(const WorldBounds3d &bounds, double map_width, double map_height,
+    double yaw, double pitch, double horizontal_fov, double aspect, double min_arm, double max_arm) noexcept
+{
+    if (!std::isfinite(bounds.min_x) || !std::isfinite(bounds.min_y) || !std::isfinite(bounds.min_z) ||
+        !std::isfinite(bounds.max_x) || !std::isfinite(bounds.max_y) || !std::isfinite(bounds.max_z) ||
+        bounds.min_x > bounds.max_x || bounds.min_y > bounds.max_y || bounds.min_z > bounds.max_z ||
+        !std::isfinite(map_width) || !std::isfinite(map_height) || map_width <= 0.0 || map_height <= 0.0 ||
+        !std::isfinite(yaw) || !std::isfinite(pitch) || pitch >= 0.0 || pitch < -90.0 || !std::isfinite(horizontal_fov) ||
+        horizontal_fov < 10.0 || horizontal_fov > 150.0 || !std::isfinite(aspect) || aspect < 0.2 ||
+        !std::isfinite(min_arm) || !std::isfinite(max_arm) || min_arm <= 0.0 || max_arm < min_arm)
+        return pitch;
+
+    constexpr double radians = 3.14159265358979323846 / 180.0;
+    const double yaw_rad = yaw * radians;
+    const double cos_yaw = std::cos(yaw_rad), sin_yaw = std::sin(yaw_rad);
+    const double tan_h = std::tan(horizontal_fov * radians * 0.5);
+    const double tan_v = tan_h / aspect;
+    const double cx = bounds.min_x * 0.5 + bounds.max_x * 0.5;
+    const double cy = bounds.min_y * 0.5 + bounds.max_y * 0.5;
+    const double cz = bounds.min_z * 0.5 + bounds.max_z * 0.5;
+    const auto count_outside = [&](double candidate) noexcept {
+        const double arm = ComputeStartupArmLength(bounds, yaw, candidate, horizontal_fov, aspect, min_arm, max_arm, 0.82);
+        const double p = candidate * radians;
+        const double cp = std::cos(p), sp = std::sin(p);
+        const double camera_x = cx - cp * cos_yaw * arm;
+        const double camera_y = cy - cp * sin_yaw * arm;
+        const double camera_z = cz - sp * arm;
+        int outside = 0;
+        for (int y = -8; y <= 8; ++y) {
+            for (int x = -8; x <= 8; ++x) {
+                const double h = (x / 8.0) * tan_h;
+                const double v = (y / 8.0) * tan_v;
+                const double dx = cp * cos_yaw - h * sin_yaw - v * sp * cos_yaw;
+                const double dy = cp * sin_yaw + h * cos_yaw - v * sp * sin_yaw;
+                const double dz = sp + v * cp;
+                if (dz >= -1e-12 || camera_z <= 0.0) { ++outside; continue; }
+                const double distance = -camera_z / dz;
+                const double gx = camera_x + distance * dx, gy = camera_y + distance * dy;
+                if (!std::isfinite(gx) || !std::isfinite(gy) || gx < 0.0 || gx > map_width || gy < 0.0 || gy > map_height)
+                    ++outside;
+            }
+        }
+        return outside;
+    };
+    double best = pitch;
+    int best_outside = count_outside(pitch);
+    if (best_outside == 0 || pitch <= -65.0) return best;
+    double candidate = pitch;
+    while (candidate > -65.0) {
+        candidate = std::max(-65.0, candidate - 3.0);
+        const int outside = count_outside(candidate);
+        if (outside < best_outside) { best = candidate; best_outside = outside; }
+        if (best_outside == 0) break;
+    }
+    return best;
+}
+
 } // namespace ttd3d::presentation
