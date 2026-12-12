@@ -1602,7 +1602,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 }
                 else
                 {
-                    SetToast(TtdNativeVehicleService::RejectionText(CommandResult.ErrorMessage, CommandResult.ExtraErrorMessage));
+                    SetNativeErrorToast(TtdNativeVehicleService::RejectionText(CommandResult.ErrorMessage, CommandResult.ExtraErrorMessage));
                 }
             }
         }
