@@ -5,7 +5,7 @@
 `ttd3d_bridge_protocol.h`, and `ttd3d_bridge.cpp`.
 
 For the current checkout, the inventory contains 146 native command IDs and
-141 non-`None` TTD3D bridge request kinds. The bridge source directly references
+142 non-`None` TTD3D bridge request kinds. The bridge source directly references
 75 native command IDs; 71 have no direct `Commands::...` reference in the bridge
 source. The CSV records each native numeric ID, source description, command
 type, flags, trait declaration location, and bridge reference line numbers.

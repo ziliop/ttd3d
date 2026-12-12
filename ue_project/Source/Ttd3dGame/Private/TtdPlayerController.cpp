@@ -18,6 +18,7 @@
 #include "TtdGameWorldActor.h"
 #include "TtdGameHud.h"
 #include "TtdNativeRailStationJoinPickerRows.h"
+#include "TtdNativeBridgeChooser.h"
 #include "TtdHudWidget.h"
 #include "Widgets/SWeakWidget.h"
 #include "Framework/Application/SlateApplication.h"
@@ -32,6 +33,9 @@
 
 namespace
 {
+    TtdNativeBridgeChooser::ESortMode GNativeBridgeChooserSortMode = TtdNativeBridgeChooser::ESortMode::Speed;
+    bool GNativeBridgeChooserSortDescending = true;
+
     bool IsSlateTextEntryFocused()
     {
         if (!FSlateApplication::IsInitialized()) return false;
@@ -276,6 +280,41 @@ void ATtdPlayerController::PlayerTick(float DeltaTime)
     }
     UpdateNativeFastForwardTabKey(DeltaTime);
     if (bQuitConfirmationModalActive) return;
+
+    if (bNativeBridgeChooserPending || NativeBridgeChooserWindow.IsValid())
+    {
+        ATtdGameWorldActor* ExpectedWorld = NativeBridgeChooserWorld.Get();
+        const bool bModeMatches = ExpectedWorld && (NativeBridgeChooserToken.bRoad
+            ? ToolMode == ETtdToolMode::BridgeRoad : ToolMode == ETtdToolMode::BridgeRail);
+        const bool bCurrent = ExpectedWorld && ExpectedWorld == GetWorldActor() &&
+            ExpectedWorld->IsNativeOpenTTDViewActive() && bModeMatches && !bRemoveMode && !bDraggingTool &&
+            ExpectedWorld->GetNativeOpenTTDSnapshot().MapGeneration == NativeBridgeChooserToken.MapGeneration &&
+            ExpectedWorld->GetNativeOpenTTDServerEpoch() == NativeBridgeChooserToken.ServerEpoch;
+        if (!bCurrent)
+        {
+            const bool bMapChanged = ExpectedWorld && ExpectedWorld == GetWorldActor() &&
+                (ExpectedWorld->GetNativeOpenTTDSnapshot().MapGeneration != NativeBridgeChooserToken.MapGeneration ||
+                 ExpectedWorld->GetNativeOpenTTDServerEpoch() != NativeBridgeChooserToken.ServerEpoch);
+            CancelNativeBridgeChooser();
+            if (bMapChanged && ExpectedWorld) ExpectedWorld->SetToast(TEXT("The map changed while selecting a bridge. Retry the drag."));
+        }
+        else if (bNativeBridgeChooserPending)
+        {
+            TtdNativeBridgeChooser::FToken ResponseToken;
+            FTtdOpenTTDBridgeCandidates Response;
+            if (ExpectedWorld->ConsumeNativeBridgeCandidates(ResponseToken, Response))
+            {
+                if (TtdNativeBridgeChooser::IsCurrent(ResponseToken, NativeBridgeChooserToken,
+                    ExpectedWorld->GetNativeOpenTTDSnapshot().MapGeneration, ExpectedWorld->GetNativeOpenTTDServerEpoch()))
+                    ShowNativeBridgeChooser(ResponseToken, MoveTemp(Response));
+            }
+            else if (FPlatformTime::Seconds() - NativeBridgeChooserStartedSeconds > 10.0)
+            {
+                CancelNativeBridgeChooser();
+                ExpectedWorld->SetToast(TEXT("OpenTTD did not return bridge choices. Retry the drag."));
+            }
+        }
+    }
 
     const bool bJoinPickerPending = bNativeRailStationJoinPickerPending;
     const bool bJoinPickerOpen = NativeRailStationJoinPickerWindow.IsValid();
@@ -695,6 +734,248 @@ void ATtdPlayerController::CancelNativeRailStationJoinPicker()
     NativeRailStationJoinPickerWindow.Reset();
 }
 
+bool ATtdPlayerController::BeginNativeBridgeChooser(ATtdGameWorldActor* WorldActor,
+    ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, bool bRoad, uint8 TransportType,
+    bool bControlDown, bool bShiftDown)
+{
+    CancelNativeBridgeChooser();
+    if (!WorldActor || WorldActor != GetWorldActor() || !WorldActor->IsNativeOpenTTDViewActive() ||
+        (bRoad ? ToolMode != ETtdToolMode::BridgeRoad : ToolMode != ETtdToolMode::BridgeRail) || bRemoveMode)
+        return false;
+
+    const auto& Snapshot = WorldActor->GetNativeOpenTTDSnapshot();
+    TtdNativeBridgeChooser::FToken Token;
+    Token.StartX = Start.x;
+    Token.StartY = Start.y;
+    Token.EndX = End.x;
+    Token.EndY = End.y;
+    Token.MapGeneration = Snapshot.MapGeneration;
+    Token.ServerEpoch = WorldActor->GetNativeOpenTTDServerEpoch();
+    Token.RequestId = ++NativeBridgeChooserRequestId;
+    Token.TransportType = TransportType;
+    Token.bRoad = bRoad;
+    if (Token.MapGeneration == 0 || Token.ServerEpoch == 0) return false;
+
+    bNativeBridgeChooserControlDown = bControlDown;
+    bNativeBridgeChooserQuoteOnly = bShiftDown;
+    NativeBridgeChooserRememberedType = bRoad ? NativeLastRoadBridgeType : NativeLastRailBridgeType;
+    NativeBridgeChooserSelectedType = SelectedNativeBridgeType;
+    NativeBridgeChooserToken = Token;
+    NativeBridgeChooserWorld = WorldActor;
+    NativeBridgeChooserStartedSeconds = FPlatformTime::Seconds();
+    bNativeBridgeChooserPending = true;
+    NativeBridgeChooserCandidateTypes.Reset();
+    if (!WorldActor->RequestNativeBridgeCandidates(Token))
+    {
+        bNativeBridgeChooserPending = false;
+        NativeBridgeChooserWorld.Reset();
+        NativeBridgeChooserToken = {};
+        return false;
+    }
+    WorldActor->SetToast(TEXT("Checking native bridge choices..."));
+    return true;
+}
+
+void ATtdPlayerController::ShowNativeBridgeChooser(const TtdNativeBridgeChooser::FToken& Token,
+    FTtdOpenTTDBridgeCandidates&& Response)
+{
+    if (!bNativeBridgeChooserPending) return;
+    ATtdGameWorldActor* WorldActor = NativeBridgeChooserWorld.Get();
+    const bool bCurrent = WorldActor && WorldActor == GetWorldActor() &&
+        TtdNativeBridgeChooser::IsCurrent(Token, NativeBridgeChooserToken,
+            WorldActor->GetNativeOpenTTDSnapshot().MapGeneration, WorldActor->GetNativeOpenTTDServerEpoch()) &&
+        (Token.bRoad ? ToolMode == ETtdToolMode::BridgeRoad : ToolMode == ETtdToolMode::BridgeRail) &&
+        !bRemoveMode && !bDraggingTool;
+    if (!bCurrent)
+    {
+        CancelNativeBridgeChooser();
+        return;
+    }
+    bNativeBridgeChooserPending = false;
+    if (Response.ExpectedMapGeneration != Token.MapGeneration || Response.bTimedOut || !Response.bSucceeded)
+    {
+        FString Failure = Response.ErrorMessage;
+        if (!Response.ExtraErrorMessage.IsEmpty())
+            Failure = Failure.IsEmpty() ? Response.ExtraErrorMessage
+                : FString::Printf(TEXT("%s: %s"), *Failure, *Response.ExtraErrorMessage);
+        if (Failure.IsEmpty())
+            Failure = Response.bTimedOut ? TEXT("OpenTTD did not return bridge choices. Retry the drag.") :
+                Response.ErrorStringId == Ttd3dBridge::BRIDGE_MAP_CHANGED
+                    ? TEXT("The map changed while checking bridge choices. Retry the drag.")
+                    : TEXT("OpenTTD rejected the bridge span. Adjust the banks and retry.");
+        WorldActor->CancelNativeBridgeCandidates(Token);
+        NativeBridgeChooserWorld.Reset();
+        NativeBridgeChooserToken = {};
+        WorldActor->SetToast(Failure);
+        return;
+    }
+    if (Response.Candidates.IsEmpty())
+    {
+        WorldActor->CancelNativeBridgeCandidates(Token);
+        NativeBridgeChooserWorld.Reset();
+        NativeBridgeChooserToken = {};
+        WorldActor->SetToast(!Response.ErrorMessage.IsEmpty() ? Response.ErrorMessage :
+            TEXT("OpenTTD found no available bridge types for this span."));
+        return;
+    }
+    NativeBridgeChooserCandidateTypes.Reset(Response.Candidates.Num());
+    for (const auto& Candidate : Response.Candidates) NativeBridgeChooserCandidateTypes.Add(Candidate.bridge_type);
+
+    if (bNativeBridgeChooserControlDown &&
+        TtdNativeBridgeChooser::HasCandidateType(Response.Candidates, NativeBridgeChooserRememberedType))
+    {
+        SubmitNativeBridgeChoice(NativeBridgeChooserRememberedType, bNativeBridgeChooserQuoteOnly);
+        return;
+    }
+    if (bNativeBridgeChooserQuoteOnly && !bNativeBridgeChooserControlDown &&
+        TtdNativeBridgeChooser::HasCandidateType(Response.Candidates, NativeBridgeChooserSelectedType))
+    {
+        SubmitNativeBridgeChoice(NativeBridgeChooserSelectedType, true);
+        return;
+    }
+    if (!FSlateApplication::IsInitialized())
+    {
+        WorldActor->CancelNativeBridgeCandidates(Token);
+        NativeBridgeChooserWorld.Reset();
+        NativeBridgeChooserToken = {};
+        WorldActor->SetToast(TEXT("Bridge choices are ready, but the selection window is unavailable. Retry the drag."));
+        return;
+    }
+
+    const TWeakObjectPtr<ATtdPlayerController> WeakController(this);
+    const TWeakObjectPtr<ATtdGameWorldActor> WeakWorld(WorldActor);
+    const TtdNativeBridgeChooser::FToken BuildToken = Token;
+    const bool bQuoteOnly = bNativeBridgeChooserQuoteOnly;
+    TSharedRef<SWindow> Window = SNew(SWindow)
+        .Title(FText::FromString(Token.bRoad ? TEXT("Select road bridge") : TEXT("Select rail bridge")))
+        .ClientSize(FVector2D(520.0f, 430.0f))
+        .SupportsMaximize(false)
+        .SupportsMinimize(false);
+    TWeakPtr<SWindow> WeakPickerWindow(Window);
+    TSharedRef<SVerticalBox> Rows = SNew(SVerticalBox);
+    TArray<Ttd3dBridge::BridgeCandidateRecord> Candidates = MoveTemp(Response.Candidates);
+
+    const auto PopulateRows = [Rows, Candidates, WeakController, WeakWorld, WeakPickerWindow, BuildToken, bQuoteOnly]
+        (TtdNativeBridgeChooser::ESortMode SortMode, bool bDescending)
+    {
+        Rows->ClearChildren();
+        TArray<Ttd3dBridge::BridgeCandidateRecord> Sorted = Candidates;
+        TtdNativeBridgeChooser::SortCandidates(Sorted, SortMode, bDescending);
+        for (const auto& Candidate : Sorted)
+        {
+            const uint8 BridgeType = Candidate.bridge_type;
+            FString RowText = TtdNativeBridgeChooser::CandidateRowText(Candidate);
+            if (Candidate.speed == UINT16_MAX) RowText += TEXT(" · unlimited max speed");
+            Rows->AddSlot().AutoHeight().Padding(3.0f)
+            [
+                SNew(SButton)
+                .OnClicked_Lambda([WeakController, WeakWorld, WeakPickerWindow, BuildToken, BridgeType, bQuoteOnly]()
+                {
+                    ATtdPlayerController* PC = WeakController.Get();
+                    ATtdGameWorldActor* WA = WeakWorld.Get();
+                    if (PC && WA && PC->GetWorldActor() == WA && PC->NativeBridgeChooserWindow.Pin() == WeakPickerWindow.Pin() &&
+                        TtdNativeBridgeChooser::IsCurrent(BuildToken, PC->NativeBridgeChooserToken,
+                            WA->GetNativeOpenTTDSnapshot().MapGeneration, WA->GetNativeOpenTTDServerEpoch()) &&
+                        (BuildToken.bRoad ? PC->ToolMode == ETtdToolMode::BridgeRoad : PC->ToolMode == ETtdToolMode::BridgeRail) &&
+                        !PC->bRemoveMode && !PC->bDraggingTool)
+                    {
+                        PC->SubmitNativeBridgeChoice(BridgeType, bQuoteOnly);
+                    }
+                    if (TSharedPtr<SWindow> Picker = WeakPickerWindow.Pin()) Picker->RequestDestroyWindow();
+                    return FReply::Handled();
+                })
+                [ SNew(STextBlock).Text(FText::FromString(RowText)) ]
+            ];
+        }
+    };
+    PopulateRows(GNativeBridgeChooserSortMode, GNativeBridgeChooserSortDescending);
+    Window->SetContent(
+        SNew(SVerticalBox)
+        + SVerticalBox::Slot().AutoHeight().Padding(8.0f)
+        [ SNew(STextBlock).AutoWrapText(true).Text(FText::FromString(bQuoteOnly
+            ? TEXT("Choose a bridge type to request its native quote. No bridge will be built.")
+            : TEXT("Choose a bridge type to build this span. OpenTTD validates the final command."))) ]
+        + SVerticalBox::Slot().AutoHeight().Padding(4.0f)
+        [ SNew(SHorizontalBox)
+            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)[SNew(SButton).Text(FText::FromString(TEXT("Number")))
+                .OnClicked_Lambda([PopulateRows]() { GNativeBridgeChooserSortMode = TtdNativeBridgeChooser::ESortMode::Index;
+                    PopulateRows(GNativeBridgeChooserSortMode, GNativeBridgeChooserSortDescending); return FReply::Handled(); })]
+            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)[SNew(SButton).Text(FText::FromString(TEXT("Cost")))
+                .OnClicked_Lambda([PopulateRows]() { GNativeBridgeChooserSortMode = TtdNativeBridgeChooser::ESortMode::Cost;
+                    PopulateRows(GNativeBridgeChooserSortMode, GNativeBridgeChooserSortDescending); return FReply::Handled(); })]
+            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)[SNew(SButton).Text(FText::FromString(TEXT("Max speed")))
+                .OnClicked_Lambda([PopulateRows]() { GNativeBridgeChooserSortMode = TtdNativeBridgeChooser::ESortMode::Speed;
+                    PopulateRows(GNativeBridgeChooserSortMode, GNativeBridgeChooserSortDescending); return FReply::Handled(); })]
+            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)[SNew(SButton).Text_Lambda([]()
+                { return FText::FromString(GNativeBridgeChooserSortDescending ? TEXT("Descending") : TEXT("Ascending")); })
+                .OnClicked_Lambda([PopulateRows]() { GNativeBridgeChooserSortDescending = !GNativeBridgeChooserSortDescending;
+                    PopulateRows(GNativeBridgeChooserSortMode, GNativeBridgeChooserSortDescending); return FReply::Handled(); })]
+        ]
+        + SVerticalBox::Slot().FillHeight(1.0f).Padding(6.0f)
+        [ SNew(SScrollBox).ScrollBarAlwaysVisible(true).ScrollBarThickness(FVector2D(8.0f, 8.0f))
+            + SScrollBox::Slot()[Rows] ]
+    );
+    const uint64 WindowGeneration = ++NativeBridgeChooserWindowGeneration;
+    Window->SetOnWindowClosed(FOnWindowClosed::CreateLambda([WeakController, BuildToken, WindowGeneration](const TSharedRef<SWindow>&)
+    {
+        if (ATtdPlayerController* PC = WeakController.Get(); PC && PC->NativeBridgeChooserWindowGeneration == WindowGeneration)
+        {
+            if (ATtdGameWorldActor* WA = PC->NativeBridgeChooserWorld.Get()) WA->CancelNativeBridgeCandidates(BuildToken);
+            PC->bNativeBridgeChooserPending = false;
+            PC->NativeBridgeChooserWorld.Reset();
+            PC->NativeBridgeChooserToken = {};
+            PC->NativeBridgeChooserCandidateTypes.Reset();
+            PC->NativeBridgeChooserWindow.Reset();
+            ++PC->NativeBridgeChooserWindowGeneration;
+        }
+    }));
+    NativeBridgeChooserWindow = Window;
+    FSlateApplication::Get().AddWindow(Window, true);
+}
+
+void ATtdPlayerController::SubmitNativeBridgeChoice(uint8 BridgeType, bool bQuoteOnly)
+{
+    ATtdGameWorldActor* WorldActor = NativeBridgeChooserWorld.Get();
+    const TtdNativeBridgeChooser::FToken Token = NativeBridgeChooserToken;
+    if (!WorldActor || WorldActor != GetWorldActor() || !NativeBridgeChooserCandidateTypes.Contains(BridgeType) ||
+        !TtdNativeBridgeChooser::IsCurrent(Token, NativeBridgeChooserToken,
+            WorldActor->GetNativeOpenTTDSnapshot().MapGeneration, WorldActor->GetNativeOpenTTDServerEpoch()) ||
+        (Token.bRoad ? ToolMode != ETtdToolMode::BridgeRoad : ToolMode != ETtdToolMode::BridgeRail) || bRemoveMode || bDraggingTool)
+        return;
+
+    WorldActor->CancelNativeBridgeCandidates(Token);
+    if (!bQuoteOnly)
+    {
+        NativeLastRailBridgeType = Token.bRoad ? NativeLastRailBridgeType : BridgeType;
+        NativeLastRoadBridgeType = Token.bRoad ? BridgeType : NativeLastRoadBridgeType;
+    }
+    SelectedNativeBridgeType = BridgeType;
+    bNativeBridgeChooserPending = false;
+    NativeBridgeChooserWorld.Reset();
+    NativeBridgeChooserToken = {};
+    NativeBridgeChooserCandidateTypes.Reset();
+    if (TSharedPtr<SWindow> Window = NativeBridgeChooserWindow.Pin()) Window->RequestDestroyWindow();
+    NativeBridgeChooserWindow.Reset();
+    ++NativeBridgeChooserWindowGeneration;
+
+    WorldActor->RequestNativeBridge({Token.StartX, Token.StartY, 0}, {Token.EndX, Token.EndY, 0}, Token.bRoad,
+        BridgeType, Token.bRoad ? 0 : Token.TransportType, Token.bRoad ? Token.TransportType : 0,
+        bQuoteOnly, Token.MapGeneration, true);
+}
+
+void ATtdPlayerController::CancelNativeBridgeChooser()
+{
+    if (ATtdGameWorldActor* WorldActor = NativeBridgeChooserWorld.Get())
+        WorldActor->CancelNativeBridgeCandidates(NativeBridgeChooserToken);
+    bNativeBridgeChooserPending = false;
+    NativeBridgeChooserWorld.Reset();
+    NativeBridgeChooserToken = {};
+    NativeBridgeChooserCandidateTypes.Reset();
+    ++NativeBridgeChooserWindowGeneration;
+    if (TSharedPtr<SWindow> Window = NativeBridgeChooserWindow.Pin()) Window->RequestDestroyWindow();
+    NativeBridgeChooserWindow.Reset();
+}
+
 void ATtdPlayerController::OpenNativeSaveLoadDialog(bool bSaving)
 {
     bNativeScenarioEditDialog = false;
@@ -764,7 +1045,11 @@ void ATtdPlayerController::SetNativeOpenTTDViewportMode(bool bEnabled)
 
 void ATtdPlayerController::SetToolMode(ETtdToolMode Mode)
 {
-    if (Mode != ToolMode) CancelNativeRailStationJoinPicker();
+    if (Mode != ToolMode)
+    {
+        CancelNativeRailStationJoinPicker();
+        CancelNativeBridgeChooser();
+    }
     ToolMode = Mode;
     bDraggingTool = false;
     if (Mode >= ETtdToolMode::RailNS && Mode <= ETtdToolMode::Signal)
@@ -790,11 +1075,13 @@ void ATtdPlayerController::ToggleRemoveMode()
 {
     bRemoveMode = !bRemoveMode;
     CancelNativeRailStationJoinPicker();
+    CancelNativeBridgeChooser();
 }
 
 void ATtdPlayerController::CloseAllWindows()
 {
     CancelNativeRailStationJoinPicker();
+    CancelNativeBridgeChooser();
     ++NativeWaypointWindowGeneration;
     if (TSharedPtr<SWindow> WaypointWindow = NativeWaypointWindow.Pin()) WaypointWindow->RequestDestroyWindow();
     NativeWaypointWindow.Reset();
@@ -1237,14 +1524,14 @@ FString ATtdPlayerController::GetEstimatedToolCostText() const
             if (ToolMode == ETtdToolMode::BuildRoad)
                 return TEXT("Drag to build | Shift-release requests OpenTTD's quote only");
             if (ToolMode == ETtdToolMode::BridgeRail || ToolMode == ETtdToolMode::BridgeRoad)
-                return FString::Printf(TEXT("Drag banks to build bridge type %u | Shift-release quotes only"), SelectedNativeBridgeType);
+                return FString::Printf(TEXT("Drag banks to choose a native bridge | Ctrl reuses type %u when available | Shift quotes only"), SelectedNativeBridgeType);
             return TEXT("OpenTTD validates this area and returns the native cost");
         }
 
         if (bRemoveMode)
             return TEXT("OpenTTD validates removal and returns any refund");
         if (ToolMode == ETtdToolMode::BridgeRail || ToolMode == ETtdToolMode::BridgeRoad)
-            return FString::Printf(TEXT("Bridge type %u | Shift-release quotes span without building"), SelectedNativeBridgeType);
+            return TEXT("Bridge chooser | Ctrl reuses the last available type | Shift quotes without building");
         if (ToolMode == ETtdToolMode::TunnelRail || ToolMode == ETtdToolMode::TunnelRoad)
             return TEXT("Click to build tunnel | Shift-click quotes without building");
         if (ToolMode == ETtdToolMode::PlantTrees)
@@ -1317,7 +1604,7 @@ FString ATtdPlayerController::GetEstimatedToolCostText() const
         case ETtdToolMode::TunnelRail:
         case ETtdToolMode::TunnelRoad: return TEXT("Native OpenTTD validates tunnel slope and cost");
         case ETtdToolMode::BridgeRail:
-        case ETtdToolMode::BridgeRoad: return FString::Printf(TEXT("Bridge type %u | T cycles types | native command quotes placement"), SelectedNativeBridgeType);
+        case ETtdToolMode::BridgeRoad: return FString::Printf(TEXT("Bridge chooser | Ctrl reuses last type | T selects quote type"));
         case ETtdToolMode::LowerLand:
         case ETtdToolMode::RaiseLand:  return TEXT("Cost: $250");
         case ETtdToolMode::PlantTrees:
@@ -1380,8 +1667,8 @@ FString ATtdPlayerController::GetToolModeName() const
         case ETtdToolMode::BuildHQ: return TEXT("Build Company HQ");
         case ETtdToolMode::TunnelRail: return TEXT("Build Rail Tunnel");
         case ETtdToolMode::TunnelRoad: return TEXT("Build Road Tunnel");
-        case ETtdToolMode::BridgeRail: return FString::Printf(TEXT("Build Rail Bridge (type %u)"), SelectedNativeBridgeType);
-        case ETtdToolMode::BridgeRoad: return FString::Printf(TEXT("Build Road Bridge (type %u)"), SelectedNativeBridgeType);
+        case ETtdToolMode::BridgeRail: return TEXT("Select Rail Bridge Type");
+        case ETtdToolMode::BridgeRoad: return TEXT("Select Road Bridge Type");
         case ETtdToolMode::FoundTown: return TEXT("Found Town");
         case ETtdToolMode::BuildIndustry: return FString::Printf(TEXT("Place Industry: %s (G type, L layout)"), *GetNativeIndustryLayoutLabel());
         case ETtdToolMode::BuildEditorObject: return FString::Printf(TEXT("Place Scenario Object: %s (O type, V view)"), *GetNativeEditorObjectLabel());
@@ -2904,10 +3191,16 @@ void ATtdPlayerController::HandleLeftReleased()
     }
     else if ((ToolMode == ETtdToolMode::BridgeRail || ToolMode == ETtdToolMode::BridgeRoad) && WorldActor->IsNativeOpenTTDViewActive())
     {
-        // OpenTTD's bridge command expects the two bank tiles, not the water
-        // tiles between them. Its command handler validates axis, span,
-        // bridge availability, supports and affordability.
-        WorldActor->RequestNativeBridge(DragStartTile, HoveredTile, ToolMode == ETtdToolMode::BridgeRoad, SelectedNativeBridgeType, SelectedNativeRailType, SelectedNativeRoadType, IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift));
+        // OpenTTD's chooser is derived from the exact bank geometry and
+        // transport selected at mouse-up. Ctrl uses the remembered bridge if
+        // that type is among the native choices; otherwise it opens the picker.
+        const bool bRoad = ToolMode == ETtdToolMode::BridgeRoad;
+        const uint8 TransportType = bRoad
+            ? WorldActor->GetNativeRoadTypeForBuild(SelectedNativeRoadType)
+            : WorldActor->GetNativeRailTypeForBuild(SelectedNativeRailType);
+        if (!BeginNativeBridgeChooser(WorldActor, DragStartTile, HoveredTile, bRoad, TransportType,
+            DragModifiers.bControl, DragModifiers.bShift))
+            WorldActor->SetToast(TEXT("OpenTTD is busy or bridge selection could not be started. Retry the drag."));
     }
     else if (ToolMode == ETtdToolMode::Station && WorldActor->IsNativeOpenTTDViewActive())
     {

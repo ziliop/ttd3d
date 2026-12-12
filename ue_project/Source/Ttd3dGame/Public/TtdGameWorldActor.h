@@ -17,6 +17,7 @@
 #include "TtdNativeFastForwardReleaseFence.h"
 #include "TtdNativeTransparency.h"
 #include "TtdNativeMapSignRequest.h"
+#include "TtdNativeBridgeChooser.h"
 
 #include <memory>
 #include <vector>
@@ -414,7 +415,10 @@ public:
     bool RequestNativeRail(ttd3d::sim::TileCoord Tile, uint8 Track, bool bRemoveMode, uint8 RailType = 0, bool bQuoteOnly = false);
     bool RequestNativeRailDepot(ttd3d::sim::TileCoord Tile, uint8 Direction, uint8 RailType = 0, bool bQuoteOnly = false);
     bool RequestNativeTunnel(ttd3d::sim::TileCoord Tile, bool bRoad, uint8 RailType = 0, uint8 RoadType = 0, bool bQuoteOnly = false);
-    bool RequestNativeBridge(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, bool bRoad, uint8 BridgeType = 0, uint8 RailType = 0, uint8 RoadType = 0, bool bQuoteOnly = false);
+    bool RequestNativeBridge(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, bool bRoad, uint8 BridgeType = 0, uint8 RailType = 0, uint8 RoadType = 0, bool bQuoteOnly = false, uint32 ExpectedMapGeneration = 0, bool bRequireExactTransportType = false);
+    bool RequestNativeBridgeCandidates(const TtdNativeBridgeChooser::FToken& Token);
+    void CancelNativeBridgeCandidates(const TtdNativeBridgeChooser::FToken& Token);
+    bool ConsumeNativeBridgeCandidates(TtdNativeBridgeChooser::FToken& OutToken, FTtdOpenTTDBridgeCandidates& OutResponse);
     bool RequestNativeBridgeSpec(uint8 BridgeType, bool bRoad);
     bool RequestNativeBuyTrain(ttd3d::sim::TileCoord DepotTile, uint32 EngineId = UINT32_MAX);
     bool RequestNativeAttachWagon(uint32 WagonId, uint32 TrainId);
@@ -789,6 +793,13 @@ private:
     uint32 NativeWaypointVehicleTotalCount = 0;
     uint32 NativeWaypointVehicleOffset = 0;
     uint32 NativeWaypointVehicleRevision = 0;
+    TtdNativeBridgeChooser::FToken NativeBridgeCandidatesDesired;
+    TtdNativeBridgeChooser::FToken NativeBridgeCandidatesSubmitted;
+    bool bNativeBridgeCandidatesInFlight = false;
+    bool bNativeBridgeCandidatesNeedsDispatch = false;
+    bool bNativeBridgeCandidatesResultReady = false;
+    double NativeBridgeCandidatesStartedSeconds = 0.0;
+    FTtdOpenTTDBridgeCandidates NativeBridgeCandidatesResult;
     uint32 NativeMapOverviewAuthorityTownId = UINT32_MAX;
     uint32 NativeMapOverviewRequestedTownId = UINT32_MAX;
     uint32 NativeMapOverviewRequestedGeneration = 0;

@@ -183,6 +183,21 @@ struct FTtdOpenTTDBridgeSpec
 	bool bAvailable = false;
 };
 
+struct FTtdOpenTTDBridgeCandidates
+{
+	int32 Sequence = 0;
+	uint32 ExpectedMapGeneration = 0;
+	uint32 ResponseMapGeneration = 0;
+	bool bSucceeded = false;
+	bool bTimedOut = false;
+	uint32 ErrorStringId = 0xFFFFFFFFu;
+	uint32 ExtraErrorStringId = 0xFFFFFFFFu;
+	int64 Cost = 0;
+	FString ErrorMessage;
+	FString ExtraErrorMessage;
+	TArray<Ttd3dBridge::BridgeCandidateRecord> Candidates;
+};
+
 struct FTtdOpenTTDCommandResult
 {
 	int32 Sequence = 0;
@@ -355,7 +370,10 @@ public:
 	bool RequestLoan(bool bBorrow, bool bMaximum);
 	bool RequestBuildRailDepot(int32 X, int32 Y, uint8 Direction, uint8 RailType = 0, bool bQuoteOnly = false);
 	bool RequestBuildTunnel(int32 X, int32 Y, bool bRoad, uint8 TransportTypeId = 0, bool bQuoteOnly = false);
-	bool RequestBuildBridge(int32 StartX, int32 StartY, int32 EndX, int32 EndY, bool bRoad, uint8 BridgeType = 0, uint8 TransportTypeId = 0, bool bQuoteOnly = false);
+	bool RequestBuildBridge(int32 StartX, int32 StartY, int32 EndX, int32 EndY, bool bRoad, uint8 BridgeType = 0, uint8 TransportTypeId = 0, bool bQuoteOnly = false, uint32 ExpectedMapGeneration = 0);
+	bool RequestBridgeCandidates(int32 StartX, int32 StartY, int32 EndX, int32 EndY,
+		bool bRoad, uint8 TransportTypeId, uint32 ExpectedMapGeneration);
+	bool TryConsumeBridgeCandidates(FTtdOpenTTDBridgeCandidates& OutCandidates);
 	bool RequestBridgeSpec(uint8 BridgeType, bool bRoad);
 	bool RequestBuyTrain(int32 DepotX, int32 DepotY, uint32 EngineId = UINT32_MAX);
 	bool RequestMoveRailVehicle(uint32 SourceId, uint32 DestinationId, bool bMoveChain = false, bool bDetach = false);
