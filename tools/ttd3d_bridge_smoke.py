@@ -516,6 +516,23 @@ class TownActionRecord(ctypes.Structure):
     ]
 
 
+class VehicleServiceRecord(ctypes.Structure):
+    _fields_ = [
+        ("valid", ctypes.c_uint32),
+        ("vehicle_id", ctypes.c_uint32),
+        ("interval", ctypes.c_uint32),
+        ("company_default", ctypes.c_uint32),
+        ("flags", ctypes.c_uint16),
+        ("reserved", ctypes.c_uint16),
+        ("min_interval", ctypes.c_uint32),
+        ("max_interval", ctypes.c_uint32),
+        ("step", ctypes.c_uint32),
+        ("ctrl_step", ctypes.c_uint32),
+        ("display_label", ctypes.c_char * 160),
+        ("mode_labels", (ctypes.c_char * 32) * 3),
+    ]
+
+
 class TownDetailRecord(ctypes.Structure):
     _fields_ = [
         ("valid", ctypes.c_uint32), ("town_id", ctypes.c_uint32),
@@ -853,6 +870,14 @@ class WaypointDetailRecord(ctypes.Structure):
     ]
 
 
+class BridgeCandidateRecord(ctypes.Structure):
+    _fields_ = [
+        ("cost", ctypes.c_int64), ("speed", ctypes.c_uint16), ("bridge_type", ctypes.c_uint8),
+        ("flags", ctypes.c_uint8), ("reserved", ctypes.c_uint8 * 4),
+        ("name", ctypes.c_char * 96), ("display_text", ctypes.c_char * 160),
+    ]
+
+
 class SharedState(ctypes.Structure):
     _fields_ = [
         ("magic", ctypes.c_uint32), ("version", ctypes.c_uint32),
@@ -1024,11 +1049,21 @@ class SharedState(ctypes.Structure):
         ("waypoint_vehicle_offset", ctypes.c_uint32),
         ("waypoint_vehicles", VehicleRecord * 256),
         ("waypoint_vehicle_revision", ctypes.c_uint32),
+        ("bridge_candidate_count", ctypes.c_uint32), ("bridge_candidate_reserved", ctypes.c_uint32),
+        ("bridge_candidates", BridgeCandidateRecord * 13),
+        ("vehicle_service", VehicleServiceRecord),
     ]
 
 
-if ctypes.sizeof(SharedState) != 29300384:
-    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != {29300384}")
+if ctypes.sizeof(SharedState) != 29304224:
+    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != {29304224}")
+if (ctypes.sizeof(BridgeCandidateRecord), SharedState.bridge_candidate_count.offset,
+    SharedState.bridge_candidates.offset) != (272, 29300384, 29300392):
+    raise RuntimeError("Python bridge chooser layout differs from the native ABI")
+if (ctypes.sizeof(VehicleServiceRecord), SharedState.vehicle_service.offset,
+    VehicleServiceRecord.display_label.offset, VehicleServiceRecord.mode_labels.offset
+) != (292, 29303928, 36, 196):
+    raise RuntimeError("Python vehicle service layout differs from the native ABI")
 if ctypes.sizeof(MapSignRecord) != 148 or SharedState.signs.offset != 29214092:
     raise RuntimeError("Python map sign directory differs from the native ABI")
 if (ctypes.sizeof(NativeSignPresentationRecord), ctypes.sizeof(WaypointDetailRecord),
@@ -1083,12 +1118,23 @@ def validate_multiplayer_lobby_snapshot(state: SharedState) -> None:
         previous_sequence = row.sequence
 
 
-MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v166.WaypointView"
-REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v166.WaypointView.RequestMutex"
-SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v166.WaypointView.ServerMutex"
+MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v168.VehicleService"
+REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v168.VehicleService.RequestMutex"
+SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v168.VehicleService.ServerMutex"
 FILE_MAP_ALL_ACCESS = 0xF001F
 EXPECTED_MAGIC = 0x33445454
-EXPECTED_VERSION = 166
+EXPECTED_VERSION = 168
+QUERY_VEHICLE_SERVICE = 143
+CHANGE_VEHICLE_SERVICE = 144
+VEHICLE_SERVICE_READY = 27
+VEHICLE_SERVICE_CONTEXT_CHANGED = 0xFFFFFFF8
+SERVICE_CUSTOM = 1 << 0
+SERVICE_PERCENT = 1 << 1
+SERVICE_CAN_SELECT_MODE = 1 << 2
+SERVICE_WALLCLOCK = 1 << 3
+SERVICE_PRIMARY = 1 << 4
+SERVICE_CAN_ADJUST = 1 << 5
+SERVICE_COMPANY_PERCENT = 1 << 6
 SURFACE_SNOW = 0x20
 SURFACE_DESERT = 0x40
 SURFACE_RAINFOREST = 0x80
@@ -1103,6 +1149,7 @@ HOUSE_CHURCH = 0x40
 NETWORK_COMMAND_NOT_SUPPORTED = 0xFFFFFFFE
 INVALID_REQUEST = 0xFFFFFFFB
 RAIL_STATION_MAP_CHANGED = 0xFFFFFFFA
+BRIDGE_MAP_CHANGED = 0xFFFFFFF9
 
 
 def main() -> int:
@@ -1123,6 +1170,12 @@ def main() -> int:
     parser.add_argument("--lock-only", action="store_true", help="Run the native lock quote, slope-derived build, and removal conformance case.")
     parser.add_argument("--station-waypoint-labels-only", action="store_true",
                         help="Verify native station and waypoint labels, viewport options, waypoint details, rename and ghosts.")
+    parser.add_argument("--bridge-chooser-only", action="store_true",
+                        help="Verify native bridge candidates, selected builds and map generation fences.")
+    parser.add_argument("--bridge-road-autoconnect-only", action="store_true",
+                        help="Verify native bridge approach road/tram selection and separate construction costs.")
+    parser.add_argument("--bridge-road-autoconnect-network-only", action="store_true",
+                        help="Verify hosted bridge completion and rejection of a competitor's tram approach.")
     parser.add_argument("--waypoint-fixture-save", type=Path,
                         help="Write a temporary waypoint fixture save in singleplayer or load it in dedicated mode.")
     parser.add_argument("--map-signs-only", action="store_true",
@@ -1140,6 +1193,10 @@ def main() -> int:
     parser.add_argument("--multiplayer-expect-failure", action="store_true", help="Verify an unsuccessful password/server join never reaches networked map state.")
     parser.add_argument("--multiplayer-lobby-actions", action="store_true", help="On a disposable server, test roster publication, native company creation/spectating, and broadcast chat after joining as spectator.")
     parser.add_argument("--multiplayer-host-fixture", action="store_true", help="Verify generated-world host start/stop and client/admin listener-failure cleanup through the bridge.")
+    parser.add_argument("--vehicle-service-only", choices=("calendar", "wallclock", "hosted"),
+                        help="Verify native vehicle servicing in a focused local, saved dedicated, or hosted fixture.")
+    parser.add_argument("--vehicle-service-fixture-save", type=Path,
+                        help="Write a service fixture world in single player or load it in dedicated mode.")
     parser.add_argument("--native-command-errors-only", action="store_true",
                         help="Check localized native ownership and ordinary command errors on a disposable LAN host.")
     parser.add_argument("--multiplayer-dedicated-host-check", action="store_true", help="Verify dedicated OpenTTD authority rejects a local host request without advertising a hosted client server.")
@@ -1160,13 +1217,32 @@ def main() -> int:
         help="Choose which native scenario transition order the fixture smoke exercises.",
     )
     args = parser.parse_args()
-    if args.native_command_errors_only:
-        if args.mode != "singleplayer" or any((
+    if args.vehicle_service_only and any((
+        args.intro_startup, args.new_game_only, args.multiplayer_join, args.multiplayer_host_fixture,
+        args.multiplayer_lobby_fixture, args.bridge_chooser_only, args.bridge_road_autoconnect_only,
+        args.bridge_road_autoconnect_network_only, args.native_command_errors_only, args.map_signs_only,
+        args.station_waypoint_labels_only, args.catenary_only, args.file_catalogs_only,
+        args.town_industry_only, args.canal_only, args.lock_only, args.timetable_mode,
+        args.multiplayer_dedicated_host_check, args.multiplayer_discovery_only,
+        args.multiplayer_internet_discovery_only, args.online_content_only, args.online_catalog_only,
+        args.scenario_editor_only
+    )):
+        parser.error("--vehicle-service-only must be the only focused fixture")
+    if args.vehicle_service_only == "hosted":
+        if args.mode != "singleplayer" or args.vehicle_service_fixture_save is not None:
+            parser.error("The hosted service fixture requires single-player launcher mode and no fixture save")
+        args.multiplayer_host_fixture = True
+        args.intro_startup = True
+        args.new_game_only = True
+
+    if args.bridge_road_autoconnect_network_only or args.native_command_errors_only:
+        if args.mode != "singleplayer" or all((args.bridge_road_autoconnect_network_only, args.native_command_errors_only)) or any((
             args.multiplayer_join, args.multiplayer_lobby_fixture, args.multiplayer_host_fixture,
-            args.file_catalogs_only, args.map_signs_only, args.station_waypoint_labels_only,
-            args.catenary_only, args.town_industry_only, args.canal_only, args.lock_only
+            args.bridge_chooser_only, args.bridge_road_autoconnect_only, args.file_catalogs_only,
+            args.map_signs_only, args.station_waypoint_labels_only, args.catenary_only,
+            args.town_industry_only, args.canal_only, args.lock_only
         )):
-            parser.error("--native-command-errors-only requires its disposable hosted fixture")
+            parser.error("Select one focused disposable hosted fixture")
         args.multiplayer_host_fixture = True
         args.intro_startup = True
         args.new_game_only = True
@@ -1228,6 +1304,31 @@ def main() -> int:
         (args.mode == "dedicated" and args.waypoint_fixture_save is None)
     ):
         parser.error("--station-waypoint-labels-only requires a gameplay fixture, with a saved fixture in dedicated mode")
+    if args.bridge_chooser_only and (
+        args.intro_startup or args.new_game_only or args.file_catalogs_only or args.lock_only or
+        args.canal_only or args.town_industry_only or args.catenary_only or args.map_signs_only or args.station_waypoint_labels_only
+    ):
+        parser.error("--bridge-chooser-only requires an ordinary gameplay or dedicated fixture")
+    if args.bridge_road_autoconnect_only:
+        if args.mode != "singleplayer" or args.bridge_chooser_only or any((
+            args.intro_startup, args.new_game_only, args.file_catalogs_only, args.lock_only,
+            args.canal_only, args.town_industry_only, args.catenary_only, args.map_signs_only,
+            args.station_waypoint_labels_only
+        )):
+            parser.error("--bridge-road-autoconnect-only requires an ordinary singleplayer fixture")
+        args.bridge_chooser_only = True
+    service_fixture_save = args.vehicle_service_fixture_save
+    if service_fixture_save is not None:
+        service_fixture_save = service_fixture_save.resolve()
+        if args.vehicle_service_only not in ("calendar", "wallclock") or service_fixture_save.suffix.lower() != ".sav":
+            parser.error("--vehicle-service-fixture-save requires a calendar or wallclock service fixture and a .sav path")
+        if args.mode == "singleplayer" and (service_fixture_save.exists() or not service_fixture_save.parent.is_dir()):
+            parser.error("Service fixture save output must be a new file in an existing directory")
+        if args.mode == "dedicated" and not service_fixture_save.is_file():
+            parser.error("Dedicated service fixture requires the save produced by the single-player run")
+    if args.mode == "dedicated" and args.vehicle_service_only and service_fixture_save is None:
+        parser.error("Dedicated service fixture requires --vehicle-service-fixture-save")
+
     waypoint_fixture_save = args.waypoint_fixture_save
     if waypoint_fixture_save is not None:
         waypoint_fixture_save = waypoint_fixture_save.resolve()
@@ -1341,8 +1442,21 @@ RegisterGS(Ttd3dSmokeGS());
             "[graphicsset]\nname = OpenGFX2 Classic\nshortname = 6f676678\n"
             "\n[misc]\nsoundsset = NoSound\nmusicset = NoMusic\n"
         )
-        if args.native_command_errors_only:
+        if args.native_command_errors_only or args.vehicle_service_only:
             config_text += "language = english.lng\n"
+        if args.vehicle_service_only:
+            wallclock = args.vehicle_service_only == "wallclock"
+            config_text += (
+                "\n[game_creation]\nstarting_year = 1980\n"
+                "\n[difficulty]\nmax_loan = 1000000\nmax_no_competitors = 0\n"
+                f"\n[economy]\ntimekeeping_units = {int(wallclock)}\ninflation = false\n"
+                "\n[construction]\ncommand_pause_level = 0\n"
+                "\n[station]\nnever_expire_airports = true\n"
+                "\n[vehicle]\nnever_expire_vehicles = true\nservint_ispercent = false\nservint_trains = 0\n"
+                f"servint_roadveh = {12 if wallclock else 150}\n"
+                f"servint_ships = {15 if wallclock else 180}\n"
+                f"servint_aircraft = {18 if wallclock else 120}\n"
+            )
         if args.station_waypoint_labels_only:
             config_text += 'language = english.lng\n\n[game_scripts]\n"TTD3D Waypoint Fixture" =\n'
             buoy_script_dir = temp_path / "game" / "ttd3d_waypoint_fixture"
@@ -1402,7 +1516,8 @@ RegisterGS(WaypointFixtureInfo());
 ''', encoding="ascii")
         if mode_index is not None:
             config_text += f"\n[gui]\ntimetable_mode = {mode_index}\n"
-        if args.catenary_only or args.native_command_errors_only:
+        if (args.catenary_only or args.bridge_road_autoconnect_only or
+            args.bridge_road_autoconnect_network_only or args.native_command_errors_only):
             # Stock OpenTTD defines the powered ELRL tram type but has no
             # stock tram vehicle or introduction date to unlock it. This
             # private fixture adds only a date to the existing type. It
@@ -1423,6 +1538,9 @@ RegisterGS(WaypointFixtureInfo());
                 "\n[station]\nnever_expire_airports = true\n"
                 f"\n[newgrf]\n{catenary_fixture.name} =\n"
             )
+        if args.bridge_road_autoconnect_only:
+            # Construction remains authorized while the clock is paused for exact cash comparisons.
+            config_text += "\n[construction]\ncommand_pause_level = 3\n"
         host_fixture_port = None
         host_fixture_occupier = None
         host_fixture_occupier_v6 = None
@@ -1547,8 +1665,10 @@ RegisterGS(WaypointFixtureInfo());
         # are discovered there without a non-existent -u command-line switch.
         if not args.intro_startup:
             command.insert(3, "-g")
-            if waypoint_fixture_save is not None and args.mode == "dedicated":
-                command.insert(4, str(waypoint_fixture_save))
+            if args.mode == "dedicated":
+                fixture_world = waypoint_fixture_save or service_fixture_save
+                if fixture_world is not None:
+                    command.insert(4, str(fixture_world))
         if args.mode == "dedicated":
             command.insert(1, "-D")
         process = subprocess.Popen(
@@ -1795,8 +1915,10 @@ RegisterGS(WaypointFixtureInfo());
                     host_options = {"custom_town_number": 15, "custom_industry_number": 25,
                                     "custom_terrain_type": 30, "custom_sea_level": 1,
                                     "water_border_preset": 1, "water_borders": 5, "freeform_edges": 1}
-                    if args.native_command_errors_only:
+                    if args.bridge_road_autoconnect_network_only or args.native_command_errors_only:
                         host_options.update(starting_year=2050, generation_seed=0x1234ABCD)
+                    if args.vehicle_service_only == "hosted":
+                        host_options.update(starting_year=1980, generation_seed=0x1234ABCD)
                     for native_visibility in (0, 1, 2):
                         intro_request(123, x=8, y=8, options=host_options,
                                       host_config=(native_visibility, 8, 4, "TTD3D occupied-port fixture"),
@@ -1938,6 +2060,202 @@ RegisterGS(WaypointFixtureInfo());
                         time.sleep(0.1)
                     if created_host_company is None or created_host_company == original_host_company:
                         raise TimeoutError("OpenTTD did not authoritatively assign the hosted player to its new company")
+                    if args.bridge_road_autoconnect_network_only:
+                        intro_request(1, x=1, y=1, request_width=128, request_height=128)
+                        if not any(row.type == 1 and (row.flags & 0x06) == 0x06
+                                   for row in state.road_types[:state.road_type_count]):
+                            raise RuntimeError("Hosted fixture did not introduce stock tram track")
+                        ground = {(row.x, row.y): row.corner_north_height for row in state.tiles[:state.tile_count]
+                                  if row.tile_type == 0 and row.slope == 0 and row.owner == 16}
+                        for x, y in sorted(ground):
+                            if x < 4 or y < 4:
+                                continue
+                            if all(ground.get((i, y)) == ground[x, y] for i in range(x - 1, x + 7)):
+                                start, end = (x, y), (x + 5, y)
+                                own, foreign = (x - 1, y), (x + 6, y)
+                                break
+                        else:
+                            raise RuntimeError("No clear eight-tile span for hosted bridge approaches")
+
+                        def hosted_tiles() -> dict[tuple[int, int], TileRecord]:
+                            intro_request(1, x=own[0], y=y, request_width=8, request_height=1)
+                            return {(row.x, row.y): TileRecord.from_buffer_copy(row)
+                                    for row in state.tiles[:state.tile_count]}
+
+                        def build_half_tram(point: tuple[int, int]) -> None:
+                            intro_request(4, *point, argument=0x101,
+                                          request_width=point[0], request_height=point[1])
+                            if (state.status, state.command_result, state.command_error) != (4, 1, 0xFFFF):
+                                raise RuntimeError(f"Hosted half-tram failed at {point}: {state.command_error:#x}")
+
+                        def hosted_cash(company: int) -> int:
+                            # Region snapshots update native money and calendar fields. Runtime
+                            # status alone keeps the last published region's financial values.
+                            hosted_tiles()
+                            if not state.company_valid or state.local_company != company:
+                                raise RuntimeError(f"Expected company {company}'s balance, received {state.local_company}")
+                            return int(state.company_money)
+
+                        build_half_tram(foreign)
+                        foreign_cash = hosted_cash(created_host_company)
+                        foreign_date = (state.calendar_year, state.calendar_month, state.calendar_day)
+                        intro_request(120, argument=original_host_company)
+                        wait_for_host_company(original_host_company, "building company join")
+                        build_half_tram(own)
+                        before = hosted_tiles()
+                        for point, owner in ((own, original_host_company), (foreign, created_host_company)):
+                            row = before[point]
+                            if (row.owner, row.road_type, row.road_bits, row.signal_reserved & 0x0F) != (owner, 63, 1, 1):
+                                raise RuntimeError(
+                                    f"Approach {point} must be one NW tram bit owned by {owner}: "
+                                    f"owner={row.owner}, road type={row.road_type}, bits={row.road_bits:#x}"
+                                )
+
+                        intro_request(4, *foreign, argument=0x10100,
+                                      request_width=foreign[0], request_height=foreign[1])
+                        if state.command_result or state.command_error in (0, 0xFFFF):
+                            raise RuntimeError("Native tram command permitted extending a competitor's reversing bit")
+                        owner_error = int(state.command_error)
+                        owner_text = bytes(state.command_error_text).decode("utf-8")
+                        if not owner_text or "(invalid parameter)" in owner_text:
+                            raise RuntimeError(f"Hosted road quote lost native ownership text: {owner_text!r}")
+                        intro_request(4, *own, argument=0x10100, request_width=own[0], request_height=own[1])
+                        if state.command_result != 1 or state.command_cost <= 0:
+                            raise RuntimeError("Could not quote one allowed flat tram bit under the building company")
+                        piece_cost = int(state.command_cost)
+
+                        intro_request(142, *start, argument=0x101, request_width=end[0], request_height=end[1],
+                                      expected_map_generation=host_sign_generation)
+                        if (state.status, state.command_result) != (26, 1) or not 0 < state.bridge_candidate_count <= 13:
+                            raise RuntimeError("Hosted chooser could not produce a native tram bridge selection")
+                        selected = BridgeCandidateRecord.from_buffer_copy(state.bridge_candidates[0])
+                        cash_before = hosted_cash(original_host_company)
+                        intro_request(58, *start, argument=0x101 | (selected.bridge_type << 1),
+                                      request_width=end[0], request_height=end[1],
+                                      expected_map_generation=host_sign_generation)
+                        if (state.status, state.command_result, state.command_error, state.command_cost) != (4, 1, 0xFFFF, selected.cost):
+                            raise RuntimeError(
+                                f"Hosted bridge completion lost the native result: "
+                                f"{state.status}/{state.command_result}/{state.command_error:#x}/{state.command_cost}"
+                            )
+
+                        # The approach road commands are separate network posts, so the
+                        # bridge completes before the network reaches their execution frame.
+                        deadline = time.monotonic() + 10
+                        while time.monotonic() < deadline:
+                            after = hosted_tiles()
+                            if after[own].signal_reserved & 0x0F == 3:
+                                break
+                            time.sleep(0.05)
+                        else:
+                            raise TimeoutError("Hosted bridge callback did not connect its own tram approach")
+                        if tile_record_fields_differ(before[foreign], after[foreign]):
+                            raise RuntimeError("Hosted callback modified the other company's tram approach")
+                        if any(after[point].tile_type != 9 or after[point].owner != original_host_company or
+                               after[point].parent_id != selected.bridge_type for point in (start, end)):
+                            raise RuntimeError("Hosted bridge heads lost the selected type or original company")
+                        if after[own].owner != original_host_company:
+                            raise RuntimeError("Hosted callback constructed the approach under the wrong company")
+                        debit = cash_before - hosted_cash(original_host_company)
+                        if debit != selected.cost + piece_cost:
+                            raise RuntimeError(f"Hosted bridge debited {debit}; expected {selected.cost} + {piece_cost}")
+                        intro_request(120, argument=created_host_company)
+                        wait_for_host_company(created_host_company, "competitor balance check")
+                        foreign_cash_after = hosted_cash(created_host_company)
+                        if foreign_cash_after != foreign_cash:
+                            end_date = (state.calendar_year, state.calendar_month, state.calendar_day)
+                            raise RuntimeError(
+                                f"Adjacent tram owner's balance changed: {foreign_cash} on {foreign_date} "
+                                f"to {foreign_cash_after} on {end_date}; bridge={selected.cost}, "
+                                f"piece={piece_cost}, owner refusal={owner_error:#x} ({owner_text})"
+                            )
+                        print(f"PASS: hosted bridge under company {original_host_company} cost {selected.cost} plus "
+                              f"one approach bit costing {piece_cost}; company {created_host_company}'s approach and cash "
+                              f"were unchanged after native ownership error {owner_error:#x} ({owner_text})")
+                        intro_request(124)
+                        wait_for_mode(0)
+                        return 0
+
+                    if args.vehicle_service_only == "hosted":
+                        owner_name = "São Tomé Service"
+                        epoch = int(state.server_epoch)
+                        generation = int(state.map_generation)
+                        intro_request(112, filename=owner_name)
+                        if state.command_result != 1:
+                            raise RuntimeError("Could not name the hosted vehicle's owner")
+                        intro_request(1, x=1, y=1, request_width=128, request_height=128)
+                        ground = sorted((row.x, row.y) for row in state.tiles[:state.tile_count]
+                                        if row.slope == 0 and row.tile_type in (0, 4) and row.x > 3 and row.y > 3)
+                        engines = sorted((EngineRecord.from_buffer_copy(row) for row in state.engines[:state.engine_count]
+                                          if row.vehicle_type == 1 and row.reserved[1] == 0),
+                                         key=lambda row: (row.purchase_cost, row.id))
+                        for x, y in ground[:128]:
+                            intro_request(28, x, y, argument=1)
+                            if state.command_result == 1:
+                                break
+                        else:
+                            raise RuntimeError("Could not build the hosted service fixture road depot")
+                        for engine in engines:
+                            intro_request(29, x, y, argument=engine.id)
+                            if state.command_result == 1:
+                                break
+                        else:
+                            raise RuntimeError("Could not buy a stock road vehicle on the hosted company")
+                        intro_request(32)
+                        vehicles = [int(row.id) for row in state.vehicles[:state.vehicle_count]
+                                    if row.vehicle_type == 1 and row.owner == created_host_company and row.role_flags & 1]
+                        if state.status != 6 or len(vehicles) != 1:
+                            raise RuntimeError(f"Hosted service fixture did not identify exactly one road vehicle: {vehicles}")
+                        vehicle = vehicles[0]
+
+                        def hosted_service_query() -> VehicleServiceRecord:
+                            intro_request(QUERY_VEHICLE_SERVICE, argument=vehicle, request_height=epoch,
+                                          expected_map_generation=generation)
+                            row = VehicleServiceRecord.from_buffer_copy(state.vehicle_service)
+                            if (state.status, state.command_result, row.valid, row.vehicle_id) != (VEHICLE_SERVICE_READY, 1, 1, vehicle):
+                                raise RuntimeError(f"Hosted native service query lost its target {vehicle}")
+                            return row
+
+                        def hosted_service_write(interval: int) -> tuple[int, int, int]:
+                            intro_request(CHANGE_VEHICLE_SERVICE, x=interval, y=3, argument=vehicle,
+                                          request_height=epoch, expected_map_generation=generation)
+                            if state.status != 4 or state.vehicle_service.valid:
+                                raise RuntimeError("Hosted write returned the wrong status or a stale read record")
+                            return state.command_result, state.command_error, state.command_cost
+
+                        writable = SERVICE_CAN_SELECT_MODE | SERVICE_CAN_ADJUST
+                        if hosted_service_query().flags & writable != writable:
+                            raise RuntimeError("Hosted owner did not receive both service controls")
+                        if hosted_service_write(45) != (1, 0xFFFF, 0):
+                            raise RuntimeError("Owned network service command did not complete via its native callback")
+                        owned = hosted_service_query()
+                        if owned.interval != 45 or owned.flags & (SERVICE_CUSTOM | SERVICE_PERCENT) != (
+                            SERVICE_CUSTOM | SERVICE_PERCENT
+                        ):
+                            raise RuntimeError("Hosted native command did not apply the selected percent mode")
+
+                        intro_request(120, argument=original_host_company)
+                        wait_for_host_company(original_host_company, "foreign vehicle service view")
+                        foreign = hosted_service_query()
+                        if foreign.flags & writable or foreign.interval != owned.interval:
+                            raise RuntimeError("Foreign service view had write controls or stale policy data")
+                        result, error, cost = hosted_service_write(50)
+                        message = bytes(state.command_error_text).decode("utf-8")
+                        if (result, error, cost) != (0, 0xFAC, 0) or owner_name not in message or "(invalid parameter)" in message:
+                            raise RuntimeError(f"Foreign service edit lost its native ownership error: {result}/{error:#x}/{message!r}")
+                        if bytes(hosted_service_query()) != bytes(foreign):
+                            raise RuntimeError("Hosted foreign ownership refusal changed the service policy")
+
+                        intro_request(120, argument=created_host_company)
+                        wait_for_host_company(created_host_company, "restore owning service company")
+                        if hosted_service_write(50) != (1, 0xFFFF, 0) or hosted_service_query().interval != 50:
+                            raise RuntimeError("A denied request stranded the hosted owning callback or its selected vehicle")
+                        print("PASS: hosted native service writes completed for the original company; foreign read-only "
+                              f"view and formatted UTF-8 ownership denial retained the vehicle policy ({owner_name})")
+                        intro_request(124)
+                        wait_for_mode(0)
+                        return 0
+
                     if args.native_command_errors_only:
                         owner_name = "São Tomé Électrique"
                         intro_request(112, filename=owner_name)
@@ -3220,7 +3538,7 @@ RegisterGS(WaypointFixtureInfo());
             first_tile_info = (tile.x, tile.y, tile.tile_type, tile.slope)
             single_rail_tile = (build_tile.x, build_tile.y)
 
-            def request_command(kind: int, argument: int, x: int, y: int, end_x: int | None = None, end_y: int | None = None, filename: str | None = None, command_width: int | None = None, command_height: int | None = None, command_new_game_options: dict[str, int] | None = None, setting_name: str | None = None, setting_string_value: str | None = None, directory: str | None = None, timeout_seconds: float = 5.0, station_id: int = 0xFFFFFFFF, expected_status: int = 4, expected_map_generation: int = 0) -> tuple[int, int, int, int]:
+            def request_command(kind: int, argument: int, x: int, y: int, end_x: int | None = None, end_y: int | None = None, filename: str | None = None, command_width: int | None = None, command_height: int | None = None, command_new_game_options: dict[str, int] | None = None, setting_name: str | None = None, setting_string_value: str | None = None, directory: str | None = None, timeout_seconds: float = 5.0, station_id: int = 0xFFFFFFFF, expected_status: int = 4, expected_map_generation: int | None = None) -> tuple[int, int, int, int]:
                 nonlocal sequence
                 mutex_result = kernel32.WaitForSingleObject(request_mutex, 0)
                 if mutex_result not in (0, 0x80):
@@ -3234,7 +3552,10 @@ RegisterGS(WaypointFixtureInfo());
                 state.request_height = (y if end_y is None else end_y) if command_height is None else command_height
                 state.request_argument = argument
                 state.request_station_id = station_id
-                state.request_expected_map_generation = expected_map_generation
+                state.request_expected_map_generation = (
+                    expected_map_generation if expected_map_generation is not None else
+                    (state.map_generation if kind == 58 else 0)
+                )
                 state.request_filename = filename.encode("utf-8") if filename else b""
                 state.request_file_directory = directory.encode("utf-8") if directory else b""
                 state.request_game_option_name = setting_name.encode("utf-8") if setting_name else b""
@@ -3712,6 +4033,270 @@ RegisterGS(WaypointFixtureInfo());
                             f"Native reserved TrackBits exceed published rail geometry at "
                             f"{tile.x},{tile.y}: reserved={reserved_tracks:#04x}, tracks={tile.rail_track_bits:#04x}"
                         )
+
+            if args.vehicle_service_only in ("calendar", "wallclock"):
+                wallclock = args.vehicle_service_only == "wallclock"
+                default_values = (0, 12, 15, 18) if wallclock else (0, 150, 180, 120)
+                request_snapshot(0, 0)
+                generation, epoch = int(state.map_generation), int(state.server_epoch)
+
+                def service_query(vehicle: int, map_gen: int = generation, server_epoch: int = epoch):
+                    result, error, _, _ = request_command(
+                        QUERY_VEHICLE_SERVICE, vehicle, 0, 0, command_height=server_epoch,
+                        expected_map_generation=map_gen, expected_status=VEHICLE_SERVICE_READY
+                    )
+                    return result, error, VehicleServiceRecord.from_buffer_copy(state.vehicle_service)
+
+                def service_write(vehicle: int, interval: int, mode: int,
+                                  map_gen: int = generation, server_epoch: int = epoch):
+                    result, error, cost, extra = request_command(
+                        CHANGE_VEHICLE_SERVICE, vehicle, interval, mode, command_height=server_epoch,
+                        expected_map_generation=map_gen
+                    )
+                    if state.vehicle_service.valid or state.vehicle_service.vehicle_id != 0xFFFFFFFF:
+                        raise RuntimeError("A service write exposed a stale selected-vehicle record")
+                    return result, error, cost, extra
+
+                def read_service(vehicle: int) -> VehicleServiceRecord:
+                    result, error, row = service_query(vehicle)
+                    if (result, error, row.valid, row.vehicle_id) != (1, 0xFFFF, 1, vehicle):
+                        raise RuntimeError(f"Native service query failed for vehicle {vehicle}: {result}/{error:#x}")
+                    return row
+
+                def require_empty_service(response, expected_error: int) -> None:
+                    result, error, row = response
+                    if (result, error, row.valid, row.vehicle_id) != (0, expected_error, 0, 0xFFFFFFFF):
+                        raise RuntimeError(f"Invalid service query exposed data: {result}/{error:#x}/{row.vehicle_id}")
+
+                def fleet_rows() -> list[VehicleRecord]:
+                    request_command(32, 0, 0, 0, expected_status=6)
+                    return [VehicleRecord.from_buffer_copy(row) for row in state.vehicles[:state.vehicle_count]]
+
+                def check_service_metadata(row: VehicleServiceRecord, percent: bool, editable: bool) -> None:
+                    expected_limits = (5, 90, 10, 5) if percent else ((1, 30, 5, 1) if wallclock else (30, 800, 10, 5))
+                    if (row.min_interval, row.max_interval, row.step, row.ctrl_step) != expected_limits:
+                        raise RuntimeError(f"Native service bounds/steps are incorrect for vehicle {row.vehicle_id}")
+                    expected_flags = SERVICE_PRIMARY | (SERVICE_WALLCLOCK if wallclock else 0)
+                    if percent:
+                        expected_flags |= SERVICE_PERCENT
+                    if editable:
+                        expected_flags |= SERVICE_CAN_SELECT_MODE
+                        if row.company_default != 0:
+                            expected_flags |= SERVICE_CAN_ADJUST
+                    if row.flags & ~(SERVICE_CUSTOM | SERVICE_COMPANY_PERCENT) != expected_flags:
+                        raise RuntimeError(f"Native service units/editability mismatch: {row.flags:#x}/{expected_flags:#x}")
+                    labels = tuple(item.value.decode("utf-8") for item in row.mode_labels)
+                    display = bytes(row.display_label).decode("utf-8")
+                    unit = "%" if percent else ("minute" if wallclock else "days")
+                    if (labels != ("Default", "Minutes" if wallclock else "Days", "Percentage") or
+                        "Servicing interval:" not in display or "Last service:" not in display or
+                        unit not in display or "(invalid parameter)" in display):
+                        raise RuntimeError(f"Incomplete native service labels: {labels!r}/{display!r}")
+
+                if args.mode == "dedicated":
+                    rows = fleet_rows()
+                    # Front-engine bits are ground-only. Native details are emitted
+                    # for all primary vehicles, excluding aircraft shadows and rotors.
+                    primary_ids = {detail.id for detail in state.vehicle_details[:state.vehicle_detail_count]}
+                    vehicles = {row.vehicle_type: row.id for row in rows
+                                if row.id in primary_ids and row.vehicle_type in range(4)}
+                    if set(vehicles) != set(range(4)):
+                        raise RuntimeError(f"Dedicated helper did not load the saved four-type fleet: {vehicles}")
+                    for vehicle_type, vehicle in vehicles.items():
+                        row = read_service(vehicle)
+                        check_service_metadata(row, bool(row.flags & SERVICE_PERCENT), False)
+                        if row.company_default != default_values[vehicle_type]:
+                            raise RuntimeError("Dedicated service query lost the saved company default")
+                        if service_write(vehicle, 45, 3) != (0, NETWORK_COMMAND_NOT_SUPPORTED, 0, 0xFFFF):
+                            raise RuntimeError("Dedicated service mutation was accepted")
+                        if bytes(read_service(vehicle)) != bytes(row):
+                            raise RuntimeError("Dedicated rejection changed the native servicing state")
+                    print(f"PASS: dedicated {args.vehicle_service_only} reads all four saved service policies and rejects writes")
+                    return 0
+
+                if request_command(20, 1, 0, 0)[0] != 1:
+                    raise RuntimeError("Could not fund the four-type native service fixture")
+                request_snapshot(0, 0)
+                clear = {(row.x, row.y): row.corner_north_height for row in state.tiles[:state.tile_count]
+                         if row.tile_type in (0, 4) and row.slope == 0 and 3 <= row.x < 122 and 3 <= row.y < 122}
+                water = {(row.x, row.y) for row in state.tiles[:state.tile_count]
+                         if row.tile_type == 6 and row.slope == 0 and row.x >= 2 and row.y >= 2}
+                engines = [EngineRecord.from_buffer_copy(row) for row in state.engines[:state.engine_count]]
+                places: dict[int, tuple[int, int]] = {}
+                for kind, depot, argument in ((0, 22, 0), (1, 28, 1)):
+                    for x, y in sorted(clear)[:128]:
+                        if request_command(depot, argument, x, y)[0] == 1:
+                            places[kind] = (x, y)
+                            del clear[x, y]
+                            break
+                    if kind not in places:
+                        raise RuntimeError(f"Could not build service fixture depot for vehicle type {kind}")
+                for x, y in sorted(water):
+                    if (x + 1, y) in water and request_command(41, 0, x, y)[0] == 1:
+                        places[2] = (x, y)
+                        break
+                if 2 not in places:
+                    raise RuntimeError("Could not build a stock ship depot in the service fixture")
+
+                airport_sites = sorted(
+                    ((x, y) for x, y in clear
+                     if all(clear.get((x + dx, y + dy)) == clear[x, y] for dx in range(4) for dy in range(3))),
+                    key=lambda point: (abs(point[0] - 64) + abs(point[1] - 64), point)
+                )
+                airport_tiles = []
+                for x, y in airport_sites[:128]:
+                    if request_command(47, 0, x, y)[0] != 1:
+                        continue
+                    request_snapshot(x, y)
+                    airport_tiles = [(row.x, row.y) for row in state.tiles[:state.tile_count]
+                                     if row.tile_type == 5 and row.station_type == 1
+                                     and x <= row.x < x + 4 and y <= row.y < y + 3]
+                    break
+                if not airport_tiles:
+                    raise RuntimeError("Could not build a stock small airport in the service fixture")
+
+                def buy(service_type: int, wagon: bool = False) -> int:
+                    buy_kind = (23, 29, 42, 48)[service_type]
+                    locations = airport_tiles if service_type == 3 else [places[service_type]]
+                    options = sorted((row for row in engines if row.vehicle_type == service_type and
+                                      (service_type != 0 or bool(row.flags & 1) == wagon)),
+                                     key=lambda row: (row.purchase_cost, row.id))
+                    before = {row.id for row in fleet_rows()}
+                    for point in locations:
+                        for engine in options:
+                            if request_command(buy_kind, engine.id, *point)[0] != 1:
+                                continue
+                            fleet = fleet_rows()
+                            primary_ids = {detail.id for detail in state.vehicle_details[:state.vehicle_detail_count]}
+                            rows = [row for row in fleet if row.id not in before and
+                                    row.owner == state.local_company and row.vehicle_type == service_type and
+                                    (bool(row.role_flags & 0x08) if wagon else row.id in primary_ids)]
+                            if len(rows) != 1:
+                                raise RuntimeError(f"Native type {service_type} purchase published unexpected IDs")
+                            return int(rows[0].id)
+                    raise RuntimeError(f"Could not buy native service type {service_type}, wagon={wagon}")
+
+                vehicles = {kind: buy(kind) for kind in range(4)}
+                wagon = buy(0, wagon=True)
+                for kind, vehicle in vehicles.items():
+                    initial = read_service(vehicle)
+                    check_service_metadata(initial, False, True)
+                    if initial.flags & (SERVICE_CUSTOM | SERVICE_COMPANY_PERCENT) or (
+                        initial.interval, initial.company_default
+                    ) != (default_values[kind], default_values[kind]):
+                        raise RuntimeError(f"Vehicle type {kind} did not inherit stock configured defaults")
+                    if bytes(read_service(vehicle)) != bytes(initial):
+                        raise RuntimeError("Selected read-only query changed service state")
+                    if service_write(vehicle, initial.interval, 1) != (1, 0xFFFF, 0, 0xFFFF):
+                        raise RuntimeError("Selecting custom time from default failed")
+                    custom_time = read_service(vehicle)
+                    if custom_time.interval != max(initial.interval, initial.min_interval) or not custom_time.flags & SERVICE_CUSTOM:
+                        raise RuntimeError("Custom time did not clamp the disabled company default")
+                    if service_write(vehicle, 91, 3)[0] or bytes(read_service(vehicle)) != bytes(custom_time):
+                        raise RuntimeError("An arbitrary invalid edit was treated as a dropdown selection")
+                    if service_write(vehicle, custom_time.interval, 3) != (1, 0xFFFF, 0, 0xFFFF):
+                        raise RuntimeError("Selecting percentage from custom time failed")
+                    switched = read_service(vehicle)
+                    check_service_metadata(switched, True, True)
+                    if switched.interval != max(5, min(90, custom_time.interval)):
+                        raise RuntimeError("Percentage selection did not clamp the existing time interval")
+                    time_interval = 10 if wallclock else 130
+                    if service_write(vehicle, time_interval, 1) != (1, 0xFFFF, 0, 0xFFFF):
+                        raise RuntimeError("Stock command refused custom time mode")
+                    custom = read_service(vehicle)
+                    if custom.interval != time_interval or not custom.flags & SERVICE_CUSTOM:
+                        raise RuntimeError("Custom servicing time did not round trip")
+                    check_service_metadata(custom, False, True)
+                    if service_write(vehicle, 45, 3) != (1, 0xFFFF, 0, 0xFFFF):
+                        raise RuntimeError("Stock command refused custom percent mode")
+                    percent = read_service(vehicle)
+                    check_service_metadata(percent, True, True)
+                    if percent.interval != 45 or not percent.flags & SERVICE_CUSTOM:
+                        raise RuntimeError("Custom percent did not round trip")
+                    for invalid_interval, mode in ((4, 3), (91, 3), (-1, 3), (65536, 3), (45, 4)):
+                        if service_write(vehicle, invalid_interval, mode)[0] or bytes(read_service(vehicle)) != bytes(percent):
+                            raise RuntimeError("Denied native service mutation changed the selected policy")
+                    if service_write(vehicle, percent.interval, 1) != (1, 0xFFFF, 0, 0xFFFF):
+                        raise RuntimeError("Selecting time mode from percent failed")
+                    switched_back = read_service(vehicle)
+                    check_service_metadata(switched_back, False, True)
+                    if switched_back.interval != (30 if wallclock else 45):
+                        raise RuntimeError("Time selection did not clamp the existing percentage")
+                    if service_write(vehicle, 65535, 2) != (1, 0xFFFF, 0, 0xFFFF):
+                        raise RuntimeError("Returning to default improperly validated the ignored interval or percent bit")
+                    default = read_service(vehicle)
+                    check_service_metadata(default, False, True)
+                    if default.interval != initial.company_default or default.flags & SERVICE_CUSTOM:
+                        raise RuntimeError("Returning to default did not inherit the company's current policy")
+
+                require_empty_service(service_query(wagon), INVALID_REQUEST)
+                if service_write(wagon, 45, 3)[0]:
+                    raise RuntimeError("A non-primary train wagon accepted a service policy")
+                require_empty_service(service_query(0xFFFFFFFF), INVALID_REQUEST)
+                if service_write(0xFFFFFFFF, 45, 3)[0]:
+                    raise RuntimeError("An invalid vehicle ID accepted a service policy")
+
+                target = vehicles[1]
+                require_empty_service(service_query(target, server_epoch=0), VEHICLE_SERVICE_CONTEXT_CHANGED)
+                require_empty_service(service_query(target, server_epoch=epoch ^ 0x80000000), VEHICLE_SERVICE_CONTEXT_CHANGED)
+                if service_write(target, 45, 3, map_gen=0)[1] != VEHICLE_SERVICE_CONTEXT_CHANGED or (
+                    service_write(target, 45, 3, server_epoch=epoch ^ 0x80000000)[1] != VEHICLE_SERVICE_CONTEXT_CHANGED
+                ):
+                    raise RuntimeError("Service writes accepted absent generation or stale epoch")
+
+                paused_service = read_service(target)
+                if request_command(12, 1, 0, 0)[0] != 1:
+                    raise RuntimeError("Could not pause the service fixture")
+                try:
+                    result, error, _, _ = service_write(target, 45, 3)
+                    if result or error in (0, 0xFFFF) or not bytes(state.command_error_text):
+                        raise RuntimeError("Pre-post failure while paused lacked its native error")
+                    if bytes(read_service(target)) != bytes(paused_service):
+                        raise RuntimeError("Service changed despite a paused native rejection")
+                finally:
+                    if request_command(12, 0, 0, 0)[0] != 1:
+                        raise RuntimeError("Could not resume the service fixture")
+
+                if service_fixture_save is not None:
+                    save_name = "ttd3d_vehicle_service_dedicated_fixture"
+                    if request_command(17, 0, 0, 0, filename=save_name)[0] != 1:
+                        raise RuntimeError("Could not save the four-type service fixture for dedicated verification")
+                    fixture_file = temp_path / "save" / f"{save_name}.sav"
+                    deadline = time.monotonic() + 15
+                    while (not fixture_file.is_file() or fixture_file.stat().st_size == 0) and time.monotonic() < deadline:
+                        time.sleep(0.1)
+                    saved_world = fixture_file.read_bytes()
+                    if not saved_world:
+                        raise RuntimeError("The service fixture produced an empty save")
+                    with service_fixture_save.open("xb") as destination:
+                        destination.write(saved_world)
+
+                if request_command(31, 0, target, 0)[0] != 1:
+                    raise RuntimeError("Could not sell an isolated road vehicle for deleted-target checks")
+                require_empty_service(service_query(target), INVALID_REQUEST)
+                if service_write(target, 45, 3)[0]:
+                    raise RuntimeError("A sold native vehicle still accepted service writes")
+
+                if request_command(61, 0, 7, 7, command_width=3,
+                                   command_new_game_options={"landscape": 0, "land_generator": 0, "starting_year": 1980})[0] != 1:
+                    raise RuntimeError("Could not replace the test map for the service request fence")
+                deadline = time.monotonic() + 30
+                while time.monotonic() < deadline:
+                    try:
+                        request_snapshot(0, 0, max_region_side=64)
+                    except TimeoutError:
+                        continue
+                    if state.map_generation != generation and state.native_game_mode == 2:
+                        break
+                    time.sleep(0.05)
+                else:
+                    raise RuntimeError("Service fixture map replacement did not settle")
+                require_empty_service(service_query(vehicles[0]), VEHICLE_SERVICE_CONTEXT_CHANGED)
+                if service_write(vehicles[0], 45, 3)[1] != VEHICLE_SERVICE_CONTEXT_CHANGED:
+                    raise RuntimeError("A service action crossed map replacement")
+                print(f"PASS: {args.vehicle_service_only} service policies for distinct train/road/ship/air vehicles, "
+                      "custom/default, disabled train adjustment, localized labels, paused/invalid/deleted and session fences")
+                return 0
 
             if args.station_waypoint_labels_only:
                 generation = int(state.map_generation)
@@ -4845,7 +5430,7 @@ RegisterGS(WaypointFixtureInfo());
                     f"quote/exec/rejection round-tripped and restored exact state"
                 )
 
-            if not args.intro_startup and not args.file_catalogs_only and not args.canal_only and not args.lock_only and (not args.new_game_only or args.town_industry_only):
+            if not args.bridge_chooser_only and not args.intro_startup and not args.file_catalogs_only and not args.canal_only and not args.lock_only and (not args.new_game_only or args.town_industry_only):
                 if args.skip_town_industry_management:
                     print("SKIP: town/industry management fixture omitted by --skip-town-industry-management")
                 else:
@@ -4887,6 +5472,317 @@ RegisterGS(WaypointFixtureInfo());
                             "OpenTTD did not restore the caller's pause state after quote check: "
                             f"expected={int(was_paused)}, observed={state.native_paused}"
                         )
+
+            if args.bridge_chooser_only:
+                def query_bridges(start: tuple[int, int], end: tuple[int, int], transport: int,
+                                  fence: int) -> tuple[int, int, list[BridgeCandidateRecord]]:
+                    result, error, _, _ = request_command(142, transport, *start, *end, expected_status=26,
+                                                            expected_map_generation=fence)
+                    if state.bridge_candidate_count > 13 or bool(result) != bool(state.bridge_candidate_count):
+                        raise RuntimeError("Native bridge candidates diverged from the bounded response/result")
+                    return result, error, [
+                        BridgeCandidateRecord.from_buffer_copy(row)
+                        for row in state.bridge_candidates[:state.bridge_candidate_count]
+                    ]
+
+                request_snapshot()
+                bridge_generation = int(state.map_generation)
+                if args.mode == "dedicated":
+                    result, error, choices = query_bridges((16, 16), (20, 16), 0, bridge_generation)
+                    build_result, build_error, _, _ = request_command(58, 0, 16, 16, 20, 16)
+                    if (result, error, choices, build_result, build_error) != (
+                        0, NETWORK_COMMAND_NOT_SUPPORTED, [], 0, NETWORK_COMMAND_NOT_SUPPORTED
+                    ):
+                        raise RuntimeError("Dedicated authority permitted the local bridge chooser or build")
+                    print("PASS: dedicated rejects local bridge candidates and selected mutation without returning stale rows")
+                    return 0
+
+                if args.bridge_road_autoconnect_only:
+                    with native_pause_scope():
+                        # A flat isolated span with perpendicular roads outside each head would
+                        # need a single inward approach bit at either end.
+                        request_snapshot()
+                        ground = {(row.x, row.y): row.corner_north_height for row in state.tiles[:state.tile_count]
+                                  if row.tile_type == 0 and row.slope == 0 and row.owner == 16}
+                        if not any(row.type == 1 and (row.flags & 0x06) == 0x06
+                                   for row in state.road_types[:state.road_type_count]):
+                            raise RuntimeError("The metadata-only fixture did not introduce stock tram track")
+                        used = set()
+                        for road_type, approaches in ((0, ((0, 1), (0,))), (1, ((0,), (0, 1)))):
+                            for x, y in sorted(ground):
+                                if x < 4 or y < 4:
+                                    continue
+                                start, end = (x, y), (x + 5, y)
+                                outside = ((x - 1, y), (x + 6, y))
+                                need = {(i, y) for i in range(x - 1, x + 7)}
+                                need.update((i, j) for i, _ in outside for j in (y - 1, y + 1))
+                                if need & used or any(ground.get(point) != ground[start] for point in need):
+                                    continue
+                                used.update(need)
+                                break
+                            else:
+                                raise RuntimeError("No isolated flat span with road approaches was found")
+
+                            for (i, j), types in zip(outside, approaches):
+                                for existing_type in types:
+                                    result, error, _, _ = request_command(
+                                        4, (existing_type << 8) | 1, i, j - 1, i, j + 1
+                                    )
+                                    if result != 1:
+                                        raise RuntimeError(f"Could not prepare approach {(i, j)}: {existing_type}/{error}")
+
+                            request_snapshot()
+                            before = {(row.x, row.y): TileRecord.from_buffer_copy(row)
+                                      for row in state.tiles[:state.tile_count] if (row.x, row.y) in outside}
+                            if any(before[point].road_bits != 0x05 or before[point].road_type != 0 or
+                                   (before[point].signal_reserved & 0x0F) != (0x05 if 1 in types else 0)
+                                   for point, types in zip(outside, approaches)):
+                                raise RuntimeError("Approaches must start with perpendicular road and only the specified tram")
+
+                            # A one-tile X road quote adds the inward NE bit on the right
+                            # approach. Flat left-side SW has the same one-piece cost.
+                            quote_result, quote_error, piece_cost, _ = request_command(
+                                4, (road_type << 8) | (1 << 16), *outside[1]
+                            )
+                            if quote_result != 1 or piece_cost <= 0:
+                                raise RuntimeError(f"Could not quote the inward approach piece: {quote_result}/{quote_error}")
+                            _, _, choices = query_bridges(start, end, (road_type << 8) | 1, bridge_generation)
+                            if not choices:
+                                raise RuntimeError("Stock chooser returned no bridge for the road approach fixture")
+                            selected = choices[0]
+                            cash_before = int(state.company_money)
+                            date_before = (state.calendar_year, state.calendar_month, state.calendar_day)
+                            argument = (road_type << 8) | (selected.bridge_type << 1) | 1
+                            result, error, cost, _ = request_command(58, argument, *start, *end)
+                            if (result, error, cost) != (1, 0xFFFF, selected.cost):
+                                raise RuntimeError(f"Approach posts changed bridge completion: {result}/{error}/{cost}")
+                            request_snapshot()
+                            after = {(row.x, row.y): row for row in state.tiles[:state.tile_count]
+                                     if (row.x, row.y) in (*outside, start, end)}
+                            for point, types, inward in zip(outside, approaches, (0x02, 0x08)):
+                                expected = 0x05 | (inward if road_type in types else 0)
+                                expected_tram = (0x05 | (inward if road_type == 1 else 0)) if 1 in types else 0
+                                if (after[point].road_type, after[point].road_bits,
+                                        after[point].signal_reserved & 0x0F) != (0, expected, expected_tram):
+                                    raise RuntimeError(
+                                        f"Bridge approach {point} applied the wrong subtype/direction for {road_type}: "
+                                        f"combined={after[point].road_bits:#x} tram={after[point].signal_reserved & 0x0F:#x}"
+                                    )
+                            if any(after[point].tile_type != 9 for point in (start, end)):
+                                raise RuntimeError("Road approach posts did not preserve the bridge endpoints")
+                            expected_total = selected.cost + sum(road_type in types for types in approaches) * piece_cost
+                            actual_total = cash_before - state.company_money
+                            if (not state.native_paused or actual_total != expected_total or
+                                (state.calendar_year, state.calendar_month, state.calendar_day) != date_before):
+                                raise RuntimeError(f"Bridge + approach cash debit {actual_total}, expected {expected_total}")
+                            print(f"PASS: native bridge road type {road_type} preserves the other subtype; "
+                                  f"bridge={selected.cost}, approach piece={piece_cost}, total={actual_total}")
+
+                        # Raising an outside tile's south corner leaves the bridge head flat.
+                        # Its existing road points SE, but the inward NE bit needs an invalid
+                        # junction on this slope. Use the same road command for the refusal probe.
+                        for x, y in sorted(ground):
+                            if x < 4 or y < 4:
+                                continue
+                            start, end, blocked = (x, y), (x + 5, y), (x + 6, y)
+                            need = {(i, j) for i in range(x, x + 9) for j in range(y - 1, y + 4)}
+                            if need & used or any(ground.get(point) != ground[start] for point in need):
+                                continue
+                            break
+                        else:
+                            raise RuntimeError("No isolated span for a sloped road approach was found")
+                        if request_command(19, 0x102, *blocked)[0] != 1:
+                            raise RuntimeError("Could not raise the outside road's south corner")
+                        if request_command(4, 1, *blocked, blocked[0], blocked[1] + 1)[0] != 1:
+                            raise RuntimeError("Could not lay the outside road away from the span")
+                        request_snapshot()
+                        before = next(TileRecord.from_buffer_copy(row) for row in state.tiles[:state.tile_count]
+                                      if (row.x, row.y) == blocked)
+                        if before.slope != 0x02 or before.road_type != 0 or before.road_bits != 0x04:
+                            raise RuntimeError(f"Outside slope fixture has slope={before.slope}, road={before.road_bits:#x}")
+                        result, error, _, _ = request_command(4, 1 << 16, *blocked)
+                        if result or error in (0, 0xFFFF):
+                            raise RuntimeError("Native road command did not reject the inward bit on the slope")
+                        _, _, choices = query_bridges(start, end, 1, bridge_generation)
+                        if not choices:
+                            raise RuntimeError("Outside slope blocked the bridge chooser itself")
+                        selected = choices[0]
+                        cash_before = int(state.company_money)
+                        result, error, cost, _ = request_command(58, (selected.bridge_type << 1) | 1, *start, *end)
+                        if (result, error, cost) != (1, 0xFFFF, selected.cost):
+                            raise RuntimeError(f"Rejected approach changed bridge completion: {result}/{error}/{cost}")
+                        request_snapshot()
+                        after = {(row.x, row.y): row for row in state.tiles[:state.tile_count]
+                                 if (row.x, row.y) in (blocked, start, end)}
+                        if (tile_record_fields_differ(before, after[blocked]) or
+                            any(after[point].tile_type != 9 for point in (start, end)) or
+                            cash_before - state.company_money != selected.cost):
+                            raise RuntimeError("Rejected slope approach changed its tile, bridge heads, or charged cash")
+                        print("PASS: native slope refusal leaves the approach unchanged and charges only the completed bridge")
+                    return 0
+
+                specs = {}
+                for bridge_type in range(13):
+                    result, year, speed, _ = request_command(59, bridge_type, 0, 0)
+                    if result != 1:
+                        raise RuntimeError(f"Native bridge spec {bridge_type} is absent")
+                    specs[bridge_type] = (year, speed, state.request_width & 0xFFFF, state.request_width >> 16,
+                                          bytes(state.command_error_text))
+
+                with native_pause_scope():
+                    request_snapshot()
+                    before_cash = int(state.company_money)
+                    before_date = (state.calendar_year, state.calendar_month, state.calendar_day)
+                    clear = {(row.x, row.y): TileRecord.from_buffer_copy(row) for row in state.tiles[:state.tile_count]
+                             if row.tile_type == 0 and row.slope == 0 and (row.reserved & 7) in (0, 1)}
+                    for start in sorted(clear, key=lambda point: (point[1], point[0])):
+                        end = (start[0] + 5, start[1])
+                        footprint = [(x, start[1]) for x in range(start[0], end[0] + 1)]
+                        if start[0] < 4 or start[1] < 4 or not all(point in clear for point in footprint):
+                            continue
+                        _, _, rail_choices = query_bridges(start, end, 0, bridge_generation)
+                        if rail_choices:
+                            break
+                    else:
+                        raise RuntimeError("No clear native six-tile rail bridge span was found")
+                    _, road_error, road_choices = query_bridges(start, end, 1, bridge_generation)
+                    expected_types = [index for index, (year, _, minimum, maximum, _) in specs.items()
+                                      if year <= before_date[0] and minimum <= 4 <= maximum]
+                    if [row.bridge_type for row in rail_choices] != expected_types or [
+                        row.bridge_type for row in road_choices
+                    ] != expected_types:
+                        raise RuntimeError(f"Bridge chooser changed native year/length ordering: {expected_types}, road error={road_error}")
+                    if not any(year > before_date[0] for year, *_ in specs.values()) or not any(
+                        maximum < 4 and year <= before_date[0] for year, _, _, maximum, _ in specs.values()
+                    ):
+                        raise RuntimeError("Bridge fixture did not exercise both year and length filters")
+
+                    for transport, choices in ((0, rail_choices), (1, road_choices)):
+                        for row in choices:
+                            _, speed, _, _, name = specs[row.bridge_type]
+                            if (row.cost <= 0 or row.speed != speed or bytes(row.name) != name or
+                                name.decode("utf-8") not in row.display_text.decode("utf-8") or row.flags != 1):
+                                raise RuntimeError("Native bridge chooser lost the selected material, cost or speed")
+                            result, error, cost, _ = request_command(
+                                58, (row.bridge_type << 1) | transport | (1 << 16), *start, *end
+                            )
+                            if (result, error, cost) != (1, 0xFFFF, row.cost):
+                                raise RuntimeError(f"Selected bridge quote differs from chooser: {row.bridge_type}/{result}/{error}/{cost}")
+
+                    result, error, choices = query_bridges(start, (end[0], end[1] + 1), 0, bridge_generation)
+                    if result or error in (0, 0xFFFF) or choices or not bytes(state.command_error_text):
+                        raise RuntimeError("Invalid diagonal bridge did not return a localized native error with zero candidates")
+                    diagonal_error = error
+                    result, error, choices = query_bridges((16, 16), (82, 16), 0, bridge_generation)
+                    if result or error in (0, 0xFFFF, diagonal_error) or choices or not bytes(state.command_error_text):
+                        raise RuntimeError("A span longer than the stock 64-middle-tile limit did not return a native error")
+                    for argument, fence, expected_error in ((0xFF00, bridge_generation, INVALID_REQUEST),
+                                                             (0, 0, BRIDGE_MAP_CHANGED)):
+                        result, error, choices = query_bridges(start, end, argument, fence)
+                        if (result, error, choices) != (0, expected_error, []):
+                            raise RuntimeError("Invalid infrastructure type or unfenced bridge query leaked candidates")
+
+                    request_snapshot()
+                    after = {(row.x, row.y): row for row in state.tiles[:state.tile_count]}
+                    if (not state.native_paused or state.company_money != before_cash or
+                        (state.calendar_year, state.calendar_month, state.calendar_day) != before_date or
+                        any(point not in after or tile_record_fields_differ(clear[point], after[point]) for point in footprint)):
+                        raise RuntimeError("Native bridge candidate/quote requests mutated their paused footprint, cash or clock")
+                print(f"PASS: bridge chooser rows {expected_types} match stock length/year for rail and road, with exact non-mutating selected quotes")
+
+                selected = max(rail_choices, key=lambda row: row.speed)
+                cost_arg = selected.bridge_type << 1
+                if request_command(21, 1, 0, 0)[0] != 1:
+                    raise RuntimeError("Could not repay the fixture's current loan before the affordability check")
+                request_snapshot()
+                cash_before = int(state.company_money)
+                if cash_before >= selected.cost:
+                    raise RuntimeError(f"Fixture company can still afford the selected bridge: cash={cash_before} cost={selected.cost}")
+                if query_bridges(start, end, 0, bridge_generation)[0] != 1:
+                    raise RuntimeError("Native chooser filtered by cash, unlike the classic choice window")
+                result, error, _, _ = request_command(58, cost_arg, *start, *end)
+                if result or error in (0, 0xFFFF) or not bytes(state.command_error_text):
+                    raise RuntimeError("Selected unaffordable bridge build did not return a native error")
+                request_snapshot()
+                if state.company_money != cash_before or any(row.tile_type == 9 and (row.x, row.y) in (start, end)
+                                                             for row in state.tiles[:state.tile_count]):
+                    raise RuntimeError("Rejected bridge purchase changed cash or built one of the bridge heads")
+                if request_command(20, 1, 0, 0)[0] != 1:
+                    raise RuntimeError("Could not fund the selected bridge after the affordability refusal")
+
+                impossible = next(index for index in specs if index not in expected_types)
+                if request_command(58, impossible << 1, *start, *end)[0] != 0:
+                    raise RuntimeError("Selected build accepted a bridge excluded by native year/length")
+                for transport, choices in ((0, rail_choices), (1, road_choices)):
+                    selected = max(choices, key=lambda row: row.speed)
+                    # Demolishing the rail bridge can change the road bridge's clearing cost.
+                    # Reopen the chooser on the actual footprint immediately before purchasing.
+                    result, error, current_choices = query_bridges(start, end, transport, bridge_generation)
+                    current = next((row for row in current_choices if row.bridge_type == selected.bridge_type), None)
+                    if result != 1 or current is None:
+                        raise RuntimeError(
+                            f"Native bridge selection disappeared before build: transport={transport}, "
+                            f"type={selected.bridge_type}, result={result}, error={error}"
+                        )
+                    argument = (selected.bridge_type << 1) | transport
+                    result, error, actual_cost, _ = request_command(58, argument, *start, *end)
+                    if (result, error, actual_cost) != (1, 0xFFFF, current.cost):
+                        raise RuntimeError(
+                            f"Native selected bridge build did not match chosen price: transport={transport}, "
+                            f"type={selected.bridge_type}, initial={selected.cost}, current={current.cost}, "
+                            f"actual={actual_cost}, result={result}, error={error}"
+                        )
+                    print(f"PASS: native bridge transport={transport} type={selected.bridge_type} "
+                          f"initial={selected.cost} current={current.cost} built={actual_cost}")
+                    request_snapshot()
+                    heads = {(row.x, row.y): row for row in state.tiles[:state.tile_count]
+                             if (row.x, row.y) in (start, end)}
+                    if len(heads) != 2 or any(
+                        heads[point].tile_type != 9 or heads[point].parent_id != selected.bridge_type or
+                        ((heads[point].reserved >> 2) & 3) != transport or
+                        heads[point].entity_id != other[1] * state.map_width + other[0]
+                        for point, other in ((start, end), (end, start))
+                    ):
+                        raise RuntimeError("Native selected bridge type/transport was not built at both endpoints")
+                    result, _, replacement_choices = query_bridges(start, end, transport, bridge_generation)
+                    if result != 1 or selected.bridge_type not in {row.bridge_type for row in replacement_choices}:
+                        raise RuntimeError("Classic chooser omitted the existing type before selected replacement validation")
+                    result, error, _, _ = request_command(58, argument, *start, *end)
+                    if result or error in (0, 0xFFFF):
+                        raise RuntimeError("Native selected build did not reject same-type replacement")
+                    if request_command(55, 0, *start, *start)[0] != 1:
+                        raise RuntimeError("Could not clear the native bridge before the next transport fixture")
+                print("PASS: chooser preserves unaffordable rows; selected type, price and reciprocal heads revalidate on actual build")
+
+                editor_result, editor_error, _, _ = request_command(
+                    61, 0, 8, 8, command_width=3,
+                    command_new_game_options={"landscape": 0, "land_generator": 0, "starting_year": 1961}
+                )
+                if editor_result != 1:
+                    raise RuntimeError(f"Could not start the flat Scenario Editor bridge fixture: {editor_result}/{editor_error}")
+                editor_deadline = time.monotonic() + 30
+                while time.monotonic() < editor_deadline:
+                    try:
+                        request_snapshot()
+                    except TimeoutError:
+                        continue
+                    if state.map_generation != bridge_generation and state.native_game_mode == 2:
+                        break
+                    time.sleep(0.05)
+                else:
+                    raise RuntimeError("Scenario Editor did not publish a replacement world for bridge map fencing")
+                editor_generation = int(state.map_generation)
+                editor_start, editor_end = (16, 16), (21, 16)
+                result, error, choices = query_bridges(editor_start, editor_end, 1, bridge_generation)
+                stale_result, stale_error, _, _ = request_command(58, 1, *editor_start, *editor_end,
+                                                                    expected_map_generation=bridge_generation)
+                if (result, error, choices, stale_result, stale_error) != (0, BRIDGE_MAP_CHANGED, [], 0, BRIDGE_MAP_CHANGED):
+                    raise RuntimeError("Bridge chooser or selected build crossed native world generations")
+                result, error, editor_choices = query_bridges(editor_start, editor_end, 1, editor_generation)
+                if result != 1 or any(row.flags != 0 for row in editor_choices):
+                    raise RuntimeError(f"Scenario Editor did not expose cost-hidden native road bridge choices: {result}/{error}")
+                print("PASS: native bridge queries and actions fence replaced maps; Scenario Editor rows hide cost")
+                return 0
 
             def verify_native_quote(kind: int, argument: int, x: int, y: int,
                                     footprint: list[tuple[int, int]], label: str,
@@ -6393,10 +7289,18 @@ RegisterGS(WaypointFixtureInfo());
                 alternate_bridge = None
                 alternate_bridge_cost = 0
                 for start, end in alternate_bridge_candidates[:128]:
+                    transport_argument = available_alternate_rail.type << 8
+                    query_result, _, _, _ = request_command(142, transport_argument, *start, *end,
+                                                             expected_status=26, expected_map_generation=state.map_generation)
+                    if query_result != 1:
+                        continue
+                    chosen = BridgeCandidateRecord.from_buffer_copy(state.bridge_candidates[0])
                     bridge_result, bridge_error, bridge_cost, _ = request_command(
-                        58, available_alternate_rail.type << 8, *start, *end
-                    )  # BuildBridge, rail transport/type 0, selected rail type in bits 8..15.
+                        58, transport_argument | (chosen.bridge_type << 1), *start, *end
+                    )
                     if bridge_result == 1:
+                        if bridge_cost != chosen.cost:
+                            raise RuntimeError("Selected non-base rail bridge build did not match its native chooser price")
                         alternate_bridge = (start, end)
                         alternate_bridge_cost = bridge_cost
                         break
