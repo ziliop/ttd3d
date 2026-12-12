@@ -518,6 +518,28 @@ function Write-WindowsPackageManifest {
     }
 }
 
+function Assert-WindowsPackageManifestHashes {
+    param(
+        [Parameter(Mandatory)][string]$ManifestPath,
+        [Parameter(Mandatory)][hashtable]$VerifiedHashes
+    )
+
+    # Use the staged manifest and the hashes already checked against staged
+    # files. Re-hashing only the archive would miss drift since generation.
+    $manifest = [IO.File]::ReadAllText($ManifestPath) | ConvertFrom-Json
+    $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in $manifest.artifacts) {
+        $file = ([string]$entry.path).Replace('/', '\')
+        if (!$seen.Add($file) -or $file -eq 'TTD3D-package-manifest.json' -or
+            !$VerifiedHashes.ContainsKey($file) -or $VerifiedHashes[$file] -ne [string]$entry.sha256) {
+            throw "Package manifest mismatch for $file."
+        }
+    }
+    if ($seen.Count -eq 0 -or $seen.Count + 1 -ne $VerifiedHashes.Count) {
+        throw "Package manifest does not cover the required files."
+    }
+}
+
 function Get-WindowsPackagePublishRequiredFiles {
     [CmdletBinding()]
     param(

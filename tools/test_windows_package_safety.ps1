@@ -502,6 +502,17 @@ Invoke-Test "Manifest: generates deterministic UTF-8 manifest with relative path
         Assert-True ($publishRequired -contains "Ttd3dGame\Content\Paks\Subdir\chunk0.ucas") "publish requiredFiles must include nested cooked containers"
         $uniquePublish = @($publishRequired | Select-Object -Unique)
         Assert-Equal $publishRequired.Count $uniquePublish.Count "publish requiredFiles must not contain duplicates"
+        $verified = @{}
+        foreach ($file in $publishRequired) {
+            $verified[$file] = Get-FileSha256Hex -Path (Join-Path $archiveDir $file)
+        }
+        Assert-WindowsPackageManifestHashes $manifestPath $verified
+        $chunk = 'Ttd3dGame\Content\Paks\Subdir\chunk0.ucas'
+        [IO.File]::WriteAllText((Join-Path $archiveDir $chunk), 'changed after manifest generation')
+        $verified[$chunk] = Get-FileSha256Hex -Path (Join-Path $archiveDir $chunk)
+        Assert-Throws -Action {
+            Assert-WindowsPackageManifestHashes $manifestPath $verified
+        } -ExpectedPattern 'manifest mismatch' -Message 'a changed container must prevent the runtime swap'
     } finally {
         Remove-ExplicitFixturePaths `
             -TempRoot $tempRoot `

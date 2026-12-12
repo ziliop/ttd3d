@@ -125,6 +125,10 @@ try {
         if ($hashes[$file] -ne $pendingHash) { throw "Windows package validation failed for $file at $next." }
     }
 
+    if ($hashes.ContainsKey('TTD3D-package-manifest.json')) {
+        Assert-WindowsPackageManifestHashes -ManifestPath (Join-Path $next 'TTD3D-package-manifest.json') -VerifiedHashes $hashes
+    }
+
     Remove-PublicationDirectory $previous
     Assert-RuntimeClosed
     if (Test-Path -LiteralPath $runtime) {
