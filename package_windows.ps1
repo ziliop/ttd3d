@@ -1,3 +1,10 @@
+[CmdletBinding()]
+param(
+    [ValidateSet("Development", "Shipping")]
+    [string]$Configuration = "Development",
+    [string]$FixedLauncherPath
+)
+
 $ErrorActionPreference = "Stop"
 
 $workspaceRoot = $PSScriptRoot
@@ -25,18 +32,20 @@ $installedBaseSet = "D:\Program Files\OpenTTD\baseset"
 $archiveBaseRoot = Join-Path $workspaceRoot "build\windows-package"
 $publishRoot = Join-Path $primaryWorkspace "dist"
 $runtime = Join-Path $publishRoot "Windows"
-$configuration = "Development"
-$requiredFiles = @(
-    "Ttd3dGame.exe",
-    "Ttd3dGame\Binaries\Win64\Ttd3dGame.exe",
-    "Ttd3dGame\Content\Paks\Ttd3dGame-Windows.pak",
-    "OpenTTD\openttd.exe"
-)
 
 foreach ($required in @($buildTarget, $runUat, $unrealEditor, $project, $nativeBuild, $packagePublisher, $packageHelpers, $primaryProtocolHeader, $vendorProtocolHeader)) {
     if (-not (Test-Path -LiteralPath $required)) { throw "Required packaging input not found: $required" }
 }
 . $packageHelpers
+
+$approvedFixedLauncher = $null
+if ($Configuration -eq "Shipping") {
+    $approvedFixedLauncher = Assert-ApprovedFixedLauncher -FixedLauncherPath $FixedLauncherPath
+} elseif (-not [string]::IsNullOrWhiteSpace($FixedLauncherPath)) {
+    throw "-FixedLauncherPath is only supported with -Configuration Shipping."
+}
+
+$requiredFiles = Get-WindowsPackageRequiredFiles -Configuration $Configuration
 
 & $packagePublisher -Archive (Join-Path $archiveBaseRoot "Windows") -PublishRoot $publishRoot -RequiredFiles $requiredFiles -RecoverOnly
 
@@ -46,7 +55,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $nativeRuntime "openttd.exe"))) {
     throw "OpenTTD helper build did not produce $(Join-Path $nativeRuntime 'openttd.exe')"
 }
 
-& $buildTarget Ttd3dGame Win64 Development "-Project=$project" -WaitMutex
+& $buildTarget Ttd3dGame Win64 $Configuration "-Project=$project" -WaitMutex
 if ($LASTEXITCODE -ne 0) { throw "Unreal game build failed with exit code $LASTEXITCODE" }
 
 & $buildTarget Ttd3dGameEditor Win64 Development "-Project=$project" -WaitMutex
@@ -57,11 +66,21 @@ $archiveRoot = $archiveStage.StageRoot
 $archive = $archiveStage.Archive
 $nativePackage = $archiveStage.NativePackage
 
-& $runUat BuildCookRun `
-    "-project=$project" -noP4 -platform=Win64 -clientconfig=Development `
-    -noBuild -cook -stage -pak -archive "-archivedirectory=$archiveRoot" `
-    "-unrealexe=$unrealEditor" -utf8output -unattended
+$uatArgs = Get-WindowsPackageUatArguments `
+    -ProjectPath $project `
+    -ArchiveDirectory $archiveRoot `
+    -UnrealEditorPath $unrealEditor `
+    -Configuration $Configuration
+& $runUat @uatArgs
 if ($LASTEXITCODE -ne 0) { throw "Unreal packaging failed with exit code $LASTEXITCODE" }
+
+if ($Configuration -eq "Shipping") {
+    [void](Normalize-ShippingWindowsPackageArchive `
+        -ArchiveBaseRoot $archiveStage.ArchiveBaseRoot `
+        -StageRoot $archiveStage.StageRoot `
+        -ArchiveRoot $archive `
+        -FixedLauncherPath $approvedFixedLauncher.Path)
+}
 
 New-Item -ItemType Directory -Path $nativePackage -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $nativeRuntime "openttd.exe") -Destination $nativePackage -Force
@@ -89,7 +108,7 @@ $manifestResult = Write-WindowsPackageManifest `
     -ArchiveRoot $archive `
     -SourceCommit $sourceCommit `
     -NativeProtocol $nativeProtocol `
-    -Configuration $configuration `
+    -Configuration $Configuration `
     -RequiredFiles $requiredFiles
 $publishRequiredFiles = Get-WindowsPackagePublishRequiredFiles `
     -Manifest $manifestResult.Manifest `
