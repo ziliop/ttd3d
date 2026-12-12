@@ -4,7 +4,7 @@
 
 #include "TtdStableAccessibility.h"
 #include "Async/Async.h"
-#include "Containers/Queue.h"
+#include "Widgets/Accessibility/SlateAccessibleMessageHandler.h"
 #include "GenericPlatform/GenericWindow.h"
 #include "HAL/Event.h"
 #include "Widgets/Accessibility/SlateCoreAccessibleWidgets.h"
@@ -12,11 +12,11 @@
 
 namespace
 {
-class FTtdFakeSlateHandler final : public FGenericAccessibleMessageHandler
+// Use the actual Slate task queue, but never tick or clear the editor widget cache.
+class FTtdFakeSlateHandler final : public FSlateAccessibleMessageHandler
 {
 public:
     const TSharedRef<IAccessibleWidget> Widget = MakeShared<FSlateAccessibleWidget>(TWeakPtr<SWidget>());
-    TQueue<TFunction<void()>, EQueueMode::Mpsc> Tasks;
     FEventRef Queued;
     int32 Activations = 0;
     int32 Deactivations = 0;
@@ -55,25 +55,12 @@ public:
         LastAnnouncement = Announcement;
     }
 
-    virtual void RunInThread(const TFunction<void()>& Function, bool, ENamedThreads::Type) override
+    virtual void RunInThread(const TFunction<void()>& Function, bool bWaitForCompletion, ENamedThreads::Type Thread) override
     {
-        if (IsInGameThread())
+        FSlateAccessibleMessageHandler::RunInThread(Function, bWaitForCompletion, Thread);
+        if (!IsInGameThread())
         {
-            Function();
-        }
-        else
-        {
-            Tasks.Enqueue(Function);
             Queued->Trigger();
-        }
-    }
-
-    void Drain()
-    {
-        TFunction<void()> Task;
-        while (Tasks.Dequeue(Task))
-        {
-            Task();
         }
     }
 };
@@ -90,7 +77,7 @@ bool FTtdStableAccessibilityTest::RunTest(const FString& Parameters)
     Slate->GetAccessibleUserRegistry().RegisterUser(User);
     User->SetFocusedAccessibleWidget(Slate->Widget);
     const TSharedRef<FTtdStableAccessibility> Handler = MakeShared<FTtdStableAccessibility>(
-        Slate, [Slate]() { Slate->Drain(); });
+        Slate, [Slate]() { Slate->ProcessAccessibleTasks(); });
     Handler->GetAccessibleUserRegistry().RegisterUser(MakeShared<FGenericAccessibleUser>(0));
     int32 FocusEvents = 0;
     Handler->SetAccessibleEventDelegate(FGenericAccessibleMessageHandler::FAccessibleEvent::CreateLambda(
@@ -141,6 +128,21 @@ bool FTtdStableAccessibilityTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("No extra activation on reattach"), Slate->Activations, 1);
     TestTrue(TEXT("Original keyboard user retained"), Handler->GetAccessibleUserRegistry().GetUser(0) == User);
     TestTrue(TEXT("Focus retained"), User->GetFocusedAccessibleWidget() == Slate->Widget);
+
+    bool bInline = false;
+    Handler->RunInThread([&bInline]() { bInline = IsInGameThread(); });
+    TestTrue(TEXT("Game thread dispatch remains synchronous"), bInline);
+
+    const TSharedRef<std::atomic_bool> bAsyncRan = MakeShared<std::atomic_bool>(false);
+    TFuture<void> Posted = Async(EAsyncExecution::Thread, [Handler, bAsyncRan]()
+    {
+        Handler->RunInThread([bAsyncRan]() { bAsyncRan->store(IsInGameThread()); }, false);
+    });
+    TestTrue(TEXT("Posting worker returns before drain"), Posted.WaitFor(FTimespan::FromSeconds(3)));
+    TestTrue(TEXT("Nonblocking worker task queued"), Slate->Queued->Wait(3000));
+    TestFalse(TEXT("Worker cannot touch Slate directly"), bAsyncRan->load());
+    Slate->ProcessAccessibleTasks();
+    TestTrue(TEXT("Regular Slate drain runs queued work"), bAsyncRan->load());
 
     const TSharedRef<std::atomic_bool> bExecuted = MakeShared<std::atomic_bool>(false);
     TFuture<void> Query = Async(EAsyncExecution::Thread, [Handler, bExecuted]()
