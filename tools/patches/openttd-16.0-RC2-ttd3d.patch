@@ -1718,10 +1718,10 @@ index 2a2af7cd54f5b219e6de842fbda38df2e52a9b61..8de9eb1c93fd65a7ab228a6f57761564
  #endif /* STATION_GUI_H */
 diff --git a/src/ttd3d_bridge.cpp b/src/ttd3d_bridge.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..2bb2c23ce39f7509cc4466cd7d484fccb45c30df
+index 0000000000000000000000000000000000000000..a2671dafa29eeb24010cd5bd48f65d6aabee1366
 --- /dev/null
 +++ b/src/ttd3d_bridge.cpp
-@@ -0,0 +1,7838 @@
+@@ -0,0 +1,7856 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -2914,6 +2914,16 @@ index 0000000000000000000000000000000000000000..2bb2c23ce39f7509cc4466cd7d484fcc
 +		shared_state->command_extra_error = INVALID_STRING_ID.base();
 +	}
 +	PublishCommandResponse(sequence);
++}
++
++bool RejectPausedLoanCommand(int32_t sequence, Commands command) noexcept
++{
++	if (!_pause_mode.Any() || IsCommandAllowedWhilePaused(command)) return false;
++	const CommandCost result(STR_ERROR_NOT_ALLOWED_WHILE_PAUSED);
++	shared_state->command_error = result.GetErrorMessage().base();
++	SetCommandErrorText(result);
++	PublishCommandResponse(sequence);
++	return true;
 +}
 +
 +bool EnsureMapping() noexcept
@@ -8011,6 +8021,35 @@ index 0000000000000000000000000000000000000000..2bb2c23ce39f7509cc4466cd7d484fcc
 +	PublishCommandResponse(sequence);
 +}
 +
++void ProcessLoanCommand(int32_t request_sequence, Ttd3dBridge::RequestKind kind) noexcept
++{
++	shared_state->command_result = 0;
++	shared_state->command_cost = 0;
++	shared_state->command_error = INVALID_STRING_ID.base();
++	shared_state->command_extra_error = INVALID_STRING_ID.base();
++	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
++	if (_networking && _network_dedicated) {
++		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
++		PublishCommandResponse(request_sequence);
++	} else if (_game_mode != GameMode::Normal || !Company::IsValidID(_local_company) || !Company::IsValidID(_current_company)) {
++		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
++		PublishCommandResponse(request_sequence);
++	} else if (RejectPausedLoanCommand(request_sequence, kind == Ttd3dBridge::RequestKind::IncreaseLoan
++			? Commands::IncreaseLoan : Commands::DecreaseLoan)) {
++		/* The native pause rejection has already been published. */
++	} else {
++		const LoanCommand method = shared_state->request_argument == 0 ? LoanCommand::Interval : LoanCommand::Max;
++		const CommandCost estimate = kind == Ttd3dBridge::RequestKind::IncreaseLoan
++			? Command<Commands::IncreaseLoan>::Do(DoCommandFlag::QueryCost, method, 0)
++			: Command<Commands::DecreaseLoan>::Do(DoCommandFlag::QueryCost, method, 0);
++		PostNativeCommand(request_sequence, estimate, [&](auto callback) {
++			return kind == Ttd3dBridge::RequestKind::IncreaseLoan
++				? Command<Commands::IncreaseLoan>::Post(callback, method, 0)
++				: Command<Commands::DecreaseLoan>::Post(callback, method, 0);
++		});
++	}
++}
++
 +void ProcessRequest() noexcept
 +{
 +	if (!EnsureMapping()) return;
@@ -9460,28 +9499,7 @@ index 0000000000000000000000000000000000000000..2bb2c23ce39f7509cc4466cd7d484fcc
 +			PublishCommandResponse(request_sequence);
 +		}
 +	} else if (kind == Ttd3dBridge::RequestKind::IncreaseLoan || kind == Ttd3dBridge::RequestKind::DecreaseLoan) {
-+		shared_state->command_result = 0;
-+		shared_state->command_cost = 0;
-+		shared_state->command_error = INVALID_STRING_ID.base();
-+		shared_state->command_extra_error = INVALID_STRING_ID.base();
-+		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
-+		if (_networking && _network_dedicated) {
-+			shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
-+			PublishCommandResponse(request_sequence);
-+		} else if (_game_mode != GameMode::Normal || !Company::IsValidID(_local_company) || !Company::IsValidID(_current_company)) {
-+			shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
-+			PublishCommandResponse(request_sequence);
-+		} else {
-+			const LoanCommand method = shared_state->request_argument == 0 ? LoanCommand::Interval : LoanCommand::Max;
-+			const CommandCost estimate = kind == Ttd3dBridge::RequestKind::IncreaseLoan
-+				? Command<Commands::IncreaseLoan>::Do(DoCommandFlag::QueryCost, method, 0)
-+				: Command<Commands::DecreaseLoan>::Do(DoCommandFlag::QueryCost, method, 0);
-+			PostNativeCommand(request_sequence, estimate, [&](auto callback) {
-+				return kind == Ttd3dBridge::RequestKind::IncreaseLoan
-+					? Command<Commands::IncreaseLoan>::Post(callback, method, 0)
-+					: Command<Commands::DecreaseLoan>::Post(callback, method, 0);
-+			});
-+		}
++		ProcessLoanCommand(request_sequence, kind);
 +	} else {
 +		PublishUnavailable(Ttd3dBridge::Status::InvalidRequest, request_sequence);
 +	}
