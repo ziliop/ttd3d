@@ -1525,31 +1525,32 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
     FTtdOpenTTDLoadCheck UpdatedLoadCheck;
     if (NativeOpenTTDClient->TryConsumeFileLoadCheck(UpdatedLoadCheck))
     {
-        if (bNativeFileLoadCheckPending && UpdatedLoadCheck.Name == NativeFileLoadCheckRequestedName &&
-            UpdatedLoadCheck.Directory == NativeFileLoadCheckRequestedDirectory &&
-            UpdatedLoadCheck.FileType == NativeFileLoadCheckRequestedType)
-        {
+        if (NativeFileLoadCheckPolicy.ShouldDisplayResponse(UpdatedLoadCheck.Name, UpdatedLoadCheck.Directory, UpdatedLoadCheck.FileType))
             NativeFileLoadCheck = MoveTemp(UpdatedLoadCheck);
-        }
-        else
+        else if (NativeFileLoadCheckPolicy.ShouldDisplayFailure())
         {
             NativeFileLoadCheck = {};
-            NativeFileLoadCheck.Error = TEXT("The selected file changed while OpenTTD was checking it. Select it again.");
+            NativeFileLoadCheck.Name = NativeFileLoadCheckPolicy.dispatched.name;
+            NativeFileLoadCheck.Directory = NativeFileLoadCheckPolicy.dispatched.directory;
+            NativeFileLoadCheck.FileType = NativeFileLoadCheckPolicy.dispatched.type;
+            NativeFileLoadCheck.Error = TEXT("OpenTTD returned an invalid file check. Select the file again to retry.");
         }
-        bNativeFileLoadCheckPending = false;
+        NativeFileLoadCheckPolicy.Finish();
     }
-    else if (bNativeFileLoadCheckPending && !NativeOpenTTDClient->HasOutstandingRequest())
+    else if (NativeFileLoadCheckPolicy.dispatched.valid && !NativeOpenTTDClient->HasOutstandingRequest())
     {
-        // The bridge clears timed-out or malformed responses. Make that visible
-        // so the file row does not remain in a permanent "checking" state.
-        NativeFileLoadCheck = {};
-        NativeFileLoadCheck.Name = NativeFileLoadCheckRequestedName;
-        NativeFileLoadCheck.Directory = NativeFileLoadCheckRequestedDirectory;
-        NativeFileLoadCheck.FileType = NativeFileLoadCheckRequestedType;
-        NativeFileLoadCheck.Error = TEXT("OpenTTD did not return a file check. Select the file again to retry.");
-        NativeFileLoadCheckRequestedType = UINT8_MAX;
-        bNativeFileLoadCheckPending = false;
+        if (NativeFileLoadCheckPolicy.ShouldDisplayFailure())
+        {
+            NativeFileLoadCheck = {};
+            NativeFileLoadCheck.Name = NativeFileLoadCheckPolicy.dispatched.name;
+            NativeFileLoadCheck.Directory = NativeFileLoadCheckPolicy.dispatched.directory;
+            NativeFileLoadCheck.FileType = NativeFileLoadCheckPolicy.dispatched.type;
+            NativeFileLoadCheck.Error = TEXT("OpenTTD did not return a file check. Select the file again to retry.");
+        }
+        NativeFileLoadCheckPolicy.Finish();
     }
+    if (NativeFileLoadCheckPolicy.ShouldDispatch(!NativeOpenTTDClient->HasOutstandingRequest() && PendingNativeActions.IsEmpty()))
+        DispatchDesiredFileLoadCheck();
 
     FTtdOpenTTDScenarioPreview UpdatedScenarioPreview;
     if (NativeOpenTTDClient->TryConsumeScenarioPreview(UpdatedScenarioPreview))
@@ -8199,24 +8200,43 @@ bool ATtdGameWorldActor::LoadNativeFile(uint8 FileType, int32 Index, bool bEditS
 bool ATtdGameWorldActor::RequestNativeFileLoadCheck(uint8 FileType, int32 Index)
 {
     const TArray<FTtdOpenTTDSavegame>& Files = GetNativeFiles(FileType);
-    if (FileType > 1 || !bNativeOpenTTDViewActive || !NativeOpenTTDClient || !NativeOpenTTDClient->IsConnected() ||
-        NativeOpenTTDClient->HasOutstandingRequest() || !PendingNativeActions.IsEmpty() || !Files.IsValidIndex(Index)) return false;
+    if (FileType > 1 || !bNativeOpenTTDViewActive || !NativeOpenTTDClient || !NativeOpenTTDClient->IsConnected() || !Files.IsValidIndex(Index)) return false;
     const FTtdOpenTTDSavegame& Entry = Files[Index];
-    NativeFileLoadCheckRequestedName = Entry.Name;
-    NativeFileLoadCheckRequestedDirectory = Entry.Directory;
-    NativeFileLoadCheckRequestedType = FileType;
+    NativeFileLoadCheckPolicy.Select(Entry.Name, Entry.Directory, FileType, Index);
     NativeFileLoadCheck = {};
     NativeFileLoadCheck.Name = Entry.Name;
     NativeFileLoadCheck.Directory = Entry.Directory;
     NativeFileLoadCheck.FileType = FileType;
     NativeFileLoadCheck.Error = TEXT("Checking file with OpenTTD…");
-    bNativeFileLoadCheckPending = NativeOpenTTDClient->RequestFileLoadCheck(FileType, Entry.Name, Entry.Directory);
-    if (!bNativeFileLoadCheckPending)
+    if (!NativeFileLoadCheckPolicy.ShouldDispatch(!NativeOpenTTDClient->HasOutstandingRequest() && PendingNativeActions.IsEmpty())) return true;
+    return DispatchDesiredFileLoadCheck();
+}
+
+bool ATtdGameWorldActor::DispatchDesiredFileLoadCheck()
+{
+    if (!NativeOpenTTDClient || !NativeOpenTTDClient->IsConnected() ||
+        !NativeFileLoadCheckPolicy.ShouldDispatch(!NativeOpenTTDClient->HasOutstandingRequest() && PendingNativeActions.IsEmpty())) return false;
+    const auto& Desired = NativeFileLoadCheckPolicy.desired;
+    const TArray<FTtdOpenTTDSavegame>& Files = GetNativeFiles(Desired.type);
+    if (!Files.IsValidIndex(Desired.index) || Files[Desired.index].Name != Desired.name || Files[Desired.index].Directory != Desired.directory)
     {
-        NativeFileLoadCheck.Error = TEXT("OpenTTD is busy. Select the file again to retry its check.");
-        NativeFileLoadCheckRequestedType = UINT8_MAX;
+        InvalidateFileLoadCheck();
+        return false;
     }
-    return bNativeFileLoadCheckPending;
+    if (!NativeOpenTTDClient->RequestFileLoadCheck(Desired.type, Desired.name, Desired.directory))
+    {
+        NativeFileLoadCheck.Error = TEXT("OpenTTD could not check this file. Select it again to retry.");
+        NativeFileLoadCheckPolicy.DispatchFailed();
+        return false;
+    }
+    NativeFileLoadCheckPolicy.DispatchSucceeded();
+    return true;
+}
+
+void ATtdGameWorldActor::InvalidateFileLoadCheck()
+{
+    NativeFileLoadCheckPolicy.Invalidate();
+    NativeFileLoadCheck = {};
 }
 
 bool ATtdGameWorldActor::BuildTrackLine(ttd3d::sim::TileCoord TileA, ttd3d::sim::TileCoord TileB, bool bRemoveMode)

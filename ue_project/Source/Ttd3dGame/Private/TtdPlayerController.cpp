@@ -994,7 +994,10 @@ void ATtdPlayerController::OpenNativeSaveLoadDialog(bool bSaving)
     NativeFileDialogKind = bSaving && WorldActor && !WorldActor->GetNativeOpenTTDSnapshot().bCompanyValid ? 1 : 0;
     bShowGameMenu = false;
     bShowNativeSaveLoadWindow = true;
-    if (ATtdGameWorldActor* MutableWorldActor = GetWorldActor()) MutableWorldActor->RequestNativeFileList(NativeFileDialogKind);
+    if (ATtdGameWorldActor* MutableWorldActor = GetWorldActor()) {
+        MutableWorldActor->InvalidateFileLoadCheck();
+        MutableWorldActor->RequestNativeFileList(NativeFileDialogKind);
+    }
 }
 
 void ATtdPlayerController::OpenNativeHeightmapSaveDialog()
@@ -1008,7 +1011,10 @@ void ATtdPlayerController::OpenNativeHeightmapSaveDialog()
     bNativeSaveLoadDialogForSaving = true;
     bShowGameMenu = false;
     bShowNativeSaveLoadWindow = true;
-    if (ATtdGameWorldActor* MutableWorldActor = GetWorldActor()) MutableWorldActor->RequestNativeFileList(2);
+    if (ATtdGameWorldActor* MutableWorldActor = GetWorldActor()) {
+        MutableWorldActor->InvalidateFileLoadCheck();
+        MutableWorldActor->RequestNativeFileList(2);
+    }
 }
 
 void ATtdPlayerController::OpenNativeFileDialog(uint8 FileType, bool bEditScenario)
@@ -1022,7 +1028,10 @@ void ATtdPlayerController::OpenNativeFileDialog(uint8 FileType, bool bEditScenar
     bNativeSaveLoadDialogForSaving = false;
     bShowGameMenu = false;
     bShowNativeSaveLoadWindow = true;
-    if (ATtdGameWorldActor* WorldActor = GetWorldActor()) WorldActor->RequestNativeFileList(FileType);
+    if (ATtdGameWorldActor* WorldActor = GetWorldActor()) {
+        WorldActor->InvalidateFileLoadCheck();
+        WorldActor->RequestNativeFileList(FileType);
+    }
 }
 
 void ATtdPlayerController::SetNativeOpenTTDViewportMode(bool bEnabled)
@@ -2524,6 +2533,7 @@ void ATtdPlayerController::HandleOpenTtdHotkeys()
                     return true;
                 case ttd3d::presentation::NativeHotkeyAction::CloseSaveLoadWindow:
                     bShowNativeSaveLoadWindow = false;
+                    if (ATtdGameWorldActor* WA = GetWorldActor()) WA->InvalidateFileLoadCheck();
                     return true;
                 case ttd3d::presentation::NativeHotkeyAction::CloseOptionsWindow:
                     bShowOptionsWindow = false;
