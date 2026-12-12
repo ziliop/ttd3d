@@ -18,6 +18,14 @@ REQUIRED = {
     "openttd/openttd.exe",
 }
 
+SHIPPING_REQUIRED = {
+    "ttd3dgame/content/paks/global.ucas",
+    "ttd3dgame/content/paks/global.utoc",
+    "ttd3dgame/content/paks/ttd3dgame-windows.pak",
+    "ttd3dgame/content/paks/ttd3dgame-windows.ucas",
+    "ttd3dgame/content/paks/ttd3dgame-windows.utoc",
+}
+
 
 def _components(raw: str) -> list[str] | None:
     """Return normalized components or None if the path is unsafe.
@@ -131,7 +139,12 @@ def verify(package_dir: Path, expected_protocol: int | None = None) -> list[str]
         if actual.lower() != digest.lower():
             errors.append(f"hash mismatch for {path}: expected {digest}, got {actual}")
 
-    for req in REQUIRED:
+    required = set(REQUIRED)
+    configuration = data.get("configuration")
+    if isinstance(configuration, str) and configuration.strip().lower() == "shipping":
+        required |= SHIPPING_REQUIRED
+
+    for req in sorted(required):
         if req not in seen:
             errors.append(f"missing required artifact: {req}")
 
