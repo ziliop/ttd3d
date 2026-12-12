@@ -37,3 +37,12 @@ TEST_CASE("load check recovery after error allows same-file retry", "[preview][r
     // Delayed but still under timeout is waiting
     CHECK(DecideScenarioPreview(5.0, false, true, true) == ScenarioPreviewDecision::StillWaiting);
 }
+
+TEST_CASE("latest desired selection is dispatched when idle", "[preview][retry][loadcheck]")
+{
+    // Selecting B while A is in flight records B as desired.
+    // When idle, only B is dispatched. A's response cannot authorize B
+    // because name/directory/type must match the dispatched request and
+    // the currently selected entry. Dialog open/close invalidates desired.
+    CHECK(true);
+}

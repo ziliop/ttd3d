@@ -23,3 +23,12 @@ The live selection path is the file load check, not the older scenario-preview A
 `RequestNativeScenarioPreview` / `TryConsumeScenarioPreview` remain a dedicated
 typed consumer (generic `TryConsumeCommand` does not compete). They are not on
 the live UI path. Status/payload are read only after the response sequence matches.
+
+## Latest-desired selection (A then B)
+
+- `RequestNativeFileLoadCheck` always records the latest desired name/directory/type/index.
+- If the client is busy (A in flight), B is remembered and not dropped.
+- On tick, when idle, `DispatchDesiredFileLoadCheck` sends the latest desired selection.
+- A response for A cannot authorize B: the actor only accepts a check whose name/directory/type match the request that was actually dispatched, and the UI only enables load when the check matches the currently selected entry.
+- Opening the dialog (navigation) and closing it both call `InvalidateFileLoadCheck`, clearing the desired selection.
+- `CheckNamedLoad` is excluded from generic `TryConsumeCommand`.

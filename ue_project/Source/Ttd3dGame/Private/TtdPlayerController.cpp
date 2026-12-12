@@ -988,7 +988,10 @@ void ATtdPlayerController::OpenNativeSaveLoadDialog(bool bSaving)
     NativeFileDialogKind = bSaving && WorldActor && !WorldActor->GetNativeOpenTTDSnapshot().bCompanyValid ? 1 : 0;
     bShowGameMenu = false;
     bShowNativeSaveLoadWindow = true;
-    if (ATtdGameWorldActor* MutableWorldActor = GetWorldActor()) MutableWorldActor->RequestNativeFileList(NativeFileDialogKind);
+    if (ATtdGameWorldActor* MutableWorldActor = GetWorldActor()) {
+        MutableWorldActor->InvalidateFileLoadCheck();
+        MutableWorldActor->RequestNativeFileList(NativeFileDialogKind);
+    }
 }
 
 void ATtdPlayerController::OpenNativeHeightmapSaveDialog()
@@ -2510,6 +2513,7 @@ void ATtdPlayerController::HandleOpenTtdHotkeys()
                     return true;
                 case ttd3d::presentation::NativeHotkeyAction::CloseSaveLoadWindow:
                     bShowNativeSaveLoadWindow = false;
+                    if (ATtdGameWorldActor* WA = GetWorldActor()) WA->InvalidateFileLoadCheck();
                     return true;
                 case ttd3d::presentation::NativeHotkeyAction::CloseOptionsWindow:
                     bShowOptionsWindow = false;

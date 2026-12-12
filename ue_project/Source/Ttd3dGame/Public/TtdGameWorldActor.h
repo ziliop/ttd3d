@@ -390,6 +390,8 @@ public:
     const FString& GetNativeScenarioPreviewPath() const { return NativeScenarioPreviewPath; }
     bool IsNativeScenarioPreviewPending() const { return bNativeScenarioPreviewPending; }
     bool RequestNativeFileLoadCheck(uint8 FileType, int32 Index);
+    bool DispatchDesiredFileLoadCheck();
+    void InvalidateFileLoadCheck();
     const FTtdOpenTTDLoadCheck& GetNativeFileLoadCheck() const { return NativeFileLoadCheck; }
     bool BrowseNativeFileDirectory(uint8 FileType, int32 Index);
     bool SaveNativeSavegame(const FString& Name);
@@ -730,6 +732,13 @@ private:
     FString NativeFileLoadCheckRequestedDirectory;
     uint8 NativeFileLoadCheckRequestedType = UINT8_MAX;
     bool bNativeFileLoadCheckPending = false;
+    // Latest desired selection. Dispatched when the client is idle.
+    // Cleared on dialog close / navigation so a stale A cannot authorize B.
+    FString NativeFileLoadCheckDesiredName;
+    FString NativeFileLoadCheckDesiredDirectory;
+    uint8 NativeFileLoadCheckDesiredType = UINT8_MAX;
+    int32 NativeFileLoadCheckDesiredIndex = -1;
+    bool bNativeFileLoadCheckDesiredValid = false;
     uint32 NativeFileOffsets[3]{};
     FString NativeFileDirectories[3];
     uint32 NativeFileTotalCounts[3]{};

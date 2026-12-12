@@ -3136,6 +3136,7 @@ bool FTtdOpenTTDClient::TryConsumeCommand(FTtdOpenTTDCommandResult& OutResult)
 		OutstandingKind == Ttd3dBridge::RequestKind::QueryVehicleService ||
 		OutstandingKind == Ttd3dBridge::RequestKind::QueryBridgeCandidates ||
 		OutstandingKind == Ttd3dBridge::RequestKind::PreviewScenario ||
+		OutstandingKind == Ttd3dBridge::RequestKind::CheckNamedLoad ||
 		OutstandingKind == Ttd3dBridge::RequestKind::RegionSnapshot ||
 		OutstandingKind == Ttd3dBridge::RequestKind::FleetSnapshot)
 	{
