@@ -12,6 +12,7 @@ namespace ttd3d::presentation {
 struct NativeWaterTopologySample {
     bool present = false;
     std::uint8_t tile_type = 7;
+    std::uint8_t reserved = 0;
 };
 
 /** Fixed 6x6 neighborhood; callers perform no more than 36 topology probes. */
@@ -23,6 +24,30 @@ using NativeWaterCornerTopology = std::array<NativeWaterTopologySample, 36>;
     const std::uint8_t water_tile_type = reserved & 0x07u;
     // Clear, coast and rocky sea tiles. Locks and depots keep their own color.
     return water_tile_type == 0u || water_tile_type == 1u || water_tile_type == 4u || water_tile_type == 5u;
+}
+
+/** Natural river water excludes canals, locks and depots. */
+[[nodiscard]] inline bool IsNativeEligibleRiverWater(std::uint8_t tile_type, std::uint8_t reserved) noexcept {
+    if (tile_type != 6 || ((reserved >> 3u) & 0x03u) != 2u) return false;
+    const std::uint8_t water_tile_type = reserved & 0x07u;
+    return water_tile_type == 0u || water_tile_type == 1u || water_tile_type == 4u || water_tile_type == 5u;
+}
+
+/** River fraction among natural water tiles touching this corner. */
+[[nodiscard]] inline float NativeRiverCornerWeight(const NativeWaterCornerTopology& topology) noexcept {
+    int rivers = 0;
+    int natural_water = 0;
+    for (const std::size_t index : {std::size_t{14}, std::size_t{15}, std::size_t{20}, std::size_t{21}}) {
+        const auto& sample = topology[index];
+        if (!sample.present) continue;
+        if (IsNativeEligibleRiverWater(sample.tile_type, sample.reserved)) {
+            ++rivers;
+            ++natural_water;
+        } else if (IsNativeEligibleSeaWater(sample.tile_type, sample.reserved)) {
+            ++natural_water;
+        }
+    }
+    return natural_water > 0 ? static_cast<float>(rivers) / static_cast<float>(natural_water) : 0.0f;
 }
 
 /**

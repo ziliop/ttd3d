@@ -5579,7 +5579,7 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
     TMap<FIntPoint, FLinearColor> GroundColorByTile;
     TMap<FIntPoint, uint8> TileTypeByTile;
     TMap<FIntPoint, const Ttd3dBridge::TileRecord*> NativeTileByCoordinate;
-    TMap<FIntPoint, FLinearColor> NativeSeaCornerColorByCoordinate;
+    TMap<FIntPoint, FLinearColor> NativeWaterCornerColorByCoordinate;
     GroundColorByTile.Reserve(NativeOpenTTDSnapshot.Tiles.Num());
     TileTypeByTile.Reserve(NativeOpenTTDSnapshot.Tiles.Num());
     NativeTileByCoordinate.Reserve(NativeOpenTTDSnapshot.Tiles.Num());
@@ -5616,10 +5616,10 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
         }
         return Samples > 0 ? ColorSum / static_cast<float>(Samples) : FallbackColor;
     };
-    auto NativeSeaCornerColor = [&NativeTileByCoordinate, &NativeSeaCornerColorByCoordinate](int32 CornerX, int32 CornerY)
+    auto NativeWaterCornerColor = [&NativeTileByCoordinate, &NativeWaterCornerColorByCoordinate](int32 CornerX, int32 CornerY)
     {
         const FIntPoint Corner(CornerX, CornerY);
-        if (const FLinearColor* Cached = NativeSeaCornerColorByCoordinate.Find(Corner)) return *Cached;
+        if (const FLinearColor* Cached = NativeWaterCornerColorByCoordinate.Find(Corner)) return *Cached;
 
         ttd3d::presentation::NativeWaterCornerTopology Topology{};
         std::size_t SampleIndex = 0;
@@ -5630,15 +5630,20 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
                 const Ttd3dBridge::TileRecord* const* Sample = NativeTileByCoordinate.Find(
                     FIntPoint(CornerX + OffsetX, CornerY + OffsetY));
                 if (Sample == nullptr) continue;
-                Topology[SampleIndex] = {true, (*Sample)->tile_type};
+                Topology[SampleIndex] = {true, (*Sample)->tile_type, (*Sample)->reserved};
             }
         }
         const float Influence = ttd3d::presentation::NativeSeaShoreInfluence(Topology);
         // A restrained teal shallowing tint; topology only controls its blend.
         const FLinearColor ShallowSea(0.055f, 0.205f, 0.30f, 1.0f);
         const FLinearColor DeepSea(0.035f, 0.16f, 0.32f, 1.0f);
-        const FLinearColor Color = FMath::Lerp(DeepSea, ShallowSea, Influence * 0.55f);
-        NativeSeaCornerColorByCoordinate.Add(Corner, Color);
+        const FLinearColor SeaColor = FMath::Lerp(DeepSea, ShallowSea, Influence * 0.55f);
+        const FLinearColor DeepRiver(0.035f, 0.165f, 0.205f, 1.0f);
+        const FLinearColor ShallowRiver(0.085f, 0.29f, 0.30f, 1.0f);
+        const FLinearColor RiverColor = FMath::Lerp(DeepRiver, ShallowRiver, Influence);
+        const FLinearColor Color = FMath::Lerp(SeaColor, RiverColor,
+            ttd3d::presentation::NativeRiverCornerWeight(Topology));
+        NativeWaterCornerColorByCoordinate.Add(Corner, Color);
         return Color;
     };
     for (const Ttd3dBridge::TileRecord& Tile : NativeOpenTTDSnapshot.Tiles)
@@ -5696,15 +5701,16 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
             ? BlendedTerrainCornerColor(Tile.x + 1, Tile.y + 1, GroundColor) : GroundColor;
         const FLinearColor EastColor = bBlendGroundTint && !bInAuthorityZone && !bTownCatchmentVisible
             ? BlendedTerrainCornerColor(Tile.x, Tile.y + 1, GroundColor) : GroundColor;
-        const bool bEligibleSeaWater = ttd3d::presentation::IsNativeEligibleSeaWater(Tile.tile_type, Tile.reserved);
-        const bool bTintSeaCorners = bEligibleSeaWater && !bInAuthorityZone && !bTownCatchmentVisible && !bWaypointCatchmentVisible;
-        const FLinearColor NorthSurfaceColor = bTintSeaCorners ? NativeSeaCornerColor(Tile.x, Tile.y)
+        const bool bEligibleNaturalWater = ttd3d::presentation::IsNativeEligibleSeaWater(Tile.tile_type, Tile.reserved) ||
+            ttd3d::presentation::IsNativeEligibleRiverWater(Tile.tile_type, Tile.reserved);
+        const bool bTintWaterCorners = bEligibleNaturalWater && !bInAuthorityZone && !bTownCatchmentVisible && !bWaypointCatchmentVisible;
+        const FLinearColor NorthSurfaceColor = bTintWaterCorners ? NativeWaterCornerColor(Tile.x, Tile.y)
             : (Tile.tile_type == 6 ? GroundColor : NorthColor);
-        const FLinearColor WestSurfaceColor = bTintSeaCorners ? NativeSeaCornerColor(Tile.x + 1, Tile.y)
+        const FLinearColor WestSurfaceColor = bTintWaterCorners ? NativeWaterCornerColor(Tile.x + 1, Tile.y)
             : (Tile.tile_type == 6 ? GroundColor : WestColor);
-        const FLinearColor SouthSurfaceColor = bTintSeaCorners ? NativeSeaCornerColor(Tile.x + 1, Tile.y + 1)
+        const FLinearColor SouthSurfaceColor = bTintWaterCorners ? NativeWaterCornerColor(Tile.x + 1, Tile.y + 1)
             : (Tile.tile_type == 6 ? GroundColor : SouthColor);
-        const FLinearColor EastSurfaceColor = bTintSeaCorners ? NativeSeaCornerColor(Tile.x, Tile.y + 1)
+        const FLinearColor EastSurfaceColor = bTintWaterCorners ? NativeWaterCornerColor(Tile.x, Tile.y + 1)
             : (Tile.tile_type == 6 ? GroundColor : EastColor);
         ttd3d::presentation::MeshData& SurfaceMesh = Tile.tile_type == 6 ? NativeWaterMesh : NativeTerrainMesh;
         AppendNativeTriangle(SurfaceMesh, North, West, South,
