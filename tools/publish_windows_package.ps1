@@ -106,22 +106,22 @@ try {
         if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
             throw "The staged Windows package is missing $source."
         }
-        $hashes[$file] = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
+        $hashes[$file] = Get-FileSha256Hex -Path $source
     }
 
     Remove-PublicationDirectory $next
     Copy-PublicationFiles $archive $next @('/XJ', '/XD', 'Saved', '/XF', 'openttd.cfg', 'private.cfg', 'secrets.cfg', 'windows.cfg')
     if (Test-Path -LiteralPath $runtime) {
         # Carry forward local saves and config, including junctions. Only the
-        # new archive supplies cooked containers and executable runtime files.
+        # new archive supplies cooked containers, executables, and the package manifest.
         Copy-PublicationFiles $runtime $next @(
             '/XC', '/XN', '/XO', '/SL', '/SJ', '/XF',
             '*.ucas', '*.utoc', '*.pak', '*.sig', '*.exe', '*.dll', '*.pdb', '*.target', '*.modules',
-            'Manifest_*_Win64.txt'
+            'Manifest_*_Win64.txt', 'TTD3D-package-manifest.json'
         )
     }
     foreach ($file in $requiredFiles) {
-        $pendingHash = (Get-FileHash -LiteralPath (Join-Path $next $file) -Algorithm SHA256).Hash
+        $pendingHash = Get-FileSha256Hex -Path (Join-Path $next $file)
         if ($hashes[$file] -ne $pendingHash) { throw "Windows package validation failed for $file at $next." }
     }
 

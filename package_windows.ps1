@@ -18,11 +18,14 @@ $project = Join-Path $workspaceRoot "ue_project\Ttd3dGame.uproject"
 $nativeBuild = Join-Path $workspaceRoot "tools\build_openttd_windows.ps1"
 $packagePublisher = Join-Path $workspaceRoot "tools\publish_windows_package.ps1"
 $packageHelpers = Join-Path $workspaceRoot "tools\windows_package_helpers.ps1"
+$primaryProtocolHeader = Join-Path $workspaceRoot "src\ttd3d_bridge_protocol.h"
+$vendorProtocolHeader = Join-Path $workspaceRoot "third_party\openttd\src\ttd3d_bridge_protocol.h"
 $nativeRuntime = Join-Path $workspaceRoot "build\openttd-runtime\Release"
 $installedBaseSet = "D:\Program Files\OpenTTD\baseset"
 $archiveBaseRoot = Join-Path $workspaceRoot "build\windows-package"
 $publishRoot = Join-Path $primaryWorkspace "dist"
 $runtime = Join-Path $publishRoot "Windows"
+$configuration = "Development"
 $requiredFiles = @(
     "Ttd3dGame.exe",
     "Ttd3dGame\Binaries\Win64\Ttd3dGame.exe",
@@ -30,7 +33,7 @@ $requiredFiles = @(
     "OpenTTD\openttd.exe"
 )
 
-foreach ($required in @($buildTarget, $runUat, $unrealEditor, $project, $nativeBuild, $packagePublisher, $packageHelpers)) {
+foreach ($required in @($buildTarget, $runUat, $unrealEditor, $project, $nativeBuild, $packagePublisher, $packageHelpers, $primaryProtocolHeader, $vendorProtocolHeader)) {
     if (-not (Test-Path -LiteralPath $required)) { throw "Required packaging input not found: $required" }
 }
 . $packageHelpers
@@ -78,6 +81,20 @@ if (Test-Path -LiteralPath $installedBaseSet) {
     Write-Warning "No local OpenTTD base set found at $installedBaseSet. The packaged helper will need base-set files from its normal user data path."
 }
 
-& $packagePublisher -Archive $archive -PublishRoot $publishRoot -RequiredFiles $requiredFiles
+$nativeProtocol = Get-NativeBridgeProtocolVersion `
+    -PrimaryHeaderPath $primaryProtocolHeader `
+    -VendorHeaderPath $vendorProtocolHeader
+$sourceCommit = Get-PackageSourceCommit -WorkspaceRoot $workspaceRoot
+$manifestResult = Write-WindowsPackageManifest `
+    -ArchiveRoot $archive `
+    -SourceCommit $sourceCommit `
+    -NativeProtocol $nativeProtocol `
+    -Configuration $configuration `
+    -RequiredFiles $requiredFiles
+$publishRequiredFiles = Get-WindowsPackagePublishRequiredFiles `
+    -Manifest $manifestResult.Manifest `
+    -ManifestRelativePath $manifestResult.RelativePath
+
+& $packagePublisher -Archive $archive -PublishRoot $publishRoot -RequiredFiles $publishRequiredFiles
 Write-Host "Launch the Windows package from $(Join-Path $runtime 'Ttd3dGame.exe')"
 exit 0
