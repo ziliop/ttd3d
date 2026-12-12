@@ -1,6 +1,7 @@
 #include "TtdOpenTTDClient.h"
 #include "Containers/StringConv.h"
 #include "presentation_3d/NativeHeightmapOptions.hpp"
+#include "presentation_3d/ScenarioPreviewDecision.hpp"
 
 #include <atomic>
 #include <cstring>
@@ -2916,25 +2917,41 @@ bool FTtdOpenTTDClient::TryConsumeScenarioPreview(FTtdOpenTTDScenarioPreview& Ou
 #else
 	if (SharedState == nullptr || OutstandingSequence == 0 || OutstandingKind != Ttd3dBridge::RequestKind::PreviewScenario) return false;
 	if (!IsConnected()) { Disconnect(); return false; }
+
+	auto FinishTerminal = [&](const TCHAR* Error) {
+		OutPreview = {};
+		OutPreview.bValid = false;
+		OutPreview.Error = Error;
+		OutstandingSequence = 0;
+		OutstandingKind = Ttd3dBridge::RequestKind::None;
+		OutstandingSinceSeconds = 0.0;
+		ReleaseRequestMutex();
+		return true; // terminal: actor clears pending so retry is possible
+	};
+
 	const int32 ResponseSequence = std::atomic_ref<int32>(SharedState->response_sequence).load(std::memory_order_acquire);
-	if (ResponseSequence != OutstandingSequence) {
-		if (FPlatformTime::Seconds() - OutstandingSinceSeconds > 10.0) {
-			OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None;
-			OutstandingSinceSeconds = 0.0; ReleaseRequestMutex();
-		}
-		return false;
+	const bool bResponseMatches = ResponseSequence == OutstandingSequence;
+	const bool bStatusOk = SharedState->status == static_cast<uint32>(Ttd3dBridge::Status::ScenarioPreviewReady);
+	const char* ErrorEnd = bResponseMatches
+		? static_cast<const char*>(std::memchr(SharedState->scenario_preview_error, '\0', sizeof(SharedState->scenario_preview_error)))
+		: nullptr;
+	const bool bStringOk = ErrorEnd != nullptr;
+	const double Elapsed = FPlatformTime::Seconds() - OutstandingSinceSeconds;
+	using ttd3d::presentation::DecideScenarioPreview;
+	using ttd3d::presentation::ScenarioPreviewDecision;
+	switch (DecideScenarioPreview(Elapsed, bResponseMatches, bStatusOk, bStringOk)) {
+		case ScenarioPreviewDecision::StillWaiting:
+			return false;
+		case ScenarioPreviewDecision::TerminalTimeout:
+			return FinishTerminal(TEXT("Scenario preview timed out. Select the scenario again to retry."));
+		case ScenarioPreviewDecision::TerminalInvalid:
+			return FinishTerminal(TEXT("Scenario preview returned an invalid status. Select the scenario again to retry."));
+		case ScenarioPreviewDecision::TerminalMalformed:
+			return FinishTerminal(TEXT("Scenario preview response was malformed. Select the scenario again to retry."));
+		case ScenarioPreviewDecision::Ready:
+			break;
 	}
-	if (SharedState->status != static_cast<uint32>(Ttd3dBridge::Status::ScenarioPreviewReady)) {
-		OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None;
-		OutstandingSinceSeconds = 0.0; ReleaseRequestMutex();
-		return false;
-	}
-	const char* ErrorEnd = static_cast<const char*>(std::memchr(SharedState->scenario_preview_error, '\0', sizeof(SharedState->scenario_preview_error)));
-	if (ErrorEnd == nullptr) {
-		OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None;
-		OutstandingSinceSeconds = 0.0; ReleaseRequestMutex();
-		return false;
-	}
+	OutPreview = {};
 	OutPreview.bValid = SharedState->scenario_preview_valid != 0;
 	OutPreview.bCheckable = SharedState->scenario_preview_checkable != 0;
 	OutPreview.MapWidth = SharedState->scenario_preview_map_width;
@@ -3116,6 +3133,7 @@ bool FTtdOpenTTDClient::TryConsumeCommand(FTtdOpenTTDCommandResult& OutResult)
 	if (SharedState == nullptr || OutstandingSequence == 0 ||
 		OutstandingKind == Ttd3dBridge::RequestKind::QueryVehicleService ||
 		OutstandingKind == Ttd3dBridge::RequestKind::QueryBridgeCandidates ||
+		OutstandingKind == Ttd3dBridge::RequestKind::PreviewScenario ||
 		OutstandingKind == Ttd3dBridge::RequestKind::RegionSnapshot ||
 		OutstandingKind == Ttd3dBridge::RequestKind::FleetSnapshot)
 	{
