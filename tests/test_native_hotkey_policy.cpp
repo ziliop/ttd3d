@@ -358,3 +358,34 @@ TEST_CASE("Slate-handled Esc consumption fence prevents double-fire and never st
     CHECK_FALSE(fence.IsEscapeConsumedBySlate());
     CHECK_FALSE(fence.ConsumeEscapeFenceForTick());
 }
+
+TEST_CASE("Native F4 and F8 open map and finances with stock gates", "[presentation_3d][hotkeys]") {
+    const auto company = MakeNormalCompanyContext();
+    const auto spectator = MakeSpectatorContext();
+    const auto editor = MakeEditorContext();
+    const auto menu = MakeMainMenuContext();
+    for (const auto& ctx : {company, spectator}) {
+        CHECK(ResolveNativeHotkey(ctx, NativeHotkeyKey::F4, {}) == NativeHotkeyAction::OpenMapWindow);
+        CHECK(ResolveNativeHotkey(ctx, NativeHotkeyKey::M, {}) == NativeHotkeyAction::ToggleMapWindow);
+    }
+    CHECK(ResolveNativeHotkey(editor, NativeHotkeyKey::F4, {}) == NativeHotkeyAction::None);
+    CHECK(ResolveNativeHotkey(editor, NativeHotkeyKey::M, {}) == NativeHotkeyAction::ToggleMapWindow);
+    CHECK(ResolveNativeHotkey(company, NativeHotkeyKey::F8, {}) == NativeHotkeyAction::OpenFinancesWindow);
+    CHECK(ResolveNativeHotkey(spectator, NativeHotkeyKey::F8, {}) == NativeHotkeyAction::None);
+    CHECK(ResolveNativeHotkey(editor, NativeHotkeyKey::F8, {}) == NativeHotkeyAction::None);
+    CHECK(ResolveNativeHotkey(menu, NativeHotkeyKey::F4, {}) == NativeHotkeyAction::None);
+    CHECK(ResolveNativeHotkey(menu, NativeHotkeyKey::F8, {}) == NativeHotkeyAction::None);
+    for (const auto key : {NativeHotkeyKey::F4, NativeHotkeyKey::F8}) {
+        for (const auto modifiers : {NativeHotkeyModifiers{true, false, false, false}, NativeHotkeyModifiers{false, true, false, false}, NativeHotkeyModifiers{false, false, true, false}, NativeHotkeyModifiers{false, false, false, true}})
+            CHECK(ResolveNativeHotkey(company, key, modifiers) == NativeHotkeyAction::None);
+        auto blocked = company;
+        blocked.text_entry_focused = true;
+        CHECK(ResolveNativeHotkey(blocked, key, {}) == NativeHotkeyAction::None);
+        blocked = company;
+        blocked.active_slate_modal_window = true;
+        CHECK(ResolveNativeHotkey(blocked, key, {}) == NativeHotkeyAction::None);
+        blocked = company;
+        blocked.game_menu_open = true;
+        CHECK(ResolveNativeHotkey(blocked, key, {}) == NativeHotkeyAction::None);
+    }
+}

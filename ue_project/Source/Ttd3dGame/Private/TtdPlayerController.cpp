@@ -2413,6 +2413,14 @@ void ATtdPlayerController::HandleOpenTtdHotkeys()
                 case ttd3d::presentation::NativeHotkeyAction::TogglePause:
                     NativeWorld->RequestNativePause(!NativeWorld->GetNativeOpenTTDSnapshot().bPaused);
                     return true;
+                case ttd3d::presentation::NativeHotkeyAction::OpenFinancesWindow:
+                    bShowFinancesWindow = true;
+                    return true;
+                case ttd3d::presentation::NativeHotkeyAction::OpenMapWindow:
+                    bShowNativeMapWindow = true;
+                    if (NativeWorld->GetNativeOpenTTDSnapshot().MapOverview.IsEmpty())
+                        NativeWorld->RequestNativeMapOverview();
+                    return true;
                 case ttd3d::presentation::NativeHotkeyAction::ToggleMapWindow:
                     bShowNativeMapWindow = !bShowNativeMapWindow;
                     if (bShowNativeMapWindow && NativeWorld->GetNativeOpenTTDSnapshot().MapOverview.IsEmpty())
@@ -2557,6 +2565,8 @@ void ATtdPlayerController::HandleOpenTtdHotkeys()
         ExecuteHotkey(EKeys::Escape, PolicyKey::Escape);
         ExecuteHotkey(EKeys::C, PolicyKey::C);
         ExecuteHotkey(EKeys::SpaceBar, PolicyKey::Space);
+        ExecuteHotkey(EKeys::F4, PolicyKey::F4);
+        ExecuteHotkey(EKeys::F8, PolicyKey::F8);
         if (!ExecuteHotkey(EKeys::F1, PolicyKey::F1))
             ExecuteHotkey(EKeys::Pause, PolicyKey::Pause);
         return;

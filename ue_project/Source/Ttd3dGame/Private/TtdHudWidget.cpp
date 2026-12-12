@@ -4184,7 +4184,7 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
                     if (ATtdPlayerController* PC = OwnerController.Get()) PC->bShowFinancesWindow = !PC->bShowFinancesWindow;
                     return FReply::Handled();
                 })
-                [ SNew(STextBlock).Text(FText::FromString(TEXT("Company Finances (F)"))) ]
+                [ SNew(STextBlock).Text(FText::FromString(TEXT("Company Finances (F8)"))) ]
             ]
             + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right).Padding(0.0f, 3.0f)
             [
@@ -4217,7 +4217,7 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
                     }
                     return FReply::Handled();
                 })
-                [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(PC && PC->bShowNativeMapWindow ? TEXT("Hide Map (M)") : TEXT("Small Map (M)")); }) ]
+                [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(PC && PC->bShowNativeMapWindow ? TEXT("Hide Map (M)") : TEXT("Small Map (M/F4)")); }) ]
             ]
             + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right).Padding(0.0f, 3.0f)
             [ BuildNativeMapOverviewPanel() ]
