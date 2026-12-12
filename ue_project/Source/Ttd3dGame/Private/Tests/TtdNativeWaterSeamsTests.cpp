@@ -146,7 +146,7 @@ bool FTtdNativeWaterSeamsTest::RunTest(const FString& Parameters)
 		const FProcMeshVertex& V1 = WaterSection->ProcVertexBuffer[I1];
 		const FProcMeshVertex& V2 = WaterSection->ProcVertexBuffer[I2];
 
-		FIntPoint C0, C1, C2;
+		FIntPoint C0 = FIntPoint::ZeroValue, C1 = FIntPoint::ZeroValue, C2 = FIntPoint::ZeroValue;
 		if (!TestTrue(TEXT("Water triangle vertices lie on exact flat tile-grid corners"),
 			ToGridCorner(V0.Position, C0) && ToGridCorner(V1.Position, C1) && ToGridCorner(V2.Position, C2)))
 		{
@@ -294,6 +294,15 @@ bool FTtdNativeWaterSeamsTest::RunTest(const FString& Parameters)
 		River22_33.ToString(), OuterRiver22.ToString());
 	TestNotEqual(TEXT("Shared river/sea boundary corner differs from pure outer sea colour"),
 		River22_33.ToString(), OuterSea42.ToString());
+	// The straight boundary is an equal mix. Allow one byte of rounding at upload.
+	const auto IsMidpoint = [](uint8 Mixed, uint8 River, uint8 Sea)
+	{
+		return FMath::Abs(2 * Mixed - River - Sea) <= 2;
+	};
+	TestTrue(TEXT("The shared colour is halfway between the two natural water classes"),
+		IsMidpoint(River22_33.R, OuterRiver22.R, OuterSea42.R) &&
+		IsMidpoint(River22_33.G, OuterRiver22.G, OuterSea42.G) &&
+		IsMidpoint(River22_33.B, OuterRiver22.B, OuterSea42.B));
 
 	// 3) Canal and Lock tiles must not be averaged with adjacent natural water tiles.
 	auto VerifyUniformTileColor = [this, &GetUniformCornerColor](const FIntPoint& TileCoord, const TCHAR* Label, FColor& OutColor) -> bool
