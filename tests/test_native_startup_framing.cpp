@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <cmath>
 #include <vector>
 
 using namespace ttd3d::presentation;
@@ -236,4 +237,68 @@ TEST_CASE("native startup evidence bonus is bounded and preserves deterministic 
 	REQUIRE(tied_frame.valid);
 	CHECK(tied_frame.town_id == 6);
 	CHECK(tied_frame.town_score == 8450);
+}
+
+namespace {
+struct TestVec3 { double x, y, z; };
+TestVec3 Add(TestVec3 a, TestVec3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+TestVec3 Scale(TestVec3 v, double s) { return {v.x * s, v.y * s, v.z * s}; }
+double Dot(TestVec3 a, TestVec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+struct TestCamera {
+    TestVec3 camera, forward, right, up;
+    double half_h, half_v;
+};
+TestCamera StartupTestCamera(const WorldBounds3d& b, double yaw, double pitch, double aspect)
+{
+    constexpr double radians = 3.14159265358979323846 / 180.0;
+    yaw *= radians; pitch *= radians;
+    const TestVec3 forward{std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), std::sin(pitch)};
+    const TestVec3 right{-std::sin(yaw), std::cos(yaw), 0.0};
+    const TestVec3 up{-std::sin(pitch) * std::cos(yaw), -std::sin(pitch) * std::sin(yaw), std::cos(pitch)};
+    const TestVec3 center{(b.min_x + b.max_x) / 2, (b.min_y + b.max_y) / 2, (b.min_z + b.max_z) / 2};
+    const double arm = ComputeStartupArmLength(b, yaw / radians, pitch / radians, 90.0, aspect, 1500, 26000, 0.82);
+    return {Add(center, Scale(forward, -arm)), forward, right, up, 1.0, 1.0 / aspect};
+}
+int OffMapGroundSamples(const TestCamera& c, double width, double height)
+{
+    int off_map = 0;
+    for (int y = 0; y < 41; ++y) for (int x = 0; x < 41; ++x) {
+        const double sx = (2.0 * x / 40.0 - 1.0) * c.half_h;
+        const double sy = (2.0 * y / 40.0 - 1.0) * c.half_v;
+        const auto ray = Add(Add(c.forward, Scale(c.right, sx)), Scale(c.up, sy));
+        if (ray.z >= 0) { ++off_map; continue; }
+        const auto hit = Add(c.camera, Scale(ray, -c.camera.z / ray.z));
+        if (hit.x < 0 || hit.y < 0 || hit.x > width || hit.y > height) ++off_map;
+    }
+    return off_map;
+}
+bool TownFitsPaddedViewport(const WorldBounds3d& b, const TestCamera& c)
+{
+    for (double x : {b.min_x, b.max_x}) for (double y : {b.min_y, b.max_y}) for (double z : {b.min_z, b.max_z}) {
+        const auto d = Add(TestVec3{x, y, z}, Scale(c.camera, -1));
+        const double depth = Dot(d, c.forward);
+        if (depth <= 1 || std::abs(Dot(d, c.right)) > depth * c.half_h * 0.820001 ||
+            std::abs(Dot(d, c.up)) > depth * c.half_v * 0.820001) return false;
+    }
+    return true;
+}
+}
+
+TEST_CASE("startup pitch reduces visible off-map ground while fitting the town", "[presentation_3d][startup_framing]")
+{
+    constexpr double map_size = 256000.0;
+    const WorldBounds3d central{122500, 122500, 0, 133500, 133500, 1200};
+    const WorldBounds3d edge{229500, 15500, 0, 240500, 26500, 1200};
+    for (const double aspect : {4.0 / 3.0, 16.0 / 9.0, 2.4}) {
+        CAPTURE(aspect);
+        CHECK(ChooseStartupPitch(central, map_size, map_size, -45, -38, 90, aspect, 1500, 26000) == -38);
+        CHECK(ChooseStartupPitch(edge, map_size, map_size, -45, -70, 90, aspect, 1500, 26000) == -70);
+        const auto before = StartupTestCamera(edge, -45, -38, aspect);
+        const double chosen = ChooseStartupPitch(edge, map_size, map_size, -45, -38, 90, aspect, 1500, 26000);
+        const auto after = StartupTestCamera(edge, -45, chosen, aspect);
+        CHECK(chosen < -38);
+        CHECK(chosen >= -65);
+        CHECK(OffMapGroundSamples(after, map_size, map_size) < OffMapGroundSamples(before, map_size, map_size));
+        CHECK(TownFitsPaddedViewport(edge, after));
+    }
 }
