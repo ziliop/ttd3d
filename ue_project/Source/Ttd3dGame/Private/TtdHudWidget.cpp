@@ -8609,19 +8609,19 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMapOverviewPanel()
             + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
             [
                 SNew(SHorizontalBox)
-                + SHorizontalBox::Slot().FillWidth(1.0f).Padding(1.0f)
+                + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
                 [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->NativeMapOverlayMode = 0; return FReply::Handled(); })
                     [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(PC && PC->NativeMapOverlayMode == 0 ? TEXT("[Terrain]") : TEXT("Terrain")); }) ] ]
-                + SHorizontalBox::Slot().FillWidth(1.0f).Padding(1.0f)
+                + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
                 [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->NativeMapOverlayMode = 1; return FReply::Handled(); })
                     [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(PC && PC->NativeMapOverlayMode == 1 ? TEXT("[Transport]") : TEXT("Transport")); }) ] ]
-                + SHorizontalBox::Slot().FillWidth(1.0f).Padding(1.0f)
+                + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
                 [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->NativeMapOverlayMode = 2; return FReply::Handled(); })
                     [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(PC && PC->NativeMapOverlayMode == 2 ? TEXT("[Industry]") : TEXT("Industry")); }) ] ]
-                + SHorizontalBox::Slot().FillWidth(1.0f).Padding(1.0f)
+                + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
                 [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->NativeMapOverlayMode = 3; return FReply::Handled(); })
                     [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(PC && PC->NativeMapOverlayMode == 3 ? TEXT("[Towns]") : TEXT("Towns")); }) ] ]
-                + SHorizontalBox::Slot().FillWidth(1.0f).Padding(1.0f)
+                + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
                 [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->NativeMapOverlayMode = 4; return FReply::Handled(); })
                     [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(PC && PC->NativeMapOverlayMode == 4 ? TEXT("[Owners]") : TEXT("Owners")); }) ] ]
             ]
