@@ -1005,8 +1005,10 @@ void ATtdPlayerController::OpenNativeHeightmapSaveDialog()
     bNativeSaveLoadDialogForSaving = true;
     bShowGameMenu = false;
     bShowNativeSaveLoadWindow = true;
-    if (ATtdGameWorldActor* MutableWorldActor = GetWorldActor()) MutableWorldActor->InvalidateFileLoadCheck();
+    if (ATtdGameWorldActor* MutableWorldActor = GetWorldActor()) {
+        MutableWorldActor->InvalidateFileLoadCheck();
         MutableWorldActor->RequestNativeFileList(2);
+    }
 }
 
 void ATtdPlayerController::OpenNativeFileDialog(uint8 FileType, bool bEditScenario)
@@ -1020,8 +1022,10 @@ void ATtdPlayerController::OpenNativeFileDialog(uint8 FileType, bool bEditScenar
     bNativeSaveLoadDialogForSaving = false;
     bShowGameMenu = false;
     bShowNativeSaveLoadWindow = true;
-    if (ATtdGameWorldActor* WorldActor = GetWorldActor()) WorldActor->InvalidateFileLoadCheck();
+    if (ATtdGameWorldActor* WorldActor = GetWorldActor()) {
+        WorldActor->InvalidateFileLoadCheck();
         WorldActor->RequestNativeFileList(FileType);
+    }
 }
 
 void ATtdPlayerController::SetNativeOpenTTDViewportMode(bool bEnabled)

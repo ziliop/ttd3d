@@ -5,6 +5,7 @@
 #include "HAL/PlatformProcess.h"
 
 #include "presentation_3d/PresentationTypes.hpp"
+#include "presentation_3d/FileLoadCheckPolicy.hpp"
 #include "presentation_3d/ProceduralModels.hpp"
 #include "presentation_3d/StationPropRenderer.hpp"
 #include "presentation_3d/TerrainMeshBuilder.hpp"
@@ -728,17 +729,7 @@ private:
     FString NativeScenarioPreviewPath;
     bool bNativeScenarioPreviewPending = false;
     FTtdOpenTTDLoadCheck NativeFileLoadCheck{};
-    FString NativeFileLoadCheckRequestedName;
-    FString NativeFileLoadCheckRequestedDirectory;
-    uint8 NativeFileLoadCheckRequestedType = UINT8_MAX;
-    bool bNativeFileLoadCheckPending = false;
-    // Latest desired selection. Dispatched when the client is idle.
-    // Cleared on dialog close / navigation so a stale A cannot authorize B.
-    FString NativeFileLoadCheckDesiredName;
-    FString NativeFileLoadCheckDesiredDirectory;
-    uint8 NativeFileLoadCheckDesiredType = UINT8_MAX;
-    int32 NativeFileLoadCheckDesiredIndex = -1;
-    bool bNativeFileLoadCheckDesiredValid = false;
+    ttd3d::presentation::FileLoadCheckPolicy<FString> NativeFileLoadCheckPolicy;
     uint32 NativeFileOffsets[3]{};
     FString NativeFileDirectories[3];
     uint32 NativeFileTotalCounts[3]{};

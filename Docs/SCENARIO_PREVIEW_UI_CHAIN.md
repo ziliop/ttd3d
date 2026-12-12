@@ -11,8 +11,8 @@ The live selection path is the file load check, not the older scenario-preview A
    - Timeout / malformed / no outstanding request: actor clears pending and sets
      a visible error ("Select the file again to retry"). Same-file retry is then
      possible because pending is false and `RequestNativeFileLoadCheck` can run again.
-   - Response for a different name/directory/type (stale selection): actor discards
-     it and sets "The selected file changed… Select it again."
+   - An invalidated or superseded response is drained without changing the current selection.
+   - A mismatched response for the current request produces a retryable error.
    - Matching response: actor stores the check. Load stays disabled unless
      `Check.FileType/Name/Directory` match the exact selected entry and `bAllowed`.
 5. `BuildNativeScenarioPreviewPanel` reads `GetNativeFileLoadCheck()` and renders
@@ -29,6 +29,6 @@ the live UI path. Status/payload are read only after the response sequence match
 - `RequestNativeFileLoadCheck` always records the latest desired name/directory/type/index.
 - If the client is busy (A in flight), B is remembered and not dropped.
 - On tick, when idle, `DispatchDesiredFileLoadCheck` sends the latest desired selection.
-- A response for A cannot authorize B: the actor only accepts a check whose name/directory/type match the request that was actually dispatched, and the UI only enables load when the check matches the currently selected entry.
+- A response for A cannot authorize B: the actor discards superseded responses and the UI only enables load when the check matches the currently selected entry.
 - Opening the dialog (navigation) and closing it both call `InvalidateFileLoadCheck`, clearing the desired selection.
 - `CheckNamedLoad` is excluded from generic `TryConsumeCommand`.

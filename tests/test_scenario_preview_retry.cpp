@@ -2,11 +2,9 @@
 #include "presentation_3d/FileLoadCheckPolicy.hpp"
 #include "presentation_3d/ScenarioPreviewDecision.hpp"
 
-using ttd3d::presentation::FileCheckSelection;
-using ttd3d::presentation::RecordDesired;
-using ttd3d::presentation::ShouldDispatch;
-using ttd3d::presentation::OnDispatchFailed;
-using ttd3d::presentation::ResponseAuthorizes;
+#include <string>
+
+using ttd3d::presentation::FileLoadCheckPolicy;
 using ttd3d::presentation::DecideScenarioPreview;
 using ttd3d::presentation::ScenarioPreviewDecision;
 
@@ -20,41 +18,30 @@ TEST_CASE("scenario preview decision", "[preview][retry]")
     CHECK(DecideScenarioPreview(1.0, true, true, true) == ScenarioPreviewDecision::Ready);
 }
 
-TEST_CASE("file check latest desired policy", "[preview][retry][loadcheck]")
+TEST_CASE("file check selection lifecycle", "[preview][retry][loadcheck]")
 {
-    FileCheckSelection none;
-    // A then B while busy: B replaces A as desired
-    auto a = RecordDesired(none, "a.scn", "scenarios", 1, 0);
-    CHECK(a.valid);
-    CHECK(a.name == "a.scn");
-    auto b = RecordDesired(a, "b.scn", "scenarios", 1, 1);
-    CHECK(b.valid);
-    CHECK(b.name == "b.scn");
-    CHECK(b.index == 1);
-    // Not idle: do not dispatch
-    CHECK_FALSE(ShouldDispatch(b, false));
-    // Idle: dispatch B (not A)
-    CHECK(ShouldDispatch(b, true));
-
-    // Unrelated busy: desired stays, not dispatched
-    CHECK(b.valid);
-    CHECK_FALSE(ShouldDispatch(b, false));
-
-    // Stale A does not authorize B
-    FileCheckSelection dispatched_a{"a.scn", "scenarios", 1, 0, true};
-    CHECK_FALSE(ResponseAuthorizes(dispatched_a, "b.scn", "scenarios", 1));
-    CHECK(ResponseAuthorizes(dispatched_a, "a.scn", "scenarios", 1));
-
-    // Close before idle: invalidate clears desired
-    FileCheckSelection closed{};
-    CHECK_FALSE(closed.valid);
-    CHECK_FALSE(ShouldDispatch(closed, true));
-
-    // Rejection then retry: failure clears desired; fresh user selection works
-    auto failed = OnDispatchFailed(b);
-    CHECK_FALSE(failed.valid);
-    CHECK_FALSE(ShouldDispatch(failed, true));
-    auto retry = RecordDesired(failed, "b.scn", "scenarios", 1, 1);
-    CHECK(retry.valid);
-    CHECK(ShouldDispatch(retry, true));
+    FileLoadCheckPolicy<std::string> policy;
+    policy.Select("a.scn", "scenarios", 1, 0);
+    CHECK(policy.ShouldDispatch(true));
+    policy.DispatchSucceeded();
+    policy.Select("b.scn", "scenarios", 1, 1);
+    CHECK_FALSE(policy.ShouldDispatch(false));
+    CHECK_FALSE(policy.ShouldDisplayResponse("a.scn", "scenarios", 1));
+    CHECK_FALSE(policy.ShouldDisplayFailure());
+    policy.Finish();
+    CHECK(policy.ShouldDispatch(true));
+    CHECK(policy.desired.index == 1);
+    policy.DispatchSucceeded();
+    CHECK_FALSE(policy.ShouldDisplayResponse("a.scn", "scenarios", 1));
+    CHECK_FALSE(policy.ShouldDisplayResponse("b.scn", "other", 1));
+    CHECK(policy.ShouldDisplayResponse("b.scn", "scenarios", 1));
+    policy.Invalidate();
+    CHECK_FALSE(policy.ShouldDisplayResponse("b.scn", "scenarios", 1));
+    CHECK_FALSE(policy.ShouldDisplayFailure());
+    CHECK_FALSE(policy.ShouldDispatch(true));
+    policy.Select("b.scn", "scenarios", 1, 1);
+    policy.DispatchFailed();
+    CHECK_FALSE(policy.ShouldDispatch(true));
+    policy.Select("b.scn", "scenarios", 1, 1);
+    CHECK(policy.ShouldDispatch(true));
 }
