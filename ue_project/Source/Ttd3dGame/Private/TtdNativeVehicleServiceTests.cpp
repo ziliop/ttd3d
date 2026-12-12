@@ -22,7 +22,7 @@ bool FTtd3dNativeVehicleServiceControlsTest::RunTest(const FString& Parameters)
 	R.max_interval = 800;
 	R.step = 10;
 	R.ctrl_step = 5;
-	FChange Change;
+	TtdNativeVehicleService::FChange Change;
 	TestEqual(TEXT("Target comes from argument, never interval or station"),
 		Ttd3dNativeCommandTargetEntityId(RequestKind::ChangeServiceInterval, 150, 23, R.vehicle_id), 70001u);
 	TestEqual(TEXT("Native rejection preserves command detail"),
