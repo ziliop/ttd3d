@@ -8600,6 +8600,9 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMapOverviewPanel()
                     })
                     [ SNew(STextBlock).Text(NSLOCTEXT("TtdMapSigns", "SignList", "Sign list")) ]
                 ]
+                + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
+                [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowNativeMapVehicles = !PC->bShowNativeMapVehicles; return FReply::Handled(); })
+                    [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(PC && PC->bShowNativeMapVehicles ? TEXT("Vehicles on") : TEXT("Vehicles off")); }) ] ]
                 + SHorizontalBox::Slot().AutoWidth()
                 [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowNativeMapWindow = false; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Close map"))) ] ]
             ]
@@ -8621,9 +8624,6 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMapOverviewPanel()
                 + SHorizontalBox::Slot().FillWidth(1.0f).Padding(1.0f)
                 [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->NativeMapOverlayMode = 4; return FReply::Handled(); })
                     [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(PC && PC->NativeMapOverlayMode == 4 ? TEXT("[Owners]") : TEXT("Owners")); }) ] ]
-                + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
-                [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowNativeMapVehicles = !PC->bShowNativeMapVehicles; return FReply::Handled(); })
-                    [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(PC && PC->bShowNativeMapVehicles ? TEXT("Vehicles on") : TEXT("Vehicles off")); }) ] ]
             ]
             + SVerticalBox::Slot().AutoHeight()
             [ SNew(SBox).WidthOverride(256.0f).HeightOverride(256.0f) [ SNew(STtdNativeMapOverview).OwnerController(OwnerController.Get()) ] ]
