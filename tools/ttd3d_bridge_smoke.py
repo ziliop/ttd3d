@@ -2186,6 +2186,11 @@ RegisterGS(WaypointFixtureInfo());
                         intro_request(1, x=1, y=1, request_width=128, request_height=128)
                         ground = sorted((row.x, row.y) for row in state.tiles[:state.tile_count]
                                         if row.slope == 0 and row.tile_type in (0, 4) and row.x > 3 and row.y > 3)
+                        # Fleet snapshots publish the buildable engine catalog; retain
+                        # the region's ground candidates before requesting one.
+                        intro_request(32)
+                        if state.status != 6 or state.engines_truncated:
+                            raise RuntimeError("Hosted service fixture could not read the complete native engine catalog")
                         engines = sorted((EngineRecord.from_buffer_copy(row) for row in state.engines[:state.engine_count]
                                           if row.vehicle_type == 1 and row.reserved[1] == 0),
                                          key=lambda row: (row.purchase_cost, row.id))
@@ -4121,6 +4126,11 @@ RegisterGS(WaypointFixtureInfo());
                          if row.tile_type in (0, 4) and row.slope == 0 and 3 <= row.x < 122 and 3 <= row.y < 122}
                 water = {(row.x, row.y) for row in state.tiles[:state.tile_count]
                          if row.tile_type == 6 and row.slope == 0 and row.x >= 2 and row.y >= 2}
+                # Preserve the region's tile candidates before the fleet snapshot
+                # replaces the shared snapshot fields and publishes engines.
+                fleet_rows()
+                if state.engines_truncated:
+                    raise RuntimeError("Service fixture native engine catalog was truncated")
                 engines = [EngineRecord.from_buffer_copy(row) for row in state.engines[:state.engine_count]]
                 places: dict[int, tuple[int, int]] = {}
                 for kind, depot, argument in ((0, 22, 0), (1, 28, 1)):
