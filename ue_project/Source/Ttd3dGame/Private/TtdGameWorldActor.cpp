@@ -1,5 +1,6 @@
 #include "TtdGameWorldActor.h"
 #include "TtdNativeSnapshotPublication.h"
+#include "TtdNativeSessionOwnership.h"
 #include "TtdNativeWaypointRequestToken.h"
 #include "presentation_3d/NativeTownAuthorityZone.hpp"
 #include "presentation_3d/NativeStartupFraming.hpp"
@@ -1015,6 +1016,16 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         }
     }
 
+    // Consume the late quit result above before discarding the old mapping.
+    // Connect also discards its request sequences, even if the epoch is reused.
+    if (!NativeOpenTTDClient->IsConnected() && TtdNativeSessionOwnership::ShouldInvalidate(NativeSessionEpoch, false, 0))
+    {
+        const bool bQuitWasAccepted = bNativeQuitRequestPending && bNativeQuitRequestAccepted;
+        InvalidateNativeOpenTTDSession(bQuitWasAccepted
+            ? TEXT("OpenTTD has quit.")
+            : TEXT("OpenTTD bridge stopped; waiting for a compatible helper."));
+        NativeSessionEpoch = 0;
+    }
     NativeConnectElapsedSeconds += DeltaTime;
     NativeConnectRetrySeconds -= DeltaTime;
     if (!NativeOpenTTDClient->IsConnected() && NativeConnectRetrySeconds <= 0.0f)
@@ -1078,7 +1089,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
     }
 
     const uint32 ConnectedEpoch = NativeOpenTTDClient->GetConnectedServerEpoch();
-    if (NativeSessionEpoch != 0 && NativeSessionEpoch != ConnectedEpoch)
+    if (TtdNativeSessionOwnership::ShouldInvalidate(NativeSessionEpoch, true, ConnectedEpoch))
     {
         InvalidateNativeOpenTTDSession(TEXT("OpenTTD restarted; synchronizing the new game session."));
     }
@@ -3456,6 +3467,10 @@ void ATtdGameWorldActor::InvalidateNativeOpenTTDSession(const FString& Reason)
     NativeFastForwardReleaseFence.Reset();
     NativeTownRenamePendingNames.Reset();
     NativeTownRenameAwaitingReadbackIds.Reset();
+    NativeVehicleService = {};
+    NativeScenarioPreview = {};
+    NativeScenarioPreviewPath.Reset();
+    bNativeScenarioPreviewPending = false;
     NativeBridgeCandidatesDesired = {};
     NativeBridgeCandidatesSubmitted = {};
     bNativeBridgeCandidatesInFlight = false;
