@@ -14,6 +14,7 @@
 #include "TtdCameraPawn.h"
 #include "TtdGameWorldActor.h"
 #include "TtdNativeHudVisibility.h"
+#include "TtdNativeFleetRows.h"
 #include "TtdPlayerController.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SCheckBox.h"
@@ -2727,7 +2728,11 @@ void STtdHudWidget::RefreshNativeFleetFilterCache() const
     auto CopyFiltered = [&MatchesGroup, &DetailsById, this](uint8 VehicleType, const TArray<Ttd3dBridge::VehicleRecord>& Source, TArray<Ttd3dBridge::VehicleRecord>& Target)
     {
         Target.Reset();
-        for (const auto& Vehicle : Source) if (MatchesGroup(Vehicle.group_id)) Target.Add(Vehicle);
+        for (const auto& Vehicle : Source)
+        {
+            const auto* Detail = DetailsById.Find(Vehicle.id);
+            if (TtdNativeFleetRows::Include(Vehicle, Detail ? *Detail : nullptr) && MatchesGroup(Vehicle.group_id)) Target.Add(Vehicle);
+        }
         const int32 SortMode = NativeFleetSortModes[VehicleType];
         constexpr int32 SortFieldCount = static_cast<int32>(ttd3d::presentation::NativeFleetSortField::Count);
         const auto SortField = static_cast<ttd3d::presentation::NativeFleetSortField>(SortMode % SortFieldCount);
@@ -2828,6 +2833,7 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
                         if (Rows.IsValidIndex(Page * 128 + RowIndex))
                         {
                             const auto& V = Rows[Page * 128 + RowIndex];
+                            PC->InspectedForeignServiceId = -1;
                             if (VehicleType == 0)
                             {
                                 PC->OpenShipId = -1;
@@ -4107,6 +4113,38 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
             SNew(SVerticalBox)
             + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)
             [ BuildNativeGameMenuButton() ]
+            + SVerticalBox::Slot().AutoHeight()
+            [
+                SNew(SHorizontalBox)
+                .Visibility_Lambda([this]()
+                {
+                    const auto* PC = OwnerController.Get();
+                    return PC && PC->InspectedForeignServiceId >= 0 ? GetNativeHudVisibility() : EVisibility::Collapsed;
+                })
+                + SHorizontalBox::Slot().FillWidth(1.0f)
+                [
+                    SNew(STextBlock).AutoWrapText(true).Text_Lambda([this]()
+                    {
+                        const auto* PC = OwnerController.Get();
+                        const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                        const auto* State = WA ? WA->GetNativeVehicleService(PC->InspectedForeignServiceId) : nullptr;
+                        if (State && State->Record.valid)
+                            return FText::FromString(UTF8_TO_TCHAR(State->Record.display_label));
+                        return State && State->RefreshAt > 0.0
+                            ? NSLOCTEXT("TtdService", "Unavailable", "Service details unavailable")
+                            : NSLOCTEXT("TtdService", "Loading", "Reading service details...");
+                    })
+                ]
+                + SHorizontalBox::Slot().AutoWidth()
+                [
+                    SNew(SButton).OnClicked_Lambda([this]()
+                    {
+                        if (auto* PC = OwnerController.Get()) PC->InspectedForeignServiceId = -1;
+                        return FReply::Handled();
+                    })
+                    [ SNew(STextBlock).Text(NSLOCTEXT("TtdService", "Close", "Close")) ]
+                ]
+            ]
             + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)
             [
                 SNew(SButton)
@@ -4255,155 +4293,11 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
                 [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(PC && PC->bShowNativeConstructionWindow ? TEXT("Hide Construction Tools") : TEXT("Construction Tools")); }) ]
             ]
             + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 6.0f)
-            [
-                SNew(SBorder)
-                .Visibility(this, &STtdHudWidget::GetNativeTrainListVisibility)
-                .BorderImage(WhiteBrush).BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.96f)).Padding(FMargin(10.0f, 8.0f))
-                [
-                    SNew(SVerticalBox)
-                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)
-                    [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowTrainListWindow = false; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Close"))) ] ]
-                    + SVerticalBox::Slot().AutoHeight()
-                    [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!WA) return FText::GetEmpty(); const int32 Count = GetNativeFleetFilteredRows(0).Num(); const int32 Start = TrainFleetPage * 128; const int32 End = FMath::Min(Start + 128, Count); return FText::FromString(FString::Printf(TEXT("Trains and free wagons %d-%d of %d%s%s"), Count == 0 ? 0 : Start + 1, End, Count, PC && PC->bNativeFleetGroupFilter ? (PC->bNativeFleetIncludeSubgroups ? TEXT(" (group and descendants)") : TEXT(" (group filtered)")) : TEXT(""), WA->GetNativeOpenTTDSnapshot().bVehiclesTruncated ? TEXT(" (fleet snapshot truncated)") : TEXT(""))); }) ]
-                    + SVerticalBox::Slot().AutoHeight()[ BuildNativeFleetSortControl(0) ]
-                    + SVerticalBox::Slot().AutoHeight()
-                    [ SNew(SHorizontalBox)
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { return TrainFleetPage > 0; }).OnClicked_Lambda([this]() -> FReply { TrainFleetPage = FMath::Max(0, TrainFleetPage - 1); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Previous"))) ] ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { return (TrainFleetPage + 1) * 128 < GetNativeFleetFilteredRows(0).Num(); }).OnClicked_Lambda([this]() -> FReply { ++TrainFleetPage; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Next"))) ] ]
-                    ]
-                    + SVerticalBox::Slot().AutoHeight().MaxHeight(240.0f)
-                    [ SNew(SScrollBox) + SScrollBox::Slot() [ NativeTrainFleetRows ] ]
-                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
-                    [ SNew(STextBlock).Text(this, &STtdHudWidget::GetTrainWindowText).AutoWrapText(true) ]
-                    + SVerticalBox::Slot().AutoHeight()
-                    [ BuildNativeRefitWidget(0) ]
-                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
-                    [ SNew(SHorizontalBox)
-                        + SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f) [ SAssignNew(NativeTrainNameBox, SEditableTextBox).HintText(FText::FromString(TEXT("Vehicle name (empty restores default)"))) ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenTrainId >= 0 && NativeTrainNameBox.IsValid()) WA->RequestNativeRenameVehicle(static_cast<uint32>(PC->OpenTrainId), NativeTrainNameBox->GetText().ToString()); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Rename"))) ] ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenTrainId >= 0) WA->RequestNativeRenameVehicle(static_cast<uint32>(PC->OpenTrainId), FString()); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Reset"))) ] ]
-                    ]
-                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
-                    [ BuildNativeCloneControls([this]() { const auto* PC = OwnerController.Get(); return PC ? PC->OpenTrainId : -1; }) ]
-                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
-                    [ BuildNativeReplaceControls([this]() { const auto* PC = OwnerController.Get(); return PC ? PC->OpenTrainId : -1; }) ]
-                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
-                    [ SNew(SHorizontalBox)
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { return OwnerController.IsValid() && OwnerController->SelectedNativeOrderIndex > 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->SelectedNativeOrderIndex = FMath::Max(0, PC->SelectedNativeOrderIndex - 1); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Previous order"))) ] ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(FString::Printf(TEXT("Selected order: %d"), PC ? PC->SelectedNativeOrderIndex + 1 : 1)); }) ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenTrainId < 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenTrainId); }); return D && PC->SelectedNativeOrderIndex + 1 < D->manual_order_count; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) ++PC->SelectedNativeOrderIndex; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Next order"))) ] ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenTrainId < 0 || PC->SelectedNativeOrderIndex <= 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenTrainId); }); return D && PC->SelectedNativeOrderIndex < D->manual_order_count; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenTrainId >= 0 && PC->SelectedNativeOrderIndex > 0) { WA->RequestNativeMoveVehicleOrder(static_cast<uint32>(PC->OpenTrainId), PC->SelectedNativeOrderIndex, PC->SelectedNativeOrderIndex - 1); --PC->SelectedNativeOrderIndex; } return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Move earlier"))) ] ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenTrainId < 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenTrainId); }); return D && PC->SelectedNativeOrderIndex + 1 < D->manual_order_count; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenTrainId >= 0) { WA->RequestNativeMoveVehicleOrder(static_cast<uint32>(PC->OpenTrainId), PC->SelectedNativeOrderIndex, PC->SelectedNativeOrderIndex + 1); ++PC->SelectedNativeOrderIndex; } return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Move later"))) ] ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenTrainId < 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenTrainId); }); return D && PC->SelectedNativeOrderIndex < D->manual_order_count; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenTrainId >= 0) WA->RequestNativeDeleteVehicleOrder(static_cast<uint32>(PC->OpenTrainId), PC->SelectedNativeOrderIndex); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Delete order"))) ] ]
-                    ]
-                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
-                    [ BuildNativeSkipOrderControls(0) ]
-                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
-                    [ BuildNativeBulkTimetableControls(0) ]
-                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
-                    [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); if (!PC) return FText::GetEmpty(); if (PC->SelectedNativeWagonId < 0) return FText::FromString(TEXT("Select a wagon, then select the part to place it after.")); return FText::FromString(FString::Printf(TEXT("Train part #%d selected; choose its destination part."), PC->SelectedNativeWagonId)); }) ]
-                    + SVerticalBox::Slot().AutoHeight()
-                    [ SNew(SHorizontalBox)
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->SelectedNativeWagonId < 0 || PC->SelectedNativeDestinationVehicleId < 0 || PC->SelectedNativeWagonId == PC->SelectedNativeDestinationVehicleId || PC->OpenTrainId < 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenTrainId); }); return D && (D->state_flags & 0x10); }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->SelectedNativeWagonId >= 0 && PC->SelectedNativeDestinationVehicleId >= 0) WA->RequestNativeMoveTrainPart(static_cast<uint32>(PC->SelectedNativeWagonId), static_cast<uint32>(PC->SelectedNativeDestinationVehicleId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Move after selected part"))) ] ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->SelectedNativeWagonId < 0) return false; const auto* V = WA->GetNativeOpenTTDSnapshot().Vehicles.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->SelectedNativeWagonId); }); return V && (V->role_flags & 0x08) == 0 && PC->OpenTrainId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->SelectedNativeWagonId >= 0) WA->RequestNativeDetachTrainPart(static_cast<uint32>(PC->SelectedNativeWagonId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Detach selected part"))) ] ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->SelectedNativeWagonId < 0) return false; const auto& S = WA->GetNativeOpenTTDSnapshot(); const auto* V = S.Vehicles.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->SelectedNativeWagonId); }); if (!V) return false; if (V->role_flags & 0x08) return true; const auto* D = S.VehicleDetails.FindByPredicate([V](const auto& X) { return X.id == V->consist_head_id; }); return D && (D->state_flags & 0x10); }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->SelectedNativeWagonId >= 0) WA->RequestNativeSellTrainPart(static_cast<uint32>(PC->SelectedNativeWagonId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Sell selected part"))) ] ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenTrainId >= 0) WA->RequestNativeVehicleStartStop(static_cast<uint32>(PC->OpenTrainId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Start / Stop"))) ] ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenTrainId >= 0) WA->RequestNativeTrainReverse(static_cast<uint32>(PC->OpenTrainId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Reverse"))) ] ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenTrainId >= 0) WA->RequestNativeSendTrainToDepot(static_cast<uint32>(PC->OpenTrainId), false); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Send to depot"))) ] ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenTrainId >= 0) WA->RequestNativeSendTrainToDepot(static_cast<uint32>(PC->OpenTrainId), true); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Send for service"))) ] ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenTrainId >= 0) WA->RequestNativeVehicleClearOrders(static_cast<uint32>(PC->OpenTrainId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Clear orders"))) ] ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ make_tool_btn(TEXT("Add station order"), ETtdToolMode::PickOrderStation) ]
-                    ]
-                ]
-            ]
+            [ BuildNativeTrainFleetPanel(NativeTrainFleetRows) ]
             + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 6.0f)
-            [
-                SNew(SBorder)
-                .Visibility(this, &STtdHudWidget::GetNativeTrainListVisibility)
-                .BorderImage(WhiteBrush).BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.96f)).Padding(FMargin(10.0f, 8.0f))
-                [
-                    SNew(SVerticalBox)
-                    + SVerticalBox::Slot().AutoHeight()
-                    [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); if (!PC || !PC->GetWorldActor()) return FText::GetEmpty(); const int32 Count = GetNativeFleetFilteredRows(2).Num(); return FText::FromString(FString::Printf(TEXT("Ships %d-%d of %d%s"), Count == 0 ? 0 : ShipFleetPage * 128 + 1, FMath::Min((ShipFleetPage + 1) * 128, Count), Count, PC->bNativeFleetGroupFilter ? (PC->bNativeFleetIncludeSubgroups ? TEXT(" (group and descendants)") : TEXT(" (group filtered)")) : TEXT(""))); }) ]
-                    + SVerticalBox::Slot().AutoHeight()[ BuildNativeFleetSortControl(2) ]
-                    + SVerticalBox::Slot().AutoHeight()
-                    [ SNew(SHorizontalBox)
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { return ShipFleetPage > 0; }).OnClicked_Lambda([this]() -> FReply { ShipFleetPage = FMath::Max(0, ShipFleetPage - 1); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Previous"))) ] ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { return (ShipFleetPage + 1) * 128 < GetNativeFleetFilteredRows(2).Num(); }).OnClicked_Lambda([this]() -> FReply { ++ShipFleetPage; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Next"))) ] ]
-                    ]
-                    + SVerticalBox::Slot().AutoHeight().MaxHeight(180.0f)
-                    [ SNew(SScrollBox) + SScrollBox::Slot() [ NativeShipFleetRows ] ]
-                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
-                    [ BuildNativeShipOrdersWidget() ]
-                    + SVerticalBox::Slot().AutoHeight()
-                    [ SNew(SHorizontalBox)
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->OpenShipId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenShipId >= 0) WA->RequestNativeVehicleStartStop(static_cast<uint32>(PC->OpenShipId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Start / Stop"))) ] ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->OpenShipId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenShipId >= 0) PC->SetToolMode(ETtdToolMode::PickOrderStation); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Add dock order"))) ] ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->OpenShipId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenShipId >= 0) WA->RequestNativeSendTrainToDepot(static_cast<uint32>(PC->OpenShipId), false); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Send to ship depot"))) ] ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->OpenShipId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenShipId >= 0) WA->RequestNativeVehicleClearOrders(static_cast<uint32>(PC->OpenShipId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Clear orders"))) ] ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenShipId < 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenShipId); }); return D && (D->state_flags & 0x10); }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenShipId >= 0) WA->RequestNativeSellShip(static_cast<uint32>(PC->OpenShipId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Sell in depot"))) ] ]
-                    ]
-                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
-                    [ BuildNativeCloneControls([this]() { const auto* PC = OwnerController.Get(); return PC ? PC->OpenShipId : -1; }) ]
-                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
-                    [ BuildNativeReplaceControls([this]() { const auto* PC = OwnerController.Get(); return PC ? PC->OpenShipId : -1; }) ]
-                ]
-            ]
+            [ BuildNativeShipFleetPanel(NativeShipFleetRows) ]
             + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 6.0f)
-            [
-                SNew(SBorder)
-                .Visibility(this, &STtdHudWidget::GetNativeRoadVehListVisibility)
-                .BorderImage(WhiteBrush).BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.96f)).Padding(FMargin(10.0f, 8.0f))
-                [
-                    SNew(SVerticalBox)
-                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)
-                    [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowRoadVehListWindow = false; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Close"))) ] ]
-                    + SVerticalBox::Slot().AutoHeight()
-                    [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!WA) return FText::GetEmpty(); const int32 Count = GetNativeFleetFilteredRows(1).Num(); const int32 Start = RoadFleetPage * 128; const int32 End = FMath::Min(Start + 128, Count); return FText::FromString(FString::Printf(TEXT("Road vehicles %d-%d of %d%s%s"), Count == 0 ? 0 : Start + 1, End, Count, PC && PC->bNativeFleetGroupFilter ? (PC->bNativeFleetIncludeSubgroups ? TEXT(" (group and descendants)") : TEXT(" (group filtered)")) : TEXT(""), WA->GetNativeOpenTTDSnapshot().bVehiclesTruncated ? TEXT(" (fleet snapshot truncated)") : TEXT(""))); }) ]
-                    + SVerticalBox::Slot().AutoHeight()[ BuildNativeFleetSortControl(1) ]
-                    + SVerticalBox::Slot().AutoHeight()
-                    [ SNew(SHorizontalBox)
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { return RoadFleetPage > 0; }).OnClicked_Lambda([this]() -> FReply { RoadFleetPage = FMath::Max(0, RoadFleetPage - 1); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Previous"))) ] ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { return (RoadFleetPage + 1) * 128 < GetNativeFleetFilteredRows(1).Num(); }).OnClicked_Lambda([this]() -> FReply { ++RoadFleetPage; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Next"))) ] ]
-                    ]
-                    + SVerticalBox::Slot().AutoHeight().MaxHeight(240.0f)
-                    [ SNew(SScrollBox) + SScrollBox::Slot() [ NativeRoadFleetRows ] ]
-                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
-                    [ SNew(STextBlock).Text(this, &STtdHudWidget::GetRoadVehWindowText).AutoWrapText(true) ]
-                    + SVerticalBox::Slot().AutoHeight()
-                    [ BuildNativeRefitWidget(1) ]
-                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
-                    [ SNew(SHorizontalBox)
-                        + SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f) [ SAssignNew(NativeRoadVehicleNameBox, SEditableTextBox).HintText(FText::FromString(TEXT("Vehicle name (empty restores default)"))) ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenRoadVehId >= 0 && NativeRoadVehicleNameBox.IsValid()) WA->RequestNativeRenameVehicle(static_cast<uint32>(PC->OpenRoadVehId), NativeRoadVehicleNameBox->GetText().ToString()); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Rename"))) ] ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenRoadVehId >= 0) WA->RequestNativeRenameVehicle(static_cast<uint32>(PC->OpenRoadVehId), FString()); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Reset"))) ] ]
-                    ]
-                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
-                    [ SNew(SHorizontalBox)
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { return OwnerController.IsValid() && OwnerController->SelectedNativeOrderIndex > 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->SelectedNativeOrderIndex = FMath::Max(0, PC->SelectedNativeOrderIndex - 1); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Previous order"))) ] ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(FString::Printf(TEXT("Selected order: %d"), PC ? PC->SelectedNativeOrderIndex + 1 : 1)); }) ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenRoadVehId < 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenRoadVehId); }); return D && PC->SelectedNativeOrderIndex + 1 < D->manual_order_count; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) ++PC->SelectedNativeOrderIndex; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Next order"))) ] ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenRoadVehId < 0 || PC->SelectedNativeOrderIndex <= 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenRoadVehId); }); return D && PC->SelectedNativeOrderIndex < D->manual_order_count; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenRoadVehId >= 0 && PC->SelectedNativeOrderIndex > 0) { WA->RequestNativeMoveVehicleOrder(static_cast<uint32>(PC->OpenRoadVehId), PC->SelectedNativeOrderIndex, PC->SelectedNativeOrderIndex - 1); --PC->SelectedNativeOrderIndex; } return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Move earlier"))) ] ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenRoadVehId < 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenRoadVehId); }); return D && PC->SelectedNativeOrderIndex + 1 < D->manual_order_count; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenRoadVehId >= 0) { WA->RequestNativeMoveVehicleOrder(static_cast<uint32>(PC->OpenRoadVehId), PC->SelectedNativeOrderIndex, PC->SelectedNativeOrderIndex + 1); ++PC->SelectedNativeOrderIndex; } return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Move later"))) ] ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenRoadVehId < 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenRoadVehId); }); return D && PC->SelectedNativeOrderIndex < D->manual_order_count; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenRoadVehId >= 0) WA->RequestNativeDeleteVehicleOrder(static_cast<uint32>(PC->OpenRoadVehId), PC->SelectedNativeOrderIndex); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Delete order"))) ] ]
-                    ]
-                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
-                    [ BuildNativeSkipOrderControls(1) ]
-                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
-                    [ BuildNativeBulkTimetableControls(1) ]
-                    + SVerticalBox::Slot().AutoHeight()
-                    [ SNew(SHorizontalBox)
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenRoadVehId >= 0) WA->RequestNativeVehicleStartStop(static_cast<uint32>(PC->OpenRoadVehId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Start / Stop"))) ] ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenRoadVehId >= 0) WA->RequestNativeVehicleClearOrders(static_cast<uint32>(PC->OpenRoadVehId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Clear orders"))) ] ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ make_tool_btn(TEXT("Add stop order"), ETtdToolMode::PickRoadOrder) ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenRoadVehId < 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenRoadVehId); }); return D && (D->state_flags & 0x10); }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenRoadVehId >= 0) WA->RequestNativeSellRoadVehicle(static_cast<uint32>(PC->OpenRoadVehId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Sell in depot"))) ] ]
-                    ]
-                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
-                    [ BuildNativeCloneControls([this]() { const auto* PC = OwnerController.Get(); return PC ? PC->OpenRoadVehId : -1; }) ]
-                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
-                    [ BuildNativeReplaceControls([this]() { const auto* PC = OwnerController.Get(); return PC ? PC->OpenRoadVehId : -1; }) ]
-                ]
-            ]
+            [ BuildNativeRoadFleetPanel(NativeRoadFleetRows) ]
         ]
 
         + SOverlay::Slot()
@@ -4845,6 +4739,244 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
     ];
 }
 
+TSharedRef<SWidget> STtdHudWidget::BuildNativeTrainFleetPanel(TSharedRef<SVerticalBox> NativeTrainFleetRows)
+{
+    const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("GenericWhiteBox");
+    auto make_tool_btn = [&](const FString& Label, ETtdToolMode Mode)
+    {
+        return SNew(SButton)
+            .Visibility_Lambda([this, Mode]()
+            {
+                if (Mode == ETtdToolMode::BuyLand)
+                {
+                    const auto* PC = OwnerController.Get();
+                    const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                    return WA && WA->IsNativeOpenTTDViewActive()
+                        ? EVisibility::Visible : EVisibility::Collapsed;
+                }
+                const bool bCompanyTool = Mode == ETtdToolMode::BuyTrain || Mode == ETtdToolMode::BuyRoadVehicle ||
+                    Mode == ETtdToolMode::BuyShip || Mode == ETtdToolMode::BuyAircraft;
+                if (!bCompanyTool) return EVisibility::Visible;
+                const auto* PC = OwnerController.Get();
+                const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                return WA && TtdNativeHudVisibility::HasCompanyPresentation(WA->GetNativeOpenTTDSnapshot().NativeGameMode,
+                    WA->GetNativeOpenTTDSnapshot().bCompanyValid)
+                    ? EVisibility::Visible : EVisibility::Collapsed;
+            })
+            .ButtonColorAndOpacity(this, &STtdHudWidget::GetToolButtonColor, static_cast<uint8>(Mode))
+            .ToolTipText(Mode == ETtdToolMode::Waypoint
+                ? FText::FromString(TEXT("Drag across parallel straight rail tiles to place or remove a waypoint. Hold Shift while placing to request an OpenTTD cost quote without building."))
+                : Mode == ETtdToolMode::RaiseLand || Mode == ETtdToolMode::LowerLand
+                ? FText::FromString(TEXT("Click a tile quadrant to select the corner OpenTTD raises or lowers."))
+                : Mode == ETtdToolMode::BuyLand
+                    ? FText::FromString(TEXT("Drag to buy land from OpenTTD. Hold Ctrl for a diagonal area; hold Shift to quote without buying."))
+                    : Mode == ETtdToolMode::PlantTrees
+                        ? FText::FromString(TEXT("Drag to plant the selected OpenTTD tree species (Random by default). Use Tree < and Tree > to cycle climate-available types. Hold Ctrl for a diagonal area; hold Shift to quote without planting."))
+                    : FText::GetEmpty())
+            .OnClicked_Lambda([this, Mode]() -> FReply
+            {
+                if (ATtdPlayerController* PC = OwnerController.Get()) PC->SetToolMode(Mode);
+                return FReply::Handled();
+            })
+            [ SNew(STextBlock).Text(FText::FromString(Label)) ];
+    };
+    return SNew(SBorder)
+                .Visibility(this, &STtdHudWidget::GetNativeTrainListVisibility)
+                .BorderImage(WhiteBrush).BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.96f)).Padding(FMargin(10.0f, 8.0f))
+                [
+                    SNew(SVerticalBox)
+                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)
+                    [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowTrainListWindow = false; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Close"))) ] ]
+                    + SVerticalBox::Slot().AutoHeight()
+                    [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!WA) return FText::GetEmpty(); const int32 Count = GetNativeFleetFilteredRows(0).Num(); const int32 Start = TrainFleetPage * 128; const int32 End = FMath::Min(Start + 128, Count); return FText::FromString(FString::Printf(TEXT("Trains and free wagons %d-%d of %d%s%s"), Count == 0 ? 0 : Start + 1, End, Count, PC && PC->bNativeFleetGroupFilter ? (PC->bNativeFleetIncludeSubgroups ? TEXT(" (group and descendants)") : TEXT(" (group filtered)")) : TEXT(""), WA->GetNativeOpenTTDSnapshot().bVehiclesTruncated ? TEXT(" (fleet snapshot truncated)") : TEXT(""))); }) ]
+                    + SVerticalBox::Slot().AutoHeight()[ BuildNativeFleetSortControl(0) ]
+                    + SVerticalBox::Slot().AutoHeight()
+                    [ SNew(SHorizontalBox)
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { return TrainFleetPage > 0; }).OnClicked_Lambda([this]() -> FReply { TrainFleetPage = FMath::Max(0, TrainFleetPage - 1); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Previous"))) ] ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { return (TrainFleetPage + 1) * 128 < GetNativeFleetFilteredRows(0).Num(); }).OnClicked_Lambda([this]() -> FReply { ++TrainFleetPage; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Next"))) ] ]
+                    ]
+                    + SVerticalBox::Slot().AutoHeight().MaxHeight(240.0f)
+                    [ SNew(SScrollBox) + SScrollBox::Slot() [ NativeTrainFleetRows ] ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
+                    [ SNew(STextBlock).Text(this, &STtdHudWidget::GetTrainWindowText).AutoWrapText(true) ]
+                    + SVerticalBox::Slot().AutoHeight()
+                    [ BuildNativeRefitWidget(0) ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                    [ SNew(SHorizontalBox)
+                        + SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f) [ SAssignNew(NativeTrainNameBox, SEditableTextBox).HintText(FText::FromString(TEXT("Vehicle name (empty restores default)"))) ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenTrainId >= 0 && NativeTrainNameBox.IsValid()) WA->RequestNativeRenameVehicle(static_cast<uint32>(PC->OpenTrainId), NativeTrainNameBox->GetText().ToString()); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Rename"))) ] ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenTrainId >= 0) WA->RequestNativeRenameVehicle(static_cast<uint32>(PC->OpenTrainId), FString()); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Reset"))) ] ]
+                    ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                    [ BuildNativeVehicleServiceControls([this]() { const auto* PC = OwnerController.Get(); return PC ? PC->OpenTrainId : -1; }) ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                    [ BuildNativeCloneControls([this]() { const auto* PC = OwnerController.Get(); return PC ? PC->OpenTrainId : -1; }) ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                    [ BuildNativeReplaceControls([this]() { const auto* PC = OwnerController.Get(); return PC ? PC->OpenTrainId : -1; }) ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                    [ SNew(SHorizontalBox)
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { return OwnerController.IsValid() && OwnerController->SelectedNativeOrderIndex > 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->SelectedNativeOrderIndex = FMath::Max(0, PC->SelectedNativeOrderIndex - 1); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Previous order"))) ] ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(FString::Printf(TEXT("Selected order: %d"), PC ? PC->SelectedNativeOrderIndex + 1 : 1)); }) ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenTrainId < 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenTrainId); }); return D && PC->SelectedNativeOrderIndex + 1 < D->manual_order_count; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) ++PC->SelectedNativeOrderIndex; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Next order"))) ] ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenTrainId < 0 || PC->SelectedNativeOrderIndex <= 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenTrainId); }); return D && PC->SelectedNativeOrderIndex < D->manual_order_count; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenTrainId >= 0 && PC->SelectedNativeOrderIndex > 0) { WA->RequestNativeMoveVehicleOrder(static_cast<uint32>(PC->OpenTrainId), PC->SelectedNativeOrderIndex, PC->SelectedNativeOrderIndex - 1); --PC->SelectedNativeOrderIndex; } return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Move earlier"))) ] ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenTrainId < 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenTrainId); }); return D && PC->SelectedNativeOrderIndex + 1 < D->manual_order_count; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenTrainId >= 0) { WA->RequestNativeMoveVehicleOrder(static_cast<uint32>(PC->OpenTrainId), PC->SelectedNativeOrderIndex, PC->SelectedNativeOrderIndex + 1); ++PC->SelectedNativeOrderIndex; } return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Move later"))) ] ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenTrainId < 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenTrainId); }); return D && PC->SelectedNativeOrderIndex < D->manual_order_count; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenTrainId >= 0) WA->RequestNativeDeleteVehicleOrder(static_cast<uint32>(PC->OpenTrainId), PC->SelectedNativeOrderIndex); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Delete order"))) ] ]
+                    ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                    [ BuildNativeSkipOrderControls(0) ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                    [ BuildNativeBulkTimetableControls(0) ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                    [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); if (!PC) return FText::GetEmpty(); if (PC->SelectedNativeWagonId < 0) return FText::FromString(TEXT("Select a wagon, then select the part to place it after.")); return FText::FromString(FString::Printf(TEXT("Train part #%d selected; choose its destination part."), PC->SelectedNativeWagonId)); }) ]
+                    + SVerticalBox::Slot().AutoHeight()
+                    [ SNew(SHorizontalBox)
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->SelectedNativeWagonId < 0 || PC->SelectedNativeDestinationVehicleId < 0 || PC->SelectedNativeWagonId == PC->SelectedNativeDestinationVehicleId || PC->OpenTrainId < 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenTrainId); }); return D && (D->state_flags & 0x10); }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->SelectedNativeWagonId >= 0 && PC->SelectedNativeDestinationVehicleId >= 0) WA->RequestNativeMoveTrainPart(static_cast<uint32>(PC->SelectedNativeWagonId), static_cast<uint32>(PC->SelectedNativeDestinationVehicleId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Move after selected part"))) ] ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->SelectedNativeWagonId < 0) return false; const auto* V = WA->GetNativeOpenTTDSnapshot().Vehicles.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->SelectedNativeWagonId); }); return V && (V->role_flags & 0x08) == 0 && PC->OpenTrainId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->SelectedNativeWagonId >= 0) WA->RequestNativeDetachTrainPart(static_cast<uint32>(PC->SelectedNativeWagonId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Detach selected part"))) ] ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->SelectedNativeWagonId < 0) return false; const auto& S = WA->GetNativeOpenTTDSnapshot(); const auto* V = S.Vehicles.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->SelectedNativeWagonId); }); if (!V) return false; if (V->role_flags & 0x08) return true; const auto* D = S.VehicleDetails.FindByPredicate([V](const auto& X) { return X.id == V->consist_head_id; }); return D && (D->state_flags & 0x10); }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->SelectedNativeWagonId >= 0) WA->RequestNativeSellTrainPart(static_cast<uint32>(PC->SelectedNativeWagonId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Sell selected part"))) ] ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenTrainId >= 0) WA->RequestNativeVehicleStartStop(static_cast<uint32>(PC->OpenTrainId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Start / Stop"))) ] ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenTrainId >= 0) WA->RequestNativeTrainReverse(static_cast<uint32>(PC->OpenTrainId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Reverse"))) ] ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenTrainId >= 0) WA->RequestNativeSendTrainToDepot(static_cast<uint32>(PC->OpenTrainId), false); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Send to depot"))) ] ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenTrainId >= 0) WA->RequestNativeSendTrainToDepot(static_cast<uint32>(PC->OpenTrainId), true); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Send for service"))) ] ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenTrainId >= 0) WA->RequestNativeVehicleClearOrders(static_cast<uint32>(PC->OpenTrainId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Clear orders"))) ] ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ make_tool_btn(TEXT("Add station order"), ETtdToolMode::PickOrderStation) ]
+                    ]
+                ];
+}
+
+TSharedRef<SWidget> STtdHudWidget::BuildNativeShipFleetPanel(TSharedRef<SVerticalBox> NativeShipFleetRows)
+{
+    const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("GenericWhiteBox");
+    return SNew(SBorder)
+                .Visibility(this, &STtdHudWidget::GetNativeTrainListVisibility)
+                .BorderImage(WhiteBrush).BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.96f)).Padding(FMargin(10.0f, 8.0f))
+                [
+                    SNew(SVerticalBox)
+                    + SVerticalBox::Slot().AutoHeight()
+                    [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); if (!PC || !PC->GetWorldActor()) return FText::GetEmpty(); const int32 Count = GetNativeFleetFilteredRows(2).Num(); return FText::FromString(FString::Printf(TEXT("Ships %d-%d of %d%s"), Count == 0 ? 0 : ShipFleetPage * 128 + 1, FMath::Min((ShipFleetPage + 1) * 128, Count), Count, PC->bNativeFleetGroupFilter ? (PC->bNativeFleetIncludeSubgroups ? TEXT(" (group and descendants)") : TEXT(" (group filtered)")) : TEXT(""))); }) ]
+                    + SVerticalBox::Slot().AutoHeight()[ BuildNativeFleetSortControl(2) ]
+                    + SVerticalBox::Slot().AutoHeight()
+                    [ SNew(SHorizontalBox)
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { return ShipFleetPage > 0; }).OnClicked_Lambda([this]() -> FReply { ShipFleetPage = FMath::Max(0, ShipFleetPage - 1); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Previous"))) ] ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { return (ShipFleetPage + 1) * 128 < GetNativeFleetFilteredRows(2).Num(); }).OnClicked_Lambda([this]() -> FReply { ++ShipFleetPage; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Next"))) ] ]
+                    ]
+                    + SVerticalBox::Slot().AutoHeight().MaxHeight(180.0f)
+                    [ SNew(SScrollBox) + SScrollBox::Slot() [ NativeShipFleetRows ] ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
+                    [ BuildNativeShipOrdersWidget() ]
+                    + SVerticalBox::Slot().AutoHeight()
+                    [ SNew(SHorizontalBox)
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->OpenShipId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenShipId >= 0) WA->RequestNativeVehicleStartStop(static_cast<uint32>(PC->OpenShipId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Start / Stop"))) ] ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->OpenShipId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenShipId >= 0) PC->SetToolMode(ETtdToolMode::PickOrderStation); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Add dock order"))) ] ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->OpenShipId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenShipId >= 0) WA->RequestNativeSendTrainToDepot(static_cast<uint32>(PC->OpenShipId), false); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Send to ship depot"))) ] ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->OpenShipId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenShipId >= 0) WA->RequestNativeVehicleClearOrders(static_cast<uint32>(PC->OpenShipId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Clear orders"))) ] ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenShipId < 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenShipId); }); return D && (D->state_flags & 0x10); }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenShipId >= 0) WA->RequestNativeSellShip(static_cast<uint32>(PC->OpenShipId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Sell in depot"))) ] ]
+                    ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                    [ BuildNativeVehicleServiceControls([this]() { const auto* PC = OwnerController.Get(); return PC ? PC->OpenShipId : -1; }) ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                    [ BuildNativeCloneControls([this]() { const auto* PC = OwnerController.Get(); return PC ? PC->OpenShipId : -1; }) ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                    [ BuildNativeReplaceControls([this]() { const auto* PC = OwnerController.Get(); return PC ? PC->OpenShipId : -1; }) ]
+                ];
+}
+
+TSharedRef<SWidget> STtdHudWidget::BuildNativeRoadFleetPanel(TSharedRef<SVerticalBox> NativeRoadFleetRows)
+{
+    const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("GenericWhiteBox");
+    auto make_tool_btn = [&](const FString& Label, ETtdToolMode Mode)
+    {
+        return SNew(SButton)
+            .Visibility_Lambda([this, Mode]()
+            {
+                if (Mode == ETtdToolMode::BuyLand)
+                {
+                    const auto* PC = OwnerController.Get();
+                    const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                    return WA && WA->IsNativeOpenTTDViewActive()
+                        ? EVisibility::Visible : EVisibility::Collapsed;
+                }
+                const bool bCompanyTool = Mode == ETtdToolMode::BuyTrain || Mode == ETtdToolMode::BuyRoadVehicle ||
+                    Mode == ETtdToolMode::BuyShip || Mode == ETtdToolMode::BuyAircraft;
+                if (!bCompanyTool) return EVisibility::Visible;
+                const auto* PC = OwnerController.Get();
+                const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                return WA && TtdNativeHudVisibility::HasCompanyPresentation(WA->GetNativeOpenTTDSnapshot().NativeGameMode,
+                    WA->GetNativeOpenTTDSnapshot().bCompanyValid)
+                    ? EVisibility::Visible : EVisibility::Collapsed;
+            })
+            .ButtonColorAndOpacity(this, &STtdHudWidget::GetToolButtonColor, static_cast<uint8>(Mode))
+            .ToolTipText(Mode == ETtdToolMode::Waypoint
+                ? FText::FromString(TEXT("Drag across parallel straight rail tiles to place or remove a waypoint. Hold Shift while placing to request an OpenTTD cost quote without building."))
+                : Mode == ETtdToolMode::RaiseLand || Mode == ETtdToolMode::LowerLand
+                ? FText::FromString(TEXT("Click a tile quadrant to select the corner OpenTTD raises or lowers."))
+                : Mode == ETtdToolMode::BuyLand
+                    ? FText::FromString(TEXT("Drag to buy land from OpenTTD. Hold Ctrl for a diagonal area; hold Shift to quote without buying."))
+                    : Mode == ETtdToolMode::PlantTrees
+                        ? FText::FromString(TEXT("Drag to plant the selected OpenTTD tree species (Random by default). Use Tree < and Tree > to cycle climate-available types. Hold Ctrl for a diagonal area; hold Shift to quote without planting."))
+                    : FText::GetEmpty())
+            .OnClicked_Lambda([this, Mode]() -> FReply
+            {
+                if (ATtdPlayerController* PC = OwnerController.Get()) PC->SetToolMode(Mode);
+                return FReply::Handled();
+            })
+            [ SNew(STextBlock).Text(FText::FromString(Label)) ];
+    };
+    return SNew(SBorder)
+                .Visibility(this, &STtdHudWidget::GetNativeRoadVehListVisibility)
+                .BorderImage(WhiteBrush).BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.96f)).Padding(FMargin(10.0f, 8.0f))
+                [
+                    SNew(SVerticalBox)
+                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)
+                    [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowRoadVehListWindow = false; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Close"))) ] ]
+                    + SVerticalBox::Slot().AutoHeight()
+                    [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!WA) return FText::GetEmpty(); const int32 Count = GetNativeFleetFilteredRows(1).Num(); const int32 Start = RoadFleetPage * 128; const int32 End = FMath::Min(Start + 128, Count); return FText::FromString(FString::Printf(TEXT("Road vehicles %d-%d of %d%s%s"), Count == 0 ? 0 : Start + 1, End, Count, PC && PC->bNativeFleetGroupFilter ? (PC->bNativeFleetIncludeSubgroups ? TEXT(" (group and descendants)") : TEXT(" (group filtered)")) : TEXT(""), WA->GetNativeOpenTTDSnapshot().bVehiclesTruncated ? TEXT(" (fleet snapshot truncated)") : TEXT(""))); }) ]
+                    + SVerticalBox::Slot().AutoHeight()[ BuildNativeFleetSortControl(1) ]
+                    + SVerticalBox::Slot().AutoHeight()
+                    [ SNew(SHorizontalBox)
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { return RoadFleetPage > 0; }).OnClicked_Lambda([this]() -> FReply { RoadFleetPage = FMath::Max(0, RoadFleetPage - 1); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Previous"))) ] ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { return (RoadFleetPage + 1) * 128 < GetNativeFleetFilteredRows(1).Num(); }).OnClicked_Lambda([this]() -> FReply { ++RoadFleetPage; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Next"))) ] ]
+                    ]
+                    + SVerticalBox::Slot().AutoHeight().MaxHeight(240.0f)
+                    [ SNew(SScrollBox) + SScrollBox::Slot() [ NativeRoadFleetRows ] ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
+                    [ SNew(STextBlock).Text(this, &STtdHudWidget::GetRoadVehWindowText).AutoWrapText(true) ]
+                    + SVerticalBox::Slot().AutoHeight()
+                    [ BuildNativeRefitWidget(1) ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                    [ SNew(SHorizontalBox)
+                        + SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f) [ SAssignNew(NativeRoadVehicleNameBox, SEditableTextBox).HintText(FText::FromString(TEXT("Vehicle name (empty restores default)"))) ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenRoadVehId >= 0 && NativeRoadVehicleNameBox.IsValid()) WA->RequestNativeRenameVehicle(static_cast<uint32>(PC->OpenRoadVehId), NativeRoadVehicleNameBox->GetText().ToString()); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Rename"))) ] ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenRoadVehId >= 0) WA->RequestNativeRenameVehicle(static_cast<uint32>(PC->OpenRoadVehId), FString()); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Reset"))) ] ]
+                    ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                    [ SNew(SHorizontalBox)
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { return OwnerController.IsValid() && OwnerController->SelectedNativeOrderIndex > 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->SelectedNativeOrderIndex = FMath::Max(0, PC->SelectedNativeOrderIndex - 1); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Previous order"))) ] ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(FString::Printf(TEXT("Selected order: %d"), PC ? PC->SelectedNativeOrderIndex + 1 : 1)); }) ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenRoadVehId < 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenRoadVehId); }); return D && PC->SelectedNativeOrderIndex + 1 < D->manual_order_count; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) ++PC->SelectedNativeOrderIndex; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Next order"))) ] ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenRoadVehId < 0 || PC->SelectedNativeOrderIndex <= 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenRoadVehId); }); return D && PC->SelectedNativeOrderIndex < D->manual_order_count; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenRoadVehId >= 0 && PC->SelectedNativeOrderIndex > 0) { WA->RequestNativeMoveVehicleOrder(static_cast<uint32>(PC->OpenRoadVehId), PC->SelectedNativeOrderIndex, PC->SelectedNativeOrderIndex - 1); --PC->SelectedNativeOrderIndex; } return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Move earlier"))) ] ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenRoadVehId < 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenRoadVehId); }); return D && PC->SelectedNativeOrderIndex + 1 < D->manual_order_count; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenRoadVehId >= 0) { WA->RequestNativeMoveVehicleOrder(static_cast<uint32>(PC->OpenRoadVehId), PC->SelectedNativeOrderIndex, PC->SelectedNativeOrderIndex + 1); ++PC->SelectedNativeOrderIndex; } return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Move later"))) ] ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenRoadVehId < 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenRoadVehId); }); return D && PC->SelectedNativeOrderIndex < D->manual_order_count; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenRoadVehId >= 0) WA->RequestNativeDeleteVehicleOrder(static_cast<uint32>(PC->OpenRoadVehId), PC->SelectedNativeOrderIndex); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Delete order"))) ] ]
+                    ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                    [ BuildNativeSkipOrderControls(1) ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                    [ BuildNativeBulkTimetableControls(1) ]
+                    + SVerticalBox::Slot().AutoHeight()
+                    [ SNew(SHorizontalBox)
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenRoadVehId >= 0) WA->RequestNativeVehicleStartStop(static_cast<uint32>(PC->OpenRoadVehId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Start / Stop"))) ] ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenRoadVehId >= 0) WA->RequestNativeVehicleClearOrders(static_cast<uint32>(PC->OpenRoadVehId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Clear orders"))) ] ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ make_tool_btn(TEXT("Add stop order"), ETtdToolMode::PickRoadOrder) ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenRoadVehId < 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenRoadVehId); }); return D && (D->state_flags & 0x10); }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenRoadVehId >= 0) WA->RequestNativeSellRoadVehicle(static_cast<uint32>(PC->OpenRoadVehId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Sell in depot"))) ] ]
+                    ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                    [ BuildNativeVehicleServiceControls([this]() { const auto* PC = OwnerController.Get(); return PC ? PC->OpenRoadVehId : -1; }) ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                    [ BuildNativeCloneControls([this]() { const auto* PC = OwnerController.Get(); return PC ? PC->OpenRoadVehId : -1; }) ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                    [ BuildNativeReplaceControls([this]() { const auto* PC = OwnerController.Get(); return PC ? PC->OpenRoadVehId : -1; }) ]
+                ];
+}
+
 TSharedRef<SWidget> STtdHudWidget::BuildNativeAircraftOverlay()
 {
     TSharedRef<SVerticalBox> EngineRows = SNew(SVerticalBox);
@@ -4863,7 +4995,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeAircraftOverlay()
         FleetRows->AddSlot().AutoHeight().Padding(0.0f, 1.0f)
         [ SNew(SButton)
             .Visibility_Lambda([this, Row]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return PC && WA && PC->bShowAircraftListWindow && GetNativeFleetFilteredRows(3).IsValidIndex(AircraftFleetPage * 128 + Row) ? EVisibility::Visible : EVisibility::Collapsed; })
-            .OnClicked_Lambda([this, Row]() -> FReply { auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr; if (PC && WA) { const auto& Rows = GetNativeFleetFilteredRows(3); const int32 Index = AircraftFleetPage * 128 + Row; if (Rows.IsValidIndex(Index)) { const auto& V = Rows[Index]; PC->OpenTrainId = -1; PC->OpenRoadVehId = -1; PC->OpenShipId = -1; PC->OpenAircraftId = static_cast<int32>(V.id); PC->SelectedNativeOrderIndex = 0; NativeAircraftOrderPage = 0; PC->JumpCameraToTile({static_cast<int32>(V.x / Ttd3dBridge::WORLD_UNITS_PER_TILE), static_cast<int32>(V.y / Ttd3dBridge::WORLD_UNITS_PER_TILE), 0}); } } return FReply::Handled(); })
+            .OnClicked_Lambda([this, Row]() -> FReply { auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr; if (PC && WA) { const auto& Rows = GetNativeFleetFilteredRows(3); const int32 Index = AircraftFleetPage * 128 + Row; if (Rows.IsValidIndex(Index)) { const auto& V = Rows[Index]; PC->OpenNativeVehicleDetails(V.id, 3, V.owner); PC->SelectedNativeOrderIndex = 0; NativeAircraftOrderPage = 0; PC->JumpCameraToTile({static_cast<int32>(V.x / Ttd3dBridge::WORLD_UNITS_PER_TILE), static_cast<int32>(V.y / Ttd3dBridge::WORLD_UNITS_PER_TILE), 0}); } } return FReply::Handled(); })
             [ SNew(STextBlock).Text_Lambda([this, Row]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!WA) return FText::GetEmpty(); const auto& Rows = GetNativeFleetFilteredRows(3); const int32 Index = AircraftFleetPage * 128 + Row; if (!Rows.IsValidIndex(Index)) return FText::GetEmpty(); const auto& V = Rows[Index]; return FText::FromString(FString::Printf(TEXT("Aircraft #%u | Engine %u | %u km/h"), V.id, V.engine_id, V.speed)); }) ]
         ];
     }
@@ -4882,7 +5014,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeAircraftOverlay()
         + SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Center).Padding(FMargin(18.0f, 0.0f, 0.0f, 0.0f))
         [ SNew(SBorder).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->IsNativeOpenTTDViewActive() && TtdNativeHudVisibility::HasCompanyPresentation(WA->GetNativeOpenTTDSnapshot().NativeGameMode, WA->GetNativeOpenTTDSnapshot().bCompanyValid) && PC->bShowAircraftListWindow ? EVisibility::Visible : EVisibility::Collapsed; }).BorderImage(FCoreStyle::Get().GetBrush("White")).BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.96f)).Padding(10.0f)
             [ SNew(SVerticalBox)
-                + SVerticalBox::Slot().AutoHeight()[ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!WA) return FText::GetEmpty(); const int32 Count = GetNativeFleetFilteredRows(3).Num(); return FText::FromString(FString::Printf(TEXT("Aircraft %d-%d of %d%s"), Count == 0 ? 0 : AircraftFleetPage * 128 + 1, FMath::Min((AircraftFleetPage + 1) * 128, Count), Count, PC && PC->bNativeFleetGroupFilter ? (PC->bNativeFleetIncludeSubgroups ? TEXT(" (group and descendants)") : TEXT(" (group filtered)")) : TEXT(""))); }) ]
+                + SVerticalBox::Slot().AutoHeight()[ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!WA) return FText::GetEmpty(); const int32 Count = GetNativeFleetFilteredRows(3).Num(); return FText::FromString(FString::Printf(TEXT("Aircraft %d-%d of %d%s%s"), Count == 0 ? 0 : AircraftFleetPage * 128 + 1, FMath::Min((AircraftFleetPage + 1) * 128, Count), Count, PC && PC->bNativeFleetGroupFilter ? (PC->bNativeFleetIncludeSubgroups ? TEXT(" (group and descendants)") : TEXT(" (group filtered)")) : TEXT(""), (WA->GetNativeOpenTTDSnapshot().bVehiclesTruncated || WA->GetNativeOpenTTDSnapshot().bVehicleDetailsTruncated) ? TEXT(" (fleet snapshot incomplete)") : TEXT(""))); }) ]
                 + SVerticalBox::Slot().AutoHeight()[ BuildNativeFleetSortControl(3) ]
                 + SVerticalBox::Slot().AutoHeight()[ SNew(SHorizontalBox)
                     + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)[ SNew(SButton).IsEnabled_Lambda([this]() { return AircraftFleetPage > 0; }).OnClicked_Lambda([this]() -> FReply { AircraftFleetPage = FMath::Max(0, AircraftFleetPage - 1); return FReply::Handled(); })[ SNew(STextBlock).Text(FText::FromString(TEXT("Previous"))) ] ]
@@ -4893,6 +5025,8 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeAircraftOverlay()
                     + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)[ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenAircraftId < 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenAircraftId); }); return D && (D->state_flags & 0x10); }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenAircraftId >= 0) WA->RequestNativeSellAircraft(static_cast<uint32>(PC->OpenAircraftId)); return FReply::Handled(); })[ SNew(STextBlock).Text(FText::FromString(TEXT("Sell in hangar"))) ] ]
                     + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)[ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowAircraftListWindow = false; return FReply::Handled(); })[ SNew(STextBlock).Text(FText::FromString(TEXT("Close"))) ] ]
                 ]
+                + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                [ BuildNativeVehicleServiceControls([this]() { const auto* PC = OwnerController.Get(); return PC ? PC->OpenAircraftId : -1; }) ]
                 + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
                 [ BuildNativeCloneControls([this]() { const auto* PC = OwnerController.Get(); return PC ? PC->OpenAircraftId : -1; }) ]
                 + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
@@ -4914,6 +5048,107 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeAircraftOverlay()
                 + SVerticalBox::Slot().AutoHeight()[ BuildNativeRefitWidget(3) ]
                 + SVerticalBox::Slot().AutoHeight().MaxHeight(260.0f)[ SNew(SScrollBox) + SScrollBox::Slot()[ FleetRows ] ]
             ] ];
+}
+
+TSharedRef<SWidget> STtdHudWidget::BuildNativeVehicleServiceControls(TFunction<int32()> SelectedVehicleId)
+{
+    using namespace TtdNativeVehicleService;
+    const auto GetId = MakeShared<TFunction<int32()>>(MoveTemp(SelectedVehicleId));
+    const auto GetState = [this, GetId]() -> const TtdNativeVehicleService::FState*
+    {
+        const int32 Id = (*GetId)();
+        const auto* PC = OwnerController.Get();
+        const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+        return WA && Id >= 0 ? WA->GetNativeVehicleService(static_cast<uint32>(Id)) : nullptr;
+    };
+    const auto CanChange = [GetState](EAction Action)
+    {
+        const auto* State = GetState();
+        TtdNativeVehicleService::FChange Proposal;
+        return State && !State->Busy() && MakeChange(State->Record, Action, false, Proposal);
+    };
+    const auto MakeStepButton = [this, GetState, CanChange](EAction Action, const TCHAR* Label)
+    {
+        return SNew(SButton)
+            .IsEnabled_Lambda([CanChange, Action]() { return CanChange(Action); })
+            .ToolTipText(NSLOCTEXT("TtdService", "Step", "Hold Ctrl for a smaller step"))
+            .OnClicked_Lambda([this, GetState, Action]()
+            {
+                const auto* State = GetState();
+                auto* PC = OwnerController.Get();
+                if (auto* WA = PC ? PC->GetWorldActor() : nullptr; WA && State)
+                    WA->RequestNativeVehicleServiceChange(State->Selected, Action,
+                        FSlateApplication::Get().GetModifierKeys().IsControlDown());
+                return FReply::Handled();
+            })
+            [ SNew(STextBlock).Text(FText::FromString(Label)) ];
+    };
+
+    TSharedPtr<SComboButton> Combo;
+    const auto WeakCombo = MakeShared<TWeakPtr<SComboButton>>();
+    const auto Controls = SNew(SVerticalBox)
+        .Visibility_Lambda([GetState]() { return GetState() ? EVisibility::Visible : EVisibility::Collapsed; })
+        + SVerticalBox::Slot().AutoHeight()
+        [
+            SNew(STextBlock).AutoWrapText(true).Text_Lambda([GetState]()
+            {
+                const auto* State = GetState();
+                if (!State) return FText::GetEmpty();
+                if (!State->Record.valid) return State->RefreshAt > 0.0
+                    ? NSLOCTEXT("TtdService", "Unavailable", "Service details unavailable")
+                    : NSLOCTEXT("TtdService", "Loading", "Reading service details...");
+                return State->Record.display_label[0] ? FText::FromString(UTF8_TO_TCHAR(State->Record.display_label))
+                    : FText::Format(NSLOCTEXT("TtdService", "Interval", "Service interval {0}"), FText::AsNumber(State->Record.interval));
+            })
+        ]
+        + SVerticalBox::Slot().AutoHeight()
+        [
+            SNew(SHorizontalBox)
+            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ MakeStepButton(EAction::Decrease, TEXT("-")) ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ MakeStepButton(EAction::Increase, TEXT("+")) ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+            [
+                SAssignNew(Combo, SComboButton)
+                .IsEnabled_Lambda([CanChange]() { return CanChange(EAction::Default); })
+                .ButtonContent()
+                [
+                    SNew(STextBlock).Text_Lambda([GetState]()
+                    {
+                        const auto* State = GetState();
+                        return State && State->Record.valid
+                            ? FText::FromString(UTF8_TO_TCHAR(State->Record.mode_labels[ModeIndex(State->Record)]))
+                            : FText::GetEmpty();
+                    })
+                ]
+                .OnGetMenuContent_Lambda([this, GetState, WeakCombo]() -> TSharedRef<SWidget>
+                {
+                    const auto* State = GetState();
+                    TSharedRef<SVerticalBox> Choices = SNew(SVerticalBox);
+                    if (!State || !State->Record.valid) return Choices;
+                    const TtdNativeVehicleService::FSelection Selection = State->Selected;
+                    for (uint8 Index = 0; Index < 3; ++Index)
+                    {
+                        const auto Action = static_cast<EAction>(Index);
+                        Choices->AddSlot().AutoHeight()
+                        [
+                            SNew(SButton).HAlign(HAlign_Left)
+                            .OnClicked_Lambda([this, Selection, Action, WeakCombo]()
+                            {
+                                if (auto* PC = OwnerController.Get())
+                                    if (auto* WA = PC->GetWorldActor())
+                                        WA->RequestNativeVehicleServiceChange(Selection, Action, false);
+                                if (const auto Dropdown = WeakCombo->Pin()) Dropdown->SetIsOpen(false);
+                                return FReply::Handled();
+                            })
+                            [ SNew(STextBlock).Text(FText::FromString(UTF8_TO_TCHAR(State->Record.mode_labels[Index]))) ]
+                        ];
+                    }
+                    return Choices;
+                })
+            ]
+        ];
+    *WeakCombo = Combo;
+    return Controls;
 }
 
 TSharedRef<SWidget> STtdHudWidget::BuildNativeCloneControls(TFunction<int32()> SelectedVehicleId)
@@ -8957,7 +9192,11 @@ FReply STtdHudWidget::OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& In
     if (bShowQuitConfirmation)
     {
         if (InKeyEvent.GetKey() == EKeys::Escape)
+        {
+            if (ATtdPlayerController* PC = OwnerController.Get())
+                PC->MarkNativeEscapeConsumedBySlate();
             return bQuitConfirmationWaitingForNative ? FReply::Handled() : CancelQuitConfirmation();
+        }
         if (InKeyEvent.GetKey() == EKeys::Tab && QuitConfirmationCancelButton.IsValid() && QuitConfirmationQuitButton.IsValid())
         {
             const TSharedPtr<SWidget> Focused = FSlateApplication::IsInitialized()
@@ -8974,6 +9213,7 @@ FReply STtdHudWidget::OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& In
     ATtdPlayerController* PC = OwnerController.Get();
     if (PC && GetNativeTitleVisibility() == EVisibility::Visible && InKeyEvent.GetKey() == EKeys::Escape)
     {
+        PC->MarkNativeEscapeConsumedBySlate();
         if (NativeTitlePage != ENativeTitlePage::Home)
         {
             PC->bShowHighScoreTable = false;
@@ -8990,6 +9230,7 @@ FReply STtdHudWidget::OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& In
     if (!bShowQuitConfirmation && PC && InKeyEvent.GetKey() == EKeys::Escape &&
         PC->OpenNativeMapSignId != Ttd3dBridge::MAP_SIGN_NONE)
     {
+        PC->MarkNativeEscapeConsumedBySlate();
         PC->CloseNativeMapSignEditor();
         return FReply::Handled();
     }

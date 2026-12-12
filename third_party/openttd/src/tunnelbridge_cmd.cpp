@@ -632,6 +632,65 @@ CommandCost CmdBuildBridge(DoCommandFlags flags, TileIndex tile_end, TileIndex t
 }
 
 
+/** Query the same available bridge choices and displayed costs as the classic chooser. */
+CommandCost QueryBridgeBuildCandidates(TileIndex start, TileIndex end, TransportType transport_type, RailType railtype,
+		RoadType roadtype, std::vector<BridgeBuildCandidate> &candidates)
+{
+	/* only query bridge building possibility once, result is the same for all bridges!
+	 * returns CMD_ERROR on failure, and price on success */
+	CommandCost ret = Command<Commands::BuildBridge>::Do(CommandFlagsToDCFlags(GetCommandFlags<Commands::BuildBridge>()) | DoCommandFlag::QueryCost, end, start, transport_type, 0, railtype, roadtype);
+
+	candidates.clear();
+	if (ret.Failed()) return ret;
+
+	const uint bridge_len = GetTunnelBridgeLength(start, end);
+	/* check which bridges can be built */
+	const uint tot_bridgedata_len = CalcBridgeLenCostFactor(bridge_len + 2);
+
+	Money infra_cost = 0;
+	switch (transport_type) {
+		case TransportType::Road: {
+			/* In case we add a new road type as well, we must be aware of those costs. */
+			RoadType road_rt = INVALID_ROADTYPE;
+			RoadType tram_rt = INVALID_ROADTYPE;
+			if (IsBridgeTile(start)) {
+				road_rt = GetRoadTypeRoad(start);
+				tram_rt = GetRoadTypeTram(start);
+			}
+			if (RoadTypeIsRoad(roadtype)) {
+				road_rt = roadtype;
+			} else {
+				tram_rt = roadtype;
+			}
+
+			if (road_rt != INVALID_ROADTYPE) infra_cost += (bridge_len + 2) * 2 * RoadBuildCost(road_rt);
+			if (tram_rt != INVALID_ROADTYPE) infra_cost += (bridge_len + 2) * 2 * RoadBuildCost(tram_rt);
+
+			break;
+		}
+		case TransportType::Rail: infra_cost = (bridge_len + 2) * RailBuildCost(railtype); break;
+		default: break;
+	}
+
+	CommandCost type_check;
+	/* loop for all bridgetypes */
+	for (BridgeType brd_type = 0; brd_type != MAX_BRIDGES; brd_type++) {
+		type_check = CheckBridgeAvailability(brd_type, bridge_len);
+		if (type_check.Succeeded()) {
+			/* bridge is accepted, add to list */
+			BridgeBuildCandidate &item = candidates.emplace_back();
+			item.index = brd_type;
+			item.spec = GetBridgeSpec(brd_type);
+			/* Add to terraforming & bulldozing costs the cost of the
+			 * bridge itself (not computed with DoCommandFlag::QueryCost) */
+			item.cost = ret.GetCost() + (((int64_t)tot_bridgedata_len * _price[Price::BuildBridge] * item.spec->price) >> 8) + infra_cost;
+		}
+	}
+	/* give error cause if no bridges available here*/
+	if (candidates.empty()) ret = std::move(type_check);
+	return ret;
+}
+
 /**
  * Build Tunnel.
  * @param flags type of operation

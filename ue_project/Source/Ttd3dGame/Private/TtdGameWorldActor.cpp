@@ -1,5 +1,6 @@
 #include "TtdGameWorldActor.h"
 #include "TtdNativeSnapshotPublication.h"
+#include "TtdNativeSessionOwnership.h"
 #include "TtdNativeWaypointRequestToken.h"
 #include "presentation_3d/NativeTownAuthorityZone.hpp"
 #include "presentation_3d/NativeStartupFraming.hpp"
@@ -1015,6 +1016,16 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         }
     }
 
+    // Consume the late quit result above before discarding the old mapping.
+    // Connect also discards its request sequences, even if the epoch is reused.
+    if (!NativeOpenTTDClient->IsConnected() && TtdNativeSessionOwnership::ShouldInvalidate(NativeSessionEpoch, false, 0))
+    {
+        const bool bQuitWasAccepted = bNativeQuitRequestPending && bNativeQuitRequestAccepted;
+        InvalidateNativeOpenTTDSession(bQuitWasAccepted
+            ? TEXT("OpenTTD has quit.")
+            : TEXT("OpenTTD bridge stopped; waiting for a compatible helper."));
+        NativeSessionEpoch = 0;
+    }
     NativeConnectElapsedSeconds += DeltaTime;
     NativeConnectRetrySeconds -= DeltaTime;
     if (!NativeOpenTTDClient->IsConnected() && NativeConnectRetrySeconds <= 0.0f)
@@ -1078,7 +1089,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
     }
 
     const uint32 ConnectedEpoch = NativeOpenTTDClient->GetConnectedServerEpoch();
-    if (NativeSessionEpoch != 0 && NativeSessionEpoch != ConnectedEpoch)
+    if (TtdNativeSessionOwnership::ShouldInvalidate(NativeSessionEpoch, true, ConnectedEpoch))
     {
         InvalidateNativeOpenTTDSession(TEXT("OpenTTD restarted; synchronizing the new game session."));
     }
@@ -1130,6 +1141,14 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             NativeAutoReplaceCandidatesRequestedFromEngine = UINT16_MAX;
         }
     }
+
+    // Always drain the single request slot, including after a window closes or switches vehicles.
+    UpdateNativeVehicleServiceSelection();
+    Ttd3dBridge::VehicleServiceRecord ServiceResponse{};
+    TtdNativeVehicleService::FTarget ServiceTarget;
+    int32 ServiceSequence = 0;
+    if (NativeOpenTTDClient->TryConsumeVehicleService(ServiceResponse, ServiceTarget, ServiceSequence))
+        NativeVehicleService.Accept(ServiceTarget, ServiceSequence, ServiceResponse, FPlatformTime::Seconds());
 
     if (!bNativeTownDetailPending && NativeTownDetailRequestedId != UINT32_MAX &&
         !NativeOpenTTDClient->HasOutstandingRequest())
@@ -1409,7 +1428,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         else if (ContentState == Ttd3dBridge::NewGRFContentFailed &&
             PreviousContentState != Ttd3dBridge::NewGRFContentFailed)
         {
-            SetToast(TEXT("OpenTTD could not load or download NewGRF content."));
+            SetNativeErrorToast(TEXT("OpenTTD could not load or download NewGRF content."));
         }
     }
     if (NativeNewGRFOnlineContentState != Ttd3dBridge::NewGRFContentIdle &&
@@ -1458,6 +1477,28 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         if (ATtdPlayerController* PC = Cast<ATtdPlayerController>(GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr))
             PC->ShowNativeRailStationJoinPicker(bStationJoinPlacementValid, StationJoinCandidates,
                 bStationJoinMapChanged);
+    }
+
+    FTtdOpenTTDBridgeCandidates BridgeCandidateResponse;
+    if (NativeOpenTTDClient->TryConsumeBridgeCandidates(BridgeCandidateResponse))
+    {
+        bNativeBridgeCandidatesInFlight = false;
+        const bool bStillDesired = TtdNativeBridgeChooser::IsCurrent(NativeBridgeCandidatesSubmitted,
+            NativeBridgeCandidatesDesired, NativeOpenTTDSnapshot.MapGeneration,
+            NativeOpenTTDClient->GetConnectedServerEpoch());
+        if (bStillDesired && BridgeCandidateResponse.Sequence != 0 &&
+            BridgeCandidateResponse.ExpectedMapGeneration == NativeBridgeCandidatesSubmitted.MapGeneration)
+        {
+            if (!BridgeCandidateResponse.bTimedOut &&
+                BridgeCandidateResponse.ResponseMapGeneration != NativeBridgeCandidatesSubmitted.MapGeneration)
+            {
+                BridgeCandidateResponse.bSucceeded = false;
+                BridgeCandidateResponse.ErrorStringId = Ttd3dBridge::BRIDGE_MAP_CHANGED;
+                BridgeCandidateResponse.ErrorMessage = TEXT("The map changed while checking bridge choices. Retry the drag.");
+            }
+            NativeBridgeCandidatesResult = MoveTemp(BridgeCandidateResponse);
+            bNativeBridgeCandidatesResultReady = true;
+        }
     }
 
     TArray<FTtdOpenTTDSavegame> UpdatedSavegames;
@@ -1562,7 +1603,21 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             if (bMatchedRequest && bMatchingNormalCorrection && CommandResult.bSucceeded)
                 NativeFastForwardReleaseFence.AcknowledgeNormalSpeed();
         }
-        if (CommandResult.Kind == Ttd3dBridge::RequestKind::ConfirmedQuit)
+        if (CommandResult.Kind == Ttd3dBridge::RequestKind::ChangeServiceInterval)
+        {
+            if (NativeVehicleService.CompleteChange(CommandResult.ServiceTarget, CommandResult.Sequence))
+            {
+                if (CommandResult.bSucceeded)
+                {
+                    SetToast(TEXT("OpenTTD updated the vehicle service interval."));
+                }
+                else
+                {
+                    SetNativeErrorToast(TtdNativeVehicleService::RejectionText(CommandResult.ErrorMessage, CommandResult.ExtraErrorMessage));
+                }
+            }
+        }
+        else if (CommandResult.Kind == Ttd3dBridge::RequestKind::ConfirmedQuit)
         {
             if (!CommandResult.bSucceeded)
             {
@@ -1593,7 +1648,8 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 NativeClientNameFeedback = TEXT("OpenTTD rejected the client name. Review the value and try again.");
             }
             NativeClientNameFeedbackSequence = 0;
-            SetToast(NativeClientNameFeedback);
+            if (CommandResult.bSucceeded) SetToast(NativeClientNameFeedback);
+            else SetNativeErrorToast(NativeClientNameFeedback);
         }
         if ((CommandResult.Kind == Ttd3dBridge::RequestKind::ReplaceVehicle ||
             CommandResult.Kind == Ttd3dBridge::RequestKind::ReplaceDepotVehicles) && CommandResult.bQuoteOnly)
@@ -1626,9 +1682,10 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         else if ((CommandResult.Kind == Ttd3dBridge::RequestKind::ReplaceVehicle ||
             CommandResult.Kind == Ttd3dBridge::RequestKind::ReplaceDepotVehicles) && CommandResult.bQuoteOnly)
         {
-            SetToast(CommandResult.bSucceeded
-                ? FString::Printf(TEXT("OpenTTD replacement quote: %lld"), CommandResult.Cost)
-                : (CommandResult.ErrorMessage.IsEmpty() ? TEXT("OpenTTD could not quote this replacement.") : CommandResult.ErrorMessage));
+            if (CommandResult.bSucceeded)
+                SetToast(FString::Printf(TEXT("OpenTTD replacement quote: %lld"), CommandResult.Cost));
+            else
+                SetNativeErrorToast(CommandResult.ErrorMessage.IsEmpty() ? TEXT("OpenTTD could not quote this replacement.") : CommandResult.ErrorMessage);
         }
         else if (CommandResult.Kind == Ttd3dBridge::RequestKind::DoTownAction)
         {
@@ -1651,9 +1708,10 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 NativeTownActionQuoteError = CommandResult.bSucceeded
                     ? FString()
                     : (NativeError.IsEmpty() ? TEXT("OpenTTD reports this Local Authority action is currently unavailable.") : NativeError);
-                SetToast(CommandResult.bSucceeded
-                    ? FString::Printf(TEXT("OpenTTD Local Authority quote: $%lld (not executed)"), CommandResult.Cost)
-                    : NativeTownActionQuoteError);
+                if (CommandResult.bSucceeded)
+                    SetToast(FString::Printf(TEXT("OpenTTD Local Authority quote: $%lld (not executed)"), CommandResult.Cost));
+                else
+                    SetNativeErrorToast(NativeTownActionQuoteError);
             }
             else
             {
@@ -1674,7 +1732,8 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                         ? TEXT("OpenTTD Local Authority rejected this action.")
                         : NativeError;
                 }
-                SetToast(NativeTownActionFeedback);
+                if (CommandResult.bSucceeded) SetToast(NativeTownActionFeedback);
+                else SetNativeErrorToast(NativeTownActionFeedback);
             }
         }
         else if (CommandResult.Kind == Ttd3dBridge::RequestKind::PlaceMapSign ||
@@ -1696,7 +1755,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             {
                 NativeTownRenamePendingNames.Remove(CommandResult.TargetEntityId);
                 NativeTownRenameAwaitingReadbackIds.Remove(CommandResult.TargetEntityId);
-                SetToast(CommandResult.ErrorMessage.IsEmpty()
+                SetNativeErrorToast(CommandResult.ErrorMessage.IsEmpty()
                     ? TEXT("OpenTTD rejected the town name.") : CommandResult.ErrorMessage);
             }
         }
@@ -1711,7 +1770,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             }
             else
             {
-                SetToast(CommandResult.ErrorMessage.IsEmpty()
+                SetNativeErrorToast(CommandResult.ErrorMessage.IsEmpty()
                     ? TEXT("OpenTTD rejected the waypoint name.") : CommandResult.ErrorMessage);
             }
         }
@@ -1753,7 +1812,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                     RequestNativeTownDetail(CommandResult.TargetEntityId, true);
                 RequestNativeEntityDirectory();
             }
-            else SetToast(CommandResult.ErrorMessage.IsEmpty() ? TEXT("OpenTTD rejected the town editor command.") : CommandResult.ErrorMessage);
+            else SetNativeErrorToast(CommandResult.ErrorMessage.IsEmpty() ? TEXT("OpenTTD rejected the town editor command.") : CommandResult.ErrorMessage);
         }
         else if (CommandResult.bSucceeded)
         {
@@ -2093,20 +2152,20 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         }
         else if (CommandResult.ErrorStringId == Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED)
         {
-            SetToast(TEXT("Direct bridge commands are disabled in network games; commands must use OpenTTD network authority."));
+            SetNativeErrorToast(TEXT("Direct bridge commands are disabled in network games; commands must use OpenTTD network authority."));
         }
         else if (CommandResult.ErrorStringId == Ttd3dBridge::RAIL_STATION_MAP_CHANGED &&
             (CommandResult.Kind == Ttd3dBridge::RequestKind::BuildRailStation ||
              CommandResult.Kind == Ttd3dBridge::RequestKind::RemoveRailStation))
         {
-            SetToast(TEXT("The map changed while choosing a station. Retry the station build."));
+            SetNativeErrorToast(TEXT("The map changed while choosing a station. Retry the station build."));
         }
         else if (CommandResult.ErrorStringId == Ttd3dBridge::SAVE_OVERWRITE_CONFIRM_REQUIRED)
         {
             PendingOverwriteSavegameName = PendingNativeSavegameName;
             PendingOverwriteSavegameDirectory = PendingNativeSavegameDirectory;
             PendingOverwriteSavegameFileType = PendingNativeSavegameFileType;
-            SetToast(FString::Printf(TEXT("%s already exists. Click Save as again to confirm overwrite."), *PendingNativeSavegameName));
+            SetNativeErrorToast(FString::Printf(TEXT("%s already exists. Click Save as again to confirm overwrite."), *PendingNativeSavegameName));
         }
         else if (CommandResult.ErrorStringId == Ttd3dBridge::SAVE_LOAD_FAILED)
         {
@@ -2115,19 +2174,19 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 FString NativeError = CommandResult.ErrorMessage;
                 if (!CommandResult.ExtraErrorMessage.IsEmpty())
                     NativeError = FString::Printf(TEXT("%s: %s"), *NativeError, *CommandResult.ExtraErrorMessage);
-                SetToast(NativeError);
+                SetNativeErrorToast(NativeError);
             }
             else if (CommandResult.Kind == Ttd3dBridge::RequestKind::QuickLoad)
             {
-                SetToast(TEXT("OpenTTD quick save could not be loaded."));
+                SetNativeErrorToast(TEXT("OpenTTD quick save could not be loaded."));
             }
             else if (CommandResult.Kind == Ttd3dBridge::RequestKind::SaveNamed && PendingNativeSavegameFileType == 2)
             {
-                SetToast(TEXT("OpenTTD could not export the heightmap."));
+                SetNativeErrorToast(TEXT("OpenTTD could not export the heightmap."));
             }
             else
             {
-                SetToast(!NativeOpenTTDSnapshot.bCompanyValid
+                SetNativeErrorToast(!NativeOpenTTDSnapshot.bCompanyValid
                     ? TEXT("OpenTTD could not save the scenario.")
                     : TEXT("OpenTTD could not save the game."));
             }
@@ -2139,12 +2198,18 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 NativeError = NativeError.IsEmpty()
                     ? CommandResult.ExtraErrorMessage
                     : FString::Printf(TEXT("%s: %s"), *NativeError, *CommandResult.ExtraErrorMessage);
-            SetToast(NativeError.IsEmpty()
+            SetNativeErrorToast(NativeError.IsEmpty()
                 ? FString::Printf(TEXT("OpenTTD rejected the command (error string %u)"), CommandResult.ErrorStringId)
                 : NativeError);
         }
         NativeRequestIntervalSeconds = 1.0f;
         }
+    }
+
+    if (NativeVehicleService.ChangeSequence != 0 && !NativeOpenTTDClient->HasOutstandingRequest())
+    {
+        NativeVehicleService.CompleteChange(NativeVehicleService.Selected.Target, NativeVehicleService.ChangeSequence);
+        SetToast(TEXT("Vehicle service update could not be confirmed. Refreshing from OpenTTD."));
     }
 
     Ttd3dBridge::RequestKind TimedOutKind = Ttd3dBridge::RequestKind::None;
@@ -2166,11 +2231,11 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         NativeClientNameFeedbackSequence = 0;
         bNativeClientNameFeedbackSucceeded = false;
         NativeClientNameFeedback = TEXT("OpenTTD did not respond to the client name request. Review the value and retry.");
-        SetToast(NativeClientNameFeedback);
+        SetNativeErrorToast(NativeClientNameFeedback);
     }
 
     if (NativeMapSignRequest.ExpireLostSubmission(NativeOpenTTDClient->GetOutstandingSequence()))
-        SetToast(TEXT("OpenTTD did not complete the sign request."));
+        SetNativeErrorToast(TEXT("OpenTTD did not complete the sign request."));
 
     FTtdOpenTTDRegionSnapshot NewSnapshot;
     if (NativeOpenTTDClient->TryConsume(NewSnapshot))
@@ -2194,6 +2259,10 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             (PreviousMapGeneration != 0 && PreviousMapGeneration != NativeMapGeneration);
         if (bMapReplaced)
         {
+            NativeBridgeCandidatesDesired = {};
+            bNativeBridgeCandidatesNeedsDispatch = false;
+            bNativeBridgeCandidatesResultReady = false;
+            NativeBridgeCandidatesResult = {};
             ResetNativeMapSigns();
             NativeFastForwardRequestState.Invalidate();
             NativeFastForwardReleaseFence.Reset();
@@ -2646,7 +2715,44 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         bNativeAuthorityOverviewRefreshPending = true;
     }
 
+    // A fleet deletion, new map or company change can arrive in the snapshot above.
+    // Recheck before a queued write is allowed to acquire the native slot.
+    UpdateNativeVehicleServiceSelection();
+
+    if (bNativeBridgeCandidatesNeedsDispatch && !bNativeBridgeCandidatesInFlight &&
+        PendingNativeActions.IsEmpty() && !NativeOpenTTDClient->HasOutstandingRequest())
+    {
+        if (FPlatformTime::Seconds() - NativeBridgeCandidatesStartedSeconds > 8.0)
+        {
+            NativeBridgeCandidatesResult = {};
+            NativeBridgeCandidatesResult.bTimedOut = true;
+            NativeBridgeCandidatesResult.ExpectedMapGeneration = NativeBridgeCandidatesDesired.MapGeneration;
+            NativeBridgeCandidatesResult.ErrorMessage = TEXT("OpenTTD stayed busy before bridge choices could be checked. Retry the drag.");
+            NativeBridgeCandidatesSubmitted = NativeBridgeCandidatesDesired;
+            bNativeBridgeCandidatesNeedsDispatch = false;
+            bNativeBridgeCandidatesResultReady = true;
+        }
+        else if (NativeOpenTTDClient->RequestBridgeCandidates(NativeBridgeCandidatesDesired.StartX,
+            NativeBridgeCandidatesDesired.StartY, NativeBridgeCandidatesDesired.EndX,
+            NativeBridgeCandidatesDesired.EndY, NativeBridgeCandidatesDesired.bRoad,
+            NativeBridgeCandidatesDesired.TransportType, NativeBridgeCandidatesDesired.MapGeneration))
+        {
+            NativeBridgeCandidatesSubmitted = NativeBridgeCandidatesDesired;
+            bNativeBridgeCandidatesNeedsDispatch = false;
+            bNativeBridgeCandidatesInFlight = true;
+        }
+    }
     if (DispatchPendingNativeAction(DeltaTime)) return;
+
+    const auto& SelectedService = NativeVehicleService.Selected.Target;
+    if (SelectedService.IsValid() && !NativeVehicleService.Busy() &&
+        !NativeOpenTTDClient->HasOutstandingRequest() && FPlatformTime::Seconds() >= NativeVehicleService.RefreshAt &&
+        VehicleServiceTarget(SelectedService.VehicleId) == SelectedService &&
+        NativeOpenTTDClient->RequestVehicleService(SelectedService))
+    {
+        NativeVehicleService.QuerySequence = NativeOpenTTDClient->GetOutstandingSequence();
+        return;
+    }
 
     NativeRequestIntervalSeconds += DeltaTime;
 
@@ -3361,6 +3467,16 @@ void ATtdGameWorldActor::InvalidateNativeOpenTTDSession(const FString& Reason)
     NativeFastForwardReleaseFence.Reset();
     NativeTownRenamePendingNames.Reset();
     NativeTownRenameAwaitingReadbackIds.Reset();
+    NativeVehicleService = {};
+    NativeScenarioPreview = {};
+    NativeScenarioPreviewPath.Reset();
+    bNativeScenarioPreviewPending = false;
+    NativeBridgeCandidatesDesired = {};
+    NativeBridgeCandidatesSubmitted = {};
+    bNativeBridgeCandidatesInFlight = false;
+    bNativeBridgeCandidatesNeedsDispatch = false;
+    bNativeBridgeCandidatesResultReady = false;
+    NativeBridgeCandidatesResult = {};
     NativeClientNameFeedback.Reset();
     bNativeClientNameFeedbackSucceeded = false;
     NativeClientNameFeedbackSequence = 0;
@@ -3461,19 +3577,96 @@ bool ATtdGameWorldActor::RequestNativeTunnel(ttd3d::sim::TileCoord Tile, bool bR
     return true;
 }
 
-bool ATtdGameWorldActor::RequestNativeBridge(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, bool bRoad, uint8 BridgeType, uint8 RailType, uint8 RoadType, bool bQuoteOnly)
+bool ATtdGameWorldActor::RequestNativeBridge(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, bool bRoad, uint8 BridgeType, uint8 RailType, uint8 RoadType, bool bQuoteOnly, uint32 ExpectedMapGeneration, bool bRequireExactTransportType)
 {
-    const uint8 TransportTypeId = bRoad ? GetNativeRoadTypeForBuild(RoadType) : GetNativeRailTypeForBuild(RailType);
-    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient ||
-        !PendingNativeActions.IsEmpty() || !NativeOpenTTDClient->RequestBuildBridge(Start.x, Start.y, End.x, End.y, bRoad, BridgeType, TransportTypeId, bQuoteOnly))
+    const uint8 RequestedTransportTypeId = bRoad ? RoadType : RailType;
+    const bool bRequestedTransportTypeAvailable = bRoad
+        ? TtdNativeBridgeChooser::HasAvailableTransportType(NativeOpenTTDSnapshot.RoadTypes, RequestedTransportTypeId)
+        : TtdNativeBridgeChooser::HasAvailableTransportType(NativeOpenTTDSnapshot.RailTypes, RequestedTransportTypeId);
+    if (bRequireExactTransportType && !bRequestedTransportTypeAvailable)
+    {
+        SetToast(TEXT("The selected road or rail type is no longer available. Retry the bridge drag."));
+        return false;
+    }
+    const uint8 TransportTypeId = bRequireExactTransportType ? RequestedTransportTypeId :
+        (bRoad ? GetNativeRoadTypeForBuild(RoadType) : GetNativeRailTypeForBuild(RailType));
+    if (ExpectedMapGeneration == 0) ExpectedMapGeneration = NativeOpenTTDSnapshot.MapGeneration;
+    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient) return false;
+    if (ExpectedMapGeneration == 0 || ExpectedMapGeneration != NativeOpenTTDSnapshot.MapGeneration)
+    {
+        SetToast(TEXT("The map changed before the bridge request was submitted. Retry the drag."));
+        return false;
+    }
+    if (!PendingNativeActions.IsEmpty() || !NativeOpenTTDClient->RequestBuildBridge(Start.x, Start.y, End.x, End.y, bRoad, BridgeType, TransportTypeId, bQuoteOnly, ExpectedMapGeneration))
     {
         if (bNativeOpenTTDViewActive && QueueNativeAction(
-                [this, Start, End, bRoad, BridgeType, TransportTypeId, bQuoteOnly]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestBuildBridge(Start.x, Start.y, End.x, End.y, bRoad, BridgeType, TransportTypeId, bQuoteOnly); },
-                bQuoteOnly ? TEXT("OpenTTD is pricing this bridge span.") : bRoad ? TEXT("OpenTTD is validating the road bridge span and type.") : TEXT("OpenTTD is validating the rail bridge span and type."))) return true;
+                [this, Start, End, bRoad, BridgeType, TransportTypeId, bQuoteOnly, ExpectedMapGeneration, bRequireExactTransportType]()
+                {
+                    if (!NativeOpenTTDClient) return false;
+                    if (bRequireExactTransportType)
+                    {
+                        const bool bStillAvailable = bRoad
+                            ? TtdNativeBridgeChooser::HasAvailableTransportType(NativeOpenTTDSnapshot.RoadTypes, TransportTypeId)
+                            : TtdNativeBridgeChooser::HasAvailableTransportType(NativeOpenTTDSnapshot.RailTypes, TransportTypeId);
+                        if (!bStillAvailable)
+                        {
+                            SetToast(TEXT("The selected road or rail type became unavailable before submission. Retry the bridge drag."));
+                            return false;
+                        }
+                    }
+                    return NativeOpenTTDClient->RequestBuildBridge(Start.x, Start.y, End.x, End.y, bRoad, BridgeType,
+                        TransportTypeId, bQuoteOnly, ExpectedMapGeneration);
+                },
+                bQuoteOnly ? TEXT("OpenTTD is pricing this bridge span.") : bRoad ? TEXT("OpenTTD is validating the road bridge span and type.") : TEXT("OpenTTD is validating the rail bridge span and type."),
+                bRequireExactTransportType
+                    ? TEXT("The selected transport type is no longer available, or the bridge request could not be queued. Retry the drag.")
+                    : TEXT("OpenTTD is busy or the bridge request could not be queued."),
+                UINT32_MAX, {}, false, false)) return true;
         SetToast(TEXT("OpenTTD is busy or the bridge request could not be queued."));
         return false;
     }
     SetToast(bQuoteOnly ? TEXT("OpenTTD is pricing this bridge span.") : bRoad ? TEXT("OpenTTD is validating the road bridge span and type.") : TEXT("OpenTTD is validating the rail bridge span and type."));
+    return true;
+}
+
+bool ATtdGameWorldActor::RequestNativeBridgeCandidates(const TtdNativeBridgeChooser::FToken& Token)
+{
+    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || Token.MapGeneration == 0 || Token.ServerEpoch == 0 || Token.RequestId == 0 ||
+        Token.MapGeneration != NativeOpenTTDSnapshot.MapGeneration ||
+        Token.ServerEpoch != NativeOpenTTDClient->GetConnectedServerEpoch() ||
+        Token.StartX < 0 || Token.StartY < 0 || Token.EndX < 0 || Token.EndY < 0) return false;
+    NativeBridgeCandidatesDesired = Token;
+    bNativeBridgeCandidatesNeedsDispatch = true;
+    NativeBridgeCandidatesStartedSeconds = FPlatformTime::Seconds();
+    bNativeBridgeCandidatesResultReady = false;
+    NativeBridgeCandidatesResult = {};
+    return true;
+}
+
+void ATtdGameWorldActor::CancelNativeBridgeCandidates(const TtdNativeBridgeChooser::FToken& Token)
+{
+    if (NativeBridgeCandidatesDesired.MapGeneration == Token.MapGeneration &&
+        NativeBridgeCandidatesDesired.ServerEpoch == Token.ServerEpoch &&
+        NativeBridgeCandidatesDesired.StartX == Token.StartX && NativeBridgeCandidatesDesired.StartY == Token.StartY &&
+        NativeBridgeCandidatesDesired.EndX == Token.EndX && NativeBridgeCandidatesDesired.EndY == Token.EndY &&
+        NativeBridgeCandidatesDesired.bRoad == Token.bRoad && NativeBridgeCandidatesDesired.TransportType == Token.TransportType &&
+        NativeBridgeCandidatesDesired.RequestId == Token.RequestId)
+    {
+        NativeBridgeCandidatesDesired = {};
+        bNativeBridgeCandidatesNeedsDispatch = false;
+        bNativeBridgeCandidatesResultReady = false;
+        NativeBridgeCandidatesResult = {};
+    }
+}
+
+bool ATtdGameWorldActor::ConsumeNativeBridgeCandidates(TtdNativeBridgeChooser::FToken& OutToken,
+    FTtdOpenTTDBridgeCandidates& OutResponse)
+{
+    if (!bNativeBridgeCandidatesResultReady) return false;
+    OutToken = NativeBridgeCandidatesSubmitted;
+    OutResponse = MoveTemp(NativeBridgeCandidatesResult);
+    NativeBridgeCandidatesResult = {};
+    bNativeBridgeCandidatesResultReady = false;
     return true;
 }
 
@@ -3909,6 +4102,7 @@ bool ATtdGameWorldActor::RequestNativeAutoReplaceCandidates(uint16 FromEngineId)
 
 void ATtdGameWorldActor::ResetNativeTownIndustryDetailCache()
 {
+    NativeVehicleService.Select({});
     NativeTownAuthorityZoneTownId = UINT32_MAX;
     NativeTownCatchmentTownId = UINT32_MAX;
     NativeMapOverviewAuthorityTownId = UINT32_MAX;
@@ -4012,6 +4206,107 @@ bool ATtdGameWorldActor::SetNativeSignPresentation(uint8 DisplayOptions, uint8 F
         { return NativeOpenTTDClient && NativeOpenTTDClient->RequestNativeSignPresentation(
             DisplayOptions, FacilityOptions, ExpectedMapGeneration); },
         TEXT("Updated OpenTTD sign display options."), TEXT("OpenTTD could not update sign display options."));
+}
+
+TtdNativeVehicleService::FTarget ATtdGameWorldActor::VehicleServiceTarget(uint32 VehicleId) const
+{
+    if (VehicleId == UINT32_MAX || !IsNativeOpenTTDViewActive() || NativeOpenTTDSnapshot.NativeGameMode != 1 ||
+        !NativeOpenTTDSnapshot.MapGeneration || !NativeSessionEpoch || NativeSessionEpoch != GetNativeOpenTTDServerEpoch())
+        return {};
+    return {VehicleId, NativeOpenTTDSnapshot.MapGeneration, NativeSessionEpoch, NativeOpenTTDSnapshot.LocalCompany};
+}
+
+void ATtdGameWorldActor::UpdateNativeVehicleServiceSelection()
+{
+    auto* PC = Cast<ATtdPlayerController>(GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr);
+    if (!PC || !IsNativeOpenTTDViewActive())
+    {
+        NativeVehicleService.Select({});
+        return;
+    }
+    const auto& Snapshot = NativeOpenTTDSnapshot;
+    const uint32 Epoch = GetNativeOpenTTDServerEpoch();
+    const uint32 Serial = GetNativeFleetSnapshotSerial();
+    const bool bReset = (ServiceMapGeneration && ServiceMapGeneration != Snapshot.MapGeneration) ||
+        (ServiceServerEpoch && ServiceServerEpoch != Epoch);
+    const bool bCompleteFleet = bHasNativeFleetSnapshot && Serial && Serial != ServiceFleetSerial &&
+        !Snapshot.bVehicleDetailsTruncated && !Snapshot.bVehiclesTruncated;
+    ServiceMapGeneration = Snapshot.MapGeneration;
+    ServiceServerEpoch = Epoch;
+    ServiceFleetSerial = Serial;
+    // Region snapshots may omit a distant vehicle. Only a complete fleet can prove it is gone.
+    if (bReset || bCompleteFleet || NativeVehicleService.bMissing)
+    {
+        for (int32* Id : {&PC->OpenTrainId, &PC->OpenRoadVehId, &PC->OpenShipId,
+            &PC->OpenAircraftId, &PC->InspectedForeignServiceId})
+        {
+            if (*Id < 0) continue;
+            const uint32 VehicleId = static_cast<uint32>(*Id);
+            if (bReset || (NativeVehicleService.bMissing && NativeVehicleService.Selected.Target.VehicleId == VehicleId))
+            {
+                *Id = -1;
+                continue;
+            }
+            if (!bCompleteFleet) continue;
+            const auto* Vehicle = Snapshot.Vehicles.FindByPredicate([VehicleId](const auto& V) { return V.id == VehicleId; });
+            const bool bOwned = Vehicle && Snapshot.bCompanyValid && Vehicle->owner == Snapshot.LocalCompany;
+            const bool bExpectOwned = Id != &PC->InspectedForeignServiceId;
+            if (!Vehicle || bOwned != bExpectOwned ||
+                !Snapshot.VehicleDetails.ContainsByPredicate([VehicleId](const auto& D) { return D.id == VehicleId; }))
+                *Id = -1;
+        }
+    }
+
+    int32 Selected = -1;
+    if (PC->IsNativeOpenTTDViewportMode() && Snapshot.NativeGameMode == 1)
+    {
+        if (Snapshot.bCompanyValid)
+        {
+            // The ship and train panels share the train fleet visibility switch.
+            if (PC->bShowTrainListWindow) Selected = PC->OpenTrainId >= 0 ? PC->OpenTrainId : PC->OpenShipId;
+            if (PC->bShowRoadVehListWindow && PC->OpenRoadVehId >= 0) Selected = PC->OpenRoadVehId;
+            if (PC->bShowAircraftListWindow && PC->OpenAircraftId >= 0) Selected = PC->OpenAircraftId;
+        }
+        if (Selected >= 0) PC->InspectedForeignServiceId = -1;
+        else Selected = PC->InspectedForeignServiceId;
+    }
+    NativeVehicleService.Select(VehicleServiceTarget(Selected < 0 ? UINT32_MAX : static_cast<uint32>(Selected)));
+}
+
+const TtdNativeVehicleService::FState* ATtdGameWorldActor::GetNativeVehicleService(uint32 VehicleId) const
+{
+    const auto Target = VehicleServiceTarget(VehicleId);
+    return Target.IsValid() && Target == NativeVehicleService.Selected.Target ? &NativeVehicleService : nullptr;
+}
+
+bool ATtdGameWorldActor::RequestNativeVehicleServiceChange(const TtdNativeVehicleService::FSelection& Selection,
+    TtdNativeVehicleService::EAction Action, bool bControl)
+{
+    const auto* State = GetNativeVehicleService(Selection.Target.VehicleId);
+    TtdNativeVehicleService::FChange Change;
+    if (!State || State->Selected != Selection || State->Busy() ||
+        !TtdNativeVehicleService::MakeChange(State->Record, Action, bControl, Change)) return false;
+
+    // Capture the selection by value. A later selection (even A -> B -> A) must
+    // never inherit an edit queued behind another native request.
+    auto Submit = [this, Selection, Change]()
+    {
+        const auto* Current = GetNativeVehicleService(Selection.Target.VehicleId);
+        if (!Current || Current->Selected != Selection || !NativeOpenTTDClient ||
+            !NativeOpenTTDClient->RequestVehicleService(Selection.Target, &Change)) return false;
+        NativeVehicleService.bChangeQueued = false;
+        NativeVehicleService.ChangeSequence = NativeOpenTTDClient->GetOutstandingSequence();
+        return true;
+    };
+    auto Cancel = [this, Selection]()
+    {
+        if (NativeVehicleService.Selected == Selection) NativeVehicleService.bChangeQueued = false;
+    };
+    NativeVehicleService.bChangeQueued = true;
+    const bool bAccepted = SubmitOrQueueNativeAction(MoveTemp(Submit), TEXT("Updating service interval."),
+        TEXT("OpenTTD could not accept this vehicle service change."), UINT32_MAX, Cancel);
+    if (!bAccepted) Cancel();
+    return bAccepted;
 }
 
 void ATtdGameWorldActor::SetNativeWaypointCatchment(uint32 WaypointId, bool bVisible)
@@ -9260,10 +9555,27 @@ void ATtdGameWorldActor::SetToast(const FString& Msg)
 {
     LastToastMessage = Msg;
     bLastToastIsNativeConnectionStatus = false;
+    bLastToastIsNativeError = false;
+}
+
+void ATtdGameWorldActor::SetNativeErrorToast(const FString& Msg)
+{
+    LastToastMessage = Msg;
+    bLastToastIsNativeConnectionStatus = false;
+    bLastToastIsNativeError = !Msg.IsEmpty();
 }
 
 void ATtdGameWorldActor::SetNativeConnectionToast(const FString& Msg)
 {
     LastToastMessage = Msg;
     bLastToastIsNativeConnectionStatus = true;
+    bLastToastIsNativeError = false;
+}
+
+bool ATtdGameWorldActor::DismissNativeErrorPresentation()
+{
+    if (!HasActiveNativeErrorPresentation()) return false;
+    LastToastMessage.Reset();
+    bLastToastIsNativeError = false;
+    return true;
 }

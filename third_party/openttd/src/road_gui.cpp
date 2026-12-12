@@ -162,15 +162,14 @@ void CcBuildRoadTunnel(Commands, const CommandCost &result, TileIndex start_tile
  * If required, connects a new structure to an existing road or tram by building the missing roadbit.
  * @param tile Tile containing the structure to connect.
  * @param direction Direction to check.
+ * @param road_type Type to connect, or INVALID_ROADTYPE to use the road toolbar's current type.
  */
-void ConnectRoadToStructure(TileIndex tile, DiagDirection direction)
+void ConnectRoadToStructure(TileIndex tile, DiagDirection direction, RoadType road_type)
 {
-	tile += TileOffsByDiagDir(direction);
-	/* if there is a roadpiece just outside of the station entrance, build a connecting route */
-	if (IsNormalRoadTile(tile)) {
-		if (GetRoadBits(tile, GetRoadTramType(_cur_roadtype)).Any()) {
-			Command<Commands::BuildRoad>::Post(tile, DiagDirToRoadBits(ReverseDiagDir(direction)), _cur_roadtype, {}, TownID::Invalid());
-		}
+	if (road_type == INVALID_ROADTYPE) road_type = _cur_roadtype;
+	tile = AddTileIndexDiffCWrap(tile, TileIndexDiffCByDiagDir(direction));
+	if (tile != INVALID_TILE && IsNormalRoadTile(tile) && GetRoadBits(tile, GetRoadTramType(road_type)).Any()) {
+		Command<Commands::BuildRoad>::Post(tile, DiagDirToRoadBits(ReverseDiagDir(direction)), road_type, {}, TownID::Invalid());
 	}
 }
 

@@ -17,6 +17,7 @@
 #include "TtdNativeFastForwardReleaseFence.h"
 #include "TtdNativeTransparency.h"
 #include "TtdNativeMapSignRequest.h"
+#include "TtdNativeBridgeChooser.h"
 
 #include <memory>
 #include <vector>
@@ -414,7 +415,10 @@ public:
     bool RequestNativeRail(ttd3d::sim::TileCoord Tile, uint8 Track, bool bRemoveMode, uint8 RailType = 0, bool bQuoteOnly = false);
     bool RequestNativeRailDepot(ttd3d::sim::TileCoord Tile, uint8 Direction, uint8 RailType = 0, bool bQuoteOnly = false);
     bool RequestNativeTunnel(ttd3d::sim::TileCoord Tile, bool bRoad, uint8 RailType = 0, uint8 RoadType = 0, bool bQuoteOnly = false);
-    bool RequestNativeBridge(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, bool bRoad, uint8 BridgeType = 0, uint8 RailType = 0, uint8 RoadType = 0, bool bQuoteOnly = false);
+    bool RequestNativeBridge(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, bool bRoad, uint8 BridgeType = 0, uint8 RailType = 0, uint8 RoadType = 0, bool bQuoteOnly = false, uint32 ExpectedMapGeneration = 0, bool bRequireExactTransportType = false);
+    bool RequestNativeBridgeCandidates(const TtdNativeBridgeChooser::FToken& Token);
+    void CancelNativeBridgeCandidates(const TtdNativeBridgeChooser::FToken& Token);
+    bool ConsumeNativeBridgeCandidates(TtdNativeBridgeChooser::FToken& OutToken, FTtdOpenTTDBridgeCandidates& OutResponse);
     bool RequestNativeBridgeSpec(uint8 BridgeType, bool bRoad);
     bool RequestNativeBuyTrain(ttd3d::sim::TileCoord DepotTile, uint32 EngineId = UINT32_MAX);
     bool RequestNativeAttachWagon(uint32 WagonId, uint32 TrainId);
@@ -589,6 +593,9 @@ public:
     void SetNativeWaypointCatchment(uint32 WaypointId, bool bVisible);
     bool IsNativeWaypointCatchmentVisible(uint32 WaypointId) const { return NativeWaypointCatchmentId == WaypointId; }
     bool RequestNativeIndustryDetail(uint32 IndustryId, bool bForceRefresh = false);
+    const TtdNativeVehicleService::FState* GetNativeVehicleService(uint32 VehicleId) const;
+    bool RequestNativeVehicleServiceChange(const TtdNativeVehicleService::FSelection& Selection,
+        TtdNativeVehicleService::EAction Action, bool bControl);
     bool RequestNativeTownAction(uint32 TownId, uint8 Action, bool bQuoteOnly = false);
     bool RequestNativeTownRename(uint32 TownId, const FString& Name);
     bool RequestNativeTownExpansion(uint32 TownId, uint8 Mode);
@@ -617,7 +624,10 @@ public:
     bool CanBuildRailOnTile(ttd3d::sim::TileCoord TileA, ttd3d::sim::TileCoord TileB) const;
     bool CanBuildRoadOnTile(ttd3d::sim::TileCoord Tile) const;
     void SetToast(const FString& Msg);
+    void SetNativeErrorToast(const FString& Msg);
     void SetNativeConnectionToast(const FString& Msg);
+    bool HasActiveNativeErrorPresentation() const { return bLastToastIsNativeError && !LastToastMessage.IsEmpty(); }
+    bool DismissNativeErrorPresentation();
 
     UMaterialInterface* GetGhostMaterial() const;
     UStaticMesh* GetPreviewMeshForTool(uint8 ToolModeIndex) const;
@@ -654,6 +664,8 @@ protected:
 private:
 #if WITH_DEV_AUTOMATION_TESTS
     friend class FTtdNativeRoadVehiclePresentationSyncTest;
+    friend class FTtdNativeHotkeyErrorPresentationTest;
+    friend class FTtdNativeHotkeyEscapeFenceTest;
 #endif
     void RebuildNativeReservationMesh();
 
@@ -700,6 +712,7 @@ private:
     bool bNativeQuitRequestAccepted = false;
     uint32 NativeQuitRequestEpoch = 0;
     bool bLastToastIsNativeConnectionStatus = false;
+    bool bLastToastIsNativeError = false;
     FString NativeQuitFailure;
     float NativeOpenTTDWindowHideCheckSeconds = 0.0f;
     FTtdOpenTTDRegionSnapshot NativeOpenTTDSnapshot{};
@@ -789,6 +802,13 @@ private:
     uint32 NativeWaypointVehicleTotalCount = 0;
     uint32 NativeWaypointVehicleOffset = 0;
     uint32 NativeWaypointVehicleRevision = 0;
+    TtdNativeBridgeChooser::FToken NativeBridgeCandidatesDesired;
+    TtdNativeBridgeChooser::FToken NativeBridgeCandidatesSubmitted;
+    bool bNativeBridgeCandidatesInFlight = false;
+    bool bNativeBridgeCandidatesNeedsDispatch = false;
+    bool bNativeBridgeCandidatesResultReady = false;
+    double NativeBridgeCandidatesStartedSeconds = 0.0;
+    FTtdOpenTTDBridgeCandidates NativeBridgeCandidatesResult;
     uint32 NativeMapOverviewAuthorityTownId = UINT32_MAX;
     uint32 NativeMapOverviewRequestedTownId = UINT32_MAX;
     uint32 NativeMapOverviewRequestedGeneration = 0;
@@ -798,6 +818,12 @@ private:
     uint32 NativeTownDetailRequestedId = UINT32_MAX;
     bool bNativeTownDetailPending = false;
     TMap<uint32, FString> NativeTownRenamePendingNames;
+    uint32 ServiceMapGeneration = 0;
+    uint32 ServiceServerEpoch = 0;
+    uint32 ServiceFleetSerial = 0;
+    void UpdateNativeVehicleServiceSelection();
+    TtdNativeVehicleService::FState NativeVehicleService;
+    TtdNativeVehicleService::FTarget VehicleServiceTarget(uint32 VehicleId) const;
     TSet<uint32> NativeTownRenameAwaitingReadbackIds;
     Ttd3dBridge::IndustryDetailRecord NativeIndustryDetail{};
     uint32 NativeIndustryDetailId = UINT32_MAX;

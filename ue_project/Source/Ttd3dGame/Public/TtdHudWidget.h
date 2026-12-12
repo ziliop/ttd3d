@@ -188,12 +188,16 @@ private:
     TSharedRef<SWidget> BuildNativeSubsidyWindow();
     TSharedRef<SWidget> BuildNativeNewsAlert();
     void InitializeNativeNewGameWorldOptions();
+    TSharedRef<SWidget> BuildNativeTrainFleetPanel(TSharedRef<SVerticalBox> NativeTrainFleetRows);
+    TSharedRef<SWidget> BuildNativeShipFleetPanel(TSharedRef<SVerticalBox> NativeShipFleetRows);
+    TSharedRef<SWidget> BuildNativeRoadFleetPanel(TSharedRef<SVerticalBox> NativeRoadFleetRows);
     TSharedRef<SWidget> BuildNativeAircraftOverlay();
     TSharedRef<SWidget> BuildNativeAirportPicker();
     TSharedRef<SWidget> BuildNativeRailTypePicker();
     TSharedRef<SWidget> BuildNativeRoadTypePicker();
     TSharedRef<SWidget> BuildNativeAircraftOrdersWidget();
     TSharedRef<SWidget> BuildNativeBulkTimetableControls(uint8 VehicleType);
+    TSharedRef<SWidget> BuildNativeVehicleServiceControls(TFunction<int32()> SelectedVehicleId);
     TSharedRef<SWidget> BuildNativeCloneControls(TFunction<int32()> SelectedVehicleId);
     TSharedRef<SWidget> BuildNativeReplaceControls(TFunction<int32()> SelectedVehicleId);
     TSharedRef<SWidget> BuildNativeNewGameSettingsWidget();

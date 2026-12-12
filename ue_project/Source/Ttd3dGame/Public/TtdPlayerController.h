@@ -3,6 +3,8 @@
 #include "CoreMinimal.h"
 #include "GameFramework/PlayerController.h"
 #include "TtdNativeMouseUpModifierCapture.h"
+#include "presentation_3d/NativeHotkeyPolicy.hpp"
+#include "TtdNativeBridgeChooser.h"
 #include "presentation_3d/NativeNewsAlertQueue.hpp"
 #include "sim_core/Types.hpp"
 #include "ttd3d_bridge_protocol.h"
@@ -15,6 +17,7 @@ class UInstancedStaticMeshComponent;
 class UMaterialInstanceDynamic;
 class UStaticMeshComponent;
 class SWindow;
+struct FTtdOpenTTDBridgeCandidates;
 
 struct FTtdNativeNewsAlert
 {
@@ -86,6 +89,7 @@ public:
     using APlayerController::InputKey;
     virtual bool InputKey(const FInputKeyEventArgs& Params) override;
     bool HandleNativeTransparencyKey(const FKey& Key, const FModifierKeysState& Modifiers, bool bIsRepeat);
+    void MarkNativeEscapeConsumedBySlate();
 
     void SetToolMode(ETtdToolMode Mode);
     void OpenNativeSaveLoadDialog(bool bSaving);
@@ -191,6 +195,8 @@ public:
     int32 OpenTrainId = -1;
     int32 OpenShipId = -1;
     int32 OpenAircraftId = -1;
+    int32 InspectedForeignServiceId = -1;
+    void OpenNativeVehicleDetails(uint32 VehicleId, uint8 VehicleType, uint8 VehicleOwner);
     int32 SelectedNativeWagonId = -1;
     int32 SelectedNativeDestinationVehicleId = -1;
     int32 SelectedNativeOrderIndex = 0;
@@ -247,6 +253,9 @@ protected:
     void HandleRightClick();
 
 private:
+#if WITH_DEV_AUTOMATION_TESTS
+    friend class FTtdNativeHotkeyEscapeFenceTest;
+#endif
     ttd3d::presentation::NativeNewsAlertQueue<FTtdNativeNewsAlert> NativeNewsAlertQueue;
     TArray<Ttd3dBridge::NewsRecord> NativeNewsKnownItems;
     Ttd3dBridge::NewsRecord NativeNewsAlertItem{};
@@ -255,11 +264,19 @@ private:
     uint8 SelectedCargoSlot = 1;  // Coal
     ttd3d::sim::Direction PlacementFacing = ttd3d::sim::Direction::E;
     void CancelNativeRailStationJoinPicker();
+    bool BeginNativeBridgeChooser(ATtdGameWorldActor* WorldActor, ttd3d::sim::TileCoord Start,
+        ttd3d::sim::TileCoord End, bool bRoad, uint8 TransportType, bool bControlDown, bool bShiftDown);
+    void ShowNativeBridgeChooser(const TtdNativeBridgeChooser::FToken& Token,
+        FTtdOpenTTDBridgeCandidates&& Response);
+    void CancelNativeBridgeChooser();
+    void SubmitNativeBridgeChoice(uint8 BridgeType, bool bQuoteOnly);
 
     ttd3d::sim::TileCoord HoveredTile{};
     FVector HoveredWorldPoint = FVector::ZeroVector;
     bool bHasHoverTile = false;
     bool bDraggingTool = false;
+    ttd3d::presentation::NativeHotkeyContext BuildNativeHotkeyContext(const ATtdGameWorldActor* WorldActor) const;
+    ttd3d::presentation::NativeHotkeyInputFence NativeHotkeyFence;
     FTtdNativeMouseUpModifierCapture NativeMouseUpModifierCapture;
     bool bNativeOpenTTDViewportMode = false;
     bool bNativeFastForwardTabHoldActive = false;
@@ -276,6 +293,20 @@ private:
     uint32 NativeRailStationJoinServerEpoch = 0;
     double NativeRailStationJoinRequestStartedSeconds = 0.0;
     TWeakPtr<SWindow> NativeRailStationJoinPickerWindow;
+    bool bNativeBridgeChooserPending = false;
+    bool bNativeBridgeChooserControlDown = false;
+    bool bNativeBridgeChooserQuoteOnly = false;
+    uint8 NativeBridgeChooserRememberedType = 0;
+    uint8 NativeBridgeChooserSelectedType = 0;
+    TtdNativeBridgeChooser::FToken NativeBridgeChooserToken;
+    TWeakObjectPtr<ATtdGameWorldActor> NativeBridgeChooserWorld;
+    double NativeBridgeChooserStartedSeconds = 0.0;
+    TWeakPtr<SWindow> NativeBridgeChooserWindow;
+    uint64 NativeBridgeChooserWindowGeneration = 0;
+    uint64 NativeBridgeChooserRequestId = 0;
+    uint8 NativeLastRailBridgeType = 0;
+    uint8 NativeLastRoadBridgeType = 0;
+    TArray<uint8> NativeBridgeChooserCandidateTypes;
     TWeakPtr<SWindow> NativeWaypointWindow;
     uint64 NativeWaypointWindowGeneration = 0;
     TSharedPtr<class SVerticalBox> NativeWaypointVehicleRows;
