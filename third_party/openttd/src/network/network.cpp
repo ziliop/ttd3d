@@ -761,18 +761,20 @@ void NetworkRebuildHostList()
 class TCPClientConnecter : public TCPServerConnecter {
 private:
 	std::string connection_string; ///< The address that this connecter is trying to connect to.
+	uint32_t attempt_id;
 
 public:
 	/**
 	 * Create the connecter.
 	 * @param connection_string The address to connect to.
 	 */
-	TCPClientConnecter(std::string_view connection_string) : TCPServerConnecter(connection_string, NETWORK_DEFAULT_PORT), connection_string(connection_string) {}
+	TCPClientConnecter(std::string_view connection_string, uint32_t attempt_id) : TCPServerConnecter(connection_string, NETWORK_DEFAULT_PORT), connection_string(connection_string), attempt_id(attempt_id) {}
 
 	void OnFailure() override
 	{
+		if (this->attempt_id != 0 && !Ttd3dBridge::IsCurrentMultiplayerAttempt(this->attempt_id, TTD3DBridge::GetMultiplayerAttemptId())) return;
 		Debug(Facility::Net, Severity::Trace3, "Client::OnFailure(): connection_string={}", this->connection_string);
-		TTD3DBridge::NotifyMultiplayerFailure(static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ConnectionFailed));
+		TTD3DBridge::NotifyMultiplayerFailure(this->attempt_id, static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ConnectionFailed));
 
 		ShowNetworkError(STR_NETWORK_ERROR_NOCONNECTION);
 	}
@@ -780,10 +782,14 @@ public:
 	void OnConnect(SOCKET s) override
 	{
 		Debug(Facility::Net, Severity::Trace3, "Client::OnConnect(): connection_string={}", this->connection_string);
+		if (this->attempt_id != 0 && !Ttd3dBridge::IsCurrentMultiplayerAttempt(this->attempt_id, TTD3DBridge::GetMultiplayerAttemptId())) {
+			closesocket(s);
+			return;
+		}
 
 		_networking = true;
 		_network_own_client_id = ClientID{};
-		new ClientNetworkGameSocketHandler(s, this->connection_string);
+		new ClientNetworkGameSocketHandler(s, this->connection_string, this->attempt_id);
 		IConsoleCmdExec("exec scripts/on_client.scr 0");
 		NetworkClient_Connected();
 	}
@@ -805,7 +811,7 @@ public:
  * @param join_server_password  The password for the server.
  * @return Whether the join has started.
  */
-bool NetworkClientConnectGame(std::string_view connection_string, CompanyID default_company, const std::string &join_server_password)
+bool NetworkClientConnectGame(std::string_view connection_string, CompanyID default_company, const std::string &join_server_password, uint32_t ttd3d_attempt_id)
 {
 	Debug(Facility::Net, Severity::Trace3, "NetworkClientConnectGame(): connection_string={}", connection_string);
 
@@ -818,6 +824,7 @@ bool NetworkClientConnectGame(std::string_view connection_string, CompanyID defa
 	_network_join.connection_string = std::move(resolved_connection_string);
 	_network_join.company = join_as;
 	_network_join.server_password = join_server_password;
+	_network_join.ttd3d_attempt_id = ttd3d_attempt_id;
 
 	if (_game_mode == GameMode::Menu) {
 		/* From the menu we can immediately continue with the actual join. */
@@ -848,7 +855,7 @@ void NetworkClientJoinGame()
 	_network_join_status = NetworkJoinStatus::Connecting;
 	ShowJoinStatusWindow();
 
-	TCPConnecter::Create<TCPClientConnecter>(_network_join.connection_string);
+	TCPConnecter::Create<TCPClientConnecter>(_network_join.connection_string, _network_join.ttd3d_attempt_id);
 }
 
 /** Initialise/fill the server's game info. */
@@ -922,6 +929,11 @@ static void CheckClientAndServerName()
 bool NetworkServerStart()
 {
 	if (!_network_available) return false;
+	auto abort_listeners = [] {
+		ServerNetworkGameSocketHandler::CloseListeners();
+		ServerNetworkAdminSocketHandler::CloseListeners();
+		NetworkUDPInitialize();
+	};
 
 	/* Call the pre-scripts */
 	IConsoleCmdExec("exec scripts/pre_server.scr 0");
@@ -934,12 +946,18 @@ bool NetworkServerStart()
 	NetworkInitialize(false);
 	NetworkUDPInitialize();
 	Debug(Facility::Net, Severity::Debug1, "Starting listeners for clients");
-	if (!ServerNetworkGameSocketHandler::Listen(_settings_client.network.server_port)) return false;
+	if (!ServerNetworkGameSocketHandler::Listen(_settings_client.network.server_port)) {
+		abort_listeners();
+		return false;
+	}
 
 	/* Only listen for admins when the authentication is configured. */
 	if (_settings_client.network.AdminAuthenticationConfigured()) {
 		Debug(Facility::Net, Severity::Debug1, "Starting listeners for admins");
-		if (!ServerNetworkAdminSocketHandler::Listen(_settings_client.network.server_admin_port)) return false;
+		if (!ServerNetworkAdminSocketHandler::Listen(_settings_client.network.server_admin_port)) {
+			abort_listeners();
+			return false;
+		}
 	}
 
 	/* Try to start UDP-server */

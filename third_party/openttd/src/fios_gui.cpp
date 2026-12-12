@@ -927,7 +927,8 @@ public:
 		} else if (this->IsWidgetLowered(WID_SL_SAVE_GAME)) { // Save button clicked
 			if (this->abstract_filetype == AbstractFileType::Savegame || this->abstract_filetype == AbstractFileType::Scenario) {
 				_file_to_saveload.name = FiosMakeSavegameName(this->filename_editbox.text.GetText());
-				if (FioCheckFileExists(_file_to_saveload.name, Subdirectory::Save)) {
+				/* FiosMakeSavegameName already returns the selected directory path. */
+				if (FileExists(_file_to_saveload.name)) {
 					ShowQuery(GetEncodedString(STR_SAVELOAD_OVERWRITE_TITLE), GetEncodedString(STR_SAVELOAD_OVERWRITE_WARNING),
 							this, SaveLoadWindow::SaveGameConfirmationCallback);
 				} else {
@@ -935,7 +936,8 @@ public:
 				}
 			} else {
 				_file_to_saveload.name = FiosMakeHeightmapName(this->filename_editbox.text.GetText());
-				if (FioCheckFileExists(_file_to_saveload.name, Subdirectory::Save)) {
+				/* FiosMakeHeightmapName already returns the selected heightmap directory path. */
+				if (FileExists(_file_to_saveload.name)) {
 					ShowQuery(GetEncodedString(STR_SAVELOAD_OVERWRITE_TITLE), GetEncodedString(STR_SAVELOAD_OVERWRITE_WARNING),
 							this, SaveLoadWindow::SaveHeightmapConfirmationCallback);
 				} else {

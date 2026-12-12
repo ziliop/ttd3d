@@ -16,6 +16,7 @@ public class Ttd3dGame : ModuleRules
         PublicDependencyModuleNames.AddRange(new string[]
         {
             "Core",
+            "ApplicationCore",
             "CoreUObject",
             "Engine",
             "InputCore",

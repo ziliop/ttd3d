@@ -5,6 +5,9 @@
 #include <cmath>
 
 using ttd3d::presentation::NativeTerrainColorVariation;
+using ttd3d::presentation::IsNativeEligibleSeaWater;
+using ttd3d::presentation::NativeSeaShoreInfluence;
+using ttd3d::presentation::NativeWaterCornerTopology;
 
 TEST_CASE("Native terrain color variation is deterministic and bounded", "[presentation_3d][terrain][appearance]") {
     for (int y = 0; y < 96; y += 7) {
@@ -36,4 +39,43 @@ TEST_CASE("Native terrain variation has coherent non-grid spatial structure", "[
     CHECK(largest_neighbor_step < 0.014f);
     CHECK(NativeTerrainColorVariation(12, 8) != NativeTerrainColorVariation(16, 8));
     CHECK(NativeTerrainColorVariation(12, 8) != NativeTerrainColorVariation(20, 8));
+}
+
+TEST_CASE("Native sea shore influence uses only known nearby land topology", "[presentation_3d][water][appearance]") {
+    NativeWaterCornerTopology topology{};
+    for (auto& sample : topology) sample = {true, 6}; // Known water everywhere.
+    const float OpenSea = NativeSeaShoreInfluence(topology);
+    CHECK(OpenSea == 0.0f);
+
+    // Row-major [-3..2] neighborhood: center tile (offset 0,0) touches corner.
+    topology[3 * 6 + 3] = {true, 0};
+    const float AdjacentLand = NativeSeaShoreInfluence(topology);
+    CHECK(AdjacentLand == 1.0f);
+    CHECK(AdjacentLand > OpenSea);
+
+    topology[3 * 6 + 3] = {true, 6};
+    topology[3 * 6 + 5] = {true, 0}; // Two tiles away from the corner.
+    const float DistantLand = NativeSeaShoreInfluence(topology);
+    CHECK(DistantLand > 0.0f);
+    CHECK(DistantLand < AdjacentLand);
+
+    topology[3 * 6 + 5] = {true, 7}; // Void is not land.
+    CHECK(NativeSeaShoreInfluence(topology) == 0.0f);
+    topology[3 * 6 + 5] = {}; // Missing sample is not land either.
+    CHECK(NativeSeaShoreInfluence(topology) == 0.0f);
+
+    topology[3 * 6 + 5] = {true, 6}; // Water class is irrelevant to land detection.
+    CHECK(NativeSeaShoreInfluence(topology) == 0.0f);
+}
+
+TEST_CASE("Only ordinary sea tiles receive the shoreline treatment", "[presentation_3d][water][appearance]") {
+    CHECK(IsNativeEligibleSeaWater(6, 0));
+    CHECK(IsNativeEligibleSeaWater(6, 1));
+    CHECK(IsNativeEligibleSeaWater(6, 4));
+    CHECK(IsNativeEligibleSeaWater(6, 5));
+    CHECK_FALSE(IsNativeEligibleSeaWater(6, 2)); // Lock
+    CHECK_FALSE(IsNativeEligibleSeaWater(6, 3)); // Depot
+    CHECK_FALSE(IsNativeEligibleSeaWater(6, 1u << 3u)); // Canal
+    CHECK_FALSE(IsNativeEligibleSeaWater(6, 2u << 3u)); // River
+    CHECK_FALSE(IsNativeEligibleSeaWater(5, 0));
 }

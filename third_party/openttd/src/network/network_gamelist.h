@@ -35,6 +35,7 @@ struct NetworkGame {
 	bool manually = false;                   ///< True if the server was added manually.
 	bool refreshing = false;                 ///< Whether this server is being queried.
 	int version = 0;                         ///< Used to see which servers are no longer available on the Game Coordinator and can be removed.
+	uint32_t ttd3d_search_generation = 0; ///< Search that returned the server to the TTD3D browser.
 };
 
 extern std::vector<std::unique_ptr<NetworkGame>> _network_game_list;

@@ -1,10 +1,55 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 
 namespace ttd3d::presentation {
+
+/** One authoritative native tile sample around a world-grid corner. */
+struct NativeWaterTopologySample {
+    bool present = false;
+    std::uint8_t tile_type = 7;
+};
+
+/** Fixed 6x6 neighborhood; callers perform no more than 36 topology probes. */
+using NativeWaterCornerTopology = std::array<NativeWaterTopologySample, 36>;
+
+/** OpenTTD encodes WaterTileType in reserved[0:2] and WaterClass in [3:4]. */
+[[nodiscard]] inline bool IsNativeEligibleSeaWater(std::uint8_t tile_type, std::uint8_t reserved) noexcept {
+    if (tile_type != 6 || ((reserved >> 3u) & 0x03u) != 0u) return false;
+    const std::uint8_t water_tile_type = reserved & 0x07u;
+    // Clear, coast and rocky sea tiles. Locks and depots keep their own color.
+    return water_tile_type == 0u || water_tile_type == 1u || water_tile_type == 4u || water_tile_type == 5u;
+}
+
+/**
+ * Returns a smooth [0,1] shore influence at a tile-grid corner. Missing and
+ * void tiles are deliberately ignored: absence of a sample is not evidence of
+ * land. Input order is row-major for offsets [-3..2] in Y and X.
+ */
+[[nodiscard]] inline float NativeSeaShoreInfluence(const NativeWaterCornerTopology& topology) noexcept {
+    int nearest_land_distance_squared = 16;
+    std::size_t sample_index = 0;
+    for (int dy = -3; dy <= 2; ++dy) {
+        for (int dx = -3; dx <= 2; ++dx, ++sample_index) {
+            const auto& sample = topology[sample_index];
+            if (!sample.present || sample.tile_type == 6 || sample.tile_type == 7 || sample.tile_type > 10) continue;
+            const bool known_land = sample.tile_type <= 5 || (sample.tile_type >= 8 && sample.tile_type <= 10);
+            if (!known_land) continue;
+            const int x_distance = dx > 0 ? dx : (dx < -1 ? -dx - 1 : 0);
+            const int y_distance = dy > 0 ? dy : (dy < -1 ? -dy - 1 : 0);
+            const int distance_squared = x_distance * x_distance + y_distance * y_distance;
+            nearest_land_distance_squared = std::min(nearest_land_distance_squared, distance_squared);
+            if (nearest_land_distance_squared == 0) return 1.0f;
+        }
+    }
+    const float nearest_land_distance = std::sqrt(static_cast<float>(nearest_land_distance_squared));
+    const float falloff = std::clamp(1.0f - nearest_land_distance / 3.0f, 0.0f, 1.0f);
+    return falloff * falloff * (3.0f - 2.0f * falloff);
+}
 
 namespace detail {
 

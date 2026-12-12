@@ -236,7 +236,7 @@ public:
 
     /// Builds deterministic, UE5-wound procedural meshes for docks and airport archetypes.
     [[nodiscard]] static MeshData BuildDockMesh();
-    [[nodiscard]] static MeshData BuildAirportMesh(AirportArchetype archetype);
+    [[nodiscard]] static MeshData BuildAirportMesh(AirportArchetype archetype, MeshData* ground = nullptr);
 
     [[nodiscard]] static FacilityBounds ComputeBounds(const MeshData& mesh) noexcept;
 };

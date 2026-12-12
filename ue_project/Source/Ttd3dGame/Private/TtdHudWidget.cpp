@@ -1,4 +1,5 @@
 #include "TtdHudWidget.h"
+#include "Misc/MessageDialog.h"
 #include "Misc/Paths.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Misc/Crc.h"
@@ -8,9 +9,11 @@
 
 #include "GenericPlatform/GenericPlatformMisc.h"
 #include "HAL/PlatformProcess.h"
+#include "HAL/PlatformApplicationMisc.h"
 #include "Styling/CoreStyle.h"
 #include "TtdCameraPawn.h"
 #include "TtdGameWorldActor.h"
+#include "TtdNativeHudVisibility.h"
 #include "TtdPlayerController.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SCheckBox.h"
@@ -22,16 +25,21 @@
 #include "Widgets/Notifications/SProgressBar.h"
 #include "Widgets/Layout/SSpacer.h"
 #include "Widgets/Layout/SWidgetSwitcher.h"
+#include "Widgets/Layout/SWrapBox.h"
 #include "Widgets/SLeafWidget.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SOverlay.h"
 #include "Widgets/Text/STextBlock.h"
+#include "Containers/StringConv.h"
 #include "presentation_3d/NativeFleetSort.hpp"
+#include "presentation_3d/NativeHeightmapOptions.hpp"
 
 #include <cstring>
 
 namespace
 {
+    constexpr float NativeTransparencyScreenPadding = 12.0f;
+
     FString NativeMultiplayerRecordString(const char* Value, int32 Capacity)
     {
         if (Value == nullptr || Capacity <= 0) return FString();
@@ -100,7 +108,10 @@ namespace
 class STtdNativeMapOverview final : public SLeafWidget
 {
 public:
-    SLATE_BEGIN_ARGS(STtdNativeMapOverview) {}
+    SLATE_BEGIN_ARGS(STtdNativeMapOverview)
+    {
+        _Clipping = EWidgetClipping::ClipToBounds;
+    }
         SLATE_ARGUMENT(ATtdPlayerController*, OwnerController)
     SLATE_END_ARGS()
 
@@ -270,7 +281,8 @@ public:
                 OutlinePoints.Emplace(TilePoint.X / Snapshot.MapWidth * Size.X,
                     TilePoint.Y / Snapshot.MapHeight * Size.Y);
             }
-            OutlinePoints.Add(OutlinePoints[0]);
+            const FVector2D FirstOutlinePoint = OutlinePoints[0];
+            OutlinePoints.Add(FirstOutlinePoint);
             FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 3, Geometry.ToPaintGeometry(), OutlinePoints,
                 ESlateDrawEffect::None, FLinearColor(0.10f, 1.0f, 0.90f, 1.0f), true, 1.5f);
         }
@@ -332,21 +344,24 @@ TSharedRef<SVerticalBox> STtdHudWidget::BuildNativeFileRows()
                 {
                     if (WA->GetNativeFiles(FileType)[RowIndex].ModifiedTime == Ttd3dBridge::FIOS_DIRECTORY_MTIME)
                     {
-                        if (FileType == 1) PC->NativeSelectedScenarioIndex = INDEX_NONE;
+                        PC->NativeSelectedScenarioIndex = INDEX_NONE;
+                        PC->NativeSelectedSavegameIndex = INDEX_NONE;
                         WA->BrowseNativeFileDirectory(FileType, RowIndex);
                     }
-                    else if (PC->bNativeSaveLoadDialogForSaving && FileType <= 1)
+                    else if (PC->bNativeSaveLoadDialogForSaving && FileType <= 2)
                     {
-                        if (NativeSaveNameBox.IsValid()) NativeSaveNameBox->SetText(FText::FromString(FPaths::GetCleanFilename(WA->GetNativeFiles(FileType)[RowIndex].Name)));
+                        const FString ListedName = FPaths::GetCleanFilename(WA->GetNativeFiles(FileType)[RowIndex].Name);
+                        if (NativeSaveNameBox.IsValid()) NativeSaveNameBox->SetText(FText::FromString(FileType == 2 ? FPaths::GetBaseFilename(ListedName) : ListedName));
                     }
-                    else if (FileType == 1)
+                    else if (FileType <= 1)
                     {
-                        PC->NativeSelectedScenarioIndex = RowIndex;
-                        WA->RequestNativeScenarioPreview(WA->GetNativeFiles(FileType)[RowIndex].Name);
+                        if (FileType == 1) PC->NativeSelectedScenarioIndex = RowIndex;
+                        else PC->NativeSelectedSavegameIndex = RowIndex;
+                        WA->RequestNativeFileLoadCheck(FileType, RowIndex);
                     }
-                    else if (WA->LoadNativeFile(FileType, RowIndex, PC && PC->bNativeScenarioEditDialog))
+                    else if (FileType == 2)
                     {
-                        PC->bShowNativeSaveLoadWindow = false;
+                        PC->NativeSelectedSavegameIndex = RowIndex;
                     }
                 }
                 return FReply::Handled();
@@ -363,9 +378,11 @@ TSharedRef<SVerticalBox> STtdHudWidget::BuildNativeFileRows()
                     const FString ShortPath = ParentName.IsEmpty() || ParentName == TEXT(".")
                         ? FileName : FString::Printf(TEXT("%s / %s"), *ParentName, *FileName);
                     const bool bSelectedScenario = FileType == 1 && PC->NativeSelectedScenarioIndex == RowIndex;
+                    const bool bSelectedSavegame = FileType == 0 && PC->NativeSelectedSavegameIndex == RowIndex;
+                    const bool bSelectedHeightmap = FileType == 2 && PC->NativeSelectedSavegameIndex == RowIndex;
                     return FText::FromString(Entry.ModifiedTime == Ttd3dBridge::FIOS_DIRECTORY_MTIME
                         ? FString::Printf(TEXT("[Folder] %s"), *ShortPath)
-                        : bSelectedScenario ? FString::Printf(TEXT("[Selected] %s"), *ShortPath) : ShortPath);
+                        : (bSelectedScenario || bSelectedSavegame || bSelectedHeightmap) ? FString::Printf(TEXT("[Selected] %s"), *ShortPath) : ShortPath);
                 }) ]
         ];
     }
@@ -384,11 +401,28 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeFileDialog()
                 .BorderBackgroundColor(FLinearColor(0.07f, 0.10f, 0.13f, 0.98f)).Padding(FMargin(18.0f))
                 [ SNew(SVerticalBox)
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 8.0f)
-                    [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); if (!PC) return FText::GetEmpty(); if (PC->NativeFileDialogKind == 1) return FText::FromString(PC->bNativeScenarioEditDialog ? TEXT("Edit OpenTTD Scenario") : PC->bNativeSaveLoadDialogForSaving ? TEXT("Save OpenTTD Scenario") : TEXT("Load OpenTTD Scenario")); if (PC->NativeFileDialogKind == 2) return FText::FromString(TEXT("Load OpenTTD Heightmap")); return FText::FromString(PC->bNativeSaveLoadDialogForSaving ? TEXT("Save OpenTTD Game") : TEXT("Load OpenTTD Game")); }).Font(FCoreStyle::GetDefaultFontStyle("Bold", 18)) ]
+                    [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); if (!PC) return FText::GetEmpty(); if (PC->NativeFileDialogKind == 1) return FText::FromString(PC->bNativeScenarioEditDialog ? TEXT("Edit OpenTTD Scenario") : PC->bNativeSaveLoadDialogForSaving ? TEXT("Save OpenTTD Scenario") : TEXT("Load OpenTTD Scenario")); if (PC->NativeFileDialogKind == 2) return FText::FromString(PC->bNativeSaveLoadDialogForSaving ? TEXT("Export OpenTTD Heightmap") : TEXT("Load OpenTTD Heightmap")); return FText::FromString(PC->bNativeSaveLoadDialogForSaving ? TEXT("Save OpenTTD Game") : TEXT("Load OpenTTD Game")); }).Font(FCoreStyle::GetDefaultFontStyle("Bold", 18)) ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 5.0f)
                     [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(PC && PC->NativeFileDialogKind == 1 ? TEXT("OpenTTD scenarios") : PC && PC->NativeFileDialogKind == 2 ? TEXT("OpenTTD heightmaps") : TEXT("OpenTTD savegames")); }) ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f, 0.0f, 5.0f)
+                    [ SNew(SHorizontalBox).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->NativeFileDialogKind == 2 && !PC->bNativeSaveLoadDialogForSaving ? EVisibility::Visible : EVisibility::Collapsed; })
+                        + SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)[ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC ? FText::FromString(FString::Printf(TEXT("Map X: %d (%d tiles)"), PC->NativeHeightmapSizeXBits, 1 << PC->NativeHeightmapSizeXBits)) : FText::GetEmpty(); }) ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)[ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->NativeHeightmapSizeXBits = ttd3d::presentation::ClampNativeHeightmapMapSizeBits(PC->NativeHeightmapSizeXBits - 1); return FReply::Handled(); })[ SNew(STextBlock).Text(FText::FromString(TEXT("−"))) ] ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)[ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->NativeHeightmapSizeXBits = ttd3d::presentation::ClampNativeHeightmapMapSizeBits(PC->NativeHeightmapSizeXBits + 1); return FReply::Handled(); })[ SNew(STextBlock).Text(FText::FromString(TEXT("+"))) ] ]
+                        + SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)[ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC ? FText::FromString(FString::Printf(TEXT("Map Y: %d (%d tiles)"), PC->NativeHeightmapSizeYBits, 1 << PC->NativeHeightmapSizeYBits)) : FText::GetEmpty(); }) ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)[ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->NativeHeightmapSizeYBits = ttd3d::presentation::ClampNativeHeightmapMapSizeBits(PC->NativeHeightmapSizeYBits - 1); return FReply::Handled(); })[ SNew(STextBlock).Text(FText::FromString(TEXT("−"))) ] ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)[ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->NativeHeightmapSizeYBits = ttd3d::presentation::ClampNativeHeightmapMapSizeBits(PC->NativeHeightmapSizeYBits + 1); return FReply::Handled(); })[ SNew(STextBlock).Text(FText::FromString(TEXT("+"))) ] ]
+                    ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f, 0.0f, 5.0f)
+                    [ SNew(SHorizontalBox).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->NativeFileDialogKind == 2 && !PC->bNativeSaveLoadDialogForSaving ? EVisibility::Visible : EVisibility::Collapsed; })
+                        + SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)[ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC ? FText::FromString(FString::Printf(TEXT("Peak height: %d"), PC->NativeHeightmapPeak)) : FText::GetEmpty(); }) ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)[ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->NativeHeightmapPeak = ttd3d::presentation::ClampNativeHeightmapPeak(PC->NativeHeightmapPeak - 1); return FReply::Handled(); })[ SNew(STextBlock).Text(FText::FromString(TEXT("−"))) ] ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)[ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->NativeHeightmapPeak = ttd3d::presentation::ClampNativeHeightmapPeak(PC->NativeHeightmapPeak + 1); return FReply::Handled(); })[ SNew(STextBlock).Text(FText::FromString(TEXT("+"))) ] ]
+                        + SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)[ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC ? FText::FromString(PC->NativeHeightmapRotation == 0 ? TEXT("Rotation: counter-clockwise 45°") : TEXT("Rotation: clockwise 45°")) : FText::GetEmpty(); }) ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)[ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->NativeHeightmapRotation = PC->NativeHeightmapRotation == 0 ? 1 : 0; return FReply::Handled(); })[ SNew(STextBlock).Text(FText::FromString(TEXT("Rotate"))) ] ]
+                    ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 5.0f)
-                    [ SAssignNew(NativeSaveNameBox, SEditableTextBox).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->NativeFileDialogKind <= 1 && PC->bNativeSaveLoadDialogForSaving ? EVisibility::Visible : EVisibility::Collapsed; }).Text(FText::FromString(TEXT("ttd3d_quick"))).HintText(FText::FromString(TEXT("Savegame or scenario name"))) ]
+                    [ SAssignNew(NativeSaveNameBox, SEditableTextBox).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->NativeFileDialogKind <= 2 && PC->bNativeSaveLoadDialogForSaving ? EVisibility::Visible : EVisibility::Collapsed; }).Text(FText::FromString(TEXT("ttd3d_quick"))).HintText(FText::FromString(TEXT("Save or heightmap name"))) ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 8.0f)
                     [ SNew(SHorizontalBox)
                         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
@@ -396,11 +430,22 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeFileDialog()
                         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
                         [ SNew(SButton)
                             .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return PC && WA && PC->NativeFileDialogKind == 1 && !PC->bNativeSaveLoadDialogForSaving && WA->GetNativeFiles(1).IsValidIndex(PC->NativeSelectedScenarioIndex) ? EVisibility::Visible : EVisibility::Collapsed; })
-                            .IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->NativeSelectedScenarioIndex != INDEX_NONE; })
+                            .IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || !WA->GetNativeFiles(1).IsValidIndex(PC->NativeSelectedScenarioIndex)) return false; const auto& Entry = WA->GetNativeFiles(1)[PC->NativeSelectedScenarioIndex]; const auto& Check = WA->GetNativeFileLoadCheck(); return Check.FileType == 1 && Check.Name == Entry.Name && Check.Directory == Entry.Directory && Check.bAllowed; })
                             .OnClicked_Lambda([this]() -> FReply { auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr; if (PC && WA && WA->LoadNativeFile(1, PC->NativeSelectedScenarioIndex, PC->bNativeScenarioEditDialog)) PC->bShowNativeSaveLoadWindow = false; return FReply::Handled(); })
-                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Load selected scenario"))) ] ]
+                            [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(PC && PC->bNativeScenarioEditDialog ? TEXT("Edit selected scenario") : TEXT("Play selected scenario")); }) ] ]
                         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-                        [ SNew(SButton).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->NativeFileDialogKind <= 1 && PC->bNativeSaveLoadDialogForSaving ? EVisibility::Visible : EVisibility::Collapsed; }).OnClicked_Lambda([this]() -> FReply { auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr; if (PC && WA && NativeSaveNameBox.IsValid()) WA->SaveNativeSavegame(NativeSaveNameBox->GetText().ToString()); return FReply::Handled(); }) [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; const FString Name = NativeSaveNameBox.IsValid() ? NativeSaveNameBox->GetText().ToString().TrimStartAndEnd() : FString(); return WA && !WA->GetPendingOverwriteSavegameName().IsEmpty() && WA->GetPendingOverwriteSavegameName().Equals(Name, ESearchCase::IgnoreCase) ? FText::FromString(TEXT("Confirm overwrite")) : FText::FromString(TEXT("Save as")); }) ] ]
+                        [ SNew(SButton)
+                            .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return PC && WA && PC->NativeFileDialogKind == 0 && !PC->bNativeSaveLoadDialogForSaving && WA->GetNativeFiles(0).IsValidIndex(PC->NativeSelectedSavegameIndex) ? EVisibility::Visible : EVisibility::Collapsed; })
+                            .IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || !WA->GetNativeFiles(0).IsValidIndex(PC->NativeSelectedSavegameIndex)) return false; const auto& Entry = WA->GetNativeFiles(0)[PC->NativeSelectedSavegameIndex]; const auto& Check = WA->GetNativeFileLoadCheck(); return Check.FileType == 0 && Check.Name == Entry.Name && Check.Directory == Entry.Directory && Check.bAllowed; })
+                            .OnClicked_Lambda([this]() -> FReply { auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr; if (PC && WA && WA->LoadNativeFile(0, PC->NativeSelectedSavegameIndex)) PC->bShowNativeSaveLoadWindow = false; return FReply::Handled(); })
+                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Load selected save"))) ] ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+                        [ SNew(SButton)
+                            .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return PC && WA && !PC->bNativeSaveLoadDialogForSaving && PC->NativeFileDialogKind == 2 && WA->GetNativeFiles(2).IsValidIndex(PC->NativeSelectedSavegameIndex) ? EVisibility::Visible : EVisibility::Collapsed; })
+                            .OnClicked_Lambda([this]() -> FReply { auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr; if (PC && WA && WA->LoadNativeFile(2, PC->NativeSelectedSavegameIndex, false, PC->NativeHeightmapSizeXBits, PC->NativeHeightmapSizeYBits, PC->NativeHeightmapPeak, PC->NativeHeightmapRotation)) PC->bShowNativeSaveLoadWindow = false; return FReply::Handled(); })
+                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Load heightmap"))) ] ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+                        [ SNew(SButton).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->NativeFileDialogKind <= 2 && PC->bNativeSaveLoadDialogForSaving ? EVisibility::Visible : EVisibility::Collapsed; }).OnClicked_Lambda([this]() -> FReply { auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr; if (PC && WA && NativeSaveNameBox.IsValid()) { if (PC->NativeFileDialogKind == 2) WA->SaveNativeHeightmap(NativeSaveNameBox->GetText().ToString()); else WA->SaveNativeSavegame(NativeSaveNameBox->GetText().ToString()); } return FReply::Handled(); }) [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; const FString Name = NativeSaveNameBox.IsValid() ? NativeSaveNameBox->GetText().ToString().TrimStartAndEnd() : FString(); const uint8 FileType = PC ? PC->NativeFileDialogKind : UINT8_MAX; const bool bSameTarget = WA && WA->GetPendingOverwriteSavegameFileType() == FileType && (FileType != 2 || WA->GetPendingOverwriteSavegameDirectory() == WA->GetNativeFileDirectory(2)); return bSameTarget && !WA->GetPendingOverwriteSavegameName().IsEmpty() && WA->GetPendingOverwriteSavegameName().Equals(Name, ESearchCase::IgnoreCase) ? FText::FromString(TEXT("Confirm overwrite")) : FText::FromString(FileType == 2 ? TEXT("Export heightmap") : TEXT("Save as")); }) ] ]
                         + SHorizontalBox::Slot().FillWidth(1.0f)[ SNew(SSpacer) ]
                         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
                         [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowNativeSaveLoadWindow = false; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Close"))) ] ]
@@ -411,14 +456,14 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeFileDialog()
                         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
                         [ SNew(SButton)
                             .IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->GetNativeFileOffset(PC->NativeFileDialogKind) > 0; })
-                            .OnClicked_Lambda([this]() -> FReply { auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr; if (PC && WA) { PC->NativeSelectedScenarioIndex = INDEX_NONE; const uint32 Offset = WA->GetNativeFileOffset(PC->NativeFileDialogKind); WA->RequestNativeFileList(PC->NativeFileDialogKind, Offset >= Ttd3dBridge::MAX_SAVEGAMES ? Offset - Ttd3dBridge::MAX_SAVEGAMES : 0); } return FReply::Handled(); })
+                            .OnClicked_Lambda([this]() -> FReply { auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr; if (PC && WA) { PC->NativeSelectedScenarioIndex = INDEX_NONE; PC->NativeSelectedSavegameIndex = INDEX_NONE; const uint32 Offset = WA->GetNativeFileOffset(PC->NativeFileDialogKind); WA->RequestNativeFileList(PC->NativeFileDialogKind, Offset >= Ttd3dBridge::MAX_SAVEGAMES ? Offset - Ttd3dBridge::MAX_SAVEGAMES : 0); } return FReply::Handled(); })
                             [ SNew(STextBlock).Text(FText::FromString(TEXT("Previous"))) ] ]
                         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
                         [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA) return FText::GetEmpty(); const uint32 Offset = WA->GetNativeFileOffset(PC->NativeFileDialogKind); const uint32 Total = WA->GetNativeFileTotalCount(PC->NativeFileDialogKind); const uint32 First = Total == 0 ? 0 : Offset + 1; const uint32 Last = Offset + static_cast<uint32>(WA->GetNativeFiles(PC->NativeFileDialogKind).Num()); return FText::FromString(FString::Printf(TEXT("%u-%u of %u"), First, Last, Total)); }) ]
                         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
                         [ SNew(SButton)
                             .IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->GetNativeFileOffset(PC->NativeFileDialogKind) + Ttd3dBridge::MAX_SAVEGAMES < WA->GetNativeFileTotalCount(PC->NativeFileDialogKind); })
-                            .OnClicked_Lambda([this]() -> FReply { auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr; if (PC && WA) { PC->NativeSelectedScenarioIndex = INDEX_NONE; WA->RequestNativeFileList(PC->NativeFileDialogKind, WA->GetNativeFileOffset(PC->NativeFileDialogKind) + Ttd3dBridge::MAX_SAVEGAMES); } return FReply::Handled(); })
+                            .OnClicked_Lambda([this]() -> FReply { auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr; if (PC && WA) { PC->NativeSelectedScenarioIndex = INDEX_NONE; PC->NativeSelectedSavegameIndex = INDEX_NONE; WA->RequestNativeFileList(PC->NativeFileDialogKind, WA->GetNativeFileOffset(PC->NativeFileDialogKind) + Ttd3dBridge::MAX_SAVEGAMES); } return FReply::Handled(); })
                             [ SNew(STextBlock).Text(FText::FromString(TEXT("Next"))) ] ]
                     ]
                     + SVerticalBox::Slot().AutoHeight().Padding(3.0f, 4.0f)
@@ -432,29 +477,87 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeFileDialog()
 TSharedRef<SWidget> STtdHudWidget::BuildNativeScenarioPreviewPanel()
 {
     return SNew(STextBlock)
-        .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->NativeFileDialogKind == 1 && !PC->bNativeSaveLoadDialogForSaving ? EVisibility::Visible : EVisibility::Collapsed; })
+        .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->NativeFileDialogKind <= 1 && !PC->bNativeSaveLoadDialogForSaving ? EVisibility::Visible : EVisibility::Collapsed; })
         .AutoWrapText(true)
         .Text_Lambda([this]()
         {
             const auto* PC = OwnerController.Get();
             const auto* WA = PC ? PC->GetWorldActor() : nullptr;
-            if (!PC || !WA || !WA->GetNativeFiles(1).IsValidIndex(PC->NativeSelectedScenarioIndex))
-                return FText::FromString(TEXT("Select a scenario to inspect its OpenTTD metadata."));
-            const FString& Path = WA->GetNativeFiles(1)[PC->NativeSelectedScenarioIndex].Name;
-            if (WA->GetNativeScenarioPreviewPath() != Path)
-                return FText::FromString(TEXT("Scenario details are queued. Select again when OpenTTD is ready."));
-            if (WA->IsNativeScenarioPreviewPending())
-                return FText::FromString(TEXT("Reading scenario details from OpenTTD..."));
-            const FTtdOpenTTDScenarioPreview& Preview = WA->GetNativeScenarioPreview();
-            if (!Preview.bValid)
-                return FText::FromString(Preview.Error.IsEmpty() ? TEXT("OpenTTD could not preview this scenario.") : Preview.Error);
+            if (!PC || !WA) return FText::GetEmpty();
+            const uint8 FileType = PC->NativeFileDialogKind;
+            const int32 SelectedIndex = FileType == 1 ? PC->NativeSelectedScenarioIndex : PC->NativeSelectedSavegameIndex;
+            if (!WA->GetNativeFiles(FileType).IsValidIndex(SelectedIndex))
+                return FText::FromString(FileType == 1 ? TEXT("Select a scenario to inspect it with OpenTTD.") : TEXT("Select a savegame to inspect it with OpenTTD."));
+            const FTtdOpenTTDSavegame& Entry = WA->GetNativeFiles(FileType)[SelectedIndex];
+            const FTtdOpenTTDLoadCheck& Check = WA->GetNativeFileLoadCheck();
+            if (Check.FileType != FileType || Check.Name != Entry.Name || Check.Directory != Entry.Directory)
+                return FText::FromString(TEXT("OpenTTD file check is pending. Load stays disabled until this exact selection is checked."));
+            if (!Check.bValid)
+                return FText::FromString(Check.Error.IsEmpty() ? TEXT("OpenTTD could not inspect this file.") : Check.Error);
             static const TCHAR* Landscapes[] = { TEXT("Temperate"), TEXT("Arctic"), TEXT("Tropical"), TEXT("Toyland") };
             static const TCHAR* Compatibility[] = { TEXT("all required NewGRFs found"), TEXT("compatible NewGRF substitutions"), TEXT("one or more NewGRFs missing") };
-            const TCHAR* Landscape = Preview.Landscape < UE_ARRAY_COUNT(Landscapes) ? Landscapes[Preview.Landscape] : TEXT("Unknown landscape");
-            const TCHAR* GrfStatus = Preview.GrfCompatibility < UE_ARRAY_COUNT(Compatibility) ? Compatibility[Preview.GrfCompatibility] : TEXT("NewGRF status unavailable");
-            return FText::FromString(FString::Printf(TEXT("%s | %ux%u | starts %d | %u NewGRFs: %s"),
-                Landscape, Preview.MapWidth, Preview.MapHeight, Preview.StartingYear, Preview.GrfCount, GrfStatus));
+            const TCHAR* Landscape = Check.Landscape < UE_ARRAY_COUNT(Landscapes) ? Landscapes[Check.Landscape] : TEXT("Unknown landscape");
+            const TCHAR* GrfStatus = Check.GrfCount == 0 ? TEXT("no NewGRFs") : Check.GrfCompatibility < UE_ARRAY_COUNT(Compatibility) ? Compatibility[Check.GrfCompatibility] : TEXT("NewGRF status unavailable");
+            FString Details = FString::Printf(TEXT("OpenTTD check: %s | %ux%u | starts %d | %u NewGRFs: %s"),
+                Landscape, Check.MapWidth, Check.MapHeight, Check.StartingYear, Check.GrfCount, GrfStatus);
+            if (!Check.bAllowed && !Check.Error.IsEmpty()) Details += TEXT(". ") + Check.Error;
+            else if (!Check.bCheckable) Details += TEXT(". This legacy file cannot be fully prechecked.");
+            return FText::FromString(Details);
         });
+}
+
+TSharedRef<SWidget> STtdHudWidget::BuildNativeScenarioSetupWidget()
+{
+    return SNew(SVerticalBox)
++ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+                        [
+                            SNew(SHorizontalBox).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->IsNativeOpenTTDViewportMode() ? EVisibility::Visible : EVisibility::Collapsed; })
+                            + SHorizontalBox::Slot().FillWidth(1.0f).Padding(1.0f)
+                            [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { InitializeNativeNewGameWorldOptions(); NativeNewGameMapX = NativeNewGameMapX >= 12 ? 6 : NativeNewGameMapX + 1; return FReply::Handled(); })
+                                [ SNew(STextBlock).Justification(ETextJustify::Center).Text_Lambda([this]() { InitializeNativeNewGameWorldOptions(); return FText::FromString(FString::Printf(TEXT("Map X: %u"), 1u << NativeNewGameMapX)); }) ] ]
+                            + SHorizontalBox::Slot().FillWidth(1.0f).Padding(1.0f)
+                            [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { InitializeNativeNewGameWorldOptions(); NativeNewGameMapY = NativeNewGameMapY >= 12 ? 6 : NativeNewGameMapY + 1; return FReply::Handled(); })
+                                [ SNew(STextBlock).Justification(ETextJustify::Center).Text_Lambda([this]() { InitializeNativeNewGameWorldOptions(); return FText::FromString(FString::Printf(TEXT("Map Y: %u"), 1u << NativeNewGameMapY)); }) ] ]
+                            + SHorizontalBox::Slot().FillWidth(1.15f).Padding(1.0f)
+                            [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { InitializeNativeNewGameWorldOptions(); NativeNewGameLandscape = (NativeNewGameLandscape + 1) % 4; return FReply::Handled(); })
+                                [ SNew(STextBlock).Justification(ETextJustify::Center).Text_Lambda([this]() { InitializeNativeNewGameWorldOptions(); static const TCHAR* Names[] = { TEXT("Temperate"), TEXT("Arctic"), TEXT("Tropic"), TEXT("Toyland") }; return FText::FromString(FString::Printf(TEXT("Climate: %s"), Names[NativeNewGameLandscape])); }) ] ]
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 1.0f)
+                        [ SNew(SHorizontalBox).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->IsNativeOpenTTDViewportMode() ? EVisibility::Visible : EVisibility::Collapsed; })
+                            + SHorizontalBox::Slot().FillWidth(1.0f).Padding(1.0f)
+                            [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { bNativeScenarioRandomTerrain = !bNativeScenarioRandomTerrain; return FReply::Handled(); })
+                                [ SNew(STextBlock).Justification(ETextJustify::Center).Text_Lambda([this]() { return FText::FromString(bNativeScenarioRandomTerrain ? TEXT("Terrain: Random") : TEXT("Terrain: Flat")); }) ] ]
+                            + SHorizontalBox::Slot().FillWidth(0.8f).Padding(1.0f)
+                            [ SNew(SEditableTextBox).IsEnabled_Lambda([this]() { return !bNativeScenarioRandomTerrain; }).MinDesiredWidth(70.0f)
+                                .Text_Lambda([this]() { return FText::AsNumber(NativeScenarioFlatHeight); }).HintText(FText::FromString(TEXT("Flat height")))
+                                .OnTextCommitted_Lambda([this](const FText& Text, ETextCommit::Type) { const FString Value = Text.ToString(); if (Value.IsNumeric()) NativeScenarioFlatHeight = static_cast<uint8>(FMath::Clamp(FCString::Atoi(*Value), 0, 255)); }) ]
+                            + SHorizontalBox::Slot().FillWidth(0.8f).Padding(1.0f)
+                            [ SNew(SEditableTextBox).MinDesiredWidth(70.0f)
+                                .Text_Lambda([this]() { InitializeNativeNewGameWorldOptions(); return FText::AsNumber(NativeNewGameStartingYear); }).HintText(FText::FromString(TEXT("Starting year")))
+                                .OnTextCommitted_Lambda([this](const FText& Text, ETextCommit::Type) { const FString Value = Text.ToString(); if (Value.IsNumeric()) NativeNewGameStartingYear = FMath::Clamp(FCString::Atoi(*Value), 0, 5000000); }) ]
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 1.0f)
+                        [ SNew(SHorizontalBox).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->IsNativeOpenTTDViewportMode() ? EVisibility::Visible : EVisibility::Collapsed; })
+                            + SHorizontalBox::Slot().FillWidth(1.0f).Padding(1.0f)
+                            [ SNew(SButton).IsEnabled_Lambda([this]() { return bNativeScenarioRandomTerrain; })
+                                .OnClicked_Lambda([this]() -> FReply { NativeScenarioLandGenerator = (NativeScenarioLandGenerator + 1) % 2; return FReply::Handled(); })
+                                [ SNew(STextBlock).Justification(ETextJustify::Center).Text_Lambda([this]() { return FText::FromString(NativeScenarioLandGenerator == 1 ? TEXT("Generator: TerraGenesis") : TEXT("Generator: Original")); }) ] ]
+                            + SHorizontalBox::Slot().FillWidth(1.0f).Padding(1.0f)
+                            [ SNew(SButton).IsEnabled_Lambda([this]() { return bNativeScenarioRandomTerrain && NativeScenarioLandGenerator == 1; })
+                                .OnClicked_Lambda([this]() -> FReply { NativeScenarioSmoothness = (NativeScenarioSmoothness + 1) % 4; return FReply::Handled(); })
+                                [ SNew(STextBlock).Justification(ETextJustify::Center).Text_Lambda([this]() { static const TCHAR* Names[] = { TEXT("Very smooth"), TEXT("Smooth"), TEXT("Rough"), TEXT("Very rough") }; return FText::FromString(FString::Printf(TEXT("Smoothness: %s"), Names[NativeScenarioSmoothness])); }) ] ]
+                            + SHorizontalBox::Slot().FillWidth(1.0f).Padding(1.0f)
+                            [ SNew(SButton).IsEnabled_Lambda([this]() { return bNativeScenarioRandomTerrain && NativeScenarioLandGenerator == 1; })
+                                .OnClicked_Lambda([this]() -> FReply { NativeScenarioVariety = (NativeScenarioVariety + 1) % 6; return FReply::Handled(); })
+                                [ SNew(STextBlock).Justification(ETextJustify::Center).Text_Lambda([this]() { static const TCHAR* Names[] = { TEXT("None"), TEXT("Very low"), TEXT("Low"), TEXT("Medium"), TEXT("High"), TEXT("Very high") }; return FText::FromString(FString::Printf(TEXT("Variety: %s"), Names[NativeScenarioVariety])); }) ] ]
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+                        [ SNew(SButton).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->IsNativeOpenTTDViewportMode() ? EVisibility::Visible : EVisibility::Collapsed; })
+                            .ButtonColorAndOpacity(FLinearColor(0.18f, 0.22f, 0.26f, 1.0f)).HAlign(HAlign_Center)
+                            .ToolTipText(FText::FromString(TEXT("Create a native OpenTTD scenario with the selected map size, climate, date, terrain generator, smoothness and variety.")))
+                            .OnClicked_Lambda([this]() -> FReply { if (ATtdPlayerController* PC = OwnerController.Get()) { InitializeNativeNewGameWorldOptions(); FTtdOpenTTDScenarioEditorOptions Options; Options.MapX = NativeNewGameMapX; Options.MapY = NativeNewGameMapY; Options.Landscape = NativeNewGameLandscape; Options.LandGenerator = NativeScenarioLandGenerator; Options.Smoothness = NativeScenarioSmoothness; Options.Variety = NativeScenarioVariety; Options.StartingYear = NativeNewGameStartingYear; Options.FlatHeight = NativeScenarioFlatHeight; Options.bRandomTerrain = bNativeScenarioRandomTerrain; if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA && WA->StartNativeScenarioEditor(Options)) { PC->bShowGameMenu = false; NativeTitlePage = ENativeTitlePage::Home; } } return FReply::Handled(); })
+                            [ SNew(STextBlock).Justification(ETextJustify::Center).Text(FText::FromString(TEXT("Create Scenario World"))) ] ]
+                        ;
 }
 
 TSharedRef<SWidget> STtdHudWidget::BuildNativeScenarioHeightmapButtons()
@@ -541,6 +644,82 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeDisastersOption()
             const bool bEnabled = WA && WA->GetNativeOpenTTDSnapshot().bDisastersEnabled;
             return FText::FromString(FString::Printf(TEXT("Disasters: %s"), bEnabled ? TEXT("On") : TEXT("Off")));
         }) ];
+}
+
+TSharedRef<SWidget> STtdHudWidget::BuildNativeStringGameOptionsCatalog()
+{
+    const auto FindClientName = [this]() -> const Ttd3dBridge::SharedState::GameOptionStringRecord*
+    {
+        const auto* PC = OwnerController.Get();
+        const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+        if (!WA) return nullptr;
+        const auto& Snapshot = WA->GetNativeOpenTTDSnapshot();
+        for (const auto& Option : Snapshot.GameOptionStrings)
+            if (FCStringAnsi::Strcmp(Option.name, "network.client_name") == 0) return &Option;
+        return nullptr;
+    };
+    const auto* Initial = FindClientName();
+    if (!Initial) return SNew(STextBlock).Text(FText::FromString(TEXT("No editable native string settings are available.")));
+    return SNew(SVerticalBox)
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(STextBlock).Text(FText::FromString(FString::Printf(TEXT("%s (OpenTTD client setting; maximum %u UTF-8 bytes)"), UTF8_TO_TCHAR(Initial->title), Initial->max_length - 1))) ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [
+            SNew(SHorizontalBox)
+            + SHorizontalBox::Slot().FillWidth(1.0f)
+            [
+                SNew(SEditableTextBox)
+                .Text_Lambda([FindClientName]()
+                {
+                    const auto* Option = FindClientName();
+                    return FText::FromString(Option ? FString(UTF8_TO_TCHAR(Option->value)) : FString());
+                })
+                .OnTextCommitted_Lambda([this](const FText& Text, ETextCommit::Type CommitType)
+                {
+                    if (CommitType != ETextCommit::OnEnter) return;
+                    if (auto* PC = OwnerController.Get())
+                        if (auto* WA = PC->GetWorldActor()) WA->SetNativeStringGameOption(TEXT("network.client_name"), Text.ToString());
+                })
+            ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(4.0f, 0.0f)
+            [ SNew(SButton)
+                .IsEnabled_Lambda([this]()
+                {
+                    const auto* PC = OwnerController.Get();
+                    const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                    return WA && !WA->GetNativeOpenTTDSnapshot().bNativeNetworking;
+                })
+                .OnClicked_Lambda([this]() -> FReply
+                {
+                    if (auto* PC = OwnerController.Get())
+                        if (auto* WA = PC->GetWorldActor()) WA->SetNativeStringGameOption(TEXT("network.client_name"), FString(), true);
+                    return FReply::Handled();
+                }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Reset"))) ] ]
+        ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [
+            SNew(STextBlock)
+            .Text_Lambda([this]()
+            {
+                const auto* PC = OwnerController.Get();
+                const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                return FText::FromString(WA ? WA->GetNativeClientNameFeedback() : FString());
+            })
+            .ColorAndOpacity_Lambda([this]()
+            {
+                const auto* PC = OwnerController.Get();
+                const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                return WA && WA->WasNativeClientNameUpdateSuccessful()
+                    ? FSlateColor(FLinearColor(0.40f, 0.90f, 0.52f, 1.0f))
+                    : FSlateColor(FLinearColor(1.0f, 0.68f, 0.36f, 1.0f));
+            })
+            .Visibility_Lambda([this]()
+            {
+                const auto* PC = OwnerController.Get();
+                const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                return WA && !WA->GetNativeClientNameFeedback().IsEmpty() ? EVisibility::Visible : EVisibility::Collapsed;
+            })
+        ];
 }
 
 TSharedRef<SWidget> STtdHudWidget::BuildNativeGameOptionsCatalog()
@@ -903,7 +1082,9 @@ TSharedRef<SWidget> STtdHudWidget::BuildOptionsPanel()
             ]
             + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
             [
-                BuildNativeGameOptionsCatalog()
+                SNew(SVerticalBox)
+                + SVerticalBox::Slot().AutoHeight()[BuildNativeStringGameOptionsCatalog()]
+                + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)[BuildNativeGameOptionsCatalog()]
             ]
             + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
             [
@@ -937,6 +1118,9 @@ void STtdHudWidget::InitializeNativeNewGameWorldOptions()
     NativeNewGameGenerator = FMath::Min<uint8>(Snapshot.LandGenerator, 1);
     NativeNewGameSmoothness = FMath::Min<uint8>(Snapshot.TerrainSmoothness, 3);
     NativeNewGameVariety = FMath::Min<uint8>(Snapshot.TerrainVariety, 3);
+    NativeScenarioLandGenerator = NativeNewGameGenerator;
+    NativeScenarioSmoothness = NativeNewGameSmoothness;
+    NativeScenarioVariety = FMath::Min<uint8>(Snapshot.TerrainVariety, 5);
     NativeNewGameTowns = FMath::Min<uint8>(Snapshot.NumberTowns, 4);
     NativeNewGameIndustries = FMath::Min<uint8>(Snapshot.IndustryDensity, 6);
     NativeNewGameAverageHeight = FMath::Min<uint8>(Snapshot.AverageHeight, 3);
@@ -1049,10 +1233,8 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeNewsPanel()
         ];
 }
 
-const TArray<int32>& STtdHudWidget::GetNativeMultiplayerServerRows(const FTtdOpenTTDRegionSnapshot& Snapshot) const
+const TArray<int32>& STtdHudWidget::GetNativeMultiplayerServerRows(const FTtdOpenTTDRegionSnapshot& Snapshot, const FString& Filter) const
 {
-    const FString Filter = NativeMultiplayerFilterBox.IsValid()
-        ? NativeMultiplayerFilterBox->GetText().ToString().TrimStartAndEnd() : FString();
     const uint32 Crc = Snapshot.MultiplayerServers.IsEmpty() ? 0 : FCrc::MemCrc32(
         Snapshot.MultiplayerServers.GetData(), Snapshot.MultiplayerServers.Num() * sizeof(Ttd3dBridge::MultiplayerServerRecord));
     if (Crc == NativeMultiplayerServerRowsCrc && Snapshot.MultiplayerServerOffset == NativeMultiplayerServerRowsOffset &&
@@ -1153,18 +1335,56 @@ FText STtdHudWidget::GetNativeMultiplayerServerSortLabel() const
 
 TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
 {
-    const auto GetSnapshot = [this]() -> const FTtdOpenTTDRegionSnapshot*
+    const TSharedRef<FNativeMultiplayerWidgetControls> Controls = MakeShared<FNativeMultiplayerWidgetControls>();
+    TSharedPtr<SEditableTextBox> AddressBox;
+    TSharedPtr<SEditableTextBox> ClientNameBox;
+    TSharedPtr<SEditableTextBox> PasswordBox;
+    TSharedPtr<SEditableTextBox> ChallengePasswordBox;
+    TSharedPtr<SEditableTextBox> HostNameBox;
+    TSharedPtr<SEditableTextBox> HostPasswordBox;
+    TSharedPtr<SEditableTextBox> FilterBox;
+    TSharedPtr<SEditableTextBox> ChatBox;
+    TSharedPtr<SEditableTextBox> ChatRecipientBox;
+    const auto GetSnapshot = [this, Controls]() -> const FTtdOpenTTDRegionSnapshot*
     {
         const auto* PC = OwnerController.Get();
         const auto* WA = PC ? PC->GetWorldActor() : nullptr;
         return WA && PC->IsNativeOpenTTDViewportMode() ? &WA->GetNativeOpenTTDSnapshot() : nullptr;
     };
-    const auto IsJoinInProgress = [](Ttd3dBridge::MultiplayerJoinState State)
+    const auto BuildNewGameOptions = [this, Controls]()
+    {
+        FTtdOpenTTDNewGameOptions Options;
+        Options.MapX = NativeNewGameMapX;
+        Options.MapY = NativeNewGameMapY;
+        Options.Landscape = NativeNewGameLandscape;
+        Options.LandGenerator = NativeNewGameGenerator;
+        Options.Smoothness = NativeNewGameSmoothness;
+        Options.Variety = NativeNewGameVariety;
+        Options.NumberTowns = NativeNewGameTowns;
+        Options.IndustryDensity = NativeNewGameIndustries;
+        Options.AverageHeight = NativeNewGameAverageHeight;
+        Options.AmountOfRivers = NativeNewGameRivers;
+        Options.TerrainType = NativeNewGameTerrainType;
+        Options.SeaLakes = NativeNewGameSeaLakes;
+        Options.CustomTerrainType = NativeNewGameCustomTerrain;
+        Options.CustomSeaLevel = NativeNewGameCustomSeaLevel;
+        Options.CustomTownNumber = NativeNewGameCustomTowns;
+        Options.CustomIndustryNumber = NativeNewGameCustomIndustries;
+        Options.GenerationSeed = NativeNewGameSeed;
+        Options.StartingYear = NativeNewGameStartingYear;
+        Options.SnowCoverage = NativeNewGameSnowCoverage;
+        Options.DesertCoverage = NativeNewGameDesertCoverage;
+        Options.WaterBorders = NativeNewGameWaterBorders;
+        Options.WaterBorderPreset = NativeNewGameWaterBorderPreset;
+        Options.FreeformEdges = bNativeNewGameFreeformEdges ? 1 : 0;
+        return Options;
+    };
+    const auto IsJoinInProgress = [Controls](Ttd3dBridge::MultiplayerJoinState State)
     {
         return State >= Ttd3dBridge::MultiplayerJoinState::Connecting &&
             State <= Ttd3dBridge::MultiplayerJoinState::RegisteringCompany;
     };
-    const auto IsNativeClientDisconnected = [this, GetSnapshot, IsJoinInProgress]()
+    const auto IsNativeClientDisconnected = [this, GetSnapshot, IsJoinInProgress, Controls]()
     {
         const auto* Snapshot = GetSnapshot();
         if (!Snapshot) return EVisibility::Collapsed;
@@ -1174,7 +1394,24 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
         return !Snapshot->bNativeNetworking && bCanRetry && !IsJoinInProgress(State)
             ? EVisibility::Visible : EVisibility::Collapsed;
     };
-    const auto GetStatusText = [this, GetSnapshot]() -> FText
+    const auto IsNativeHostedServer = [GetSnapshot, Controls]()
+    {
+        const auto* Snapshot = GetSnapshot();
+        return Snapshot && Snapshot->bNativeNetworking && Snapshot->bNativeNetworkServer
+            ? EVisibility::Visible : EVisibility::Collapsed;
+    };
+    const auto IsNativeHostStartAvailable = [GetSnapshot, IsNativeClientDisconnected, Controls]()
+    {
+        const auto* Snapshot = GetSnapshot();
+        return Snapshot && Snapshot->NativeGameMode == 0 && IsNativeClientDisconnected() == EVisibility::Visible
+            ? EVisibility::Visible : EVisibility::Collapsed;
+    };
+    const auto IsNativeHostSetupVisible = [this, IsNativeHostStartAvailable, Controls]()
+    {
+        return IsNativeHostStartAvailable() == EVisibility::Visible && bShowNativeHostSetup
+            ? EVisibility::Visible : EVisibility::Collapsed;
+    };
+    const auto GetStatusText = [this, GetSnapshot, Controls]() -> FText
     {
         const auto* Snapshot = GetSnapshot();
         if (!Snapshot) return FText::GetEmpty();
@@ -1240,30 +1477,30 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                 : FText::GetEmpty();
         }
     };
-    const auto GetSelectedServer = [this, GetSnapshot]() -> const Ttd3dBridge::MultiplayerServerRecord*
+    const auto GetSelectedServer = [this, GetSnapshot, Controls]() -> const Ttd3dBridge::MultiplayerServerRecord*
     {
         const auto* Snapshot = GetSnapshot();
-        if (!Snapshot || NativeMultiplayerSelectedServerAddress.IsEmpty()) return nullptr;
+        if (!Snapshot || Controls->SelectedServerAddress.IsEmpty()) return nullptr;
         for (const auto& Server : Snapshot->MultiplayerServers)
         {
-            if (NativeMultiplayerRecordString(Server.address, sizeof(Server.address)) == NativeMultiplayerSelectedServerAddress)
+            if (NativeMultiplayerRecordString(Server.address, sizeof(Server.address)) == Controls->SelectedServerAddress)
                 return &Server;
         }
         return nullptr;
     };
-    const auto GetVisibleServerRows = [this, GetSnapshot]() -> const TArray<int32>*
+    const auto GetVisibleServerRows = [this, GetSnapshot, Controls]() -> const TArray<int32>*
     {
         const auto* Snapshot = GetSnapshot();
-        return Snapshot ? &GetNativeMultiplayerServerRows(*Snapshot) : nullptr;
+        return Snapshot ? &GetNativeMultiplayerServerRows(*Snapshot, Controls->FilterBox != nullptr ? Controls->FilterBox->GetText().ToString().TrimStartAndEnd() : FString()) : nullptr;
     };
-    const auto GetJoinEnabled = [this, GetSnapshot, GetSelectedServer]()
+    const auto GetJoinEnabled = [this, GetSnapshot, GetSelectedServer, Controls]()
     {
         const auto* Snapshot = GetSnapshot();
         if (!Snapshot || Snapshot->bNativeNetworking || bNativeMultiplayerJoinQueued) return false;
         const auto State = static_cast<Ttd3dBridge::MultiplayerJoinState>(Snapshot->Multiplayer.state);
         if (State >= Ttd3dBridge::MultiplayerJoinState::Connecting &&
             State <= Ttd3dBridge::MultiplayerJoinState::RegisteringCompany) return false;
-        if (!NativeMultiplayerSelectedServerAddress.IsEmpty())
+        if (!Controls->SelectedServerAddress.IsEmpty())
         {
             const auto* Server = GetSelectedServer();
             if (!Server || Server->status != static_cast<uint32>(Ttd3dBridge::MultiplayerServerStatus::Online) ||
@@ -1271,22 +1508,22 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                 (Server->flags & Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_CONTENT_COMPATIBLE) == 0 ||
                 (Server->clients_max != 0 && Server->clients_on >= Server->clients_max)) return false;
         }
-        return NativeMultiplayerAddressBox.IsValid() && !NativeMultiplayerAddressBox->GetText().IsEmpty() &&
-            NativeMultiplayerClientNameBox.IsValid() && !NativeMultiplayerClientNameBox->GetText().IsEmpty();
+        return Controls->AddressBox != nullptr && !Controls->AddressBox->GetText().IsEmpty() &&
+            Controls->ClientNameBox != nullptr && !Controls->ClientNameBox->GetText().IsEmpty();
     };
-    const auto GetFilteredServerCount = [GetVisibleServerRows]()
+    const auto GetFilteredServerCount = [GetVisibleServerRows, Controls]()
     {
         const auto* Rows = GetVisibleServerRows();
         return Rows ? Rows->Num() : 0;
     };
-    const auto ClearServerSelection = [this]()
+    const auto ClearServerSelection = [this, Controls]()
     {
-        if (NativeMultiplayerAddressBox.IsValid() &&
-            NativeMultiplayerAddressBox->GetText().ToString() == NativeMultiplayerSelectedServerAddress)
-            NativeMultiplayerAddressBox->SetText(FText::GetEmpty());
-        NativeMultiplayerSelectedServerAddress.Reset();
+        if (Controls->AddressBox != nullptr &&
+            Controls->AddressBox->GetText().ToString() == Controls->SelectedServerAddress)
+            Controls->AddressBox->SetText(FText::GetEmpty());
+        Controls->SelectedServerAddress.Reset();
     };
-    const auto GetServerRowText = [this, GetSnapshot](int32 Index, bool bDetails)
+    const auto GetServerRowText = [this, GetSnapshot, Controls](int32 Index, bool bDetails)
     {
         const auto* Snapshot = GetSnapshot();
         if (!Snapshot || !Snapshot->MultiplayerServers.IsValidIndex(Index)) return FText::GetEmpty();
@@ -1320,7 +1557,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                 (Server.flags & Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_PASSWORD) != 0 ? TEXT(" | password required") : TEXT(""),
                 *DateText, *TickText, *Compatibility));
         }
-        const FString SelectedPrefix = Address == NativeMultiplayerSelectedServerAddress ? TEXT("Selected  ") : TEXT("");
+        const FString SelectedPrefix = Address == Controls->SelectedServerAddress ? TEXT("Selected  ") : TEXT("");
         const FString Password = (Server.flags & Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_PASSWORD) != 0 ? TEXT(" | password") : TEXT("");
         const FString Dedicated = (Server.flags & Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_DEDICATED) != 0 ? TEXT(" | dedicated") : TEXT("");
         const FString Refreshing = (Server.flags & Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_REFRESHING) != 0 ? TEXT(" | checking") : TEXT("");
@@ -1334,35 +1571,35 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
         ServerRows->AddSlot().AutoHeight().Padding(0.0f, 1.0f)
         [
             SNew(SButton)
-            .Visibility_Lambda([GetVisibleServerRows, RowIndex]()
+            .Visibility_Lambda([GetVisibleServerRows, RowIndex, Controls]()
             {
                 const auto* Rows = GetVisibleServerRows();
                 return Rows && Rows->IsValidIndex(RowIndex)
                     ? EVisibility::Visible : EVisibility::Collapsed;
             })
-            .OnClicked_Lambda([this, GetSnapshot, GetVisibleServerRows, RowIndex]()
+            .OnClicked_Lambda([this, GetSnapshot, GetVisibleServerRows, RowIndex, Controls]()
             {
                 const auto* Snapshot = GetSnapshot();
                 const auto* Rows = GetVisibleServerRows();
                 if (Snapshot && Rows && Rows->IsValidIndex(RowIndex) &&
-                    Snapshot->MultiplayerServers.IsValidIndex((*Rows)[RowIndex]) && NativeMultiplayerAddressBox.IsValid())
+                    Snapshot->MultiplayerServers.IsValidIndex((*Rows)[RowIndex]) && Controls->AddressBox != nullptr)
                 {
                     const FString Address = NativeMultiplayerRecordString(
                         Snapshot->MultiplayerServers[(*Rows)[RowIndex]].address,
                         sizeof(Snapshot->MultiplayerServers[(*Rows)[RowIndex]].address));
-                    NativeMultiplayerAddressBox->SetText(FText::FromString(Address));
-                    NativeMultiplayerSelectedServerAddress = Address;
+                    Controls->AddressBox->SetText(FText::FromString(Address));
+                    Controls->SelectedServerAddress = Address;
                 }
                 return FReply::Handled();
             })
-            [ SNew(STextBlock).AutoWrapText(true).Text_Lambda([GetServerRowText, GetVisibleServerRows, RowIndex]()
+            [ SNew(STextBlock).AutoWrapText(true).Text_Lambda([GetServerRowText, GetVisibleServerRows, RowIndex, Controls]()
                 {
                     const auto* Rows = GetVisibleServerRows();
                     return Rows && Rows->IsValidIndex(RowIndex) ? GetServerRowText((*Rows)[RowIndex], false) : FText::GetEmpty();
                 }) ]
         ];
     }
-    const auto IsNativeLobbyConnected = [GetSnapshot]()
+    const auto IsNativeLobbyConnected = [GetSnapshot, Controls]()
     {
         const auto* Snapshot = GetSnapshot();
         return Snapshot && Snapshot->Multiplayer.state == static_cast<uint32>(Ttd3dBridge::MultiplayerJoinState::Connected)
@@ -1374,7 +1611,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
         LobbyCompanyRows->AddSlot().AutoHeight().Padding(0.0f, 1.0f)
         [ SNew(SHorizontalBox)
             + SHorizontalBox::Slot().FillWidth(1.0f)
-            [ SNew(STextBlock).Text_Lambda([GetSnapshot, Row]()
+            [ SNew(STextBlock).Text_Lambda([GetSnapshot, Row, Controls]()
                 {
                     const auto* S = GetSnapshot();
                     if (!S || !S->MultiplayerCompanies.IsValidIndex(Row)) return FText::GetEmpty();
@@ -1385,18 +1622,18 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                 }) ]
             + SHorizontalBox::Slot().AutoWidth()
             [ SNew(SButton)
-                .Visibility_Lambda([GetSnapshot, Row, IsNativeLobbyConnected]()
+                .Visibility_Lambda([GetSnapshot, Row, IsNativeLobbyConnected, Controls]()
                 {
                     const auto* S = GetSnapshot();
                     return IsNativeLobbyConnected() == EVisibility::Visible && S && S->MultiplayerCompanies.IsValidIndex(Row)
                         ? EVisibility::Visible : EVisibility::Collapsed;
                 })
-                .IsEnabled_Lambda([GetSnapshot, Row]()
+                .IsEnabled_Lambda([GetSnapshot, Row, Controls]()
                 {
                     const auto* S = GetSnapshot();
                     return S && S->MultiplayerCompanies.IsValidIndex(Row) && (S->MultiplayerCompanies[Row].flags & Ttd3dBridge::MULTIPLAYER_COMPANY_FLAG_CAN_JOIN) != 0;
                 })
-                .OnClicked_Lambda([this, GetSnapshot, Row]()
+                .OnClicked_Lambda([this, GetSnapshot, Row, Controls]()
                 {
                     const auto* S = GetSnapshot();
                     if (S && S->MultiplayerCompanies.IsValidIndex(Row))
@@ -1409,13 +1646,13 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
     for (int32 Row = 0; Row < static_cast<int32>(Ttd3dBridge::MAX_MULTIPLAYER_CLIENTS); ++Row)
     {
         LobbyClientRows->AddSlot().AutoHeight().Padding(0.0f, 1.0f)
-        [ SNew(STextBlock).Visibility_Lambda([GetSnapshot, Row, IsNativeLobbyConnected]()
+        [ SNew(STextBlock).Visibility_Lambda([GetSnapshot, Row, IsNativeLobbyConnected, Controls]()
             {
                 const auto* S = GetSnapshot();
                 return IsNativeLobbyConnected() == EVisibility::Visible && S && S->MultiplayerClients.IsValidIndex(Row)
                     ? EVisibility::Visible : EVisibility::Collapsed;
             })
-            .Text_Lambda([GetSnapshot, Row]()
+            .Text_Lambda([GetSnapshot, Row, Controls]()
             {
                 const auto* S = GetSnapshot();
                 if (!S || !S->MultiplayerClients.IsValidIndex(Row)) return FText::GetEmpty();
@@ -1430,13 +1667,13 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
     for (int32 Row = 0; Row < static_cast<int32>(Ttd3dBridge::MAX_MULTIPLAYER_CHAT_MESSAGES); ++Row)
     {
         LobbyChatRows->AddSlot().AutoHeight().Padding(0.0f, 1.0f)
-        [ SNew(STextBlock).AutoWrapText(true).Visibility_Lambda([GetSnapshot, Row, IsNativeLobbyConnected]()
+        [ SNew(STextBlock).AutoWrapText(true).Visibility_Lambda([GetSnapshot, Row, IsNativeLobbyConnected, Controls]()
             {
                 const auto* S = GetSnapshot();
                 return IsNativeLobbyConnected() == EVisibility::Visible && S && S->MultiplayerChat.IsValidIndex(Row)
                     ? EVisibility::Visible : EVisibility::Collapsed;
             })
-            .ColorAndOpacity_Lambda([GetSnapshot, Row]()
+            .ColorAndOpacity_Lambda([GetSnapshot, Row, Controls]()
             {
                 const auto* S = GetSnapshot();
                 if (!S || !S->MultiplayerChat.IsValidIndex(Row)) return FLinearColor::White;
@@ -1451,37 +1688,83 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                 const uint32 NativeColour = S->MultiplayerChat[Row].colour & 0xFFu;
                 return NativeColour < UE_ARRAY_COUNT(Colors) ? Colors[NativeColour] : FLinearColor::White;
             })
-            .Text_Lambda([GetSnapshot, Row]()
+            .Text_Lambda([GetSnapshot, Row, Controls]()
             {
                 const auto* S = GetSnapshot();
                 return S && S->MultiplayerChat.IsValidIndex(Row)
                     ? FText::FromString(NativeMultiplayerRecordString(S->MultiplayerChat[Row].message, sizeof(S->MultiplayerChat[Row].message))) : FText::GetEmpty();
             }) ];
     }
-    return SNew(SVerticalBox)
+    TSharedRef<SWidget> Widget = SNew(SVerticalBox)
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(STextBlock).Visibility_Lambda([GetSnapshot, Controls]()
+            { const auto* S = GetSnapshot(); return S && S->NativeHostState == 3 ? EVisibility::Visible : EVisibility::Collapsed; })
+            .AutoWrapText(true)
+            .ColorAndOpacity(FLinearColor(1.0f, 0.35f, 0.25f, 1.0f))
+            .Text_Lambda([GetSnapshot, Controls]()
+            { const auto* S = GetSnapshot(); return FText::FromString(S && !S->NativeHostError.IsEmpty() ? S->NativeHostError : TEXT("OpenTTD could not start hosting.")); }) ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(STextBlock).AutoWrapText(true)
+            .Visibility_Lambda(IsNativeHostedServer)
+            .Text(FText::FromString(TEXT("Hosting an OpenTTD multiplayer game. Open this menu to stop hosting."))) ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(SHorizontalBox).Visibility_Lambda([GetSnapshot, IsNativeHostedServer, Controls]()
+            { const auto* S = GetSnapshot(); return IsNativeHostedServer() == EVisibility::Visible && S && S->NativeHostVisibility == 2 ? EVisibility::Visible : EVisibility::Collapsed; })
+            + SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
+            [ SNew(STextBlock).AutoWrapText(true).Text_Lambda([GetSnapshot, Controls]()
+                { const auto* S = GetSnapshot(); return Ttd3dNativeHostInviteCodeStatusText(S ? S->NativeHostInviteCodeState : 0, S ? S->NativeHostInviteCode : FString()); }) ]
+            + SHorizontalBox::Slot().AutoWidth()
+            [ SNew(SButton).Visibility_Lambda([GetSnapshot, Controls]()
+                { const auto* S = GetSnapshot(); return S && S->NativeHostInviteCodeState == 2 ? EVisibility::Visible : EVisibility::Collapsed; })
+                .OnClicked_Lambda([GetSnapshot, Controls]()
+                { if (const auto* S = GetSnapshot(); S && S->NativeHostInviteCodeState == 2) FPlatformApplicationMisc::ClipboardCopy(*S->NativeHostInviteCode); return FReply::Handled(); })
+                [ SNew(STextBlock).Text(FText::FromString(TEXT("Copy invite code"))) ] ] ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(SHorizontalBox).Visibility_Lambda(IsNativeHostedServer)
+            + SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 5.0f, 0.0f)
+            [ SNew(SButton).OnClicked_Lambda([this, Controls]() { bConfirmStopNativeHost = !bConfirmStopNativeHost; return FReply::Handled(); })
+                [ SNew(STextBlock).Text_Lambda([this, Controls]() { return FText::FromString(bConfirmStopNativeHost ? TEXT("Cancel Stop") : TEXT("Stop Hosting")); }) ] ]
+            + SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
+            [ SNew(STextBlock).Visibility_Lambda([this, IsNativeHostedServer, Controls]()
+                { return IsNativeHostedServer() == EVisibility::Visible && bConfirmStopNativeHost ? EVisibility::Visible : EVisibility::Collapsed; })
+                .AutoWrapText(true)
+                .Text(FText::FromString(TEXT("Stopping returns to the menu and discards unsaved changes. Save first if you need this world."))) ]
+            + SHorizontalBox::Slot().AutoWidth()
+            [ SNew(SButton).Visibility_Lambda([this, IsNativeHostedServer, Controls]()
+                { return IsNativeHostedServer() == EVisibility::Visible && bConfirmStopNativeHost ? EVisibility::Visible : EVisibility::Collapsed; })
+                .OnClicked_Lambda([this, Controls]()
+                {
+                    if (ATtdPlayerController* PC = OwnerController.Get())
+                        if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA && WA->StopNativeMultiplayerHost())
+                        {
+                            bConfirmStopNativeHost = false;
+                            PC->bShowGameMenu = false;
+                        }
+                    return FReply::Handled();
+                })[ SNew(STextBlock).Text(FText::FromString(TEXT("Stop and Discard"))) ] ] ]
         + SVerticalBox::Slot().AutoHeight()
         [ SNew(SHorizontalBox).Visibility_Lambda(IsNativeClientDisconnected)
             + SHorizontalBox::Slot().FillWidth(1.0f).Padding(0.0f, 0.0f, 6.0f, 0.0f)
-            [ SAssignNew(NativeMultiplayerAddressBox, SEditableTextBox)
+            [ SAssignNew(AddressBox, SEditableTextBox)
                 .Text(FText::FromString(TEXT("localhost:3979")))
-                .OnTextChanged_Lambda([this](const FText&) { NativeMultiplayerSelectedServerAddress.Reset(); })
+                .OnTextChanged_Lambda([this, Controls](const FText&) { Controls->SelectedServerAddress.Reset(); })
                 .HintText(FText::FromString(TEXT("Server address or host:port"))) ]
             + SHorizontalBox::Slot().AutoWidth()
             [ SNew(SButton)
                 .ButtonColorAndOpacity(FLinearColor(0.15f, 0.38f, 0.52f, 1.0f))
                 .IsEnabled_Lambda(GetJoinEnabled)
-                .OnClicked_Lambda([this, GetSnapshot]() -> FReply
+                .OnClicked_Lambda([this, GetSnapshot, Controls]() -> FReply
                 {
                     if (ATtdPlayerController* PC = OwnerController.Get())
                     {
-                        if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA && NativeMultiplayerAddressBox.IsValid())
+                        if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA && Controls->AddressBox != nullptr)
                         {
                             const auto* Snapshot = GetSnapshot();
                             NativeMultiplayerPendingAttemptId = Snapshot ? Snapshot->Multiplayer.attempt_id : 0;
                             bNativeMultiplayerJoinQueued = WA->ConnectNativeMultiplayer(
-                                NativeMultiplayerAddressBox->GetText().ToString(),
-                                NativeMultiplayerClientNameBox.IsValid() ? NativeMultiplayerClientNameBox->GetText().ToString() : FString(),
-                                NativeMultiplayerPasswordBox.IsValid() ? NativeMultiplayerPasswordBox->GetText().ToString() : FString(),
+                                Controls->AddressBox->GetText().ToString(),
+                                Controls->ClientNameBox != nullptr ? Controls->ClientNameBox->GetText().ToString() : FString(),
+                                Controls->PasswordBox != nullptr ? Controls->PasswordBox->GetText().ToString() : FString(),
                                 bNativeJoinAsSpectator);
                         }
                     }
@@ -1490,17 +1773,137 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                 [ SNew(STextBlock).Text(FText::FromString(TEXT("Join Multiplayer"))) ] ]
         ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+        [ SNew(SButton).Visibility_Lambda(IsNativeHostStartAvailable)
+            .OnClicked_Lambda([this, Controls]()
+            {
+                bShowNativeHostSetup = !bShowNativeHostSetup;
+                bConfirmStopNativeHost = false;
+                if (!bShowNativeHostSetup && Controls->HostPasswordBox != nullptr)
+                    Controls->HostPasswordBox->SetText(FText::GetEmpty());
+                return FReply::Handled();
+            })
+            [ SNew(STextBlock).Text_Lambda([this, Controls]() { return FText::FromString(bShowNativeHostSetup ? TEXT("Cancel Host Setup") : TEXT("Host a New Multiplayer World")); }) ] ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(STextBlock).AutoWrapText(true)
+            .Visibility_Lambda(IsNativeHostSetupVisible)
+            .Text(FText::FromString(TEXT("Hosting generates a new world using the settings above. Save-game, scenario, and heightmap hosting are not available here yet."))) ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SAssignNew(HostNameBox, SEditableTextBox)
+            .Visibility_Lambda(IsNativeHostSetupVisible)
+            .Text(FText::FromString(TEXT("TTD3D OpenTTD Server")))
+            .OnTextChanged_Lambda([this, Controls](const FText&) { NativeMultiplayerHostValidationError.Reset(); })
+            .HintText(FText::FromString(TEXT("Server name (up to 79 UTF-8 bytes)"))) ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(SHorizontalBox).Visibility_Lambda(IsNativeHostSetupVisible)
+            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 5.0f, 0.0f)
+            [ SNew(STextBlock).Text(FText::FromString(TEXT("Visibility"))) ]
+            + SHorizontalBox::Slot().FillWidth(1.0f)
+            [ SNew(SButton).OnClicked_Lambda([this, Controls]() { NativeMultiplayerHostVisibility = (NativeMultiplayerHostVisibility + 1) % 3; return FReply::Handled(); })
+                [ SNew(STextBlock).Text_Lambda([this, Controls]()
+                    {
+                        static const TCHAR* Names[] = { TEXT("Local (LAN only)"), TEXT("Public"), TEXT("Invite only") };
+                        return FText::FromString(Names[FMath::Min<uint8>(NativeMultiplayerHostVisibility, 2)]);
+                    }) ] ] ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(SHorizontalBox).Visibility_Lambda(IsNativeHostSetupVisible)
+            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 5.0f, 0.0f)
+            [ SNew(STextBlock).Text_Lambda([this, Controls]() { return FText::FromString(FString::Printf(TEXT("Maximum clients: %u"), NativeMultiplayerHostMaxClients)); }) ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f, 0.0f)
+            [ SNew(SButton).IsEnabled_Lambda([this, Controls]() { return NativeMultiplayerHostMaxClients > 2; })
+                .OnClicked_Lambda([this, Controls]() { NativeMultiplayerHostMaxClients = FMath::Max<uint32>(2, NativeMultiplayerHostMaxClients - 1); return FReply::Handled(); })
+                [ SNew(STextBlock).Text(FText::FromString(TEXT("-"))) ] ]
+            + SHorizontalBox::Slot().AutoWidth()
+            [ SNew(SButton).IsEnabled_Lambda([this, Controls]() { return NativeMultiplayerHostMaxClients < 255; })
+                .OnClicked_Lambda([this, Controls]() { NativeMultiplayerHostMaxClients = FMath::Min<uint32>(255, NativeMultiplayerHostMaxClients + 1); return FReply::Handled(); })
+                [ SNew(STextBlock).Text(FText::FromString(TEXT("+"))) ] ] ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(SHorizontalBox).Visibility_Lambda(IsNativeHostSetupVisible)
+            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 5.0f, 0.0f)
+            [ SNew(STextBlock).Text_Lambda([this, Controls]() { return FText::FromString(FString::Printf(TEXT("Maximum companies: %u"), NativeMultiplayerHostMaxCompanies)); }) ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f, 0.0f)
+            [ SNew(SButton).IsEnabled_Lambda([this, Controls]() { return NativeMultiplayerHostMaxCompanies > 1; })
+                .OnClicked_Lambda([this, Controls]() { NativeMultiplayerHostMaxCompanies = FMath::Max<uint32>(1, NativeMultiplayerHostMaxCompanies - 1); return FReply::Handled(); })
+                [ SNew(STextBlock).Text(FText::FromString(TEXT("-"))) ] ]
+            + SHorizontalBox::Slot().AutoWidth()
+            [ SNew(SButton).IsEnabled_Lambda([this, Controls]() { return NativeMultiplayerHostMaxCompanies < 15; })
+                .OnClicked_Lambda([this, Controls]() { NativeMultiplayerHostMaxCompanies = FMath::Min<uint32>(15, NativeMultiplayerHostMaxCompanies + 1); return FReply::Handled(); })
+                [ SNew(STextBlock).Text(FText::FromString(TEXT("+"))) ] ] ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SAssignNew(HostPasswordBox, SEditableTextBox)
+            .Visibility_Lambda(IsNativeHostSetupVisible)
+            .IsPassword(true)
+            .OnTextChanged_Lambda([this, Controls](const FText&) { NativeMultiplayerHostValidationError.Reset(); })
+            .HintText(FText::FromString(TEXT("Optional alphanumeric server password (up to 32 characters)"))) ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 1.0f)
+        [ SNew(STextBlock).AutoWrapText(true)
+            .Visibility_Lambda([this, IsNativeHostSetupVisible, Controls]()
+            { return IsNativeHostSetupVisible() == EVisibility::Visible && !NativeMultiplayerHostValidationError.IsEmpty() ? EVisibility::Visible : EVisibility::Collapsed; })
+            .ColorAndOpacity(FLinearColor(1.0f, 0.42f, 0.36f))
+            .Text_Lambda([this, Controls]() { return FText::FromString(NativeMultiplayerHostValidationError); }) ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(SButton).Visibility_Lambda(IsNativeHostSetupVisible)
+            .OnClicked_Lambda([this, BuildNewGameOptions, Controls]()
+            {
+                NativeMultiplayerHostValidationError.Reset();
+                if (Controls->HostNameBox == nullptr || Controls->HostPasswordBox == nullptr) return FReply::Handled();
+                const FString ServerName = Controls->HostNameBox->GetText().ToString().TrimStartAndEnd();
+                FTCHARToUTF8 ServerNameUtf8(*ServerName);
+                if (ServerNameUtf8.Length() <= 0)
+                {
+                    NativeMultiplayerHostValidationError = TEXT("Enter a server name.");
+                    return FReply::Handled();
+                }
+                if (ServerNameUtf8.Length() >= Ttd3dBridge::MAX_MULTIPLAYER_HOST_NAME_BYTES)
+                {
+                    NativeMultiplayerHostValidationError = TEXT("Server name must be 79 UTF-8 bytes or fewer.");
+                    return FReply::Handled();
+                }
+                Ttd3dBridge::MultiplayerHostConfigRecord HostConfig{};
+                HostConfig.visibility = NativeMultiplayerHostVisibility;
+                HostConfig.max_clients = NativeMultiplayerHostMaxClients;
+                HostConfig.max_companies = NativeMultiplayerHostMaxCompanies;
+                FMemory::Memcpy(HostConfig.server_name, ServerNameUtf8.Get(), ServerNameUtf8.Length());
+                const FString Password = Controls->HostPasswordBox->GetText().ToString();
+                FTCHARToUTF8 PasswordUtf8(*Password);
+                if (PasswordUtf8.Length() >= Ttd3dBridge::MAX_MULTIPLAYER_HOST_PASSWORD_BYTES)
+                {
+                    NativeMultiplayerHostValidationError = TEXT("Server password must be 32 characters or fewer.");
+                    return FReply::Handled();
+                }
+                for (const TCHAR Character : Password)
+                {
+                    const bool bAlphanumeric = (Character >= TEXT('A') && Character <= TEXT('Z')) ||
+                        (Character >= TEXT('a') && Character <= TEXT('z')) ||
+                        (Character >= TEXT('0') && Character <= TEXT('9'));
+                    if (!bAlphanumeric)
+                    {
+                        NativeMultiplayerHostValidationError = TEXT("OpenTTD server passwords can contain letters and digits only.");
+                        return FReply::Handled();
+                    }
+                }
+                if (ATtdPlayerController* PC = OwnerController.Get())
+                    if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA &&
+                        WA->StartNativeMultiplayerHost(BuildNewGameOptions(), HostConfig, Password))
+                    {
+                        Controls->HostPasswordBox->SetText(FText::GetEmpty());
+                        bShowNativeHostSetup = false;
+                        PC->bShowGameMenu = false;
+                    }
+                return FReply::Handled();
+            })
+            [ SNew(STextBlock).Text(FText::FromString(TEXT("Generate World and Host"))) ] ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
         [ SNew(STextBlock).Text(FText::FromString(TEXT("Server Browser"))).Font(FCoreStyle::GetDefaultFontStyle("Bold", 10))
             .Visibility_Lambda(IsNativeClientDisconnected) ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
         [ SNew(SHorizontalBox)
             .Visibility_Lambda(IsNativeClientDisconnected)
             + SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 4.0f, 0.0f)
-            [ SNew(SButton).IsEnabled_Lambda([GetSnapshot]()
+            [ SNew(SButton).IsEnabled_Lambda([GetSnapshot, Controls]()
                 {
                     const auto* S = GetSnapshot();
                     return S && S->MultiplayerServerSearchState != static_cast<uint32>(Ttd3dBridge::MultiplayerServerSearchState::Searching);
-                }).OnClicked_Lambda([this, ClearServerSelection]()
+                }).OnClicked_Lambda([this, ClearServerSelection, Controls]()
                 {
                     ClearServerSelection();
                     if (ATtdPlayerController* PC = OwnerController.Get())
@@ -1508,11 +1911,11 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                     return FReply::Handled();
                 })[ SNew(STextBlock).Text(FText::FromString(TEXT("Refresh Internet"))) ] ]
             + SHorizontalBox::Slot().AutoWidth()
-            [ SNew(SButton).IsEnabled_Lambda([GetSnapshot]()
+            [ SNew(SButton).IsEnabled_Lambda([GetSnapshot, Controls]()
                 {
                     const auto* S = GetSnapshot();
                     return S && S->MultiplayerServerSearchState != static_cast<uint32>(Ttd3dBridge::MultiplayerServerSearchState::Searching);
-                }).OnClicked_Lambda([this, ClearServerSelection]()
+                }).OnClicked_Lambda([this, ClearServerSelection, Controls]()
                 {
                     ClearServerSelection();
                     if (ATtdPlayerController* PC = OwnerController.Get())
@@ -1522,7 +1925,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
         [ SNew(STextBlock)
             .Visibility_Lambda(IsNativeClientDisconnected)
-            .Text_Lambda([GetSnapshot, GetFilteredServerCount]()
+            .Text_Lambda([GetSnapshot, GetFilteredServerCount, Controls]()
             {
                 const auto* Snapshot = GetSnapshot();
                 if (!Snapshot) return FText::GetEmpty();
@@ -1532,7 +1935,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                 if (SearchState == Ttd3dBridge::MultiplayerServerSearchState::Searching)
                     return FText::FromString(FString::Printf(TEXT("Searching %s servers..."), Source));
                 if (SearchState == Ttd3dBridge::MultiplayerServerSearchState::Failed)
-                    return FText::FromString(FString::Printf(TEXT("The %s server search failed."), Source));
+                    return FText::FromString(TEXT("The server search or metadata refresh failed. Check the connection and try again."));
                 if (SearchState == Ttd3dBridge::MultiplayerServerSearchState::Idle)
                     return FText::FromString(TEXT("Choose Internet or LAN to find multiplayer games."));
                 const uint32 First = Snapshot->MultiplayerServerTotalCount == 0 ? 0 : Snapshot->MultiplayerServerOffset + 1;
@@ -1545,11 +1948,11 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
         [ SNew(SHorizontalBox)
             .Visibility_Lambda(IsNativeClientDisconnected)
             + SHorizontalBox::Slot().FillWidth(1.0f).Padding(0.0f, 0.0f, 4.0f, 0.0f)
-            [ SAssignNew(NativeMultiplayerFilterBox, SEditableTextBox)
+            [ SAssignNew(FilterBox, SEditableTextBox)
                 .HintText(FText::FromString(TEXT("Filter this page by server name, address or version"))) ]
             + SHorizontalBox::Slot().AutoWidth()
-            [ SNew(SButton).OnClicked_Lambda([this]() { CycleNativeMultiplayerServerSort(); return FReply::Handled(); })
-                [ SNew(STextBlock).Text_Lambda([this]() { return GetNativeMultiplayerServerSortLabel(); }) ] ] ]
+            [ SNew(SButton).OnClicked_Lambda([this, Controls]() { CycleNativeMultiplayerServerSort(); return FReply::Handled(); })
+                [ SNew(STextBlock).Text_Lambda([this, Controls]() { return GetNativeMultiplayerServerSortLabel(); }) ] ] ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
         [ SNew(SBox).HeightOverride(170.0f)
             .Visibility_Lambda(IsNativeClientDisconnected)
@@ -1557,13 +1960,13 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
         [ SNew(STextBlock)
             .AutoWrapText(true)
-            .Visibility_Lambda([GetSnapshot, IsNativeClientDisconnected]()
+            .Visibility_Lambda([GetSnapshot, IsNativeClientDisconnected, Controls]()
             {
                 const auto* Snapshot = GetSnapshot();
                 return IsNativeClientDisconnected() == EVisibility::Visible && Snapshot &&
                     Snapshot->MultiplayerServers.Num() > 0 ? EVisibility::Visible : EVisibility::Collapsed;
             })
-            .Text_Lambda([GetSnapshot, GetSelectedServer, GetServerRowText]()
+            .Text_Lambda([GetSnapshot, GetSelectedServer, GetServerRowText, Controls]()
             {
                 const auto* Selected = GetSelectedServer();
                 if (!Selected) return FText::FromString(TEXT("Select a server to see its details."));
@@ -1574,17 +1977,44 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                 return FText::GetEmpty();
             }) ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(SButton)
+            .Visibility_Lambda([GetSelectedServer, IsNativeClientDisconnected, Controls]()
+            {
+                return IsNativeClientDisconnected() == EVisibility::Visible && GetSelectedServer()
+                    ? EVisibility::Visible : EVisibility::Collapsed;
+            })
+            .IsEnabled_Lambda([GetSelectedServer, Controls]()
+            {
+                const auto* Server = GetSelectedServer();
+                return Server && (Server->flags & Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_REFRESHING) == 0;
+            })
+            .OnClicked_Lambda([this, GetSelectedServer, Controls]()
+            {
+                const auto* Server = GetSelectedServer();
+                if (!Server) return FReply::Handled();
+                const FString Address = NativeMultiplayerRecordString(Server->address, sizeof(Server->address));
+                if (ATtdPlayerController* PC = OwnerController.Get())
+                    if (ATtdGameWorldActor* WA = PC->GetWorldActor()) WA->RequestNativeMultiplayerServerRefresh(Address);
+                return FReply::Handled();
+            })
+            [ SNew(STextBlock).Text_Lambda([GetSelectedServer, Controls]()
+                {
+                    const auto* Server = GetSelectedServer();
+                    return FText::FromString(Server && (Server->flags & Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_REFRESHING) != 0
+                        ? TEXT("Checking server…") : TEXT("Refresh Server Details"));
+                }) ] ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
         [ SNew(SHorizontalBox)
             .Visibility_Lambda(IsNativeClientDisconnected)
             + SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 4.0f, 0.0f)
             [ SNew(SButton)
-                .IsEnabled_Lambda([GetSnapshot]()
+                .IsEnabled_Lambda([GetSnapshot, Controls]()
                 {
                     const auto* S = GetSnapshot();
                     return S && S->MultiplayerServerSearchState != static_cast<uint32>(Ttd3dBridge::MultiplayerServerSearchState::Searching) &&
                         S->MultiplayerServerOffset >= Ttd3dBridge::MAX_MULTIPLAYER_SERVER_RECORDS;
                 })
-                .OnClicked_Lambda([this, GetSnapshot, ClearServerSelection]()
+                .OnClicked_Lambda([this, GetSnapshot, ClearServerSelection, Controls]()
                 {
                     const auto* Snapshot = GetSnapshot();
                     if (Snapshot && Snapshot->MultiplayerServerOffset >= Ttd3dBridge::MAX_MULTIPLAYER_SERVER_RECORDS)
@@ -1598,13 +2028,13 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                 })[ SNew(STextBlock).Text(FText::FromString(TEXT("Previous page"))) ] ]
             + SHorizontalBox::Slot().AutoWidth()
             [ SNew(SButton)
-                .IsEnabled_Lambda([GetSnapshot]()
+                .IsEnabled_Lambda([GetSnapshot, Controls]()
                 {
                     const auto* S = GetSnapshot();
                     return S && S->MultiplayerServerSearchState != static_cast<uint32>(Ttd3dBridge::MultiplayerServerSearchState::Searching) &&
                         S->MultiplayerServerOffset + S->MultiplayerServers.Num() < S->MultiplayerServerTotalCount;
                 })
-                .OnClicked_Lambda([this, GetSnapshot, ClearServerSelection]()
+                .OnClicked_Lambda([this, GetSnapshot, ClearServerSelection, Controls]()
                 {
                     const auto* Snapshot = GetSnapshot();
                     if (Snapshot && Snapshot->MultiplayerServerOffset + Snapshot->MultiplayerServers.Num() < Snapshot->MultiplayerServerTotalCount)
@@ -1617,7 +2047,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                     return FReply::Handled();
                 })[ SNew(STextBlock).Text(FText::FromString(TEXT("Next page"))) ] ] ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
-        [ SAssignNew(NativeMultiplayerClientNameBox, SEditableTextBox)
+        [ SAssignNew(ClientNameBox, SEditableTextBox)
             .Visibility_Lambda(IsNativeClientDisconnected)
             .Text(FText::FromString(FPlatformProcess::UserName()))
             .HintText(FText::FromString(TEXT("Player name for multiplayer"))) ]
@@ -1626,13 +2056,13 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
             SNew(SHorizontalBox)
             .Visibility_Lambda(IsNativeClientDisconnected)
             + SHorizontalBox::Slot().FillWidth(1.0f).Padding(0.0f, 0.0f, 8.0f, 0.0f)
-            [ SAssignNew(NativeMultiplayerPasswordBox, SEditableTextBox)
+            [ SAssignNew(PasswordBox, SEditableTextBox)
                 .IsPassword(true)
                 .HintText(FText::FromString(TEXT("Server password (optional)"))) ]
             + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
             [ SNew(SCheckBox)
-                .IsChecked_Lambda([this]() { return bNativeJoinAsSpectator ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
-                .OnCheckStateChanged_Lambda([this](ECheckBoxState State) { bNativeJoinAsSpectator = State == ECheckBoxState::Checked; })
+                .IsChecked_Lambda([this, Controls]() { return bNativeJoinAsSpectator ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+                .OnCheckStateChanged_Lambda([this, Controls](ECheckBoxState State) { bNativeJoinAsSpectator = State == ECheckBoxState::Checked; })
                 [ SNew(STextBlock).Text(FText::FromString(TEXT("Join as spectator"))) ] ]
         ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
@@ -1642,41 +2072,41 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
         [ SNew(SHorizontalBox).Visibility_Lambda(IsNativeLobbyConnected)
             + SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 6.0f, 0.0f)
             [ SNew(SButton).Visibility_Lambda(IsNativeLobbyConnected)
-                .IsEnabled_Lambda([GetSnapshot]() { const auto* S = GetSnapshot(); return S && S->bMultiplayerCanCreateCompany; })
-                .OnClicked_Lambda([this]()
+                .IsEnabled_Lambda([GetSnapshot, Controls]() { const auto* S = GetSnapshot(); return S && S->bMultiplayerCanCreateCompany; })
+                .OnClicked_Lambda([this, Controls]()
                 {
                     if (ATtdPlayerController* PC = OwnerController.Get())
                         if (ATtdGameWorldActor* WA = PC->GetWorldActor()) WA->RequestCreateNativeMultiplayerCompany();
                     return FReply::Handled();
                 })[ SNew(STextBlock).Text(FText::FromString(TEXT("New Company"))) ] ]
             + SHorizontalBox::Slot().AutoWidth().Padding(5.0f, 0.0f)
-            [ SNew(SButton).OnClicked_Lambda([this]()
+            [ SNew(SButton).OnClicked_Lambda([this, Controls]()
                 {
                     if (ATtdPlayerController* PC = OwnerController.Get())
                         if (ATtdGameWorldActor* WA = PC->GetWorldActor()) WA->RequestMoveNativeMultiplayerCompany(0xFF);
                     return FReply::Handled();
                 })[ SNew(STextBlock).Text(FText::FromString(TEXT("Spectate"))) ] ]
             + SHorizontalBox::Slot().AutoWidth()
-            [ SNew(SButton).OnClicked_Lambda([this]() { NativeMultiplayerChatDestination = (NativeMultiplayerChatDestination + 1) % 3; return FReply::Handled(); })
-                [ SNew(STextBlock).Text_Lambda([this]()
+            [ SNew(SButton).OnClicked_Lambda([this, Controls]() { Controls->ChatDestination = (Controls->ChatDestination + 1) % 3; return FReply::Handled(); })
+                [ SNew(STextBlock).Text_Lambda([this, Controls]()
                     {
                         const TCHAR* Labels[] = { TEXT("All"), TEXT("Team"), TEXT("Direct") };
-                return FText::FromString(FString::Printf(TEXT("Chat: %s"), Labels[FMath::Min<uint8>(NativeMultiplayerChatDestination, 2)]));
+                return FText::FromString(FString::Printf(TEXT("Chat: %s"), Labels[FMath::Min<uint8>(Controls->ChatDestination, 2)]));
                     }) ] ]
             + SHorizontalBox::Slot().AutoWidth().Padding(6.0f, 0.0f)
-            [ SAssignNew(NativeMultiplayerChatRecipientBox, SEditableTextBox)
-                .Visibility_Lambda([this, IsNativeLobbyConnected]() { return IsNativeLobbyConnected() == EVisibility::Visible && NativeMultiplayerChatDestination == 2 ? EVisibility::Visible : EVisibility::Collapsed; })
+            [ SAssignNew(ChatRecipientBox, SEditableTextBox)
+                .Visibility_Lambda([this, IsNativeLobbyConnected, Controls]() { return IsNativeLobbyConnected() == EVisibility::Visible && Controls->ChatDestination == 2 ? EVisibility::Visible : EVisibility::Collapsed; })
                 .HintText(FText::FromString(TEXT("Client ID"))) ] ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
         [ SNew(SHorizontalBox).Visibility_Lambda(IsNativeLobbyConnected)
             + SHorizontalBox::Slot().FillWidth(1.0f).Padding(0.0f, 0.0f, 5.0f, 0.0f)
-            [ SAssignNew(NativeMultiplayerChatBox, SEditableTextBox).HintText(FText::FromString(TEXT("Type a message"))) ]
+            [ SAssignNew(ChatBox, SEditableTextBox).HintText(FText::FromString(TEXT("Type a message"))) ]
             + SHorizontalBox::Slot().AutoWidth()
-            [ SNew(SButton).IsEnabled_Lambda([this]() { return NativeMultiplayerChatBox.IsValid() && !NativeMultiplayerChatBox->GetText().IsEmpty(); })
-                .OnClicked_Lambda([this, GetSnapshot]()
+            [ SNew(SButton).IsEnabled_Lambda([this, Controls]() { return Controls->ChatBox != nullptr && !Controls->ChatBox->GetText().IsEmpty(); })
+                .OnClicked_Lambda([this, GetSnapshot, Controls]()
                 {
                     uint32 Recipient = 0;
-                    if (NativeMultiplayerChatDestination == Ttd3dBridge::MULTIPLAYER_CHAT_DESTINATION_TEAM)
+                    if (Controls->ChatDestination == Ttd3dBridge::MULTIPLAYER_CHAT_DESTINATION_TEAM)
                     {
                         const auto* S = GetSnapshot();
                         const Ttd3dBridge::MultiplayerClientRecord* Local = nullptr;
@@ -1686,10 +2116,10 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                             (Local->flags & Ttd3dBridge::MULTIPLAYER_CLIENT_FLAG_SPECTATOR) != 0) return FReply::Handled();
                         Recipient = Local->company_id;
                     }
-                    else if (NativeMultiplayerChatDestination == Ttd3dBridge::MULTIPLAYER_CHAT_DESTINATION_CLIENT)
+                    else if (Controls->ChatDestination == Ttd3dBridge::MULTIPLAYER_CHAT_DESTINATION_CLIENT)
                     {
-                        if (!NativeMultiplayerChatRecipientBox.IsValid()) return FReply::Handled();
-                        const FString RecipientText = NativeMultiplayerChatRecipientBox->GetText().ToString();
+                        if (Controls->ChatRecipientBox == nullptr) return FReply::Handled();
+                        const FString RecipientText = Controls->ChatRecipientBox->GetText().ToString();
                         if (!RecipientText.IsNumeric()) return FReply::Handled();
                         const uint64 ParsedRecipient = FCString::Strtoui64(*RecipientText, nullptr, 10);
                         if (ParsedRecipient > MAX_uint32) return FReply::Handled();
@@ -1700,10 +2130,10 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                         if (!bKnownClient) return FReply::Handled();
                     }
                     if (ATtdPlayerController* PC = OwnerController.Get())
-                        if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA && NativeMultiplayerChatBox.IsValid())
+                        if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA && Controls->ChatBox != nullptr)
                         {
-                            const bool bAccepted = WA->RequestSendNativeMultiplayerChat(NativeMultiplayerChatDestination, Recipient, NativeMultiplayerChatBox->GetText().ToString());
-                            if (bAccepted && NativeMultiplayerChatBox.IsValid()) NativeMultiplayerChatBox->SetText(FText::GetEmpty());
+                            const bool bAccepted = WA->RequestSendNativeMultiplayerChat(Controls->ChatDestination, Recipient, Controls->ChatBox->GetText().ToString());
+                            if (bAccepted && Controls->ChatBox != nullptr) Controls->ChatBox->SetText(FText::GetEmpty());
                         }
                     return FReply::Handled();
                 })[ SNew(STextBlock).Text(FText::FromString(TEXT("Send"))) ] ] ]
@@ -1721,9 +2151,9 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
         [ SNew(SBox).HeightOverride(100.0f).Visibility_Lambda(IsNativeLobbyConnected)
             [ SNew(SScrollBox) + SScrollBox::Slot()[ LobbyClientRows ] ] ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
-        [ SAssignNew(NativeMultiplayerChallengePasswordBox, SEditableTextBox)
+        [ SAssignNew(ChallengePasswordBox, SEditableTextBox)
             .IsPassword(true)
-            .Visibility_Lambda([GetSnapshot]()
+            .Visibility_Lambda([GetSnapshot, Controls]()
             {
                 const auto* Snapshot = GetSnapshot();
                 return Snapshot && Snapshot->Multiplayer.state == static_cast<uint32>(Ttd3dBridge::MultiplayerJoinState::PasswordRequired)
@@ -1732,28 +2162,28 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
             .HintText(FText::FromString(TEXT("Server password"))) ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
         [ SNew(SButton)
-            .Visibility_Lambda([GetSnapshot]()
+            .Visibility_Lambda([GetSnapshot, Controls]()
             {
                 const auto* Snapshot = GetSnapshot();
                 return Snapshot && Snapshot->Multiplayer.state == static_cast<uint32>(Ttd3dBridge::MultiplayerJoinState::PasswordRequired)
                     ? EVisibility::Visible : EVisibility::Collapsed;
             })
-            .IsEnabled_Lambda([this, GetSnapshot]()
+            .IsEnabled_Lambda([this, GetSnapshot, Controls]()
             {
                 const auto* Snapshot = GetSnapshot();
                 return Snapshot && Snapshot->Multiplayer.state == static_cast<uint32>(Ttd3dBridge::MultiplayerJoinState::PasswordRequired) &&
-                    !bNativeMultiplayerPasswordSubmitQueued && NativeMultiplayerChallengePasswordBox.IsValid() &&
-                    !NativeMultiplayerChallengePasswordBox->GetText().IsEmpty();
+                    !bNativeMultiplayerPasswordSubmitQueued && Controls->ChallengePasswordBox != nullptr &&
+                    !Controls->ChallengePasswordBox->GetText().IsEmpty();
             })
-            .OnClicked_Lambda([this]() -> FReply
+            .OnClicked_Lambda([this, Controls]() -> FReply
             {
                 if (ATtdPlayerController* PC = OwnerController.Get())
                 {
-                    if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA && NativeMultiplayerChallengePasswordBox.IsValid())
+                    if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA && Controls->ChallengePasswordBox != nullptr)
                     {
-                        const FString Password = NativeMultiplayerChallengePasswordBox->GetText().ToString();
+                        const FString Password = Controls->ChallengePasswordBox->GetText().ToString();
                         bNativeMultiplayerPasswordSubmitQueued = WA->SubmitNativeMultiplayerPassword(Password);
-                        if (bNativeMultiplayerPasswordSubmitQueued) NativeMultiplayerChallengePasswordBox->SetText(FText::GetEmpty());
+                        if (bNativeMultiplayerPasswordSubmitQueued) Controls->ChallengePasswordBox->SetText(FText::GetEmpty());
                     }
                 }
                 return FReply::Handled();
@@ -1762,7 +2192,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
         [ SNew(STextBlock)
             .AutoWrapText(true)
-            .Visibility_Lambda([this, GetSnapshot]()
+            .Visibility_Lambda([this, GetSnapshot, Controls]()
             {
                 const auto* Snapshot = GetSnapshot();
                 if (!Snapshot) return EVisibility::Collapsed;
@@ -1773,13 +2203,13 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
             .Text_Lambda(GetStatusText) ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
         [ SNew(SProgressBar)
-            .Visibility_Lambda([GetSnapshot]()
+            .Visibility_Lambda([GetSnapshot, Controls]()
             {
                 const auto* Snapshot = GetSnapshot();
                 return Snapshot && Snapshot->Multiplayer.state == static_cast<uint32>(Ttd3dBridge::MultiplayerJoinState::DownloadingMap)
                     ? EVisibility::Visible : EVisibility::Collapsed;
             })
-            .Percent_Lambda([GetSnapshot]()
+            .Percent_Lambda([GetSnapshot, Controls]()
             {
                 const auto* Snapshot = GetSnapshot();
                 if (!Snapshot || Snapshot->Multiplayer.bytes_total == 0) return 0.0f;
@@ -1788,7 +2218,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
             }) ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
         [ SNew(SButton)
-            .Visibility_Lambda([this, GetSnapshot, IsJoinInProgress]()
+            .Visibility_Lambda([this, GetSnapshot, IsJoinInProgress, Controls]()
             {
                 const auto* Snapshot = GetSnapshot();
                 if (!Snapshot) return EVisibility::Collapsed;
@@ -1798,13 +2228,13 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                 return bJoinCanBeCancelled || State == Ttd3dBridge::MultiplayerJoinState::Connected
                     ? EVisibility::Visible : EVisibility::Collapsed;
             })
-            .OnClicked_Lambda([this]() -> FReply
+            .OnClicked_Lambda([this, Controls]() -> FReply
             {
                 if (ATtdPlayerController* PC = OwnerController.Get())
                     if (ATtdGameWorldActor* WA = PC->GetWorldActor()) WA->DisconnectNativeMultiplayer();
                 return FReply::Handled();
             })
-            [ SNew(STextBlock).Text_Lambda([this, GetSnapshot, IsJoinInProgress]()
+            [ SNew(STextBlock).Text_Lambda([this, GetSnapshot, IsJoinInProgress, Controls]()
             {
                 const auto* Snapshot = GetSnapshot();
                 if (!Snapshot) return FText::FromString(TEXT("Disconnect Multiplayer"));
@@ -1813,6 +2243,17 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMultiplayerWidget()
                     ? FText::FromString(TEXT("Cancel Connection"))
                     : FText::FromString(TEXT("Disconnect Multiplayer"));
             }) ] ];
+    Controls->AddressBox = AddressBox.Get();
+    Controls->ClientNameBox = ClientNameBox.Get();
+    Controls->PasswordBox = PasswordBox.Get();
+    Controls->ChallengePasswordBox = ChallengePasswordBox.Get();
+    Controls->HostNameBox = HostNameBox.Get();
+    Controls->HostPasswordBox = HostPasswordBox.Get();
+    Controls->FilterBox = FilterBox.Get();
+    Controls->ChatBox = ChatBox.Get();
+    Controls->ChatRecipientBox = ChatRecipientBox.Get();
+    return Widget;
+
 }
 
 TSharedRef<SWidget> STtdHudWidget::BuildNativeSubsidyWindow()
@@ -1987,7 +2428,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeGroupWindow()
                 [ SNew(STextBlock).Text(FText::FromString(TEXT("Set parent"))) ] ] ];
     }
     return SNew(SBorder)
-        .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return PC && WA && WA->IsNativeOpenTTDViewActive() && WA->GetNativeOpenTTDSnapshot().bCompanyValid && PC->bShowNativeGroupWindow ? EVisibility::Visible : EVisibility::Collapsed; })
+        .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return PC && WA && WA->IsNativeOpenTTDViewActive() && TtdNativeHudVisibility::HasCompanyPresentation(WA->GetNativeOpenTTDSnapshot().NativeGameMode, WA->GetNativeOpenTTDSnapshot().bCompanyValid) && PC->bShowNativeGroupWindow ? EVisibility::Visible : EVisibility::Collapsed; })
         .BorderImage(WhiteBrush).BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.96f)).Padding(8.0f)
         [ SNew(SVerticalBox)
             + SVerticalBox::Slot().AutoHeight()[ SNew(SHorizontalBox)
@@ -2556,7 +2997,8 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
                 if (!bCompanyTool) return EVisibility::Visible;
                 const auto* PC = OwnerController.Get();
                 const auto* WA = PC ? PC->GetWorldActor() : nullptr;
-                return WA && WA->GetNativeOpenTTDSnapshot().bCompanyValid
+                return WA && TtdNativeHudVisibility::HasCompanyPresentation(WA->GetNativeOpenTTDSnapshot().NativeGameMode,
+                    WA->GetNativeOpenTTDSnapshot().bCompanyValid)
                     ? EVisibility::Visible : EVisibility::Collapsed;
             })
             .ButtonColorAndOpacity(this, &STtdHudWidget::GetToolButtonColor, static_cast<uint8>(Mode))
@@ -2580,13 +3022,16 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
     ChildSlot
     [
         SNew(SOverlay)
-
         + SOverlay::Slot()
         [
-            SNew(SBox)
-            .Visibility(this, &STtdHudWidget::GetClassicHudVisibility)
+            SNew(SOverlay)
+            .IsEnabled_Lambda([this]() { return !bShowQuitConfirmation; })
+            + SOverlay::Slot()
             [
-            SNew(SVerticalBox)
+                SNew(SBox)
+                .Visibility(this, &STtdHudWidget::GetClassicHudVisibility)
+                [
+                SNew(SVerticalBox)
 
             // 1. Modern-Classic OpenTTD Top Toolbar + 2px Accent Border
             + SVerticalBox::Slot()
@@ -2974,7 +3419,7 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
                         SNew(SVerticalBox)
                         + SVerticalBox::Slot().AutoHeight()
                         [
-                            SNew(SHorizontalBox)
+                            SNew(SHorizontalBox).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->IsNativeOpenTTDViewportMode() ? EVisibility::Visible : EVisibility::Collapsed; })
                             + SHorizontalBox::Slot().FillWidth(1.0f) [ SNew(STextBlock).Text(FText::FromString(TEXT("=== Company Finances ==="))) ]
                             + SHorizontalBox::Slot().AutoWidth()
                             [
@@ -3631,6 +4076,8 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
         .VAlign(VAlign_Center)
         [ BuildNativeSubsidyWindow() ]
         + SOverlay::Slot()
+        [ BuildNativeTransparencyAndSignPanels() ]
+        + SOverlay::Slot()
         .HAlign(HAlign_Center)
         .VAlign(VAlign_Top)
         .Padding(0.0f, 96.0f, 0.0f, 0.0f)
@@ -3660,6 +4107,19 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
             SNew(SVerticalBox)
             + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)
             [ BuildNativeGameMenuButton() ]
+            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)
+            [
+                SNew(SButton)
+                .Visibility(this, &STtdHudWidget::GetNativeHudVisibility)
+                .ToolTipText(NSLOCTEXT("TtdTransparency", "OpenTip", "Open or close the transparency toolbar (Ctrl+X)"))
+                .OnClicked_Lambda([this]()
+                {
+                    if (ATtdPlayerController* PC = OwnerController.Get())
+                        PC->bShowNativeTransparencyToolbar = !PC->bShowNativeTransparencyToolbar;
+                    return FReply::Handled();
+                })
+                [ SNew(STextBlock).Text(NSLOCTEXT("TtdTransparency", "Title", "Transparency")) ]
+            ]
             + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)
             [
                 SNew(SButton)
@@ -3955,7 +4415,7 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
             + SVerticalBox::Slot().AutoHeight()
             [
                 SNew(SBorder)
-                .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->IsNativeOpenTTDViewActive() && WA->GetNativeOpenTTDSnapshot().bCompanyValid && PC->GetToolMode() == ETtdToolMode::BuyTrain ? EVisibility::Visible : EVisibility::Collapsed; })
+                .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->IsNativeOpenTTDViewActive() && TtdNativeHudVisibility::HasCompanyPresentation(WA->GetNativeOpenTTDSnapshot().NativeGameMode, WA->GetNativeOpenTTDSnapshot().bCompanyValid) && PC->GetToolMode() == ETtdToolMode::BuyTrain ? EVisibility::Visible : EVisibility::Collapsed; })
                 .BorderImage(WhiteBrush).BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.96f)).Padding(FMargin(10.0f, 8.0f))
                 [
                     SNew(SVerticalBox)
@@ -3973,7 +4433,7 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
             + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 5.0f)
             [
                 SNew(SBorder)
-                .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->IsNativeOpenTTDViewActive() && WA->GetNativeOpenTTDSnapshot().bCompanyValid && PC->GetToolMode() == ETtdToolMode::BuyRoadVehicle ? EVisibility::Visible : EVisibility::Collapsed; })
+                .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->IsNativeOpenTTDViewActive() && TtdNativeHudVisibility::HasCompanyPresentation(WA->GetNativeOpenTTDSnapshot().NativeGameMode, WA->GetNativeOpenTTDSnapshot().bCompanyValid) && PC->GetToolMode() == ETtdToolMode::BuyRoadVehicle ? EVisibility::Visible : EVisibility::Collapsed; })
                 .BorderImage(WhiteBrush).BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.96f)).Padding(FMargin(10.0f, 8.0f))
                 [
                     SNew(SVerticalBox)
@@ -4009,6 +4469,8 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
         ]
 
         // 6. Modern-Classic OpenTTD Game Menu Overlay
+        + SOverlay::Slot()
+        [ BuildNativeTitleLauncher() ]
         + SOverlay::Slot()
         [
             SNew(SBorder)
@@ -4140,27 +4602,7 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
                         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
                         [ BuildNativeScenarioHeightmapButtons() ]
                         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
-                        [
-                            SNew(SButton)
-                            .Visibility_Lambda([this]()
-                            {
-                                const auto* PC = OwnerController.Get();
-                                return PC && PC->IsNativeOpenTTDViewportMode() ? EVisibility::Visible : EVisibility::Collapsed;
-                            })
-                            .ButtonColorAndOpacity(FLinearColor(0.18f, 0.22f, 0.26f, 1.0f))
-                            .HAlign(HAlign_Center)
-                            .ToolTipText(FText::FromString(TEXT("Replace the current map with an OpenTTD Scenario Editor world.")))
-                            .OnClicked_Lambda([this]() -> FReply
-                            {
-                                if (ATtdPlayerController* PC = OwnerController.Get())
-                                {
-                                    if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA && WA->StartNativeScenarioEditor())
-                                        PC->bShowGameMenu = false;
-                                }
-                                return FReply::Handled();
-                            })
-                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Open Scenario Editor (new world)"))) ]
-                        ]
+                        [ BuildNativeScenarioSetupWidget() ]
                         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
                         [
                             SNew(SButton)
@@ -4179,6 +4621,19 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
                                 return FReply::Handled();
                             })
                             [ SNew(STextBlock).Text(FText::FromString(TEXT("Edit Existing Scenario..."))) ]
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+                        [
+                            SNew(SButton)
+                            .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return PC && WA && PC->IsNativeOpenTTDViewportMode() && WA->GetNativeOpenTTDSnapshot().NativeGameMode == 2 ? EVisibility::Visible : EVisibility::Collapsed; })
+                            .ButtonColorAndOpacity(FLinearColor(0.18f, 0.22f, 0.26f, 1.0f))
+                            .HAlign(HAlign_Center)
+                            .OnClicked_Lambda([this]() -> FReply
+                            {
+                                if (ATtdPlayerController* PC = OwnerController.Get()) PC->OpenNativeHeightmapSaveDialog();
+                                return FReply::Handled();
+                            })
+                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Export Heightmap..."))) ]
                         ]
                         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
                         [
@@ -4353,9 +4808,9 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
                             SNew(SButton)
                             .ButtonColorAndOpacity(FLinearColor(0.55f, 0.16f, 0.16f, 1.0f))
                             .HAlign(HAlign_Center)
-                            .OnClicked_Lambda([]() -> FReply
+                            .OnClicked_Lambda([this]() -> FReply
                             {
-                                FGenericPlatformMisc::RequestExit(false);
+                                ShowQuitConfirmation();
                                 return FReply::Handled();
                             })
                             [ SNew(STextBlock).Text(FText::FromString(TEXT("Quit to Desktop"))) ]
@@ -4384,6 +4839,9 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
         [ BuildNativeRoadTypePicker() ]
         + SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(12.0f, 108.0f, 0.0f, 0.0f)
         [ BuildNativeConstructionPalette() ]
+        ]
+        + SOverlay::Slot()
+        [ BuildQuitConfirmationWidget() ]
     ];
 }
 
@@ -4422,7 +4880,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeAircraftOverlay()
                 + SVerticalBox::Slot().AutoHeight().MaxHeight(320.0f)[ SNew(SScrollBox) + SScrollBox::Slot()[ EngineRows ] ]
             ] ]
         + SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Center).Padding(FMargin(18.0f, 0.0f, 0.0f, 0.0f))
-        [ SNew(SBorder).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->IsNativeOpenTTDViewActive() && PC->bShowAircraftListWindow ? EVisibility::Visible : EVisibility::Collapsed; }).BorderImage(FCoreStyle::Get().GetBrush("White")).BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.96f)).Padding(10.0f)
+        [ SNew(SBorder).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->IsNativeOpenTTDViewActive() && TtdNativeHudVisibility::HasCompanyPresentation(WA->GetNativeOpenTTDSnapshot().NativeGameMode, WA->GetNativeOpenTTDSnapshot().bCompanyValid) && PC->bShowAircraftListWindow ? EVisibility::Visible : EVisibility::Collapsed; }).BorderImage(FCoreStyle::Get().GetBrush("White")).BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.96f)).Padding(10.0f)
             [ SNew(SVerticalBox)
                 + SVerticalBox::Slot().AutoHeight()[ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!WA) return FText::GetEmpty(); const int32 Count = GetNativeFleetFilteredRows(3).Num(); return FText::FromString(FString::Printf(TEXT("Aircraft %d-%d of %d%s"), Count == 0 ? 0 : AircraftFleetPage * 128 + 1, FMath::Min((AircraftFleetPage + 1) * 128, Count), Count, PC && PC->bNativeFleetGroupFilter ? (PC->bNativeFleetIncludeSubgroups ? TEXT(" (group and descendants)") : TEXT(" (group filtered)")) : TEXT(""))); }) ]
                 + SVerticalBox::Slot().AutoHeight()[ BuildNativeFleetSortControl(3) ]
@@ -4571,7 +5029,8 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeConstructionPalette()
                 const bool bCompanyTool = Mode == ETtdToolMode::BuyTrain || Mode == ETtdToolMode::BuyRoadVehicle ||
                     Mode == ETtdToolMode::BuyShip || Mode == ETtdToolMode::BuyAircraft;
                 if (!bCompanyTool) return EVisibility::Visible;
-                return WA && WA->GetNativeOpenTTDSnapshot().bCompanyValid
+                return WA && TtdNativeHudVisibility::HasCompanyPresentation(WA->GetNativeOpenTTDSnapshot().NativeGameMode,
+                    WA->GetNativeOpenTTDSnapshot().bCompanyValid)
                     ? EVisibility::Visible : EVisibility::Collapsed;
             })
             .ButtonColorAndOpacity(this, &STtdHudWidget::GetToolButtonColor, static_cast<uint8>(Mode))
@@ -4631,6 +5090,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeConstructionPalette()
         AddTool(Tools, TEXT("Lower land"), ETtdToolMode::LowerLand);
         AddTool(Tools, TEXT("Level land (drag)"), ETtdToolMode::LevelLand);
         AddTool(Tools, TEXT("Demolish (drag)"), ETtdToolMode::Dynamite);
+        AddTool(Tools, TEXT("Place sign"), ETtdToolMode::PlaceMapSign);
         AddTool(Tools, TEXT("Place industry (Editor; G type; L layout)"), ETtdToolMode::BuildIndustry, true);
         AddTool(Tools, TEXT("Place map object (Editor; O type; V view)"), ETtdToolMode::BuildEditorObject, true);
         Tools->AddSlot().AutoHeight().Padding(1.0f)
@@ -4769,6 +5229,242 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeConstructionPalette()
             ]
             + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
             [ SNew(SScrollBox) + SScrollBox::Slot()[ CategoryItems ] ]
+        ];
+}
+
+TSharedRef<SWidget> STtdHudWidget::BuildNativeTransparencyAndSignPanels()
+{
+    return SNew(SOverlay)
+        .Visibility(EVisibility::SelfHitTestInvisible)
+        + SOverlay::Slot()
+        .HAlign(HAlign_Center)
+        .VAlign(VAlign_Top)
+        .Padding(NativeTransparencyScreenPadding)
+        [ BuildNativeTransparencyToolbar() ]
+        + SOverlay::Slot()
+        .HAlign(HAlign_Left)
+        .VAlign(VAlign_Top)
+        .Padding(12.0f, 58.0f, 12.0f, 0.0f)
+        [ BuildNativeMapSignList() ]
+        + SOverlay::Slot()
+        .HAlign(HAlign_Center)
+        .VAlign(VAlign_Center)
+        [ BuildNativeMapSignEditor() ];
+}
+
+TSharedRef<SWidget> STtdHudWidget::BuildNativeTransparencyToolbar()
+{
+    const auto World = [this]() -> ATtdGameWorldActor*
+    {
+        const ATtdPlayerController* PC = OwnerController.Get();
+        return PC ? PC->GetWorldActor() : nullptr;
+    };
+    const FText CategoryNames[] = {
+        NSLOCTEXT("TtdTransparency", "Signs", "Map signs"),
+        NSLOCTEXT("TtdTransparency", "Trees", "Trees"),
+        NSLOCTEXT("TtdTransparency", "Houses", "Town buildings"),
+        NSLOCTEXT("TtdTransparency", "Industries", "Industries"),
+        NSLOCTEXT("TtdTransparency", "Buildings", "Stations and depots"),
+        NSLOCTEXT("TtdTransparency", "Bridges", "Bridges"),
+        NSLOCTEXT("TtdTransparency", "Structures", "Map objects"),
+        NSLOCTEXT("TtdTransparency", "Catenary", "Overhead wires"),
+    };
+    static_assert(UE_ARRAY_COUNT(CategoryNames) == UE_ARRAY_COUNT(TtdTransparencyCategories));
+
+    constexpr float PanelPadding = 7.0f;
+    constexpr float MaximumWrapWidth = 720.0f;
+    constexpr float ScrollBarWidth = 9.0f;
+    constexpr float ScrollBarGutter = 4.0f;
+    constexpr float OuterPadding = 2.0f * (NativeTransparencyScreenPadding + PanelPadding);
+    const auto WrapWidth = [this]()
+    {
+        const float HudWidth = GetTickSpaceGeometry().GetLocalSize().X;
+        return HudWidth > 0.0f
+            ? FMath::Clamp(HudWidth - OuterPadding - ScrollBarWidth - ScrollBarGutter, 1.0f, MaximumWrapWidth)
+            : MaximumWrapWidth;
+    };
+    const TSharedRef<SWrapBox> Categories = SNew(SWrapBox)
+        .PreferredSize_Lambda(WrapWidth)
+        .InnerSlotPadding(FVector2D(6.0f, 8.0f));
+    for (int32 Index = 0; Index < UE_ARRAY_COUNT(TtdTransparencyCategories); ++Index)
+    {
+        const ETtdTransparencyCategory Category = TtdTransparencyCategories[Index];
+        const int32 Shortcut = static_cast<int32>(Category) + 1;
+        Categories->AddSlot().VAlign(VAlign_Top)
+        [
+            SNew(SVerticalBox)
+            + SVerticalBox::Slot().AutoHeight()
+            [
+                SNew(SButton)
+                .ToolTipText(FText::Format(NSLOCTEXT("TtdTransparency", "ModeTip",
+                    "Ctrl+{0} toggles transparency. Ctrl+Shift+{0} toggles invisibility. Ctrl-click locks this category against X."),
+                    FText::AsNumber(Shortcut)))
+                .OnClicked_Lambda([World, Category]()
+                {
+                    if (ATtdGameWorldActor* WA = World())
+                    {
+                        const bool bLock = FSlateApplication::Get().GetModifierKeys().IsControlDown();
+                        WA->ChangeNativeTransparency(Category, bLock ? ETtdTransparencyAction::ToggleLock
+                            : ETtdTransparencyAction::ToggleTransparency);
+                    }
+                    return FReply::Handled();
+                })
+                [
+                    SNew(STextBlock)
+                    .Text_Lambda([World, Category, Name = CategoryNames[Index]]()
+                    {
+                        const ATtdGameWorldActor* WA = World();
+                        const ETtdSceneVisibility Mode = WA ? WA->GetNativeTransparency().GetVisibility(Category)
+                            : ETtdSceneVisibility::Solid;
+                        FText State = NSLOCTEXT("TtdTransparency", "Solid", "Solid");
+                        if (Mode == ETtdSceneVisibility::Translucent)
+                            State = NSLOCTEXT("TtdTransparency", "Translucent", "Translucent");
+                        else if (Mode == ETtdSceneVisibility::Hidden)
+                            State = NSLOCTEXT("TtdTransparency", "Hidden", "Hidden");
+                        return FText::Format(NSLOCTEXT("TtdTransparency", "CategoryState", "{0}: {1}"), Name, State);
+                    })
+                ]
+            ]
+            + SVerticalBox::Slot().AutoHeight()
+            [
+                SNew(SCheckBox)
+                .IsChecked_Lambda([World, Category]()
+                {
+                    const ATtdGameWorldActor* WA = World();
+                    return WA && WA->GetNativeTransparency().IsInvisibilityPreferred(Category)
+                        ? ECheckBoxState::Checked : ECheckBoxState::Unchecked;
+                })
+                .OnCheckStateChanged_Lambda([World, Category](ECheckBoxState)
+                {
+                    if (ATtdGameWorldActor* WA = World())
+                        WA->ChangeNativeTransparency(Category, ETtdTransparencyAction::ToggleInvisibilityPreference);
+                })
+                [ SNew(STextBlock).Text(NSLOCTEXT("TtdTransparency", "PreferHidden", "Hide when toggled")) ]
+            ]
+            + SVerticalBox::Slot().AutoHeight()
+            [
+                SNew(SCheckBox)
+                .ToolTipText(NSLOCTEXT("TtdTransparency", "LockTip", "Keep this category unchanged when pressing X"))
+                .IsChecked_Lambda([World, Category]()
+                {
+                    const ATtdGameWorldActor* WA = World();
+                    return WA && WA->GetNativeTransparency().IsLocked(Category)
+                        ? ECheckBoxState::Checked : ECheckBoxState::Unchecked;
+                })
+                .OnCheckStateChanged_Lambda([World, Category](ECheckBoxState)
+                {
+                    if (ATtdGameWorldActor* WA = World())
+                        WA->ChangeNativeTransparency(Category, ETtdTransparencyAction::ToggleLock);
+                })
+                [ SNew(STextBlock).Text(NSLOCTEXT("TtdTransparency", "Lock", "Lock")) ]
+            ]
+        ];
+    }
+
+    return SNew(SBorder)
+        .Visibility_Lambda([this]()
+        {
+            const ATtdPlayerController* PC = OwnerController.Get();
+            return PC && PC->bShowNativeTransparencyToolbar ? GetNativeHudVisibility() : EVisibility::Collapsed;
+        })
+        .BorderImage(FCoreStyle::Get().GetBrush("White"))
+        .BorderBackgroundColor(FLinearColor(0.035f, 0.055f, 0.075f, 0.97f))
+        .Padding(PanelPadding)
+        [
+            SNew(SBox)
+            .MaxDesiredHeight_Lambda([this]() -> FOptionalSize
+            {
+                const float HudHeight = GetTickSpaceGeometry().GetLocalSize().Y;
+                return HudHeight > 0.0f ? FOptionalSize(FMath::Max(1.0f, HudHeight - OuterPadding)) : FOptionalSize();
+            })
+            [
+                SNew(SScrollBox)
+                .ScrollBarThickness(FVector2D(ScrollBarWidth, ScrollBarWidth))
+                .ScrollBarPadding(FMargin(ScrollBarGutter, 0.0f, 0.0f, 0.0f))
+                .ScrollWhenFocusChanges(EScrollWhenFocusChanges::InstantScroll)
+                + SScrollBox::Slot()
+                [
+                    SNew(SVerticalBox)
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)
+                    [
+                        SNew(SWrapBox)
+                        .PreferredSize_Lambda(WrapWidth)
+                        .InnerSlotPadding(FVector2D(6.0f, 4.0f))
+                        + SWrapBox::Slot().VAlign(VAlign_Center)
+                        [ SNew(STextBlock).Text(NSLOCTEXT("TtdTransparency", "Title", "Transparency")) ]
+                        + SWrapBox::Slot()
+                        [
+                            SNew(SButton)
+                            .OnClicked_Lambda([World]()
+                            {
+                                if (ATtdGameWorldActor* WA = World()) WA->ToggleUnlockedNativeTransparency();
+                                return FReply::Handled();
+                            })
+                            [ SNew(STextBlock).Text(NSLOCTEXT("TtdTransparency", "ToggleUnlocked", "Toggle unlocked (X)")) ]
+                        ]
+                        + SWrapBox::Slot()
+                        [
+                            SNew(SButton)
+                            .OnClicked_Lambda([this]()
+                            {
+                                if (ATtdPlayerController* PC = OwnerController.Get()) PC->bShowNativeTransparencyToolbar = false;
+                                return FReply::Handled();
+                            })
+                            [ SNew(STextBlock).Text(NSLOCTEXT("TtdTransparency", "Close", "Close")) ]
+                        ]
+                    ]
+                    + SVerticalBox::Slot().AutoHeight()
+                    [ Categories ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(4.0f, 8.0f)
+                    [
+                        SNew(SVerticalBox)
+                        + SVerticalBox::Slot().AutoHeight()[SNew(STextBlock).Text(FText::FromString(TEXT("OpenTTD sign display")))]
+                        + SVerticalBox::Slot().AutoHeight()[SNew(SWrapBox)
+                            + SWrapBox::Slot()[SNew(SCheckBox)
+                                .IsChecked_Lambda([World]() { const auto* WA = World(); return WA && (WA->GetNativeOpenTTDSnapshot().NativeSignPresentation.display_options & Ttd3dBridge::LABEL_DISPLAY_TOWN) ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+                                .OnCheckStateChanged_Lambda([World](ECheckBoxState State) { if (auto* WA = World()) { const auto& P = WA->GetNativeOpenTTDSnapshot().NativeSignPresentation; uint8 D = P.display_options; D = State == ECheckBoxState::Checked ? D | Ttd3dBridge::LABEL_DISPLAY_TOWN : D & ~Ttd3dBridge::LABEL_DISPLAY_TOWN; WA->SetNativeSignPresentation(D, P.facility_display_options); } })
+                                [SNew(STextBlock).Text(FText::FromString(TEXT("Towns")))]]
+                            + SWrapBox::Slot()[SNew(SCheckBox)
+                                .IsChecked_Lambda([World]() { const auto* WA = World(); return WA && (WA->GetNativeOpenTTDSnapshot().NativeSignPresentation.display_options & Ttd3dBridge::LABEL_DISPLAY_SIGN) ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+                                .OnCheckStateChanged_Lambda([World](ECheckBoxState State) { if (auto* WA = World()) { const auto& P = WA->GetNativeOpenTTDSnapshot().NativeSignPresentation; uint8 D = P.display_options; D = State == ECheckBoxState::Checked ? D | Ttd3dBridge::LABEL_DISPLAY_SIGN : D & ~Ttd3dBridge::LABEL_DISPLAY_SIGN; WA->SetNativeSignPresentation(D, P.facility_display_options); } })
+                                [SNew(STextBlock).Text(FText::FromString(TEXT("Map signs")))]]
+                            + SWrapBox::Slot()[SNew(SCheckBox)
+                                .IsChecked_Lambda([World]() { const auto* WA = World(); return WA && (WA->GetNativeOpenTTDSnapshot().NativeSignPresentation.display_options & Ttd3dBridge::LABEL_DISPLAY_STATION) ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+                                .OnCheckStateChanged_Lambda([World](ECheckBoxState State) { if (auto* WA = World()) { const auto& P = WA->GetNativeOpenTTDSnapshot().NativeSignPresentation; uint8 D = P.display_options; D = State == ECheckBoxState::Checked ? D | Ttd3dBridge::LABEL_DISPLAY_STATION : D & ~Ttd3dBridge::LABEL_DISPLAY_STATION; WA->SetNativeSignPresentation(D, P.facility_display_options); } })
+                                [SNew(STextBlock).Text(FText::FromString(TEXT("Stations")))]]
+                            + SWrapBox::Slot()[SNew(SCheckBox)
+                                .IsChecked_Lambda([World]() { const auto* WA = World(); return WA && (WA->GetNativeOpenTTDSnapshot().NativeSignPresentation.display_options & Ttd3dBridge::LABEL_DISPLAY_WAYPOINT) ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+                                .OnCheckStateChanged_Lambda([World](ECheckBoxState State) { if (auto* WA = World()) { const auto& P = WA->GetNativeOpenTTDSnapshot().NativeSignPresentation; uint8 D = P.display_options; D = State == ECheckBoxState::Checked ? D | Ttd3dBridge::LABEL_DISPLAY_WAYPOINT : D & ~Ttd3dBridge::LABEL_DISPLAY_WAYPOINT; WA->SetNativeSignPresentation(D, P.facility_display_options); } })
+                                [SNew(STextBlock).Text(FText::FromString(TEXT("Waypoints")))]]
+                            + SWrapBox::Slot()[SNew(SCheckBox)
+                                .IsChecked_Lambda([World]() { const auto* WA = World(); return WA && (WA->GetNativeOpenTTDSnapshot().NativeSignPresentation.display_options & Ttd3dBridge::LABEL_DISPLAY_COMPETITOR) ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+                                .OnCheckStateChanged_Lambda([World](ECheckBoxState State) { if (auto* WA = World()) { const auto& P = WA->GetNativeOpenTTDSnapshot().NativeSignPresentation; uint8 D = P.display_options; D = State == ECheckBoxState::Checked ? D | Ttd3dBridge::LABEL_DISPLAY_COMPETITOR : D & ~Ttd3dBridge::LABEL_DISPLAY_COMPETITOR; WA->SetNativeSignPresentation(D, P.facility_display_options); } })
+                                [SNew(STextBlock).Text(FText::FromString(TEXT("Competitors")))]]
+                        ]
+                        + SVerticalBox::Slot().AutoHeight()[SNew(SWrapBox)
+                            + SWrapBox::Slot()[SNew(STextBlock).Text(FText::FromString(TEXT("Station facilities:")))]
+                            + SWrapBox::Slot()[SNew(SCheckBox)
+                                .IsChecked_Lambda([World]() { const auto* WA = World(); return WA && (WA->GetNativeOpenTTDSnapshot().NativeSignPresentation.facility_display_options & 1u) ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+                                .OnCheckStateChanged_Lambda([World](ECheckBoxState S) { if (auto* WA = World()) { const auto& P = WA->GetNativeOpenTTDSnapshot().NativeSignPresentation; uint8 F = P.facility_display_options; F = S == ECheckBoxState::Checked ? F | 1u : F & ~1u; WA->SetNativeSignPresentation(P.display_options, F); } }) [SNew(STextBlock).Text(FText::FromString(TEXT("Rail")))]]
+                            + SWrapBox::Slot()[SNew(SCheckBox)
+                                .IsChecked_Lambda([World]() { const auto* WA = World(); return WA && (WA->GetNativeOpenTTDSnapshot().NativeSignPresentation.facility_display_options & 2u) ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+                                .OnCheckStateChanged_Lambda([World](ECheckBoxState S) { if (auto* WA = World()) { const auto& P = WA->GetNativeOpenTTDSnapshot().NativeSignPresentation; uint8 F = P.facility_display_options; F = S == ECheckBoxState::Checked ? F | 2u : F & ~2u; WA->SetNativeSignPresentation(P.display_options, F); } }) [SNew(STextBlock).Text(FText::FromString(TEXT("Truck")))]]
+                            + SWrapBox::Slot()[SNew(SCheckBox)
+                                .IsChecked_Lambda([World]() { const auto* WA = World(); return WA && (WA->GetNativeOpenTTDSnapshot().NativeSignPresentation.facility_display_options & 4u) ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+                                .OnCheckStateChanged_Lambda([World](ECheckBoxState S) { if (auto* WA = World()) { const auto& P = WA->GetNativeOpenTTDSnapshot().NativeSignPresentation; uint8 F = P.facility_display_options; F = S == ECheckBoxState::Checked ? F | 4u : F & ~4u; WA->SetNativeSignPresentation(P.display_options, F); } }) [SNew(STextBlock).Text(FText::FromString(TEXT("Bus")))]]
+                            + SWrapBox::Slot()[SNew(SCheckBox)
+                                .IsChecked_Lambda([World]() { const auto* WA = World(); return WA && (WA->GetNativeOpenTTDSnapshot().NativeSignPresentation.facility_display_options & 8u) ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+                                .OnCheckStateChanged_Lambda([World](ECheckBoxState S) { if (auto* WA = World()) { const auto& P = WA->GetNativeOpenTTDSnapshot().NativeSignPresentation; uint8 F = P.facility_display_options; F = S == ECheckBoxState::Checked ? F | 8u : F & ~8u; WA->SetNativeSignPresentation(P.display_options, F); } }) [SNew(STextBlock).Text(FText::FromString(TEXT("Airport")))]]
+                            + SWrapBox::Slot()[SNew(SCheckBox)
+                                .IsChecked_Lambda([World]() { const auto* WA = World(); return WA && (WA->GetNativeOpenTTDSnapshot().NativeSignPresentation.facility_display_options & 16u) ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+                                .OnCheckStateChanged_Lambda([World](ECheckBoxState S) { if (auto* WA = World()) { const auto& P = WA->GetNativeOpenTTDSnapshot().NativeSignPresentation; uint8 F = P.facility_display_options; F = S == ECheckBoxState::Checked ? F | 16u : F & ~16u; WA->SetNativeSignPresentation(P.display_options, F); } }) [SNew(STextBlock).Text(FText::FromString(TEXT("Dock")))]]
+                            + SWrapBox::Slot()[SNew(SCheckBox)
+                                .IsChecked_Lambda([World]() { const auto* WA = World(); return WA && (WA->GetNativeOpenTTDSnapshot().NativeSignPresentation.facility_display_options & Ttd3dBridge::LABEL_STATION_FACILITY_GHOST) ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+                                .OnCheckStateChanged_Lambda([World](ECheckBoxState S) { if (auto* WA = World()) { const auto& P = WA->GetNativeOpenTTDSnapshot().NativeSignPresentation; uint8 F = P.facility_display_options; F = S == ECheckBoxState::Checked ? F | Ttd3dBridge::LABEL_STATION_FACILITY_GHOST : F & ~Ttd3dBridge::LABEL_STATION_FACILITY_GHOST; WA->SetNativeSignPresentation(P.display_options, F); } }) [SNew(STextBlock).Text(FText::FromString(TEXT("Ghost")))]]
+                        ]
+                    ]
+                ]
+            ]
         ];
 }
 
@@ -4975,6 +5671,126 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeNewGameSettingsWidget()
                 const FString Value = Text.ToString().TrimStartAndEnd();
                 if (Value.IsNumeric()) NativeNewGameStartingYear = FMath::Clamp(FCString::Atoi(*Value), 0, 5000000);
             }) ];
+
+    auto GetScriptTitle = [this](bool bGameScript) -> FText
+    {
+        const auto* PC = OwnerController.Get();
+        const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+        if (!WA) return FText::FromString(TEXT("OpenTTD unavailable"));
+        const FTtdOpenTTDScriptCatalog& Catalog = WA->GetNativeScriptCatalog(bGameScript);
+        for (const auto& Record : Catalog.Records)
+        {
+            if (!Record.selected) continue;
+            const int32 NameLength = static_cast<int32>(std::strlen(Record.name));
+            FUTF8ToTCHAR Name(Record.name, NameLength);
+            return FText::FromString(FString::Printf(TEXT("%s v%d"), *FString(Name.Length(), Name.Get()), Record.version));
+        }
+        return FText::FromString(bGameScript ? TEXT("No GameScript") : TEXT("Random AI (OpenTTD default)"));
+    };
+    auto BuildScriptRow = [this, GetScriptTitle](bool bGameScript) -> TSharedRef<SWidget>
+    {
+        const uint8 Slot = 1; // The first competitor slot; the human occupies slot zero in OpenTTD's new-game setup.
+        return SNew(SVerticalBox)
+            + SVerticalBox::Slot().AutoHeight().Padding(1.0f)
+            [ SNew(SHorizontalBox)
+                + SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center).Padding(2.0f)
+                [ SNew(STextBlock).Text_Lambda([GetScriptTitle, bGameScript]() { return FText::FromString(FString::Printf(
+                    TEXT("%s: %s"), bGameScript ? TEXT("GameScript") : TEXT("First AI competitor"), *GetScriptTitle(bGameScript).ToString())); }) ]
+                + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
+                [ SNew(SButton).OnClicked_Lambda([this, bGameScript, Slot]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor()) WA->RequestNativeScriptCatalog(bGameScript, Slot); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Refresh"))) ] ]
+                + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
+                [ SNew(SButton).OnClicked_Lambda([this, bGameScript, Slot]() -> FReply
+                    {
+                        auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                        if (!WA) return FReply::Handled();
+                        const auto& Rows = WA->GetNativeScriptCatalog(bGameScript).Records;
+                        if (Rows.IsEmpty()) { WA->RequestNativeScriptCatalog(bGameScript, Slot); return FReply::Handled(); }
+                        int32 Selected = INDEX_NONE;
+                        for (int32 I = 0; I < Rows.Num(); ++I) if (Rows[I].selected) { Selected = I; break; }
+                        const auto& Next = Rows[(Selected + 1) % Rows.Num()];
+                        const int32 NameLength = static_cast<int32>(std::strlen(Next.name));
+                        FUTF8ToTCHAR Name(Next.name, NameLength);
+                        WA->SelectNativeScript(bGameScript, Slot, FString(Name.Length(), Name.Get()), Next.version);
+                        return FReply::Handled();
+                    }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Next installed"))) ] ]
+                + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
+                [ SNew(SButton).OnClicked_Lambda([this, bGameScript, Slot]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor()) WA->SelectNativeScript(bGameScript, Slot, FString(), -1); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(bGameScript ? TEXT("Disable") : TEXT("Random AI"))) ] ]
+            ]
+            + SVerticalBox::Slot().AutoHeight().Padding(1.0f)
+            [ SNew(SButton).OnClicked_Lambda([this, bGameScript, Slot]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor()) WA->RequestNativeScriptSettings(bGameScript, Slot); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Load script settings"))) ] ];
+    };
+    TSharedRef<SVerticalBox> ScriptOptions = SNew(SVerticalBox)
+        + SVerticalBox::Slot().AutoHeight()[ BuildScriptRow(false) ]
+        + SVerticalBox::Slot().AutoHeight()[ BuildScriptRow(true) ];
+    TSharedRef<SHorizontalBox> ScriptSettingPagers = SNew(SHorizontalBox);
+    for (int32 Kind = 0; Kind < 2; ++Kind)
+    {
+        const bool bGameScript = Kind == 1;
+        ScriptSettingPagers->AddSlot().AutoWidth().Padding(2.0f)
+        [ SNew(SHorizontalBox)
+            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(1.0f)
+            [ SNew(STextBlock).Text_Lambda([this, bGameScript]() {
+                const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                if (!WA) return FText::GetEmpty();
+                const auto& Settings = WA->GetNativeScriptSettings(bGameScript);
+                const uint32 First = Settings.TotalCount == 0 ? 0 : Settings.Offset + 1;
+                const uint32 Last = Settings.Offset + Settings.Records.Num();
+                return FText::FromString(FString::Printf(TEXT("%s settings %u-%u of %u"), bGameScript ? TEXT("GS") : TEXT("AI"), First, Last, Settings.TotalCount));
+            }) ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
+            [ SNew(SButton).IsEnabled_Lambda([this, bGameScript]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->GetNativeScriptSettings(bGameScript).Offset > 0; }).OnClicked_Lambda([this, bGameScript]() -> FReply {
+                auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                if (WA) { const auto& Settings = WA->GetNativeScriptSettings(bGameScript); if (Settings.Offset > 0) WA->RequestNativeScriptSettings(bGameScript, Settings.CompanySlot, Settings.Offset > 16 ? Settings.Offset - 16 : 0, 16); }
+                return FReply::Handled();
+            }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Prev"))) ] ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
+            [ SNew(SButton).IsEnabled_Lambda([this, bGameScript]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!WA) return false; const auto& Settings = WA->GetNativeScriptSettings(bGameScript); return Settings.Offset + Settings.Records.Num() < Settings.TotalCount; }).OnClicked_Lambda([this, bGameScript]() -> FReply {
+                auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                if (WA) { const auto& Settings = WA->GetNativeScriptSettings(bGameScript); const uint32 NextOffset = Settings.Offset + Settings.Records.Num(); if (NextOffset < Settings.TotalCount) WA->RequestNativeScriptSettings(bGameScript, Settings.CompanySlot, NextOffset, 16); }
+                return FReply::Handled();
+            }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Next"))) ] ]
+        ];
+    }
+    TSharedRef<SVerticalBox> ScriptSettingRows = SNew(SVerticalBox);
+    constexpr int32 ScriptSettingsPageSize = 16;
+    for (int32 RowIndex = 0; RowIndex < ScriptSettingsPageSize; ++RowIndex)
+    {
+        for (int32 Kind = 0; Kind < 2; ++Kind)
+        {
+            const bool bGameScript = Kind == 1;
+            ScriptSettingRows->AddSlot().AutoHeight().Padding(1.0f)
+            [ SNew(SHorizontalBox)
+                .Visibility_Lambda([this, bGameScript, RowIndex]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->GetNativeScriptSettings(bGameScript).Records.IsValidIndex(RowIndex) ? EVisibility::Visible : EVisibility::Collapsed; })
+                + SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center).Padding(2.0f)
+                [ SNew(STextBlock).Text_Lambda([this, bGameScript, RowIndex]() {
+                    const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                    if (!WA || !WA->GetNativeScriptSettings(bGameScript).Records.IsValidIndex(RowIndex)) return FText::GetEmpty();
+                    const auto& Setting = WA->GetNativeScriptSettings(bGameScript).Records[RowIndex];
+                    const int32 Length = static_cast<int32>(std::strlen(Setting.name)); FUTF8ToTCHAR Name(Setting.name, Length);
+                    const TCHAR* Access = (Setting.flags & (1u << 2)) != 0 ? TEXT(" [Developer only]") : TEXT("");
+                    return FText::FromString(FString::Printf(TEXT("%s: %d%s"), *FString(Name.Length(), Name.Get()), Setting.value, Access));
+                }) ]
+                + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
+                [ SNew(SButton).IsEnabled_Lambda([this, bGameScript, RowIndex]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->GetNativeScriptSettings(bGameScript).Records.IsValidIndex(RowIndex) && (WA->GetNativeScriptSettings(bGameScript).Records[RowIndex].flags & (1u << 2)) == 0; }).OnClicked_Lambda([this, bGameScript, RowIndex]() -> FReply {
+                    auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                    if (!WA || !WA->GetNativeScriptSettings(bGameScript).Records.IsValidIndex(RowIndex)) return FReply::Handled();
+                    const auto& Setting = WA->GetNativeScriptSettings(bGameScript).Records[RowIndex];
+                    const int32 NameLength = static_cast<int32>(std::strlen(Setting.name)); FUTF8ToTCHAR Name(Setting.name, NameLength);
+                    WA->SetNativeScriptSetting(bGameScript, bGameScript ? 1 : WA->GetNativeScriptSettings(bGameScript).CompanySlot, FString(Name.Length(), Name.Get()), FMath::Max(Setting.minimum, Setting.value - FMath::Max(1, Setting.step)));
+                    return FReply::Handled();
+                }) [ SNew(STextBlock).Text(FText::FromString(TEXT("−"))) ] ]
+                + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
+                [ SNew(SButton).IsEnabled_Lambda([this, bGameScript, RowIndex]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->GetNativeScriptSettings(bGameScript).Records.IsValidIndex(RowIndex) && (WA->GetNativeScriptSettings(bGameScript).Records[RowIndex].flags & (1u << 2)) == 0; }).OnClicked_Lambda([this, bGameScript, RowIndex]() -> FReply {
+                    auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                    if (!WA || !WA->GetNativeScriptSettings(bGameScript).Records.IsValidIndex(RowIndex)) return FReply::Handled();
+                    const auto& Setting = WA->GetNativeScriptSettings(bGameScript).Records[RowIndex];
+                    const int32 NameLength = static_cast<int32>(std::strlen(Setting.name)); FUTF8ToTCHAR Name(Setting.name, NameLength);
+                    WA->SetNativeScriptSetting(bGameScript, bGameScript ? 1 : WA->GetNativeScriptSettings(bGameScript).CompanySlot, FString(Name.Length(), Name.Get()), FMath::Min(Setting.maximum, Setting.value + FMath::Max(1, Setting.step)));
+                    return FReply::Handled();
+                }) [ SNew(STextBlock).Text(FText::FromString(TEXT("+"))) ] ]
+            ];
+        }
+    }
     return SNew(SVerticalBox)
         .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->IsNativeOpenTTDViewportMode() ? EVisibility::Visible : EVisibility::Collapsed; })
         + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
@@ -4999,6 +5815,13 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeNewGameSettingsWidget()
         [ SeedOptions ]
         + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 2.0f)
         [ StartingYearOptions ]
+        + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Fill).Padding(0.0f, 4.0f)
+        [ SNew(SBorder).Padding(4.0f)[ SNew(SVerticalBox)
+            + SVerticalBox::Slot().AutoHeight()[ SNew(STextBlock).Text(FText::FromString(TEXT("AI and GameScript (OpenTTD installed content)"))) ]
+            + SVerticalBox::Slot().AutoHeight()[ ScriptOptions ]
+            + SVerticalBox::Slot().AutoHeight()[ ScriptSettingPagers ]
+            + SVerticalBox::Slot().AutoHeight()[ ScriptSettingRows ]
+        ] ]
         + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 2.0f)
         [ CustomCountOptions ]
         + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
@@ -5807,7 +6630,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeEntityDirectoryWidget()
                         {
                             const auto* PC = OwnerController.Get();
                             return PC && PC->SelectedNativeEntityId != UINT32_MAX &&
-                                (PC->SelectedNativeEntityKind == 1 || PC->SelectedNativeEntityKind == 2 || PC->SelectedNativeEntityKind == 3);
+                                (PC->SelectedNativeEntityKind == 1 || PC->SelectedNativeEntityKind == 2 || PC->SelectedNativeEntityKind == 3 || PC->SelectedNativeEntityKind == 4);
                         })
                         .OnClicked_Lambda([this]() -> FReply
                         {
@@ -5824,9 +6647,13 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeEntityDirectoryWidget()
                                 }
                                 else if (PC->SelectedNativeEntityKind == 1 && PC->SelectedNativeEntityId != UINT32_MAX)
                                 {
-                                    PC->OpenNativeTownId = -1;
+                                    PC->CloseNativeTownDetail();
                                     PC->OpenNativeIndustryId = -1;
                                     PC->OpenStationId = static_cast<int32>(PC->SelectedNativeEntityId);
+                                }
+                                else if (PC->SelectedNativeEntityKind == 4 && PC->SelectedNativeEntityId != UINT32_MAX)
+                                {
+                                    PC->OpenNativeWaypointDetail(PC->SelectedNativeEntityId, true);
                                 }
                             }
                             return FReply::Handled();
@@ -5838,6 +6665,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeEntityDirectoryWidget()
                                 if (PC && PC->SelectedNativeEntityKind == 3) return FText::FromString(TEXT("Open Town Details"));
                                 if (PC && PC->SelectedNativeEntityKind == 2) return FText::FromString(TEXT("Open Industry Details"));
                                 if (PC && PC->SelectedNativeEntityKind == 1) return FText::FromString(TEXT("Open Station Details"));
+                                if (PC && PC->SelectedNativeEntityKind == 4) return FText::FromString(TEXT("Open Waypoint"));
                                 return FText::FromString(TEXT("Open Details"));
                             })
                         ]
@@ -6718,35 +7546,45 @@ FText STtdHudWidget::GetNativeCargoHistoryPointLabel(bool bTown, uint8 CargoInde
     const auto *PC = OwnerController.Get();
     const auto *WA = PC ? PC->GetWorldActor() : nullptr;
     bool Wallclock = false;
+    int32 HistoryCaptureYear = 0;
+    uint8 HistoryCaptureMonth = 0;
+    bool bHasHistoryCaptureDate = false;
     if (PC && WA && bTown && PC->OpenNativeTownId >= 0) {
-        if (const auto *D = WA->GetNativeTownDetail(static_cast<uint32>(PC->OpenNativeTownId)))
+        if (const auto *D = WA->GetNativeTownDetail(static_cast<uint32>(PC->OpenNativeTownId))) {
             Wallclock = (D->flags & Ttd3dBridge::TOWN_DETAIL_FLAG_WALLCLOCK_UNITS) != 0;
+            HistoryCaptureYear = D->history_capture_calendar_year;
+            HistoryCaptureMonth = D->history_capture_calendar_month;
+            bHasHistoryCaptureDate = true;
+        }
     } else if (PC && WA && !bTown && PC->OpenNativeIndustryId >= 0) {
-        if (const auto *D = WA->GetNativeIndustryDetail(static_cast<uint32>(PC->OpenNativeIndustryId)))
+        if (const auto *D = WA->GetNativeIndustryDetail(static_cast<uint32>(PC->OpenNativeIndustryId))) {
             Wallclock = (D->flags & Ttd3dBridge::INDUSTRY_DETAIL_FLAG_WALLCLOCK_UNITS) != 0;
+            HistoryCaptureYear = D->history_capture_calendar_year;
+            HistoryCaptureMonth = D->history_capture_calendar_month;
+            bHasHistoryCaptureDate = true;
+        }
     }
     if (Wallclock) {
         static constexpr int32 Step[] = {1, 3, 12};
         return FText::FromString(
             FString::Printf(TEXT("%dm"), (24 - static_cast<int32>(X)) * Step[NativeCargoHistoryRange]));
     }
-    if (!WA)
+    if (!WA || !bHasHistoryCaptureDate || HistoryCaptureMonth >= 12)
         return FText::GetEmpty();
-    const auto &Cal = WA->GetNativeOpenTTDSnapshot();
     if (NativeCargoHistoryRange == 0) {
         static constexpr const TCHAR *M[] = {TEXT("Jan"), TEXT("Feb"), TEXT("Mar"), TEXT("Apr"),
                                              TEXT("May"), TEXT("Jun"), TEXT("Jul"), TEXT("Aug"),
                                              TEXT("Sep"), TEXT("Oct"), TEXT("Nov"), TEXT("Dec")};
-        const int32 N = Cal.CalendarYear * 12 + Cal.CalendarMonth - 24 + X;
+        const int32 N = HistoryCaptureYear * 12 + HistoryCaptureMonth - 24 + X;
         const int32 Y = FMath::FloorToInt(static_cast<float>(N) / 12.0f);
         return FText::FromString(FString::Printf(TEXT("%s %02d"), M[((N % 12) + 12) % 12], Y % 100));
     }
     if (NativeCargoHistoryRange == 1) {
-        const int32 N = Cal.CalendarYear * 4 + Cal.CalendarMonth / 3 - 24 + X;
+        const int32 N = HistoryCaptureYear * 4 + HistoryCaptureMonth / 3 - 24 + X;
         const int32 Y = FMath::FloorToInt(static_cast<float>(N) / 4.0f);
         return FText::FromString(FString::Printf(TEXT("Q%d %02d"), ((N % 4) + 4) % 4 + 1, Y % 100));
     }
-    return FText::AsNumber(Cal.CalendarYear - 24 + X);
+    return FText::AsNumber(HistoryCaptureYear - 24 + X);
 }
 TSharedRef<SWidget> STtdHudWidget::BuildNativeCargoHistoryCharts(bool bTown) {
     constexpr uint8 Rows = 16, Periods = 24;
@@ -6981,6 +7819,36 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTownDetailWindow()
                         {
                             const auto* PC = OwnerController.Get();
                             const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                            return PC && WA && PC->OpenNativeTownId >= 0;
+                        })
+                        .OnClicked_Lambda([this]() -> FReply
+                        {
+                            if (auto* PC = OwnerController.Get())
+                            {
+                                if (auto* WA = PC->GetWorldActor(); WA && PC->OpenNativeTownId >= 0)
+                                {
+                                    const uint32 TownId = static_cast<uint32>(PC->OpenNativeTownId);
+                                    WA->SetNativeTownCatchment(TownId, !WA->IsNativeTownCatchmentVisible(TownId));
+                                }
+                            }
+                            return FReply::Handled();
+                        })
+                        [ SNew(STextBlock).Text_Lambda([this]()
+                            {
+                                const auto* PC = OwnerController.Get();
+                                const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                                const bool bVisible = PC && WA && PC->OpenNativeTownId >= 0 &&
+                                    WA->IsNativeTownCatchmentVisible(static_cast<uint32>(PC->OpenNativeTownId));
+                                return FText::FromString(bVisible ? TEXT("Hide Catchment") : TEXT("Catchment"));
+                            }) ]
+                    ]
+                    + SHorizontalBox::Slot().AutoWidth().Padding(2.0f, 0.0f)
+                    [
+                        SNew(SButton)
+                        .IsEnabled_Lambda([this]()
+                        {
+                            const auto* PC = OwnerController.Get();
+                            const auto* WA = PC ? PC->GetWorldActor() : nullptr;
                             return PC && WA && PC->OpenNativeTownId >= 0 &&
                                 WA->GetNativeTownDetail(static_cast<uint32>(PC->OpenNativeTownId)) &&
                                 WA->IsNativeEntityDirectoryComplete();
@@ -7063,7 +7931,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTownDetailWindow()
                         SNew(SButton)
                         .OnClicked_Lambda([this]() -> FReply
                         {
-                            if (auto* PC = OwnerController.Get()) PC->OpenNativeTownId = -1;
+                            if (auto* PC = OwnerController.Get()) PC->CloseNativeTownDetail();
                             return FReply::Handled();
                         })
                         [ SNew(STextBlock).Text(FText::FromString(TEXT("X"))) ]
@@ -7077,6 +7945,108 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTownDetailWindow()
                         SNew(SVerticalBox)
                         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
                         [ SNew(STextBlock).Text(this, &STtdHudWidget::GetNativeTownDetailText).AutoWrapText(true) ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
+                        [
+                            SNew(SHorizontalBox)
+                            + SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f)
+                            [
+                                SNew(SEditableTextBox)
+                                .HintText(FText::FromString(TEXT("Town name (blank restores generated name)")))
+                                .Text_Lambda([this]()
+                                {
+                                    const auto* PC = OwnerController.Get();
+                                    const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                                    return (PC && WA && PC->OpenNativeTownId >= 0)
+                                        ? FText::FromString(WA->GetNativeTownRenameDisplayName(static_cast<uint32>(PC->OpenNativeTownId)))
+                                        : FText::GetEmpty();
+                                })
+                                .IsEnabled_Lambda([this]()
+                                {
+                                    const auto* PC = OwnerController.Get();
+                                    const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                                    return PC && WA && WA->GetNativeOpenTTDSnapshot().NativeGameMode == 2 && PC->OpenNativeTownId >= 0 &&
+                                        !WA->IsNativeTownRenamePending(static_cast<uint32>(PC->OpenNativeTownId));
+                                })
+                                .OnTextCommitted_Lambda([this](const FText& Text, ETextCommit::Type CommitType)
+                                {
+                                    if (CommitType != ETextCommit::OnEnter) return;
+                                    if (auto* PC = OwnerController.Get())
+                                        if (auto* WA = PC->GetWorldActor(); WA && PC->OpenNativeTownId >= 0)
+                                            WA->RequestNativeTownRename(static_cast<uint32>(PC->OpenNativeTownId), Text.ToString());
+                                })
+                            ]
+                            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Scenario Editor: Enter renames; blank resets"))) ]
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
+                        [
+                            SNew(SHorizontalBox)
+                            .Visibility_Lambda([this]()
+                            {
+                                const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                                return PC && WA && PC->OpenNativeTownId >= 0 && WA->GetNativeOpenTTDSnapshot().NativeGameMode == 2 ? EVisibility::Visible : EVisibility::Collapsed;
+                            })
+                            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+                            [ SNew(SButton).OnClicked_Lambda([this]() -> FReply
+                                {
+                                    if (auto* PC = OwnerController.Get())
+                                    {
+                                        if (auto* WA = PC->GetWorldActor(); WA && PC->OpenNativeTownId >= 0)
+                                        {
+                                            WA->RequestNativeTownExpansion(static_cast<uint32>(PC->OpenNativeTownId), 0);
+                                        }
+                                    }
+                                    return FReply::Handled();
+                                }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Expand buildings + roads"))) ] ]
+                            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+                            [ SNew(SButton).OnClicked_Lambda([this]() -> FReply
+                                {
+                                    if (auto* PC = OwnerController.Get())
+                                    {
+                                        if (auto* WA = PC->GetWorldActor(); WA && PC->OpenNativeTownId >= 0)
+                                        {
+                                            WA->RequestNativeTownExpansion(static_cast<uint32>(PC->OpenNativeTownId), 1);
+                                        }
+                                    }
+                                    return FReply::Handled();
+                                }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Buildings only"))) ] ]
+                            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+                            [ SNew(SButton).OnClicked_Lambda([this]() -> FReply
+                                {
+                                    if (auto* PC = OwnerController.Get())
+                                    {
+                                        if (auto* WA = PC->GetWorldActor(); WA && PC->OpenNativeTownId >= 0)
+                                        {
+                                            WA->RequestNativeTownExpansion(static_cast<uint32>(PC->OpenNativeTownId), 2);
+                                        }
+                                    }
+                                    return FReply::Handled();
+                                }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Roads only"))) ] ]
+                            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+                            [ SNew(SButton).OnClicked_Lambda([this]() -> FReply
+                                {
+                                    const auto* PC = OwnerController.Get();
+                                    if (!PC || PC->OpenNativeTownId < 0) return FReply::Handled();
+
+                                    const uint32 TownId = static_cast<uint32>(PC->OpenNativeTownId);
+                                    FString TownName = TEXT("this town");
+                                    if (const auto* WA = PC->GetWorldActor())
+                                    {
+                                        if (const auto* Detail = WA->GetNativeTownDetail(TownId))
+                                        {
+                                            TownName = UTF8_TO_TCHAR(Detail->name);
+                                        }
+                                    }
+
+                                    const FText Prompt = FText::FromString(FString::Printf(
+                                        TEXT("Delete %s permanently? This cannot be undone."), *TownName));
+                                    if (FMessageDialog::Open(EAppMsgType::YesNo, Prompt) == EAppReturnType::Yes)
+                                    {
+                                        if (auto* WA = PC->GetWorldActor()) WA->RequestNativeTownDeletion(TownId);
+                                    }
+                                    return FReply::Handled();
+                                }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Delete town…"))) ] ]
+                        ]
                         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
                         [
                             SNew(SVerticalBox)
@@ -7298,7 +8268,7 @@ EVisibility STtdHudWidget::GetNativeHudVisibility() const
 {
     const ATtdPlayerController* PC = OwnerController.Get();
     const ATtdGameWorldActor* WA = PC ? PC->GetWorldActor() : nullptr;
-    const bool bNativeMenu = WA && WA->GetNativeOpenTTDSnapshot().NativeGameMode == 0;
+    const bool bNativeMenu = WA && TtdNativeHudVisibility::IsNativeTitle(WA->GetNativeOpenTTDSnapshot().NativeGameMode);
     return PC && PC->IsNativeOpenTTDViewportMode() && !bNativeMenu
         ? EVisibility::Visible : EVisibility::Collapsed;
 }
@@ -7308,7 +8278,8 @@ EVisibility STtdHudWidget::GetNativeCompanyHudVisibility() const
     const ATtdPlayerController* PC = OwnerController.Get();
     const ATtdGameWorldActor* WA = PC ? PC->GetWorldActor() : nullptr;
     return PC && PC->IsNativeOpenTTDViewportMode() && WA &&
-        WA->GetNativeOpenTTDSnapshot().bCompanyValid
+        TtdNativeHudVisibility::HasCompanyPresentation(WA->GetNativeOpenTTDSnapshot().NativeGameMode,
+            WA->GetNativeOpenTTDSnapshot().bCompanyValid)
         ? EVisibility::Visible : EVisibility::Collapsed;
 }
 
@@ -7325,7 +8296,8 @@ EVisibility STtdHudWidget::GetNativeFinancesVisibility() const
     const ATtdPlayerController* PC = OwnerController.Get();
     const ATtdGameWorldActor* WA = PC ? PC->GetWorldActor() : nullptr;
     return PC && PC->IsNativeOpenTTDViewportMode() && WA &&
-        WA->GetNativeOpenTTDSnapshot().bCompanyValid && PC->bShowFinancesWindow
+        TtdNativeHudVisibility::HasCompanyPresentation(WA->GetNativeOpenTTDSnapshot().NativeGameMode,
+            WA->GetNativeOpenTTDSnapshot().bCompanyValid) && PC->bShowFinancesWindow
         ? EVisibility::Visible
         : EVisibility::Collapsed;
 }
@@ -7335,7 +8307,8 @@ EVisibility STtdHudWidget::GetNativeTrainListVisibility() const
     const ATtdPlayerController* PC = OwnerController.Get();
     const ATtdGameWorldActor* WA = PC ? PC->GetWorldActor() : nullptr;
     return PC && WA && WA->IsNativeOpenTTDViewActive() &&
-        WA->GetNativeOpenTTDSnapshot().bCompanyValid && PC->bShowTrainListWindow
+        TtdNativeHudVisibility::HasCompanyPresentation(WA->GetNativeOpenTTDSnapshot().NativeGameMode,
+            WA->GetNativeOpenTTDSnapshot().bCompanyValid) && PC->bShowTrainListWindow
         ? EVisibility::Visible : EVisibility::Collapsed;
 }
 
@@ -7344,7 +8317,8 @@ EVisibility STtdHudWidget::GetNativeRoadVehListVisibility() const
     const ATtdPlayerController* PC = OwnerController.Get();
     const ATtdGameWorldActor* WA = PC ? PC->GetWorldActor() : nullptr;
     return PC && WA && WA->IsNativeOpenTTDViewActive() &&
-        WA->GetNativeOpenTTDSnapshot().bCompanyValid && PC->bShowRoadVehListWindow
+        TtdNativeHudVisibility::HasCompanyPresentation(WA->GetNativeOpenTTDSnapshot().NativeGameMode,
+            WA->GetNativeOpenTTDSnapshot().bCompanyValid) && PC->bShowRoadVehListWindow
         ? EVisibility::Visible : EVisibility::Collapsed;
 }
 
@@ -7357,8 +8331,22 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMapOverviewPanel()
         .Padding(FMargin(6.0f))
         [
             SNew(SVerticalBox)
-            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)
-            [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowNativeMapWindow = false; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Close map"))) ] ]
+            + SVerticalBox::Slot().AutoHeight()
+            [
+                SNew(SHorizontalBox)
+                + SHorizontalBox::Slot().FillWidth(1.0f).HAlign(HAlign_Left)
+                [
+                    SNew(SButton)
+                    .OnClicked_Lambda([this]()
+                    {
+                        if (auto* PC = OwnerController.Get()) PC->bShowNativeMapSignList = !PC->bShowNativeMapSignList;
+                        return FReply::Handled();
+                    })
+                    [ SNew(STextBlock).Text(NSLOCTEXT("TtdMapSigns", "SignList", "Sign list")) ]
+                ]
+                + SHorizontalBox::Slot().AutoWidth()
+                [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowNativeMapWindow = false; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Close map"))) ] ]
+            ]
             + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
             [
                 SNew(SHorizontalBox)
@@ -7621,7 +8609,396 @@ FText STtdHudWidget::GetNativeStatusText() const
 EVisibility STtdHudWidget::GetGameMenuVisibility() const
 {
     const ATtdPlayerController* PC = OwnerController.Get();
-    return (PC && PC->bShowGameMenu) ? EVisibility::Visible : EVisibility::Collapsed;
+    const ATtdGameWorldActor* WA = PC ? PC->GetWorldActor() : nullptr;
+    return (PC && PC->bShowGameMenu &&
+        !(PC->IsNativeOpenTTDViewportMode() && WA && WA->GetNativeOpenTTDSnapshot().NativeGameMode == 0))
+        ? EVisibility::Visible : EVisibility::Collapsed;
+}
+
+EVisibility STtdHudWidget::GetNativeTitleVisibility() const
+{
+    const ATtdPlayerController* PC = OwnerController.Get();
+    const ATtdGameWorldActor* WA = PC ? PC->GetWorldActor() : nullptr;
+    if (!PC || !WA || !PC->IsNativeOpenTTDViewportMode())
+        return EVisibility::Collapsed;
+    if (!WA->HasNativeRuntimeStateForCurrentSession())
+        return EVisibility::Collapsed;
+    const FTtdOpenTTDRegionSnapshot& Snapshot = WA->GetNativeOpenTTDSnapshot();
+    if (Snapshot.NativeGameMode != 0)
+    {
+        NativeTitlePage = ENativeTitlePage::Home;
+        return EVisibility::Collapsed;
+    }
+    if (PC->bShowNativeSaveLoadWindow ||
+        PC->bShowOptionsWindow || PC->bShowNativeNewGRFManager)
+        return EVisibility::Collapsed;
+    return EVisibility::Visible;
+}
+
+TSharedRef<SWidget> STtdHudWidget::BuildNativeTitleLauncher()
+{
+    const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("GenericWhiteBox");
+    auto MakeButton = [this](const TCHAR* Label, TFunction<void(ATtdPlayerController*)> Action)
+    {
+        return SNew(SButton).OnClicked_Lambda([this, Action]() -> FReply
+        {
+            if (ATtdPlayerController* PC = OwnerController.Get()) Action(PC);
+            return FReply::Handled();
+        })[ SNew(STextBlock).Text(FText::FromString(Label)) ];
+    };
+    auto BackButton = [this]()
+    {
+        return SNew(SButton).OnClicked_Lambda([this]() -> FReply
+        {
+            if (ATtdPlayerController* PC = OwnerController.Get()) PC->bShowHighScoreTable = false;
+            NativeTitlePage = ENativeTitlePage::Home;
+            if (NativeTitleFirstButton.IsValid())
+            {
+                NativeTitleLastFocusedPage = NativeTitlePage;
+                bNativeTitleHasFocusedPage = true;
+                return FReply::Handled().SetUserFocus(NativeTitleFirstButton.ToSharedRef(), EFocusCause::Navigation);
+            }
+            return FReply::Handled();
+        })[ SNew(STextBlock).Text(FText::FromString(TEXT("Back to Title"))) ];
+    };
+
+    return SNew(SBorder)
+        .Visibility(this, &STtdHudWidget::GetNativeTitleVisibility)
+        .BorderImage(WhiteBrush)
+        .BorderBackgroundColor(FLinearColor(0.015f, 0.025f, 0.04f, 0.68f))
+        .HAlign(HAlign_Center).VAlign(VAlign_Center)
+        [
+            SNew(SBorder).BorderImage(WhiteBrush)
+            .BorderBackgroundColor(FLinearColor(0.07f, 0.11f, 0.14f, 0.97f)).Padding(FMargin(28.0f, 22.0f))
+            [
+                SNew(SBox).WidthOverride(460.0f)
+                [
+                    SNew(SVerticalBox)
+                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 0.0f, 0.0f, 6.0f)
+                    [ SNew(STextBlock).Text(FText::FromString(TEXT("TRANSPORT TYCOON 3D"))).ColorAndOpacity(FLinearColor(0.98f, 0.84f, 0.34f)) ]
+                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 0.0f, 0.0f, 14.0f)
+                    [ SNew(STextBlock).Text(FText::FromString(TEXT("OpenTTD 16  |  Choose a game"))).ColorAndOpacity(FLinearColor(0.76f, 0.84f, 0.88f)) ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 8.0f)
+                    [ SAssignNew(NativeTitleHomeBox, SVerticalBox).Visibility_Lambda([this]() { return NativeTitlePage == ENativeTitlePage::Home ? EVisibility::Visible : EVisibility::Collapsed; })
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ SAssignNew(NativeTitleFirstButton, SButton).OnClicked_Lambda([this]() -> FReply { InitializeNativeNewGameWorldOptions(); NativeTitlePage = ENativeTitlePage::NewGame; return FReply::Handled(); })[ SNew(STextBlock).Text(FText::FromString(TEXT("New Game Setup"))) ] ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Play Scenario..."), [](ATtdPlayerController* PC) { PC->OpenNativeFileDialog(1); }) ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Play Heightmap..."), [](ATtdPlayerController* PC) { PC->OpenNativeFileDialog(2); }) ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("New Scenario Editor"), [this](ATtdPlayerController*) { NativeTitlePage = ENativeTitlePage::Scenario; }) ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Edit Scenario..."), [](ATtdPlayerController* PC) { PC->OpenNativeFileDialog(1, true); }) ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Load Game..."), [](ATtdPlayerController* PC) { PC->OpenNativeSaveLoadDialog(false); }) ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Multiplayer"), [this](ATtdPlayerController*) { NativeTitlePage = ENativeTitlePage::Multiplayer; }) ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("High Scores"), [this](ATtdPlayerController* PC) { PC->bShowHighScoreTable = true; PC->NativeHighScoreProfile = 3; NativeTitlePage = ENativeTitlePage::HighScores; }) ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ SNew(SButton).IsEnabled(false).ToolTipText(FText::FromString(TEXT("The content browser is currently unavailable. Custom NewGRF graphics are outside the current project scope.")))[ SNew(STextBlock).Text(FText::FromString(TEXT("Online Content (Unavailable)"))) ] ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Options & Settings"), [](ATtdPlayerController* PC) { PC->bShowOptionsWindow = true; }) ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Help & OpenTTD Manual"), [](ATtdPlayerController*) { FPlatformProcess::LaunchURL(TEXT("https://wiki.openttd.org/en/Manual/"), nullptr, nullptr); }) ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Quit to Desktop"), [this](ATtdPlayerController*) { ShowQuitConfirmation(); }) ] ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                    [ SAssignNew(NativeTitleNewGameBox, SVerticalBox).Visibility_Lambda([this]() { return NativeTitlePage == ENativeTitlePage::NewGame ? EVisibility::Visible : EVisibility::Collapsed; })
+                        + SVerticalBox::Slot().AutoHeight()[ SNew(STextBlock).Text(FText::FromString(TEXT("New Game Settings"))) ]
+                        + SVerticalBox::Slot().AutoHeight().MaxHeight(410.0f)[ SNew(SScrollBox) + SScrollBox::Slot()[ BuildNativeNewGameSettingsWidget() ] ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Start New Game"), [this](ATtdPlayerController*) { StartNativeTitleNewGame(); }) ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ BackButton() ] ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                    [ SAssignNew(NativeTitleScenarioBox, SVerticalBox).Visibility_Lambda([this]() { return NativeTitlePage == ENativeTitlePage::Scenario ? EVisibility::Visible : EVisibility::Collapsed; })
+                        + SVerticalBox::Slot().AutoHeight()[ BuildNativeScenarioHeightmapButtons() ]
+                        + SVerticalBox::Slot().AutoHeight().MaxHeight(330.0f)[ SNew(SScrollBox) + SScrollBox::Slot()[ BuildNativeScenarioSetupWidget() ] ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ BackButton() ] ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                    [ SAssignNew(NativeTitleMultiplayerBox, SVerticalBox).Visibility_Lambda([this]() { return NativeTitlePage == ENativeTitlePage::Multiplayer ? EVisibility::Visible : EVisibility::Collapsed; })
+                        + SVerticalBox::Slot().AutoHeight().MaxHeight(520.0f)[ SNew(SScrollBox) + SScrollBox::Slot()[ BuildNativeMultiplayerWidget() ] ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ BackButton() ] ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                    [ SAssignNew(NativeTitleHighScoresBox, SVerticalBox).Visibility_Lambda([this]() { return NativeTitlePage == ENativeTitlePage::HighScores ? EVisibility::Visible : EVisibility::Collapsed; })
+                        + SVerticalBox::Slot().AutoHeight()[ SNew(STextBlock).Text(this, &STtdHudWidget::GetMenuSubtitleText).AutoWrapText(true) ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (ATtdPlayerController* PC = OwnerController.Get()) PC->NativeHighScoreProfile = PC->NativeHighScoreProfile > 0 ? PC->NativeHighScoreProfile - 1 : 3; return FReply::Handled(); })[ SNew(STextBlock).Text_Lambda([this]() { const ATtdPlayerController* PC = OwnerController.Get(); return FText::FromString(PC ? FString::Printf(TEXT("Change profile (current: %u)"), PC->NativeHighScoreProfile) : TEXT("Change profile")); }) ] ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ BackButton() ] ]
+                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 8.0f, 0.0f, 0.0f)
+                    [ SNew(STextBlock).Text(FText::FromString(TEXT("Keyboard: Tab / Shift+Tab to move, Enter or Space to select, Esc to go back."))).ColorAndOpacity(FLinearColor(0.68f, 0.74f, 0.78f)) ]
+                ]
+            ]
+        ];
+}
+
+bool STtdHudWidget::StartNativeTitleNewGame()
+{
+    InitializeNativeNewGameWorldOptions();
+    ATtdPlayerController* PC = OwnerController.Get();
+    ATtdGameWorldActor* WA = PC ? PC->GetWorldActor() : nullptr;
+    if (!PC || !WA) return false;
+
+    FTtdOpenTTDNewGameOptions Options;
+    Options.MapX = NativeNewGameMapX;
+    Options.MapY = NativeNewGameMapY;
+    Options.Landscape = NativeNewGameLandscape;
+    Options.LandGenerator = NativeNewGameGenerator;
+    Options.Smoothness = NativeNewGameSmoothness;
+    Options.Variety = NativeNewGameVariety;
+    Options.NumberTowns = NativeNewGameTowns;
+    Options.IndustryDensity = NativeNewGameIndustries;
+    Options.AverageHeight = NativeNewGameAverageHeight;
+    Options.AmountOfRivers = NativeNewGameRivers;
+    Options.TerrainType = NativeNewGameTerrainType;
+    Options.SeaLakes = NativeNewGameSeaLakes;
+    Options.CustomTerrainType = NativeNewGameCustomTerrain;
+    Options.CustomSeaLevel = NativeNewGameCustomSeaLevel;
+    Options.CustomTownNumber = NativeNewGameCustomTowns;
+    Options.CustomIndustryNumber = NativeNewGameCustomIndustries;
+    Options.GenerationSeed = NativeNewGameSeed;
+    Options.StartingYear = NativeNewGameStartingYear;
+    Options.SnowCoverage = NativeNewGameSnowCoverage;
+    Options.DesertCoverage = NativeNewGameDesertCoverage;
+    Options.WaterBorders = NativeNewGameWaterBorders;
+    Options.WaterBorderPreset = NativeNewGameWaterBorderPreset;
+    Options.FreeformEdges = bNativeNewGameFreeformEdges ? 1 : 0;
+
+    if (!WA->StartNativeNewGame(Options))
+    {
+        WA->SetToast(TEXT("OpenTTD could not start the new game. Check the selected settings and try again."));
+        return false;
+    }
+    NativeTitlePage = ENativeTitlePage::Home;
+    return true;
+}
+
+TSharedRef<SWidget> STtdHudWidget::BuildQuitConfirmationWidget()
+{
+    const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("GenericWhiteBox");
+    return SNew(SBorder)
+        .Visibility_Lambda([this]() { return bShowQuitConfirmation ? EVisibility::Visible : EVisibility::Collapsed; })
+        .BorderImage(WhiteBrush)
+        .BorderBackgroundColor(FLinearColor(0.0f, 0.0f, 0.0f, 0.76f))
+        .HAlign(HAlign_Center)
+        .VAlign(VAlign_Center)
+        [
+            SNew(SBorder)
+            .BorderImage(WhiteBrush)
+            .BorderBackgroundColor(FLinearColor(0.07f, 0.11f, 0.14f, 0.99f))
+            .Padding(FMargin(28.0f, 22.0f))
+            [
+                SNew(SBox).WidthOverride(420.0f)
+                [
+                    SNew(SVerticalBox)
+                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 0.0f, 0.0f, 8.0f)
+                    [ SNew(STextBlock).Text(FText::FromString(TEXT("Quit TTD3D?"))).ColorAndOpacity(FLinearColor(0.98f, 0.84f, 0.34f)) ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 16.0f)
+                    [ SNew(STextBlock).AutoWrapText(true).Text_Lambda([this]()
+                        {
+                            if (bQuitConfirmationWaitingForNative)
+                                return FText::FromString(TEXT("OpenTTD is applying its exit-save settings and closing safely..."));
+                            if (!QuitConfirmationFailure.IsEmpty()) return FText::FromString(QuitConfirmationFailure);
+                            return FText::FromString(TEXT("OpenTTD will close safely. Its gui.autosave_on_exit setting controls whether an exit autosave is made."));
+                        }) ]
+                    + SVerticalBox::Slot().AutoHeight()
+                    [
+                        SNew(SHorizontalBox)
+                        + SHorizontalBox::Slot().FillWidth(1.0f).Padding(3.0f)
+                        [
+                            SAssignNew(QuitConfirmationCancelButton, SButton)
+                            .IsEnabled_Lambda([this]() { return !bQuitConfirmationWaitingForNative; })
+                            .HAlign(HAlign_Center)
+                            .OnClicked_Lambda([this]() { return CancelQuitConfirmation(); })
+                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Cancel"))) ]
+                        ]
+                        + SHorizontalBox::Slot().FillWidth(1.0f).Padding(3.0f)
+                        [
+                            SAssignNew(QuitConfirmationQuitButton, SButton)
+                            .IsEnabled_Lambda([this]() { return !bQuitConfirmationWaitingForNative; })
+                            .HAlign(HAlign_Center)
+                            .OnClicked_Lambda([this]() { return ConfirmQuit(); })
+                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Quit to Desktop"))) ]
+                        ]
+                    ]
+                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 10.0f, 0.0f, 0.0f)
+                    [ SNew(STextBlock).Text(FText::FromString(TEXT("Tab to move · Enter or Space to select · Esc to cancel"))) ]
+                ]
+            ]
+        ];
+}
+
+void STtdHudWidget::ShowQuitConfirmation()
+{
+    if (bShowQuitConfirmation) return;
+    bQuitConfirmationWaitingForNative = false;
+    QuitConfirmationFailure.Reset();
+    if (ATtdPlayerController* PC = OwnerController.Get()) PC->bQuitConfirmationModalActive = true;
+    QuitConfirmationReturnFocusTarget = FSlateApplication::IsInitialized()
+        ? FSlateApplication::Get().GetKeyboardFocusedWidget()
+        : nullptr;
+    bShowQuitConfirmation = true;
+    bQuitConfirmationHasFocus = false;
+}
+
+FReply STtdHudWidget::CancelQuitConfirmation()
+{
+    if (bQuitConfirmationWaitingForNative) return FReply::Handled();
+    bShowQuitConfirmation = false;
+    bQuitConfirmationHasFocus = false;
+    if (ATtdPlayerController* PC = OwnerController.Get()) PC->bQuitConfirmationModalActive = false;
+    if (QuitConfirmationReturnFocusTarget.IsValid())
+    {
+        return FReply::Handled().SetUserFocus(QuitConfirmationReturnFocusTarget.ToSharedRef(), EFocusCause::Navigation);
+    }
+    return FReply::Handled();
+}
+
+FReply STtdHudWidget::ConfirmQuit()
+{
+    if (bQuitConfirmationWaitingForNative) return FReply::Handled();
+    ATtdPlayerController* PC = OwnerController.Get();
+    ATtdGameWorldActor* WA = PC ? PC->GetWorldActor() : nullptr;
+    if (!WA || !WA->RequestNativeQuit())
+    {
+        QuitConfirmationFailure = WA
+            ? WA->GetNativeQuitFailure()
+            : TEXT("OpenTTD is unavailable. The game was not closed.");
+        return FReply::Handled();
+    }
+    QuitConfirmationFailure.Reset();
+    bQuitConfirmationWaitingForNative = true;
+    return FReply::Handled();
+}
+
+FReply STtdHudWidget::OnFocusReceived(const FGeometry& MyGeometry, const FFocusEvent& InFocusEvent)
+{
+    if (!bShowQuitConfirmation && GetNativeTitleVisibility() == EVisibility::Visible)
+    {
+        const TSharedPtr<SWidget> Target = GetNativeTitleInitialFocusTarget();
+        if (Target.IsValid())
+        {
+            NativeTitleLastFocusedPage = NativeTitlePage;
+            bNativeTitleHasFocusedPage = true;
+            return FReply::Handled().SetUserFocus(Target.ToSharedRef(), EFocusCause::SetDirectly);
+        }
+    }
+    return SCompoundWidget::OnFocusReceived(MyGeometry, InFocusEvent);
+}
+
+TSharedPtr<SWidget> STtdHudWidget::FindFirstNativeTitleFocusable(const TSharedRef<SWidget>& Root) const
+{
+    if (Root->GetVisibility() != EVisibility::Visible || !Root->IsEnabled()) return nullptr;
+
+    if (const FChildren* Children = Root->GetChildren())
+    {
+        for (int32 ChildIndex = 0; ChildIndex < Children->Num(); ++ChildIndex)
+        {
+            SWidget& Child = *const_cast<SWidget*>(&Children->GetChildAt(ChildIndex).Get());
+            const TSharedPtr<SWidget> Target = FindFirstNativeTitleFocusable(Child.AsShared());
+            if (Target.IsValid()) return Target;
+        }
+    }
+
+    return Root->SupportsKeyboardFocus() ? TSharedPtr<SWidget>(Root) : nullptr;
+}
+
+TSharedPtr<SWidget> STtdHudWidget::GetNativeTitleInitialFocusTarget() const
+{
+    TSharedPtr<SVerticalBox> PageBox;
+    switch (NativeTitlePage)
+    {
+    case ENativeTitlePage::Home: PageBox = NativeTitleHomeBox; break;
+    case ENativeTitlePage::NewGame: PageBox = NativeTitleNewGameBox; break;
+    case ENativeTitlePage::Scenario: PageBox = NativeTitleScenarioBox; break;
+    case ENativeTitlePage::Multiplayer: PageBox = NativeTitleMultiplayerBox; break;
+    case ENativeTitlePage::HighScores: PageBox = NativeTitleHighScoresBox; break;
+    }
+
+    if (PageBox.IsValid())
+    {
+        const TSharedPtr<SWidget> Target = FindFirstNativeTitleFocusable(PageBox.ToSharedRef());
+        if (Target.IsValid()) return Target;
+    }
+    return NativeTitleFirstButton;
+}
+
+void STtdHudWidget::Tick(const FGeometry& AllottedGeometry, double InCurrentTime, float InDeltaTime)
+{
+    SCompoundWidget::Tick(AllottedGeometry, InCurrentTime, InDeltaTime);
+    UpdateNativeMapSignWidgets();
+
+    if (bQuitConfirmationWaitingForNative)
+    {
+        const ATtdPlayerController* PC = OwnerController.Get();
+        const ATtdGameWorldActor* WA = PC ? PC->GetWorldActor() : nullptr;
+        if (!WA || !WA->IsNativeQuitRequestPending())
+        {
+            bQuitConfirmationWaitingForNative = false;
+            QuitConfirmationFailure = WA
+                ? WA->GetNativeQuitFailure()
+                : TEXT("OpenTTD became unavailable before it could close.");
+        }
+    }
+
+    if (bShowQuitConfirmation && !bQuitConfirmationHasFocus && QuitConfirmationCancelButton.IsValid() &&
+        FSlateApplication::IsInitialized())
+    {
+        FSlateApplication::Get().SetKeyboardFocus(QuitConfirmationCancelButton.ToSharedRef(), EFocusCause::SetDirectly);
+        bQuitConfirmationHasFocus = true;
+    }
+
+    const bool bTitleVisible = GetNativeTitleVisibility() == EVisibility::Visible;
+    const bool bPageChanged = NativeTitlePage != NativeTitleLastFocusedPage;
+    if (!bShowQuitConfirmation && bTitleVisible && (!bNativeTitleWasVisible || !bNativeTitleHasFocusedPage || bPageChanged) &&
+        FSlateApplication::IsInitialized())
+    {
+        const TSharedPtr<SWidget> Target = GetNativeTitleInitialFocusTarget();
+        if (Target.IsValid())
+        {
+            FSlateApplication::Get().SetKeyboardFocus(Target.ToSharedRef(), EFocusCause::SetDirectly);
+            NativeTitleLastFocusedPage = NativeTitlePage;
+            bNativeTitleHasFocusedPage = true;
+        }
+    }
+    if (!bTitleVisible) bNativeTitleHasFocusedPage = false;
+    bNativeTitleWasVisible = bTitleVisible;
+}
+
+FReply STtdHudWidget::OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& InKeyEvent)
+{
+    if (bShowQuitConfirmation)
+    {
+        if (InKeyEvent.GetKey() == EKeys::Escape)
+            return bQuitConfirmationWaitingForNative ? FReply::Handled() : CancelQuitConfirmation();
+        if (InKeyEvent.GetKey() == EKeys::Tab && QuitConfirmationCancelButton.IsValid() && QuitConfirmationQuitButton.IsValid())
+        {
+            const TSharedPtr<SWidget> Focused = FSlateApplication::IsInitialized()
+                ? FSlateApplication::Get().GetKeyboardFocusedWidget()
+                : nullptr;
+            const TSharedPtr<SWidget> Target = Focused == QuitConfirmationCancelButton
+                ? StaticCastSharedPtr<SWidget>(QuitConfirmationQuitButton)
+                : StaticCastSharedPtr<SWidget>(QuitConfirmationCancelButton);
+            FSlateApplication::Get().SetKeyboardFocus(Target.ToSharedRef(), EFocusCause::Navigation);
+            return FReply::Handled();
+        }
+    }
+
+    ATtdPlayerController* PC = OwnerController.Get();
+    if (PC && GetNativeTitleVisibility() == EVisibility::Visible && InKeyEvent.GetKey() == EKeys::Escape)
+    {
+        if (NativeTitlePage != ENativeTitlePage::Home)
+        {
+            PC->bShowHighScoreTable = false;
+            NativeTitlePage = ENativeTitlePage::Home;
+            if (NativeTitleFirstButton.IsValid())
+            {
+                NativeTitleLastFocusedPage = NativeTitlePage;
+                bNativeTitleHasFocusedPage = true;
+                return FReply::Handled().SetUserFocus(NativeTitleFirstButton.ToSharedRef(), EFocusCause::Navigation);
+            }
+        }
+        return FReply::Handled();
+    }
+    if (!bShowQuitConfirmation && PC && InKeyEvent.GetKey() == EKeys::Escape &&
+        PC->OpenNativeMapSignId != Ttd3dBridge::MAP_SIGN_NONE)
+    {
+        PC->CloseNativeMapSignEditor();
+        return FReply::Handled();
+    }
+    if (!bShowQuitConfirmation && PC &&
+        PC->HandleNativeTransparencyKey(InKeyEvent.GetKey(), InKeyEvent.GetModifierKeys(), InKeyEvent.IsRepeat()))
+    {
+        return FReply::Handled();
+    }
+    return SCompoundWidget::OnKeyDown(MyGeometry, InKeyEvent);
 }
 
 EVisibility STtdHudWidget::GetOptionsVisibility() const
@@ -7764,6 +9141,17 @@ FText STtdHudWidget::GetNativeEntityDirectoryDetailsText() const
         }
         return FText::FromString(Summary);
     }
+    if (Entity->kind == static_cast<uint8>(Ttd3dBridge::EntityKind::Waypoint))
+    {
+        const TCHAR* TypeName = Entity->metric_b == 6 ? TEXT("buoy") :
+            (Entity->metric_b == 8 ? TEXT("road waypoint") : TEXT("rail waypoint"));
+        const FString Owner = Entity->owner == 0xFF ? TEXT("neutral") : FString::Printf(TEXT("company %u"), Entity->owner + 1);
+        const auto* Detail = WA->GetNativeWaypointDetail(Entity->id);
+        const FString Rename = Detail && (Detail->flags & Ttd3dBridge::WAYPOINT_DETAIL_CAN_RENAME) != 0
+            ? TEXT("rename available") : TEXT("read-only");
+        return FText::FromString(FString::Printf(TEXT("Waypoint %s | %s | %s | owner %s | map tile (%d, %d)"),
+            UTF8_TO_TCHAR(Entity->name), TypeName, *Rename, *Owner, Entity->tile_x, Entity->tile_y));
+    }
     uint32 AcceptedCargoCount = 0;
     for (uint64 Mask = Entity->cargo_acceptance_mask; Mask != 0; Mask >>= 1) AcceptedCargoCount += Mask & 1;
     FString Details = FString::Printf(TEXT("Station %s | town %s | facilities 0x%X | waiting %u | average rating %u%% | accepted cargos %u | map tile (%d, %d)"), UTF8_TO_TCHAR(Entity->name), *ParentName, Entity->metric_a, Entity->metric_b, (Entity->metric_c * 101u) >> 8, AcceptedCargoCount, Entity->tile_x, Entity->tile_y);
@@ -7802,6 +9190,10 @@ FReply STtdHudWidget::NavigateNativeEntityDirectoryRow(int32 RowIndex)
             {
                 WA->RequestNativeIndustryDetail(Entity->id, false);
                 if (PC->OpenNativeIndustryId >= 0) PC->OpenNativeIndustryDetail(Entity->id, false);
+            }
+            else if (Entity->kind == 4 && PC->OpenNativeWaypointId >= 0)
+            {
+                PC->OpenNativeWaypointDetail(Entity->id, false);
             }
         }
     }
@@ -8215,7 +9607,8 @@ FText STtdHudWidget::GetRotateButtonText() const
 {
     const ATtdPlayerController* PC = OwnerController.Get();
     return FText::FromString(FString::Printf(
-        TEXT("Rotate [X]: %s"),
+        TEXT("Rotate [%s]: %s"),
+        PC && PC->IsNativeOpenTTDViewportMode() ? TEXT("Shift+X") : TEXT("X"),
         PC ? *PC->GetPlacementFacingName() : TEXT("E")));
 }
 

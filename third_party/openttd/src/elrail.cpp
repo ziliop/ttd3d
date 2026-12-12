@@ -176,6 +176,13 @@ static TrackBits MaskWireBits(TileIndex t, TrackBits tracks)
 	return tracks.Any(mask) ? tracks & mask : tracks;
 }
 
+TrackBits GetNativeRailCatenaryTracks(TileIndex tile)
+{
+	if (_settings_game.vehicle.disable_elrails) return {};
+	if (HasStationTileRail(tile) && !CanStationTileHaveWires(tile)) return {};
+	return MaskWireBits(tile, GetRailTrackBitsUniversal(tile, nullptr));
+}
+
 /**
  * Get the base wire sprite to use.
  * @param tile The tile to get the wire sprite for.

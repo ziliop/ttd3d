@@ -31,7 +31,7 @@ void NetworkSendCommand(Commands cmd, StringID err_message, CommandCallback *cal
 bool IsNetworkRegisteredCallback(CommandCallback *callback);
 namespace TTD3DBridge {
 /** Notify the bridge after an owned network command has executed locally. */
-void NetworkCommandComplete(Commands cmd, const CommandCost &result, TileIndex tile);
+void NetworkCommandComplete(Commands cmd, const CommandCost &result, TileIndex tile, uint32_t created_sign_id);
 }
 
 bool IsValidCommand(Commands cmd);
@@ -364,7 +364,11 @@ protected:
 			}
 		}
 		/* Keep bridge completion reporting out of the wire callback table. */
-		if (network_command && my_cmd) TTD3DBridge::NetworkCommandComplete(Tcmd, ExtractCommandCost(res), tile);
+		if (network_command && my_cmd) {
+			uint32_t created_sign_id = UINT32_MAX;
+			if constexpr (Tcmd == Commands::PlaceSign) created_sign_id = std::get<1>(res).base();
+			TTD3DBridge::NetworkCommandComplete(Tcmd, ExtractCommandCost(res), tile, created_sign_id);
+		}
 
 		return ExtractCommandCost(res).Succeeded();
 	}

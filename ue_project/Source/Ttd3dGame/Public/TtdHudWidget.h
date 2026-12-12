@@ -7,6 +7,8 @@
 class ATtdPlayerController;
 struct FTtdOpenTTDRegionSnapshot;
 class SVerticalBox;
+class SEditableTextBox;
+template <typename ItemType> class SListView;
 
 class STtdHudWidget : public SCompoundWidget
 {
@@ -16,12 +18,29 @@ public:
     SLATE_END_ARGS()
 
     void Construct(const FArguments& InArgs);
+    virtual void Tick(const FGeometry& AllottedGeometry, double InCurrentTime, float InDeltaTime) override;
+    virtual bool SupportsKeyboardFocus() const override { return true; }
+    virtual FReply OnFocusReceived(const FGeometry& MyGeometry, const FFocusEvent& InFocusEvent) override;
+    virtual FReply OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& InKeyEvent) override;
 
 private:
     TSharedRef<SWidget> BuildNativeGroupWindow();
+    TSharedRef<SWidget> BuildNativeTransparencyToolbar();
+    TSharedRef<SWidget> BuildNativeTransparencyAndSignPanels();
+    TSharedRef<SWidget> BuildNativeMapSignList();
+    TSharedRef<SWidget> BuildNativeMapSignEditor();
+    void UpdateNativeMapSignWidgets();
+    void RefreshNativeMapSignList();
+    FReply ApplyNativeMapSignEdit(bool bDelete);
     TSharedRef<SWidget> BuildNativeAutoReplaceControls();
     TSharedRef<SWidget> BuildNativeMultiplayerWidget();
-    const TArray<int32>& GetNativeMultiplayerServerRows(const FTtdOpenTTDRegionSnapshot& Snapshot) const;
+    TSharedRef<SWidget> BuildNativeTitleLauncher();
+    TSharedRef<SWidget> BuildQuitConfirmationWidget();
+    void ShowQuitConfirmation();
+    FReply CancelQuitConfirmation();
+    FReply ConfirmQuit();
+    TSharedRef<SWidget> BuildNativeStringGameOptionsCatalog();
+    const TArray<int32>& GetNativeMultiplayerServerRows(const FTtdOpenTTDRegionSnapshot& Snapshot, const FString& Filter) const;
     void CycleNativeMultiplayerServerSort();
     FText GetNativeMultiplayerServerSortLabel() const;
     TSharedRef<SWidget> BuildNativeMapOverviewPanel();
@@ -116,9 +135,15 @@ private:
     mutable bool bNativeNewGameFreeformEdges = true;
     mutable bool bNativeNewGameWorldOptionsInitialized = false;
     mutable bool bNativeNewGameSettingsInitialized = false;
+    mutable bool bNativeScenarioRandomTerrain = false;
+    mutable uint8 NativeScenarioLandGenerator = 1;
+    mutable uint8 NativeScenarioSmoothness = 1;
+    mutable uint8 NativeScenarioVariety = 0;
+    mutable uint8 NativeScenarioFlatHeight = 1;
     FText GetNativeStatusText() const;
     FText GetNativeFinancesText() const;
     EVisibility GetGameMenuVisibility() const;
+    EVisibility GetNativeTitleVisibility() const;
     EVisibility GetOptionsVisibility() const;
     EVisibility GetTownListVisibility() const;
     EVisibility GetIndustryListVisibility() const;
@@ -179,6 +204,7 @@ private:
     TSharedRef<SVerticalBox> BuildNativeFileRows();
     TSharedRef<SWidget> BuildNativeFileDialog();
     TSharedRef<SWidget> BuildNativeScenarioPreviewPanel();
+    TSharedRef<SWidget> BuildNativeScenarioSetupWidget();
     TSharedRef<SWidget> BuildNativeScenarioHeightmapButtons();
     TSharedRef<SWidget> BuildNativeVehicleBreakdownsOption();
     TSharedRef<SWidget> BuildNativeEconomyInflationOption();
@@ -208,15 +234,42 @@ private:
     FSlateColor GetToggleColor(bool bActive) const;
 
     TWeakObjectPtr<ATtdPlayerController> OwnerController;
+    enum class ENativeTitlePage : uint8 { Home, NewGame, Scenario, Multiplayer, HighScores };
+    mutable ENativeTitlePage NativeTitlePage = ENativeTitlePage::Home;
+    ENativeTitlePage NativeTitleLastFocusedPage = ENativeTitlePage::Home;
+    TSharedPtr<class SButton> NativeTitleFirstButton;
+    TSharedPtr<SVerticalBox> NativeTitleHomeBox;
+    TSharedPtr<SVerticalBox> NativeTitleNewGameBox;
+    TSharedPtr<SVerticalBox> NativeTitleScenarioBox;
+    TSharedPtr<SVerticalBox> NativeTitleMultiplayerBox;
+    TSharedPtr<SVerticalBox> NativeTitleHighScoresBox;
+    bool bNativeTitleWasVisible = false;
+    bool bNativeTitleHasFocusedPage = false;
+    bool bShowQuitConfirmation = false;
+    bool bQuitConfirmationHasFocus = false;
+    bool bQuitConfirmationWaitingForNative = false;
+    FString QuitConfirmationFailure;
+    TSharedPtr<SWidget> QuitConfirmationReturnFocusTarget;
+    TSharedPtr<class SButton> QuitConfirmationCancelButton;
+    TSharedPtr<class SButton> QuitConfirmationQuitButton;
+    bool StartNativeTitleNewGame();
+    TSharedPtr<SWidget> FindFirstNativeTitleFocusable(const TSharedRef<SWidget>& Root) const;
+    TSharedPtr<SWidget> GetNativeTitleInitialFocusTarget() const;
+    struct FNativeMultiplayerWidgetControls
+    {
+        class SEditableTextBox* AddressBox = nullptr;
+        class SEditableTextBox* ClientNameBox = nullptr;
+        class SEditableTextBox* PasswordBox = nullptr;
+        class SEditableTextBox* ChallengePasswordBox = nullptr;
+        class SEditableTextBox* HostNameBox = nullptr;
+        class SEditableTextBox* HostPasswordBox = nullptr;
+        class SEditableTextBox* FilterBox = nullptr;
+        class SEditableTextBox* ChatBox = nullptr;
+        class SEditableTextBox* ChatRecipientBox = nullptr;
+        FString SelectedServerAddress;
+        uint8 ChatDestination = 0;
+    };
     TSharedPtr<class SEditableTextBox> NativeSaveNameBox;
-    TSharedPtr<class SEditableTextBox> NativeMultiplayerAddressBox;
-    TSharedPtr<class SEditableTextBox> NativeMultiplayerClientNameBox;
-    TSharedPtr<class SEditableTextBox> NativeMultiplayerPasswordBox;
-    TSharedPtr<class SEditableTextBox> NativeMultiplayerChallengePasswordBox;
-    TSharedPtr<class SEditableTextBox> NativeMultiplayerFilterBox;
-    TSharedPtr<class SEditableTextBox> NativeMultiplayerChatBox;
-    TSharedPtr<class SEditableTextBox> NativeMultiplayerChatRecipientBox;
-    FString NativeMultiplayerSelectedServerAddress;
     int32 NativeMultiplayerServerSortMode = 5;
     mutable uint32 NativeMultiplayerServerRowsCrc = UINT32_MAX;
     mutable uint32 NativeMultiplayerServerRowsOffset = UINT32_MAX;
@@ -226,8 +279,20 @@ private:
     bool bNativeJoinAsSpectator = true;
     bool bNativeMultiplayerJoinQueued = false;
     bool bNativeMultiplayerPasswordSubmitQueued = false;
-    uint8 NativeMultiplayerChatDestination = 0; // 0 All, 1 Team, 2 Direct.
+    bool bShowNativeHostSetup = false;
+    bool bConfirmStopNativeHost = false;
+    uint8 NativeMultiplayerHostVisibility = 0; // Local, Public, InviteOnly.
+    uint32 NativeMultiplayerHostMaxClients = 15;
+    uint32 NativeMultiplayerHostMaxCompanies = 8;
+    FString NativeMultiplayerHostValidationError;
     uint32 NativeMultiplayerPendingAttemptId = 0;
+    TArray<TSharedPtr<uint32>> NativeMapSignListItems;
+    TSharedPtr<SListView<TSharedPtr<uint32>>> NativeMapSignListView;
+    TSharedPtr<SEditableTextBox> NativeMapSignNameBox;
+    FString NativeMapSignFilter;
+    uint32 FilteredNativeMapSignRevision = UINT32_MAX;
+    uint32 FocusedNativeMapSignId = Ttd3dBridge::MAP_SIGN_NONE;
+    bool bNativeMapSignMatchCase = false;
     TSharedPtr<class SEditableTextBox> NativeEntityDirectorySearchBox;
     mutable TArray<Ttd3dBridge::NativeEntityRecord> NativeEntityDirectoryCache;
     mutable FString NativeEntityDirectoryCacheSearch;

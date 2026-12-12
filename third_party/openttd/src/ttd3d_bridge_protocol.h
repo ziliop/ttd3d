@@ -13,14 +13,29 @@
 
 namespace Ttd3dBridge {
 
-inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v148";
-inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v148.RequestMutex";
-inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v148.ServerMutex";
+/** True only when an asynchronous network callback still belongs to the active join. */
+constexpr bool IsCurrentMultiplayerAttempt(uint32_t callback_attempt_id, uint32_t current_attempt_id)
+{
+	return callback_attempt_id != 0 && callback_attempt_id == current_attempt_id;
+}
+
+static_assert(IsCurrentMultiplayerAttempt(1, 1));
+static_assert(!IsCurrentMultiplayerAttempt(1, 2));
+static_assert(!IsCurrentMultiplayerAttempt(0, 0));
+
+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v166.WaypointView";
+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v166.WaypointView.RequestMutex";
+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v166.WaypointView.ServerMutex";
 inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-inline constexpr uint32_t VERSION = 148;
+inline constexpr uint32_t VERSION = 166;
 /** request_argument bit used by native build requests that should only quote QueryCost. */
 inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
+/** BuildRailStation: ctrl/distant-join placement permits selected adjacent join semantics. */
+inline constexpr uint32_t REQUEST_FLAG_JOIN_ADJACENT = 1u << 17;
+/** Explicit picker choice: create a new station, with Ctrl/adjacent semantics. */
+inline constexpr uint32_t RAIL_STATION_JOIN_CREATE_NEW = UINT32_MAX - 1u;
 inline constexpr uint32_t REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1u << 31;
+inline constexpr uint32_t REQUEST_FLAG_TOWN_CATCHMENT = 1u << 30;
 /** Non-depot road TileRecord::parent_id flags for OpenTTD ClosestTownFromTile authority semantics. */
 inline constexpr uint32_t ROAD_PARENT_HAS_TOWN_FLAG = 1u << 30;
 inline constexpr uint32_t ROAD_PARENT_TOWN_OWNED_FLAG = 1u << 31;
@@ -43,19 +58,33 @@ inline constexpr uint32_t MAX_MULTIPLAYER_CHAT_MESSAGES = 64;
 inline constexpr uint32_t MAX_MULTIPLAYER_CHAT_BYTES = 900;
 inline constexpr uint32_t MAX_MULTIPLAYER_COMPANY_NAME_BYTES = 128;
 inline constexpr uint32_t MAX_MULTIPLAYER_PRESIDENT_NAME_BYTES = 96;
+inline constexpr uint32_t MAX_MULTIPLAYER_HOST_NAME_BYTES = 80;
+inline constexpr uint32_t MAX_MULTIPLAYER_HOST_PASSWORD_BYTES = 33;
 inline constexpr uint32_t MAX_MULTIPLAYER_SERVER_ADDRESS_BYTES = 128;
+inline constexpr uint32_t MAX_MULTIPLAYER_SERVER_QUERY_ADDRESS_BYTES = 86; // OpenTTD NETWORK_HOSTNAME_PORT_LENGTH, including NUL.
 inline constexpr uint32_t MAX_MULTIPLAYER_SERVER_NAME_BYTES = 128;
 inline constexpr uint32_t MAX_MULTIPLAYER_SERVER_REVISION_BYTES = 48;
 inline constexpr uint32_t MAX_GAME_OPTION_TITLE_BYTES = 512;
 inline constexpr uint32_t MAX_GAME_OPTION_HELP_BYTES = 1024;
 inline constexpr uint32_t MAX_GAME_OPTION_CHOICES = 32;
 inline constexpr uint32_t MAX_GAME_OPTION_CHOICE_LABEL_BYTES = 128;
+inline constexpr uint32_t MAX_GAME_OPTION_STRINGS = 16;
+inline constexpr uint32_t MAX_GAME_OPTION_STRING_TITLE_BYTES = 128;
+inline constexpr uint32_t MAX_GAME_OPTION_STRING_VALUE_BYTES = 128;
 inline constexpr int64_t FIOS_DIRECTORY_MTIME = (-9223372036854775807LL - 1);
 enum TileSurfaceFlag : uint8_t {
 	SurfaceSnow = 0x20,
 	SurfaceDesert = 0x40,
 	SurfaceRainforest = 0x80,
 };
+/** Match OpenTTD's GetTileMaxZ(tile) > GetSnowLine() for leveled structures. */
+[[nodiscard]] inline constexpr bool IsTileAboveSnowLine(
+	uint8_t north, uint8_t east, uint8_t south, uint8_t west, int32_t snow_line) noexcept
+{
+	const auto max_height = [](uint8_t a, uint8_t b) constexpr { return a > b ? a : b; };
+	const uint8_t tile_max_z = max_height(max_height(north, east), max_height(south, west));
+	return static_cast<int32_t>(tile_max_z) > snow_line;
+}
 inline constexpr uint8_t CLEAR_GROUND_MASK = 0x07;
 inline constexpr uint8_t CLEAR_DENSITY_SHIFT = 3;
 inline constexpr uint8_t CLEAR_DENSITY_MASK = 0x18;
@@ -111,6 +140,7 @@ inline constexpr uint32_t NETWORK_COMMAND_NOT_SUPPORTED = 0xFFFFFFFEu;
 inline constexpr uint32_t SAVE_LOAD_FAILED = 0xFFFFFFFDu;
 inline constexpr uint32_t SAVE_OVERWRITE_CONFIRM_REQUIRED = 0xFFFFFFFCu;
 inline constexpr uint32_t INVALID_REQUEST = 0xFFFFFFFBu;
+inline constexpr uint32_t RAIL_STATION_MAP_CHANGED = 0xFFFFFFFAu;
 
 enum class Status : uint32_t {
 	Unavailable = 0,
@@ -133,6 +163,12 @@ enum class Status : uint32_t {
 	AutoReplaceCandidatesReady = 17,
 	TownDetailReady = 18,
 	IndustryDetailReady = 19,
+	FileLoadCheckReady = 20,
+	ScriptCatalogReady = 21,
+	ScriptSettingsReady = 22,
+	RailStationJoinCandidatesReady = 23,
+	MapSignsReady = 24,
+	WaypointDetailReady = 25,
 };
 
 enum class RequestKind : uint32_t {
@@ -259,6 +295,60 @@ enum class RequestKind : uint32_t {
 	MoveMultiplayerCompany = 120,
 	CreateMultiplayerCompany = 121,
 	SendMultiplayerChat = 122,
+	StartHostedNewGame = 123,
+	StopHostedGame = 124,
+	RefreshMultiplayerServer = 125,
+	CheckNamedLoad = 126,
+	ListScriptCatalog = 127,
+	SelectScript = 128,
+	ListScriptSettings = 129,
+	SetScriptSetting = 130,
+	ConfirmedQuit = 131,
+	RenameTown = 132,
+	ExpandTown = 133,
+	DeleteTown = 134,
+	QueryRailStationJoinCandidates = 135,
+	ListMapSigns = 136,
+	PlaceMapSign = 137,
+	RenameMapSign = 138,
+	QueryWaypointDetail = 139,
+	RenameWaypoint = 140,
+	SetNativeSignPresentation = 141,
+};
+
+enum class TownCatchmentHighlight : uint8_t {
+	None = 0,
+	OwnedStation = 1,
+	ServedHouse = 2,
+	UnservedHouse = 3,
+};
+
+inline constexpr uint32_t MAX_SCRIPT_RECORDS = 64;
+inline constexpr uint32_t MAX_SCRIPT_SETTINGS = 64;
+inline constexpr uint32_t MAX_SCRIPT_NAME_BYTES = 128;
+inline constexpr uint32_t MAX_SCRIPT_DESCRIPTION_BYTES = 256;
+inline constexpr uint32_t MAX_SCRIPT_SETTING_NAME_BYTES = 128;
+inline constexpr uint32_t MAX_SCRIPT_SETTING_DESCRIPTION_BYTES = 256;
+
+struct ScriptRecord {
+	int32_t version;
+	uint8_t selected;
+	uint8_t reserved[3];
+	char name[MAX_SCRIPT_NAME_BYTES];
+	char author[MAX_SCRIPT_NAME_BYTES];
+	char description[MAX_SCRIPT_DESCRIPTION_BYTES];
+};
+
+struct ScriptSettingRecord {
+	int32_t value;
+	int32_t default_value;
+	int32_t minimum;
+	int32_t maximum;
+	int32_t step;
+	uint8_t flags; // bit 0 boolean, bit 1 in-game editable, bit 2 developer-only.
+	uint8_t reserved[3];
+	char name[MAX_SCRIPT_SETTING_NAME_BYTES];
+	char description[MAX_SCRIPT_SETTING_DESCRIPTION_BYTES];
 };
 
 inline constexpr uint32_t MULTIPLAYER_COMPANY_FLAG_AI = 1u << 0;
@@ -272,6 +362,9 @@ inline constexpr uint32_t MULTIPLAYER_CHAT_DESTINATION_TEAM = 1;
 inline constexpr uint32_t MULTIPLAYER_CHAT_DESTINATION_CLIENT = 2;
 
 inline constexpr uint32_t NATIVE_NETWORKING_FLAG = 1u << 8;
+
+inline constexpr uint8_t CATENARY_NO_RAIL_MASTS = 1u << 0;
+inline constexpr uint8_t CATENARY_UNDER_LOW_BRIDGE = 1u << 1;
 
 struct TileRecord {
 	uint16_t x;
@@ -298,6 +391,12 @@ struct TileRecord {
 	uint64_t signal_type_by_trackdir; // Three bits per Trackdir, values from SignalType.
 	uint32_t entity_id; // Tile-kind data: station/industry ID, house/tree type, paired tunnelbridge endpoint TileIndex, or clear-field stage[0:3].
 	uint32_t parent_id; // House town ID; non-depot road town ID (bit 30 valid, bit 31 town-owned); tree state; clear fields farm/fence data; bridge tile BridgeType.
+	uint8_t town_catchment; // TownCatchmentHighlight for the town selected by the RegionSnapshot request.
+	uint8_t rail_catenary_track_bits; // Native visible rail TrackBits (low six bits).
+	uint8_t road_catenary_bits; // Powered road edges, native RoadBits (low four bits).
+	uint8_t tram_catenary_bits; // Powered tram edges, native RoadBits (low four bits).
+	uint8_t catenary_flags; // CATENARY_* layout constraints for stations and low bridges.
+	uint8_t catchment_reserved[3];
 };
 
 struct VehicleRecord {
@@ -343,7 +442,8 @@ struct NewsRecord {
 	char headline[MAX_NEWS_HEADLINE_BYTES];
 };
 
-enum class EntityKind : uint8_t { Station = 1, Industry = 2, Town = 3 };
+/** Waypoint entities are published only with a region snapshot, after the other kinds. */
+enum class EntityKind : uint8_t { Station = 1, Industry = 2, Town = 3, Waypoint = 4 };
 
 /** Town entity flags published in NativeEntityRecord::reserved and TownDetailRecord::flags. */
 inline constexpr uint16_t TOWN_ENTITY_FLAG_IS_GROWING = 1u << 0;
@@ -381,8 +481,8 @@ inline constexpr uint32_t MAX_INDUSTRY_ACCEPTED_CARGOS = 16;
 struct NativeEntityRecord {
 	uint32_t id;
 	uint32_t parent_id;
-	uint32_t metric_a; // Station: facilities; Industry: summed produced rate; Town: population.
-	uint32_t metric_b; // Station: total waiting; Industry: summed produced waiting; Town: num_houses.
+	uint32_t metric_a; // Station/Waypoint: facilities; Industry: summed produced rate; Town: population.
+	uint32_t metric_b; // Station: total waiting; Industry: summed produced waiting; Town: num_houses; Waypoint: StationType.
 	uint32_t metric_c; // Station: avg rating; Industry: prod_level[0:7] | ctlflags[8:15] | produced_cnt[16:23] | accepted_cnt[24:31]; Town: growth_rate[0:15] | grow_counter[16:31].
 	uint32_t metric_d; // Station: rated_count; Industry: native industry type; Town: local_rating(int16)[0:15] | growth_days[16:31].
 	uint8_t kind;
@@ -485,6 +585,11 @@ struct TownDetailRecord {
 	TownCompanyRatingRecord ratings[MAX_TOWN_COMPANY_RATINGS];
 	uint32_t action_count;
 	TownActionRecord actions[MAX_TOWN_ACTIONS];
+	int32_t history_capture_calendar_year;
+	int32_t history_capture_economy_year;
+	uint8_t history_capture_calendar_month;
+	uint8_t history_capture_economy_month;
+	uint8_t history_capture_reserved[2];
 };
 
 struct IndustryProducedCargoRecord {
@@ -556,6 +661,11 @@ struct IndustryDetailRecord {
 	uint32_t accepted_count;
 	IndustryAcceptedCargoRecord accepted[MAX_INDUSTRY_ACCEPTED_CARGOS];
 	uint32_t reserved_tail;
+	int32_t history_capture_calendar_year;
+	int32_t history_capture_economy_year;
+	uint8_t history_capture_calendar_month;
+	uint8_t history_capture_economy_month;
+	uint8_t history_capture_reserved[2];
 };
 
 struct StationCargoRecord {
@@ -868,6 +978,89 @@ enum class MultiplayerServerSource : uint32_t {
 	LAN = 1,
 };
 
+constexpr bool IsCurrentMultiplayerServerSearchCompletion(uint32_t expected_source, uint32_t expected_generation,
+		uint32_t callback_source, uint32_t callback_generation)
+{
+	return expected_generation != 0 && expected_source == callback_source && expected_generation == callback_generation;
+}
+
+static_assert(IsCurrentMultiplayerServerSearchCompletion(0, 9, 0, 9));
+static_assert(!IsCurrentMultiplayerServerSearchCompletion(0, 9, 0, 8));
+static_assert(!IsCurrentMultiplayerServerSearchCompletion(1, 9, 0, 9));
+
+constexpr bool IsTTD3DMultiplayerServerSearchGeneration(uint32_t generation)
+{
+	return generation != 0;
+}
+
+constexpr bool IsTTD3DListingConnectorFailure(uint32_t connector_generation, uint32_t pending_generation)
+{
+	return IsTTD3DMultiplayerServerSearchGeneration(connector_generation) && connector_generation == pending_generation;
+}
+
+constexpr uint32_t NextCoordinatorConnectorAttempt(uint32_t attempt)
+{
+	return ++attempt == 0 ? 1 : attempt;
+}
+
+constexpr bool IsCurrentCoordinatorConnectorAttempt(uint32_t current_attempt, uint32_t callback_attempt)
+{
+	return current_attempt != 0 && current_attempt == callback_attempt;
+}
+
+template <typename ListingQueue>
+uint32_t CurrentMultiplayerServerListingGeneration(const ListingQueue &pending)
+{
+	return pending.empty() ? 0u : pending.front();
+}
+
+template <typename ListingQueue>
+uint32_t ConsumeMultiplayerServerListingGeneration(ListingQueue &pending)
+{
+	if (pending.empty()) return 0;
+	const uint32_t generation = pending.front();
+	pending.pop_front();
+	return generation;
+}
+
+template <typename ListingQueue>
+size_t PendingMultiplayerServerListingRetryCount(const ListingQueue &pending)
+{
+	return pending.size();
+}
+
+template <typename ListingQueue>
+bool ConsumeFailedNativeMultiplayerServerListing(ListingQueue &pending)
+{
+	if (pending.empty() || IsTTD3DMultiplayerServerSearchGeneration(pending.front())) return false;
+	pending.pop_front();
+	return true;
+}
+
+constexpr bool ShouldReconnectGameCoordinator(bool is_server)
+{
+	return is_server;
+}
+
+template <typename ListingQueue, typename OnTTD3DFailure>
+void FailMultiplayerServerListings(ListingQueue &pending, OnTTD3DFailure on_failure)
+{
+	while (!pending.empty()) {
+		const uint32_t generation = ConsumeMultiplayerServerListingGeneration(pending);
+		if (IsTTD3DMultiplayerServerSearchGeneration(generation)) on_failure(generation);
+	}
+}
+
+static_assert(IsTTD3DMultiplayerServerSearchGeneration(9));
+static_assert(!IsTTD3DMultiplayerServerSearchGeneration(0));
+static_assert(!IsTTD3DListingConnectorFailure(0, 9));
+static_assert(IsTTD3DListingConnectorFailure(9, 9));
+static_assert(!IsTTD3DListingConnectorFailure(8, 9));
+static_assert(NextCoordinatorConnectorAttempt(0) == 1);
+static_assert(NextCoordinatorConnectorAttempt(UINT32_MAX) == 1);
+static_assert(IsCurrentCoordinatorConnectorAttempt(4, 4));
+static_assert(!IsCurrentCoordinatorConnectorAttempt(5, 4));
+
 inline constexpr uint32_t MULTIPLAYER_SERVER_FLAG_REFRESHING = 1u << 0;
 inline constexpr uint32_t MULTIPLAYER_SERVER_FLAG_VERSION_COMPATIBLE = 1u << 1;
 inline constexpr uint32_t MULTIPLAYER_SERVER_FLAG_CONTENT_COMPATIBLE = 1u << 2;
@@ -896,6 +1089,13 @@ struct MultiplayerChatRecord {
 	uint32_t colour; // Packed native ExtendedTextColour: colour in low byte, flags in high byte.
 	uint32_t duration_seconds;
 	char message[MAX_MULTIPLAYER_CHAT_BYTES]; // Formatted native message, UTF-8.
+};
+
+struct MultiplayerHostConfigRecord {
+	uint32_t visibility; // ServerGameType: Local=0, Public=1, InviteOnly=2.
+	uint32_t max_clients; // OpenTTD limit: 2..255.
+	uint32_t max_companies; // OpenTTD limit: 1..15.
+	char server_name[MAX_MULTIPLAYER_HOST_NAME_BYTES]; // UTF-8, null-terminated.
 };
 
 struct MultiplayerServerRecord {
@@ -931,6 +1131,66 @@ inline constexpr uint32_t MAX_NEWGRF_PARAMETERS = 128;
 inline constexpr uint32_t MAX_COMPANY_NAME_BYTES = 128;
 inline constexpr uint32_t MAX_PRESIDENT_NAME_BYTES = 128;
 
+inline constexpr uint32_t MAX_MAP_SIGN_PAGE_RECORDS = 512;
+inline constexpr uint32_t MAX_MAP_SIGN_NAME_BYTES = 128;
+inline constexpr uint32_t MAP_SIGN_NONE = UINT32_MAX;
+inline constexpr uint8_t MAP_SIGN_EDITABLE = 1u << 0;
+inline constexpr uint8_t MAP_SIGN_DEFAULT_NAME = 1u << 1;
+inline constexpr uint8_t MAP_SIGN_DEITY = 1u << 2;
+
+struct MapSignRecord {
+	uint32_t id;
+	int32_t x;
+	int32_t y;
+	int32_t z;
+	uint8_t owner;
+	uint8_t colour;
+	uint8_t flags;
+	uint8_t reserved;
+	char name[MAX_MAP_SIGN_NAME_BYTES]; // Localized default or complete native UTF-8 name.
+};
+
+inline constexpr uint8_t LABEL_DISPLAY_TOWN = 0x01;
+inline constexpr uint8_t LABEL_DISPLAY_STATION = 0x02;
+inline constexpr uint8_t LABEL_DISPLAY_SIGN = 0x04;
+inline constexpr uint8_t LABEL_DISPLAY_WAYPOINT = 0x40;
+inline constexpr uint8_t LABEL_DISPLAY_COMPETITOR = 0x80;
+inline constexpr uint8_t LABEL_DISPLAY_MASK = 0xC7;
+inline constexpr uint8_t LABEL_STATION_FACILITY_GHOST = 0x40;
+inline constexpr uint8_t LABEL_STATION_FACILITY_MASK = 0x5F;
+inline constexpr uint32_t MAX_LABEL_COMPANIES = 15;
+inline constexpr uint32_t MAX_WAYPOINT_VEHICLE_PAGE = 256;
+inline constexpr uint8_t WAYPOINT_DETAIL_VALID = 0x01;
+inline constexpr uint8_t WAYPOINT_DETAIL_IN_USE = 0x02;
+inline constexpr uint8_t WAYPOINT_DETAIL_CAN_RENAME = 0x04;
+
+struct NativeLabelColourRecord {
+	uint32_t frame_rgba; // 0xRRGGBBAA, native label panel interior.
+	uint32_t text_rgba; // 0xRRGGBBAA, native transparent label text.
+};
+
+struct NativeSignPresentationRecord {
+	uint8_t display_options; // LABEL_DISPLAY_* using native DisplayOption bits.
+	uint8_t facility_display_options; // Native StationFacility mask plus the ghost filter.
+	uint8_t reserved[2];
+	NativeLabelColourRecord company_colours[MAX_LABEL_COMPANIES];
+	NativeLabelColourRecord neutral_colour;
+};
+
+struct WaypointDetailRecord {
+	uint32_t id;
+	uint32_t parent_id; // Native TownID, or UINT32_MAX if absent.
+	int32_t anchor_x, anchor_y; // Tile under the native sign.
+	int32_t center_x, center_y; // Classic Center button target.
+	uint8_t station_type; // Native StationType (Buoy, RailWaypoint, RoadWaypoint).
+	uint8_t vehicle_type; // Native VehicleType used by the scheduled vehicles list.
+	uint8_t owner;
+	uint8_t facilities;
+	uint8_t flags; // WAYPOINT_DETAIL_*.
+	uint8_t reserved[3];
+	char name[MAX_ENTITY_NAME_BYTES];
+};
+
 struct SharedState {
 	uint32_t magic;
 	uint32_t version;
@@ -938,6 +1198,18 @@ struct SharedState {
 	int32_t response_sequence;
 	uint32_t status;
 	uint32_t request_kind;
+	uint32_t script_count;
+	uint32_t script_offset;
+	uint32_t script_total_count;
+	uint32_t script_settings_count;
+	uint32_t script_settings_offset;
+	uint32_t script_settings_total_count;
+	uint32_t script_selected_version;
+	uint8_t script_kind; // 0 AI, 1 GameScript.
+	uint8_t script_slot; // AI company slot; ignored for GameScript.
+	uint16_t script_reserved;
+	ScriptRecord scripts[MAX_SCRIPT_RECORDS];
+	ScriptSettingRecord script_settings[MAX_SCRIPT_SETTINGS];
 	uint32_t command_result;
 	int64_t command_cost;
 	uint32_t command_error;
@@ -949,6 +1221,7 @@ struct SharedState {
 	uint32_t request_width;
 	uint32_t request_height;
 	uint32_t request_argument; // Signal commands: track[0:2], type[3:5], variant[6].
+	uint32_t request_station_id; // BuildRailStation: selected native StationID; UINT32_MAX means normal adjacency/new station.
 	char request_game_option_name[MAX_GAME_OPTION_NAME_BYTES];
 	char request_network_client_name[MAX_NETWORK_CLIENT_NAME_BYTES]; // NetworkClientName, including null terminator.
 	uint32_t tile_count;
@@ -988,9 +1261,24 @@ struct SharedState {
 	uint16_t native_custom_industry_number;
 	uint32_t native_generation_seed;
 	char request_filename[MAX_SAVEGAME_NAME_BYTES];
+	char request_file_directory[MAX_SAVEGAME_NAME_BYTES]; // Exact FIOS directory captured with the selected file.
+	uint32_t load_check_file_type; // AbstractFileType: Savegame=0, Scenario=1.
+	uint32_t load_check_valid;
+	uint32_t load_check_checkable;
+	uint32_t load_check_allowed;
+	uint32_t load_check_map_width;
+	uint32_t load_check_map_height;
+	int32_t load_check_starting_year;
+	uint8_t load_check_landscape;
+	uint8_t load_check_grf_compatibility;
+	uint16_t load_check_grf_count;
+	char load_check_name[MAX_SAVEGAME_NAME_BYTES];
+	char load_check_directory[MAX_SAVEGAME_NAME_BYTES];
+	char load_check_error[MAX_COMMAND_ERROR_BYTES];
 	uint32_t savegame_count;
 	uint32_t savegame_offset;
 	uint32_t savegame_total_count;
+	char savegame_directory[MAX_SAVEGAME_NAME_BYTES]; // FIOS directory for the current page.
 	SavegameRecord savegames[MAX_SAVEGAMES];
 	uint32_t entity_count;
 	NativeEntityRecord entities[MAX_REGION_ENTITIES];
@@ -1075,6 +1363,18 @@ struct SharedState {
 		uint8_t category; // OpenTTD SettingCategory inclusion bits: Basic=1, Advanced=2, Expert=4.
 		char choice_labels[MAX_GAME_OPTION_CHOICES][MAX_GAME_OPTION_CHOICE_LABEL_BYTES]; // Localized OpenTTD dropdown value labels, indexed from minimum.
 	} native_game_options[MAX_GAME_OPTIONS];
+	uint32_t native_game_option_string_count;
+	uint32_t native_game_option_string_total_count;
+	uint32_t native_game_option_strings_truncated;
+	struct GameOptionStringRecord {
+		char name[MAX_GAME_OPTION_NAME_BYTES];
+		char title[MAX_GAME_OPTION_STRING_TITLE_BYTES]; // Native localized UI title where one exists.
+		char value[MAX_GAME_OPTION_STRING_VALUE_BYTES];
+		char default_value[MAX_GAME_OPTION_STRING_VALUE_BYTES];
+		uint32_t max_length; // Descriptor limit in UTF-8 bytes, including the NUL byte; 0 means unbounded.
+		uint16_t flags; // bit 0 editable; bit 8 client scope; bit 10 differs from default.
+		uint16_t reserved;
+	} native_game_option_strings[MAX_GAME_OPTION_STRINGS];
 	uint32_t scenario_preview_valid;
 	uint32_t scenario_preview_checkable;
 	uint32_t scenario_preview_map_width;
@@ -1124,6 +1424,7 @@ struct SharedState {
 	MultiplayerStatusRecord multiplayer;
 	uint32_t multiplayer_server_state;
 	uint32_t multiplayer_server_source;
+	uint32_t multiplayer_server_generation;
 	uint32_t multiplayer_server_count;
 	uint32_t multiplayer_server_total_count;
 	uint32_t multiplayer_server_offset;
@@ -1140,13 +1441,37 @@ struct SharedState {
 	MultiplayerClientRecord multiplayer_clients[MAX_MULTIPLAYER_CLIENTS];
 	MultiplayerChatRecord multiplayer_chat[MAX_MULTIPLAYER_CHAT_MESSAGES];
 	char request_multiplayer_chat[MAX_MULTIPLAYER_CHAT_BYTES]; // UTF-8, null-terminated.
+	uint8_t multiplayer_is_server; // 1 only for an active non-dedicated network server.
+	uint8_t multiplayer_host_state; // 0 idle, 1 starting, 2 active, 3 failed.
+	uint8_t multiplayer_host_code_state; // 0 unavailable/not applicable, 1 pending, 2 available.
+	uint8_t multiplayer_host_visibility; // ServerGameType: Local=0, Public=1, InviteOnly=2.
+	char multiplayer_host_invite_code[64]; // Bounded UTF-8 invite code published by OpenTTD.
+	char multiplayer_host_error[128]; // UTF-8 host-start diagnostic.
+	MultiplayerHostConfigRecord request_host_config;
+	char request_host_password[MAX_MULTIPLAYER_HOST_PASSWORD_BYTES]; // UTF-8, cleared by OpenTTD after submission.
+	uint32_t request_expected_map_generation; // Picker-origin station, map sign, and waypoint operations.
+	uint32_t sign_revision; // Nonzero version of the native sign directory associated with this response.
+	uint32_t sign_count;
+	uint32_t sign_next_cursor; // Next ordered directory offset, or MAP_SIGN_NONE.
+	uint32_t command_sign_id; // Native ID returned by PlaceMapSign, or MAP_SIGN_NONE.
+	MapSignRecord signs[MAX_MAP_SIGN_PAGE_RECORDS];
+	NativeSignPresentationRecord native_sign_presentation;
+	WaypointDetailRecord waypoint_detail;
+	uint32_t waypoint_vehicle_total_count;
+	uint32_t waypoint_vehicle_count;
+	uint32_t waypoint_vehicle_offset;
+	VehicleRecord waypoint_vehicles[MAX_WAYPOINT_VEHICLE_PAGE];
+	uint32_t waypoint_vehicle_revision; // Opaque fence for the ordered page membership; zero without a vehicle page.
 };
 
-static_assert(sizeof(TileRecord) == 48);
+static_assert(sizeof(TileRecord) == 56);
+static_assert(offsetof(TileRecord, rail_catenary_track_bits) == 49);
+static_assert(offsetof(TileRecord, catenary_flags) == 52);
 static_assert(sizeof(VehicleRecord) == 40);
 static_assert(sizeof(MultiplayerCompanyRecord) == 232);
 static_assert(sizeof(MultiplayerClientRecord) == 40);
 static_assert(sizeof(MultiplayerChatRecord) == 912);
+static_assert(sizeof(MultiplayerHostConfigRecord) == 92);
 static_assert(sizeof(SavegameRecord) == 2056);
 static_assert(sizeof(HighScoreRecord) == 100);
 static_assert(sizeof(NewsRecord) == 528);
@@ -1172,16 +1497,19 @@ static_assert(sizeof(NewGRFRecord) == 676);
 static_assert(sizeof(NewGRFParameterRecord) == 408);
 static_assert(sizeof(NewGRFContentRecord) == 740);
 static_assert(sizeof(SharedState::GameOptionRecord) == 5756);
+static_assert(sizeof(SharedState::GameOptionStringRecord) == 488);
 static_assert(sizeof(TownSuppliedCargoRecord) == 696);
 static_assert(sizeof(TownCargoGoalRecord) == 76);
 static_assert(sizeof(TownCompanyRatingRecord) == 132);
 static_assert(sizeof(TownActionRecord) == 368);
-static_assert(sizeof(TownDetailRecord) == 17024);
+static_assert(sizeof(TownDetailRecord) == 17040);
 static_assert(sizeof(IndustryProducedCargoRecord) == 692);
 static_assert(sizeof(IndustryAcceptedCargoRecord) == 72);
-static_assert(sizeof(IndustryDetailRecord) == 12600);
+static_assert(sizeof(IndustryDetailRecord) == 12612);
 static_assert(sizeof(MultiplayerStatusRecord) == 24);
 static_assert(sizeof(MultiplayerServerRecord) == 336);
+static_assert(sizeof(ScriptRecord) == 520);
+static_assert(sizeof(ScriptSettingRecord) == 408);
 static_assert(std::is_standard_layout_v<TileRecord>);
 static_assert(std::is_standard_layout_v<VehicleRecord>);
 static_assert(std::is_standard_layout_v<TownDetailRecord>);
@@ -1191,10 +1519,20 @@ static_assert(offsetof(SharedState, request_kind) % alignof(uint32_t) == 0);
 static_assert(std::atomic_ref<int32_t>::is_always_lock_free);
 static_assert(offsetof(SharedState, tiles) % alignof(TileRecord) == 0);
 static_assert(offsetof(SharedState, vehicles) % alignof(VehicleRecord) == 0);
-static_assert(offsetof(SharedState, vehicle_details) == 3051160);
-static_assert(offsetof(SharedState, groups) == 12881568);
-static_assert(offsetof(SharedState, engine_count) == 18296496);
-static_assert(sizeof(SharedState) == 29006672);
+static_assert(offsetof(SharedState, vehicle_details) == 3250392);
+static_assert(offsetof(SharedState, groups) == 13080800);
+static_assert(offsetof(SharedState, engine_count) == 18495728);
+static_assert(offsetof(SharedState, request_expected_map_generation) == 29214072);
+static_assert(sizeof(MapSignRecord) == 148);
+static_assert(offsetof(SharedState, sign_revision) == 29214076);
+static_assert(offsetof(SharedState, signs) == 29214092);
+static_assert(sizeof(NativeSignPresentationRecord) == 132);
+static_assert(sizeof(WaypointDetailRecord) == 128);
+static_assert(offsetof(SharedState, native_sign_presentation) == 29289868);
+static_assert(offsetof(SharedState, waypoint_detail) == 29290000);
+static_assert(offsetof(SharedState, waypoint_vehicles) == 29290140);
+static_assert(offsetof(SharedState, waypoint_vehicle_revision) == 29300380);
+static_assert(sizeof(SharedState) == 29300384);
 
 } // namespace Ttd3dBridge
 

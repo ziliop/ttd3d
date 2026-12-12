@@ -5,8 +5,8 @@
 `ttd3d_bridge_protocol.h`, and `ttd3d_bridge.cpp`.
 
 For the current checkout, the inventory contains 146 native command IDs and
-116 non-`None` TTD3D bridge request kinds. The bridge source directly references
-68 native command IDs; 78 have no direct `Commands::...` reference in the bridge
+141 non-`None` TTD3D bridge request kinds. The bridge source directly references
+75 native command IDs; 71 have no direct `Commands::...` reference in the bridge
 source. The CSV records each native numeric ID, source description, command
 type, flags, trait declaration location, and bridge reference line numbers.
 
@@ -25,4 +25,7 @@ python tools/generate_openttd_command_inventory.py --check
 
 The script fails if command IDs no longer have exactly one declared command
 trait or if the command sentinel changes, so source changes prompt inventory
-review rather than silently producing an incomplete list.
+review rather than silently producing an incomplete list. `--check` also compares
+the CSV against the current source-derived rows and fails for a missing, stale or
+malformed inventory. It does not rewrite the artifact. Re-run generation after
+bridge changes, including changes that move its recorded source line numbers.

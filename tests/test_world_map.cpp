@@ -1,6 +1,11 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <cmath>
+#include <cstdint>
+#include <stdexcept>
+#include <vector>
+
 #include "presentation_3d/TerrainMeshBuilder.hpp"
 #include "presentation_3d/TrackMeshBuilder.hpp"
 #include "sim_core/SimulationEngine.hpp"
@@ -9,6 +14,40 @@
 using Catch::Approx;
 using namespace ttd3d::presentation;
 using namespace ttd3d::sim;
+
+namespace {
+
+template <typename HeightFn, typename TerrainFn>
+WorldMap MakeTerrainFixture(int32_t width, int32_t height, HeightFn corner_height, TerrainFn terrain_at) {
+    std::vector<uint8_t> bytes;
+    BinaryWriter writer(bytes);
+    writer.WriteI32(width);
+    writer.WriteI32(height);
+    writer.WriteU64(1);
+    writer.WriteU32(static_cast<uint32_t>(width * height));
+    for (int32_t y = 0; y < height; ++y) {
+        for (int32_t x = 0; x < width; ++x) {
+            writer.WriteU8(corner_height(x, y));
+            writer.WriteU8(static_cast<uint8_t>(terrain_at(x, y)));
+        }
+    }
+    writer.WriteU32(static_cast<uint32_t>((width + 1) * (height + 1)));
+    for (int32_t y = 0; y <= height; ++y) {
+        for (int32_t x = 0; x <= width; ++x) writer.WriteU8(corner_height(x, y));
+    }
+
+    BinaryReader reader(bytes);
+    WorldMap map;
+    if (!map.Deserialize(reader)) throw std::runtime_error("Could not create the terrain mesh fixture");
+    return map;
+}
+
+[[nodiscard]] bool NearlyEqual(const Vec3f& a, const Vec3f& b, float tolerance = 1e-4f) {
+    return std::abs(a.x - b.x) <= tolerance && std::abs(a.y - b.y) <= tolerance &&
+        std::abs(a.z - b.z) <= tolerance;
+}
+
+}  // namespace
 
 TEST_CASE("WorldMap::Generate is deterministic and computes slopes/buildability", "[sim_core][world_map]") {
     WorldMap m1;
@@ -139,4 +178,103 @@ TEST_CASE("TerrainMeshBuilder generates valid colored terrain and terrain-elevat
         max_z = std::max(max_z, p.z);
     }
     CHECK(max_z >= 3.0f * cfg.height_step_cm);
+}
+
+TEST_CASE("TerrainMeshBuilder shades continuous land across shared native corners", "[presentation_3d][terrain]") {
+    TerrainMeshBuilder builder;
+    MeshData mesh;
+    WorldScaleConfig scale;
+    scale.tile_size_cm = 1000.0f;
+    scale.height_step_cm = 200.0f;
+
+    SECTION("flat land retains upward normals") {
+        const WorldMap map = MakeTerrainFixture(4, 4,
+            [](int32_t, int32_t) { return uint8_t{2}; },
+            [](int32_t, int32_t) { return TerrainType::Grass; });
+        builder.BuildTerrainMesh(map, mesh, scale);
+        REQUIRE(mesh.IsValid());
+        for (const Vec3f& normal : mesh.normals) CHECK(NearlyEqual(normal, {0.0f, 0.0f, 1.0f}));
+    }
+
+    SECTION("a planar ramp matches its analytic normal and stays continuous at tile seams") {
+        constexpr int32_t width = 6;
+        const WorldMap map = MakeTerrainFixture(width, 4,
+            [](int32_t x, int32_t) { return static_cast<uint8_t>(1 + x); },
+            [](int32_t, int32_t) { return TerrainType::Grass; });
+        builder.BuildTerrainMesh(map, mesh, scale);
+        REQUIRE(mesh.IsValid());
+
+        const Vec3f expected{-0.2f, 0.0f, 1.0f};
+        const Vec3f expected_unit = expected.Normalized();
+        for (size_t index = 0; index < mesh.normals.size(); ++index) {
+            CHECK(NearlyEqual(mesh.normals[index], expected_unit));
+            const Vec3f& position = mesh.positions[index];
+            if (std::abs(position.x - 3.0f * scale.tile_size_cm) > 1e-3f ||
+                std::abs(position.y - 2.0f * scale.tile_size_cm) > 1e-3f) continue;
+            CHECK(NearlyEqual(mesh.normals[index], expected_unit));
+        }
+    }
+
+    SECTION("a gradual ridge shares one normal through a change in slope") {
+        const WorldMap map = MakeTerrainFixture(6, 4,
+            [](int32_t x, int32_t) { return static_cast<uint8_t>(x <= 3 ? 1 + x : 7 - x); },
+            [](int32_t, int32_t) { return TerrainType::Grass; });
+        builder.BuildTerrainMesh(map, mesh, scale);
+        REQUIRE(mesh.IsValid());
+
+        bool found_ridge_vertex = false;
+        Vec3f ridge_normal{};
+        const Vec3f ridge_position{3.0f * scale.tile_size_cm, 2.0f * scale.tile_size_cm, 800.0f};
+        for (size_t index = 0; index < mesh.positions.size(); ++index) {
+            if (!NearlyEqual(mesh.positions[index], ridge_position)) continue;
+            if (!found_ridge_vertex) {
+                ridge_normal = mesh.normals[index];
+                found_ridge_vertex = true;
+            } else {
+                CHECK(NearlyEqual(mesh.normals[index], ridge_normal));
+            }
+        }
+        CHECK(found_ridge_vertex);
+        CHECK(ridge_normal.z > 0.99f);
+    }
+
+    SECTION("steep faces keep their hard geometric normals") {
+        const WorldMap map = MakeTerrainFixture(1, 1,
+            [](int32_t x, int32_t) { return static_cast<uint8_t>(5 * x); },
+            [](int32_t, int32_t) { return TerrainType::Grass; });
+        builder.BuildTerrainMesh(map, mesh, scale);
+        REQUIRE(mesh.IsValid());
+
+        const Vec3f expected_steep = Vec3f{-1.0f, 0.0f, 1.0f}.Normalized();
+        REQUIRE(mesh.normals.size() == 6);
+        for (const Vec3f& normal : mesh.normals) CHECK(NearlyEqual(normal, expected_steep));
+    }
+
+    SECTION("coastal water does not flatten adjacent land normals") {
+        const WorldMap map = MakeTerrainFixture(3, 2,
+            [](int32_t x, int32_t) {
+                constexpr uint8_t heights[] = {0, 0, 1, 2};
+                return heights[x];
+            },
+            [](int32_t x, int32_t) { return x == 0 ? TerrainType::Water : TerrainType::Grass; });
+        builder.BuildTerrainMesh(map, mesh, scale);
+        REQUIRE(mesh.IsValid());
+
+        const Vec3f expected_land = Vec3f{-0.2f, 0.0f, 1.0f}.Normalized();
+        bool found_water = false;
+        bool found_coastal_land = false;
+        for (size_t index = 0; index < mesh.positions.size(); ++index) {
+            const Vec3f& position = mesh.positions[index];
+            if (NearlyEqual(position, {0.0f, 0.0f, 0.0f}, 1e-3f)) {
+                found_water = true;
+                CHECK(NearlyEqual(mesh.normals[index], {0.0f, 0.0f, 1.0f}));
+            }
+            if (NearlyEqual(position, {1000.0f, 1000.0f, 0.0f}, 1e-3f)) {
+                if (NearlyEqual(mesh.normals[index], expected_land)) found_coastal_land = true;
+                if (NearlyEqual(mesh.normals[index], {0.0f, 0.0f, 1.0f})) found_water = true;
+            }
+        }
+        CHECK(found_water);
+        CHECK(found_coastal_land);
+    }
 }
