@@ -36,37 +36,43 @@ static BridgeType _last_railbridge_type = 0;
 /** The type of the last built road bridge */
 static BridgeType _last_roadbridge_type = 0;
 
-/**
- * Carriage for the data we need if we want to build a bridge
- */
-struct BuildBridgeData {
-	BridgeType index;
-	const BridgeSpec *spec;
-	Money cost;
-};
-
-typedef GUIList<BuildBridgeData> GUIBridgeList; ///< List of bridges, used in #BuildBridgeWindow.
+typedef GUIList<BridgeBuildCandidate> GUIBridgeList; ///< List of bridges, used in #BuildBridgeWindow.
 
 /**
- * Callback executed after a build Bridge CMD has been called
- *
- * @param result Whether the build succeeded
- * @param end_tile End tile of the bridge.
- * @param tile_start start tile
- * @param transport_type transport type.
+ * Apply the classic confirmation and road connections after a successful bridge build.
+ * @param road_type Type to connect, or INVALID_ROADTYPE to use the road toolbar's current type.
  */
-void CcBuildBridge(Commands, const CommandCost &result, TileIndex end_tile, TileIndex tile_start, TransportType transport_type, BridgeType, RailType, RoadType)
+void OnBridgeBuilt(TileIndex end_tile, TileIndex start_tile, TransportType transport_type, RoadType road_type)
 {
-	if (result.Failed()) return;
 	if (_settings_client.sound.confirm) SndPlayTileFx(SND_27_CONSTRUCTION_BRIDGE, end_tile);
 
 	if (transport_type == TransportType::Road) {
 		DiagDirection end_direction = ReverseDiagDir(GetTunnelBridgeDirection(end_tile));
-		ConnectRoadToStructure(end_tile, end_direction);
+		ConnectRoadToStructure(end_tile, end_direction, road_type);
 
-		DiagDirection start_direction = ReverseDiagDir(GetTunnelBridgeDirection(tile_start));
-		ConnectRoadToStructure(tile_start, start_direction);
+		DiagDirection start_direction = ReverseDiagDir(GetTunnelBridgeDirection(start_tile));
+		ConnectRoadToStructure(start_tile, start_direction, road_type);
 	}
+}
+
+void CcBuildBridge(Commands, const CommandCost &result, TileIndex end_tile, TileIndex start_tile, TransportType transport_type, BridgeType, RailType, RoadType)
+{
+	if (result.Succeeded()) OnBridgeBuilt(end_tile, start_tile, transport_type, INVALID_ROADTYPE);
+}
+
+std::string GetBridgeBuildCandidateText(const BridgeBuildCandidate &bridge_data, TransportType transport_type)
+{
+	/* If the bridge has no meaningful speed limit, don't display it. */
+	if (bridge_data.spec->speed == UINT16_MAX) {
+		return _game_mode == GameMode::Editor
+			? GetString(STR_SELECT_BRIDGE_INFO_NAME, bridge_data.spec->material)
+			: GetString(STR_SELECT_BRIDGE_INFO_NAME_COST, bridge_data.spec->material, bridge_data.cost);
+	}
+
+	uint64_t packed_velocity = PackVelocity(bridge_data.spec->speed, static_cast<VehicleType>(transport_type));
+	return _game_mode == GameMode::Editor
+		? GetString(STR_SELECT_BRIDGE_INFO_NAME_MAX_SPEED, bridge_data.spec->material, packed_velocity)
+		: GetString(STR_SELECT_BRIDGE_INFO_NAME_MAX_SPEED_COST, bridge_data.spec->material, packed_velocity, bridge_data.cost);
 }
 
 /** Window class for handling the bridge-build GUI. */
@@ -93,19 +99,19 @@ private:
 	Scrollbar *vscroll = nullptr;
 
 	/** Sort the bridges by their index. @copydoc GUIList::Sorter */
-	static bool BridgeIndexSorter(const BuildBridgeData &a, const BuildBridgeData &b)
+	static bool BridgeIndexSorter(const BridgeBuildCandidate &a, const BridgeBuildCandidate &b)
 	{
 		return a.index < b.index;
 	}
 
 	/** Sort the bridges by their price. @copydoc GUIList::Sorter */
-	static bool BridgePriceSorter(const BuildBridgeData &a, const BuildBridgeData &b)
+	static bool BridgePriceSorter(const BridgeBuildCandidate &a, const BridgeBuildCandidate &b)
 	{
 		return a.cost < b.cost;
 	}
 
 	/** Sort the bridges by their maximum speed. @copydoc GUIList::Sorter */
-	static bool BridgeSpeedSorter(const BuildBridgeData &a, const BuildBridgeData &b)
+	static bool BridgeSpeedSorter(const BridgeBuildCandidate &a, const BridgeBuildCandidate &b)
 	{
 		return a.spec->speed < b.spec->speed;
 	}
@@ -139,19 +145,9 @@ private:
 	 * @param bridge_data the bridge to get the StringID of.
 	 * @return the StringID.
 	 */
-	std::string GetBridgeSelectString(const BuildBridgeData &bridge_data) const
+	std::string GetBridgeSelectString(const BridgeBuildCandidate &bridge_data) const
 	{
-		/* If the bridge has no meaningful speed limit, don't display it. */
-		if (bridge_data.spec->speed == UINT16_MAX) {
-			return _game_mode == GameMode::Editor
-				? GetString(STR_SELECT_BRIDGE_INFO_NAME, bridge_data.spec->material)
-				: GetString(STR_SELECT_BRIDGE_INFO_NAME_COST, bridge_data.spec->material, bridge_data.cost);
-		}
-
-		uint64_t packed_velocity = PackVelocity(bridge_data.spec->speed, static_cast<VehicleType>(this->transport_type));
-		return _game_mode == GameMode::Editor
-			? GetString(STR_SELECT_BRIDGE_INFO_NAME_MAX_SPEED, bridge_data.spec->material, packed_velocity)
-			: GetString(STR_SELECT_BRIDGE_INFO_NAME_MAX_SPEED_COST, bridge_data.spec->material, packed_velocity, bridge_data.cost);
+		return GetBridgeBuildCandidateText(bridge_data, this->transport_type);
 	}
 
 public:
@@ -214,7 +210,7 @@ public:
 			case WID_BBS_BRIDGE_LIST: {
 				Dimension sprite_dim = {0, 0}; // Biggest bridge sprite dimension
 				Dimension text_dim   = {0, 0}; // Biggest text dimension
-				for (const BuildBridgeData &bridge_data : this->bridges) {
+				for (const BridgeBuildCandidate &bridge_data : this->bridges) {
 					sprite_dim = maxdim(sprite_dim, GetScaledSpriteSize(bridge_data.spec->sprite));
 					text_dim = maxdim(text_dim, GetStringBoundingBox(GetBridgeSelectString(bridge_data)));
 				}
@@ -391,59 +387,8 @@ void ShowBuildBridgeWindow(TileIndex start, TileIndex end, TransportType transpo
 		return;
 	}
 
-	/* only query bridge building possibility once, result is the same for all bridges!
-	 * returns CMD_ERROR on failure, and price on success */
-	CommandCost ret = Command<Commands::BuildBridge>::Do(CommandFlagsToDCFlags(GetCommandFlags<Commands::BuildBridge>()) | DoCommandFlag::QueryCost, end, start, transport_type, 0, railtype, roadtype);
-
 	GUIBridgeList bl;
-	if (!ret.Failed()) {
-		/* check which bridges can be built */
-		const uint tot_bridgedata_len = CalcBridgeLenCostFactor(bridge_len + 2);
-
-		Money infra_cost = 0;
-		switch (transport_type) {
-			case TransportType::Road: {
-				/* In case we add a new road type as well, we must be aware of those costs. */
-				RoadType road_rt = INVALID_ROADTYPE;
-				RoadType tram_rt = INVALID_ROADTYPE;
-				if (IsBridgeTile(start)) {
-					road_rt = GetRoadTypeRoad(start);
-					tram_rt = GetRoadTypeTram(start);
-				}
-				if (RoadTypeIsRoad(roadtype)) {
-					road_rt = roadtype;
-				} else {
-					tram_rt = roadtype;
-				}
-
-				if (road_rt != INVALID_ROADTYPE) infra_cost += (bridge_len + 2) * 2 * RoadBuildCost(road_rt);
-				if (tram_rt != INVALID_ROADTYPE) infra_cost += (bridge_len + 2) * 2 * RoadBuildCost(tram_rt);
-
-				break;
-			}
-			case TransportType::Rail: infra_cost = (bridge_len + 2) * RailBuildCost(railtype); break;
-			default: break;
-		}
-
-		bool any_available = false;
-		CommandCost type_check;
-		/* loop for all bridgetypes */
-		for (BridgeType brd_type = 0; brd_type != MAX_BRIDGES; brd_type++) {
-			type_check = CheckBridgeAvailability(brd_type, bridge_len);
-			if (type_check.Succeeded()) {
-				/* bridge is accepted, add to list */
-				BuildBridgeData &item = bl.emplace_back();
-				item.index = brd_type;
-				item.spec = GetBridgeSpec(brd_type);
-				/* Add to terraforming & bulldozing costs the cost of the
-				 * bridge itself (not computed with DoCommandFlag::QueryCost) */
-				item.cost = ret.GetCost() + (((int64_t)tot_bridgedata_len * _price[Price::BuildBridge] * item.spec->price) >> 8) + infra_cost;
-				any_available = true;
-			}
-		}
-		/* give error cause if no bridges available here*/
-		if (!any_available) ret = std::move(type_check);
-	}
+	CommandCost ret = QueryBridgeBuildCandidates(start, end, transport_type, railtype, roadtype, bl);
 
 	if (!bl.empty()) {
 		new BuildBridgeWindow(_build_bridge_desc, start, end, transport_type, railtype, roadtype, std::move(bl));
