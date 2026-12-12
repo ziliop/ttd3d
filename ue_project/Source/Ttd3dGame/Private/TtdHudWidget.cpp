@@ -4367,359 +4367,7 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
         + SOverlay::Slot()
         [ BuildNativeTitleLauncher() ]
         + SOverlay::Slot()
-        [
-            SNew(SBorder)
-            .Visibility(this, &STtdHudWidget::GetGameMenuVisibility)
-            .BorderImage(WhiteBrush)
-            .BorderBackgroundColor(FLinearColor(0.02f, 0.03f, 0.05f, 0.55f))
-            .HAlign(HAlign_Center)
-            .VAlign(VAlign_Center)
-            [
-                SNew(SBox)
-                .WidthOverride(440.0f)
-                [
-                    SNew(SBorder)
-                    .BorderImage(WhiteBrush)
-                    .BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.14f, 0.97f))
-                    .Padding(FMargin(22.0f, 18.0f))
-                    [
-                        SNew(SVerticalBox)
-                        + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 0.0f, 0.0f, 4.0f)
-                        [
-                            SNew(STextBlock)
-                            .Text(FText::FromString(TEXT("TTD3D  —  TRANSPORT TYCOON 3D")))
-                            .ColorAndOpacity(FLinearColor(0.98f, 0.84f, 0.34f))
-                        ]
-                        + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 0.0f, 0.0f, 14.0f)
-                        [
-                            SNew(STextBlock)
-                            .Text(this, &STtdHudWidget::GetMenuSubtitleText)
-                            .ColorAndOpacity(FLinearColor(0.75f, 0.82f, 0.86f))
-                        ]
-                        + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 0.0f, 0.0f, 8.0f)
-                        [ BuildHighScoreButton() ]
-                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 8.0f)
-                        [ BuildNativeNewGameSettingsWidget() ]
-                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 8.0f)
-                        [ SNew(SButton)
-                            .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->IsNativeOpenTTDViewportMode() ? EVisibility::Visible : EVisibility::Collapsed; })
-                            .OnClicked_Lambda([this]() -> FReply
-                            {
-                                if (auto* PC = OwnerController.Get())
-                                {
-                                    PC->bShowGameMenu = false;
-                                    PC->bShowNativeNewGRFManager = true;
-                                    if (auto* WA = PC->GetWorldActor())
-                                    {
-                                        WA->RequestNativeNewGRFCatalog(0);
-                                        WA->RequestNativeNewGRFContentRefresh();
-                                    }
-                                }
-                                return FReply::Handled();
-                            })
-                            [ SNew(STextBlock).Text(FText::FromString(TEXT("NewGRF Manager"))) ] ]
-                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 8.0f)
-                        [ BuildNativeMultiplayerWidget() ]
-                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
-                        [
-                            SNew(SButton)
-                            .Visibility_Lambda([this]()
-                            {
-                                const auto* PC = OwnerController.Get();
-                                const auto* WA = PC ? PC->GetWorldActor() : nullptr;
-                                return WA && WA->IsNativeOpenTTDViewActive() && !WA->IsNativeMainMenu()
-                                    ? EVisibility::Visible : EVisibility::Collapsed;
-                            })
-                            .ButtonColorAndOpacity(FLinearColor(0.18f, 0.52f, 0.34f, 1.0f))
-                            .HAlign(HAlign_Center)
-                            .OnClicked_Lambda([this]() -> FReply
-                            {
-                                if (ATtdPlayerController* PC = OwnerController.Get()) PC->bShowGameMenu = false;
-                                return FReply::Handled();
-                            })
-                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Resume Game"))) ]
-                        ]
-                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
-                        [
-                            SNew(SButton)
-                            .ButtonColorAndOpacity(FLinearColor(0.16f, 0.28f, 0.38f, 1.0f))
-                            .HAlign(HAlign_Center)
-                            .OnClicked_Lambda([this]() -> FReply
-                            {
-                                if (ATtdPlayerController* PC = OwnerController.Get())
-                                {
-                                    if (ATtdGameWorldActor* WA = PC->GetWorldActor())
-                                    {
-                                        if (PC->IsNativeOpenTTDViewportMode())
-                                        {
-                                            FTtdOpenTTDNewGameOptions Options;
-                                            Options.MapX = NativeNewGameMapX;
-                                            Options.MapY = NativeNewGameMapY;
-                                            Options.Landscape = NativeNewGameLandscape;
-                                            Options.LandGenerator = NativeNewGameGenerator;
-                                            Options.Smoothness = NativeNewGameSmoothness;
-                                            Options.Variety = NativeNewGameVariety;
-                                            Options.NumberTowns = NativeNewGameTowns;
-                                            Options.IndustryDensity = NativeNewGameIndustries;
-                                            Options.AverageHeight = NativeNewGameAverageHeight;
-                                            Options.AmountOfRivers = NativeNewGameRivers;
-                                            Options.TerrainType = NativeNewGameTerrainType;
-                                            Options.SeaLakes = NativeNewGameSeaLakes;
-                                            Options.CustomTerrainType = NativeNewGameCustomTerrain;
-                                            Options.CustomSeaLevel = NativeNewGameCustomSeaLevel;
-                                            Options.CustomTownNumber = NativeNewGameCustomTowns;
-                                            Options.CustomIndustryNumber = NativeNewGameCustomIndustries;
-                                            Options.GenerationSeed = NativeNewGameSeed;
-                                            Options.StartingYear = NativeNewGameStartingYear;
-                                            Options.SnowCoverage = NativeNewGameSnowCoverage;
-                                            Options.DesertCoverage = NativeNewGameDesertCoverage;
-                                            Options.WaterBorders = NativeNewGameWaterBorders;
-                                            Options.WaterBorderPreset = NativeNewGameWaterBorderPreset;
-                                            Options.FreeformEdges = bNativeNewGameFreeformEdges ? 1 : 0;
-                                            if (WA->StartNativeNewGame(Options)) PC->bShowGameMenu = false;
-                                        }
-                                        else
-                                        {
-                                            WA->NewGame(WA->WorldSeed + 1);
-                                            PC->bShowGameMenu = false;
-                                        }
-                                    }
-                                }
-                                return FReply::Handled();
-                            })
-                            [ SNew(STextBlock).Text_Lambda([this]()
-                                {
-                                    const auto* PC = OwnerController.Get();
-                                    return FText::FromString(PC && PC->IsNativeOpenTTDViewportMode()
-                                        ? TEXT("New OpenTTD Game") : TEXT("New Landscape (Next Seed)"));
-                                }) ]
-                        ]
-                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
-                        [ BuildNativeScenarioHeightmapButtons() ]
-                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
-                        [ BuildNativeScenarioSetupWidget() ]
-                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
-                        [
-                            SNew(SButton)
-                            .Visibility_Lambda([this]()
-                            {
-                                const auto* PC = OwnerController.Get();
-                                return PC && PC->IsNativeOpenTTDViewportMode() ? EVisibility::Visible : EVisibility::Collapsed;
-                            })
-                            .ButtonColorAndOpacity(FLinearColor(0.18f, 0.22f, 0.26f, 1.0f))
-                            .HAlign(HAlign_Center)
-                            .ToolTipText(FText::FromString(TEXT("Load an existing scenario into OpenTTD's Scenario Editor.")))
-                            .OnClicked_Lambda([this]() -> FReply
-                            {
-                                if (ATtdPlayerController* PC = OwnerController.Get())
-                                    PC->OpenNativeFileDialog(1, true);
-                                return FReply::Handled();
-                            })
-                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Edit Existing Scenario..."))) ]
-                        ]
-                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
-                        [
-                            SNew(SButton)
-                            .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return PC && WA && PC->IsNativeOpenTTDViewportMode() && WA->GetNativeOpenTTDSnapshot().NativeGameMode == 2 ? EVisibility::Visible : EVisibility::Collapsed; })
-                            .ButtonColorAndOpacity(FLinearColor(0.18f, 0.22f, 0.26f, 1.0f))
-                            .HAlign(HAlign_Center)
-                            .OnClicked_Lambda([this]() -> FReply
-                            {
-                                if (ATtdPlayerController* PC = OwnerController.Get()) PC->OpenNativeHeightmapSaveDialog();
-                                return FReply::Handled();
-                            })
-                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Export Heightmap..."))) ]
-                        ]
-                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
-                        [
-                            SNew(SButton)
-                            .ButtonColorAndOpacity(FLinearColor(0.18f, 0.22f, 0.26f, 1.0f))
-                            .HAlign(HAlign_Center)
-                            .OnClicked_Lambda([this]() -> FReply
-                            {
-                                if (ATtdPlayerController* PC = OwnerController.Get())
-                                {
-                                    if (PC->IsNativeOpenTTDViewportMode())
-                                    {
-                                        PC->OpenNativeSaveLoadDialog(true);
-                                    }
-                                    else
-                                    {
-                                        if (ATtdGameWorldActor* WA = PC->GetWorldActor()) WA->QuickSave();
-                                        PC->bShowGameMenu = false;
-                                    }
-                                }
-                                return FReply::Handled();
-                            })
-                            [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(PC && PC->IsNativeOpenTTDViewportMode() ? TEXT("Save Game As...") : TEXT("Quick Save (F5)")); }) ]
-                        ]
-                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
-                        [
-                            SNew(SButton)
-                            .ButtonColorAndOpacity(FLinearColor(0.18f, 0.22f, 0.26f, 1.0f))
-                            .HAlign(HAlign_Center)
-                            .OnClicked_Lambda([this]() -> FReply
-                            {
-                                if (ATtdPlayerController* PC = OwnerController.Get())
-                                {
-                                    if (PC->IsNativeOpenTTDViewportMode())
-                                    {
-                                        PC->OpenNativeSaveLoadDialog(false);
-                                    }
-                                    else
-                                    {
-                                        if (ATtdGameWorldActor* WA = PC->GetWorldActor()) WA->QuickLoad();
-                                        PC->bShowGameMenu = false;
-                                    }
-                                }
-                                return FReply::Handled();
-                            })
-                            [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(PC && PC->IsNativeOpenTTDViewportMode() ? TEXT("Load Game...") : TEXT("Quick Load (F9)")); }) ]
-                        ]
-                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
-                        [
-                            SNew(SButton)
-                            .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->IsNativeOpenTTDViewportMode() ? EVisibility::Visible : EVisibility::Collapsed; })
-                            .ButtonColorAndOpacity(FLinearColor(0.18f, 0.22f, 0.26f, 1.0f))
-                            .HAlign(HAlign_Center)
-                            .OnClicked_Lambda([this]() -> FReply
-                            {
-                                if (ATtdPlayerController* PC = OwnerController.Get())
-                                {
-                                    if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA && WA->QuickSave()) PC->bShowGameMenu = false;
-                                }
-                                return FReply::Handled();
-                            })
-                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Quick Save (F5)"))) ]
-                        ]
-                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
-                        [
-                            SNew(SButton)
-                            .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->IsNativeOpenTTDViewportMode() ? EVisibility::Visible : EVisibility::Collapsed; })
-                            .ButtonColorAndOpacity(FLinearColor(0.18f, 0.22f, 0.26f, 1.0f))
-                            .HAlign(HAlign_Center)
-                            .OnClicked_Lambda([this]() -> FReply
-                            {
-                                if (ATtdPlayerController* PC = OwnerController.Get())
-                                {
-                                    if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA && WA->QuickLoad()) PC->bShowGameMenu = false;
-                                }
-                                return FReply::Handled();
-                            })
-                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Quick Load (F9)"))) ]
-                        ]
-                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
-                        [
-                            SNew(SButton)
-                            .ButtonColorAndOpacity(FLinearColor(0.18f, 0.22f, 0.26f, 1.0f))
-                            .HAlign(HAlign_Center)
-                            .OnClicked_Lambda([this]() -> FReply
-                            {
-                                if (ATtdPlayerController* PC = OwnerController.Get())
-                                {
-                                    PC->bShowFinancesWindow = true;
-                                    PC->bShowGameMenu = false;
-                                }
-                                return FReply::Handled();
-                            })
-                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Finances & Company"))) ]
-                        ]
-                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
-                        [
-                            SNew(SButton)
-                            .Visibility_Lambda([this]()
-                            {
-                                const auto* PC = OwnerController.Get();
-                                return PC && PC->IsNativeOpenTTDViewportMode()
-                                    ? EVisibility::Visible : EVisibility::Collapsed;
-                            })
-                            .ButtonColorAndOpacity(FLinearColor(0.18f, 0.22f, 0.26f, 1.0f))
-                            .HAlign(HAlign_Center)
-                            .OnClicked_Lambda([this]() -> FReply
-                            {
-                                if (ATtdPlayerController* PC = OwnerController.Get())
-                                {
-                                    PC->bShowNativeSubsidyWindow = true;
-                                    PC->bShowGameMenu = false;
-                                }
-                                return FReply::Handled();
-                            })
-                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Subsidies"))) ]
-                        ]
-                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
-                        [
-                            SNew(SButton)
-                            .ButtonColorAndOpacity(FLinearColor(0.18f, 0.22f, 0.26f, 1.0f))
-                            .HAlign(HAlign_Center)
-                            .OnClicked_Lambda([this]() -> FReply
-                            {
-                                if (ATtdPlayerController* PC = OwnerController.Get())
-                                {
-                                    PC->bShowOptionsWindow = true;
-                                    PC->bShowGameMenu = false;
-                                }
-                                return FReply::Handled();
-                            })
-                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Options & Settings"))) ]
-                        ]
-                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
-                        [
-                            SNew(SButton)
-                            .ButtonColorAndOpacity(FLinearColor(0.16f, 0.28f, 0.38f, 1.0f))
-                            .HAlign(HAlign_Center)
-                            .ToolTipText(FText::FromString(TEXT("Open the official OpenTTD gameplay manual in your web browser.")))
-                            .OnClicked_Lambda([]() -> FReply
-                            {
-                                FPlatformProcess::LaunchURL(TEXT("https://wiki.openttd.org/en/Manual/"), nullptr, nullptr);
-                                return FReply::Handled();
-                            })
-                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Help & OpenTTD Manual"))) ]
-                        ]
-                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
-                        [
-                            SNew(SButton)
-                            .Visibility_Lambda([this]()
-                            {
-                                const auto* PC = OwnerController.Get();
-                                const auto* WA = PC ? PC->GetWorldActor() : nullptr;
-                                return WA && WA->IsNativeOpenTTDViewActive() && !WA->IsNativeMainMenu()
-                                    ? EVisibility::Visible : EVisibility::Collapsed;
-                            })
-                            .ButtonColorAndOpacity(FLinearColor(0.18f, 0.22f, 0.26f, 1.0f))
-                            .HAlign(HAlign_Center)
-                            .OnClicked_Lambda([this]() -> FReply
-                            {
-                                if (ATtdPlayerController* PC = OwnerController.Get())
-                                {
-                                    if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA && WA->ReturnNativeToMainMenu())
-                                        PC->bShowGameMenu = false;
-                                }
-                                return FReply::Handled();
-                            })
-                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Return to Main Menu..."))) ]
-                        ]
-                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 8.0f, 0.0f, 4.0f)
-                        [
-                            SNew(SButton)
-                            .ButtonColorAndOpacity(FLinearColor(0.55f, 0.16f, 0.16f, 1.0f))
-                            .HAlign(HAlign_Center)
-                            .OnClicked_Lambda([this]() -> FReply
-                            {
-                                ShowQuitConfirmation();
-                                return FReply::Handled();
-                            })
-                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Quit to Desktop"))) ]
-                        ]
-                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 10.0f, 0.0f, 0.0f)
-                        [
-                            SNew(STextBlock)
-                            .Text(FText::FromString(TEXT("Controls: Right-Drag Pan | Middle-Drag Orbit | Wheel Zoom\nX: Rotate Depot/Station | A/B: Rail/Road | Q/W/E: Terrain | Spc: Pause")))
-                            .ColorAndOpacity(FLinearColor(0.68f, 0.74f, 0.78f))
-                        ]
-                    ]
-                ]
-            ]
-        ]
+        [ BuildGameMenu() ]
 
         + SOverlay::Slot()
         [ BuildNativeFileDialog() ]
@@ -5747,6 +5395,378 @@ TSharedRef<SWidget> STtdHudWidget::BuildHighScoreButton()
                 static const TCHAR* ProfileNames[] = { TEXT("Easy"), TEXT("Medium"), TEXT("Hard"), TEXT("Custom") };
                 return FText::FromString(FString::Printf(TEXT("Highscores: %s (Next Profile)"), ProfileNames[FMath::Min<uint8>(PC->NativeHighScoreProfile, 3)]));
             }) ];
+}
+
+TSharedRef<SWidget> STtdHudWidget::BuildGameMenu()
+{
+    const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("GenericWhiteBox");
+    return SNew(SBorder)
+        .Visibility(this, &STtdHudWidget::GetGameMenuVisibility)
+        .BorderImage(WhiteBrush)
+        .BorderBackgroundColor(FLinearColor(0.02f, 0.03f, 0.05f, 0.55f))
+        .HAlign(HAlign_Center)
+        .VAlign(VAlign_Center)
+        [
+            SNew(SBox)
+            .WidthOverride(620.0f)
+            .MaxDesiredHeight(600.0f)
+            [
+                SNew(SBorder)
+                .BorderImage(WhiteBrush)
+                .BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.14f, 0.97f))
+                .Padding(FMargin(22.0f, 18.0f))
+                [
+                    SNew(SVerticalBox)
+                        + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 0.0f, 0.0f, 4.0f)
+                        [
+                            SNew(STextBlock)
+                            .Text(FText::FromString(TEXT("TTD3D  —  TRANSPORT TYCOON 3D")))
+                            .ColorAndOpacity(FLinearColor(0.98f, 0.84f, 0.34f))
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 0.0f, 0.0f, 14.0f)
+                        [
+                            SNew(STextBlock)
+                            .Text(this, &STtdHudWidget::GetMenuSubtitleText)
+                            .ColorAndOpacity(FLinearColor(0.75f, 0.82f, 0.86f))
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+                        [
+                            SNew(SButton)
+                            .Visibility_Lambda([this]()
+                            {
+                                const auto* PC = OwnerController.Get();
+                                const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                                return WA && WA->IsNativeOpenTTDViewActive() && !WA->IsNativeMainMenu()
+                                    ? EVisibility::Visible : EVisibility::Collapsed;
+                            })
+                            .ButtonColorAndOpacity(FLinearColor(0.18f, 0.52f, 0.34f, 1.0f))
+                            .HAlign(HAlign_Center)
+                            .OnClicked_Lambda([this]() -> FReply
+                            {
+                                if (ATtdPlayerController* PC = OwnerController.Get()) PC->bShowGameMenu = false;
+                                return FReply::Handled();
+                            })
+                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Resume Game"))) ]
+                        ]
+                        + SVerticalBox::Slot().FillHeight(1.0f)
+                        [
+                            SNew(SScrollBox)
+                            .ScrollWhenFocusChanges(EScrollWhenFocusChanges::InstantScroll)
+                            + SScrollBox::Slot()
+                            [
+                                SNew(SVerticalBox)
+                        + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 0.0f, 0.0f, 8.0f)
+                        [ BuildHighScoreButton() ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 8.0f)
+                        [ BuildNativeNewGameSettingsWidget() ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 8.0f)
+                        [ SNew(SButton)
+                            .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->IsNativeOpenTTDViewportMode() ? EVisibility::Visible : EVisibility::Collapsed; })
+                            .OnClicked_Lambda([this]() -> FReply
+                            {
+                                if (auto* PC = OwnerController.Get())
+                                {
+                                    PC->bShowGameMenu = false;
+                                    PC->bShowNativeNewGRFManager = true;
+                                    if (auto* WA = PC->GetWorldActor())
+                                    {
+                                        WA->RequestNativeNewGRFCatalog(0);
+                                        WA->RequestNativeNewGRFContentRefresh();
+                                    }
+                                }
+                                return FReply::Handled();
+                            })
+                            [ SNew(STextBlock).Text(FText::FromString(TEXT("NewGRF Manager"))) ] ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 8.0f)
+                        [ BuildNativeMultiplayerWidget() ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+                        [
+                            SNew(SButton)
+                            .ButtonColorAndOpacity(FLinearColor(0.16f, 0.28f, 0.38f, 1.0f))
+                            .HAlign(HAlign_Center)
+                            .OnClicked_Lambda([this]() -> FReply
+                            {
+                                if (ATtdPlayerController* PC = OwnerController.Get())
+                                {
+                                    if (ATtdGameWorldActor* WA = PC->GetWorldActor())
+                                    {
+                                        if (PC->IsNativeOpenTTDViewportMode())
+                                        {
+                                            FTtdOpenTTDNewGameOptions Options;
+                                            Options.MapX = NativeNewGameMapX;
+                                            Options.MapY = NativeNewGameMapY;
+                                            Options.Landscape = NativeNewGameLandscape;
+                                            Options.LandGenerator = NativeNewGameGenerator;
+                                            Options.Smoothness = NativeNewGameSmoothness;
+                                            Options.Variety = NativeNewGameVariety;
+                                            Options.NumberTowns = NativeNewGameTowns;
+                                            Options.IndustryDensity = NativeNewGameIndustries;
+                                            Options.AverageHeight = NativeNewGameAverageHeight;
+                                            Options.AmountOfRivers = NativeNewGameRivers;
+                                            Options.TerrainType = NativeNewGameTerrainType;
+                                            Options.SeaLakes = NativeNewGameSeaLakes;
+                                            Options.CustomTerrainType = NativeNewGameCustomTerrain;
+                                            Options.CustomSeaLevel = NativeNewGameCustomSeaLevel;
+                                            Options.CustomTownNumber = NativeNewGameCustomTowns;
+                                            Options.CustomIndustryNumber = NativeNewGameCustomIndustries;
+                                            Options.GenerationSeed = NativeNewGameSeed;
+                                            Options.StartingYear = NativeNewGameStartingYear;
+                                            Options.SnowCoverage = NativeNewGameSnowCoverage;
+                                            Options.DesertCoverage = NativeNewGameDesertCoverage;
+                                            Options.WaterBorders = NativeNewGameWaterBorders;
+                                            Options.WaterBorderPreset = NativeNewGameWaterBorderPreset;
+                                            Options.FreeformEdges = bNativeNewGameFreeformEdges ? 1 : 0;
+                                            if (WA->StartNativeNewGame(Options)) PC->bShowGameMenu = false;
+                                        }
+                                        else
+                                        {
+                                            WA->NewGame(WA->WorldSeed + 1);
+                                            PC->bShowGameMenu = false;
+                                        }
+                                    }
+                                }
+                                return FReply::Handled();
+                            })
+                            [ SNew(STextBlock).Text_Lambda([this]()
+                                {
+                                    const auto* PC = OwnerController.Get();
+                                    return FText::FromString(PC && PC->IsNativeOpenTTDViewportMode()
+                                        ? TEXT("New OpenTTD Game") : TEXT("New Landscape (Next Seed)"));
+                                }) ]
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+                        [ BuildNativeScenarioHeightmapButtons() ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+                        [ BuildNativeScenarioSetupWidget() ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+                        [
+                            SNew(SButton)
+                            .Visibility_Lambda([this]()
+                            {
+                                const auto* PC = OwnerController.Get();
+                                return PC && PC->IsNativeOpenTTDViewportMode() ? EVisibility::Visible : EVisibility::Collapsed;
+                            })
+                            .ButtonColorAndOpacity(FLinearColor(0.18f, 0.22f, 0.26f, 1.0f))
+                            .HAlign(HAlign_Center)
+                            .ToolTipText(FText::FromString(TEXT("Load an existing scenario into OpenTTD's Scenario Editor.")))
+                            .OnClicked_Lambda([this]() -> FReply
+                            {
+                                if (ATtdPlayerController* PC = OwnerController.Get())
+                                    PC->OpenNativeFileDialog(1, true);
+                                return FReply::Handled();
+                            })
+                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Edit Existing Scenario..."))) ]
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+                        [
+                            SNew(SButton)
+                            .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return PC && WA && PC->IsNativeOpenTTDViewportMode() && WA->GetNativeOpenTTDSnapshot().NativeGameMode == 2 ? EVisibility::Visible : EVisibility::Collapsed; })
+                            .ButtonColorAndOpacity(FLinearColor(0.18f, 0.22f, 0.26f, 1.0f))
+                            .HAlign(HAlign_Center)
+                            .OnClicked_Lambda([this]() -> FReply
+                            {
+                                if (ATtdPlayerController* PC = OwnerController.Get()) PC->OpenNativeHeightmapSaveDialog();
+                                return FReply::Handled();
+                            })
+                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Export Heightmap..."))) ]
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+                        [
+                            SNew(SButton)
+                            .ButtonColorAndOpacity(FLinearColor(0.18f, 0.22f, 0.26f, 1.0f))
+                            .HAlign(HAlign_Center)
+                            .OnClicked_Lambda([this]() -> FReply
+                            {
+                                if (ATtdPlayerController* PC = OwnerController.Get())
+                                {
+                                    if (PC->IsNativeOpenTTDViewportMode())
+                                    {
+                                        PC->OpenNativeSaveLoadDialog(true);
+                                    }
+                                    else
+                                    {
+                                        if (ATtdGameWorldActor* WA = PC->GetWorldActor()) WA->QuickSave();
+                                        PC->bShowGameMenu = false;
+                                    }
+                                }
+                                return FReply::Handled();
+                            })
+                            [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(PC && PC->IsNativeOpenTTDViewportMode() ? TEXT("Save Game As...") : TEXT("Quick Save (F5)")); }) ]
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+                        [
+                            SNew(SButton)
+                            .ButtonColorAndOpacity(FLinearColor(0.18f, 0.22f, 0.26f, 1.0f))
+                            .HAlign(HAlign_Center)
+                            .OnClicked_Lambda([this]() -> FReply
+                            {
+                                if (ATtdPlayerController* PC = OwnerController.Get())
+                                {
+                                    if (PC->IsNativeOpenTTDViewportMode())
+                                    {
+                                        PC->OpenNativeSaveLoadDialog(false);
+                                    }
+                                    else
+                                    {
+                                        if (ATtdGameWorldActor* WA = PC->GetWorldActor()) WA->QuickLoad();
+                                        PC->bShowGameMenu = false;
+                                    }
+                                }
+                                return FReply::Handled();
+                            })
+                            [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(PC && PC->IsNativeOpenTTDViewportMode() ? TEXT("Load Game...") : TEXT("Quick Load (F9)")); }) ]
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+                        [
+                            SNew(SButton)
+                            .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->IsNativeOpenTTDViewportMode() ? EVisibility::Visible : EVisibility::Collapsed; })
+                            .ButtonColorAndOpacity(FLinearColor(0.18f, 0.22f, 0.26f, 1.0f))
+                            .HAlign(HAlign_Center)
+                            .OnClicked_Lambda([this]() -> FReply
+                            {
+                                if (ATtdPlayerController* PC = OwnerController.Get())
+                                {
+                                    if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA && WA->QuickSave()) PC->bShowGameMenu = false;
+                                }
+                                return FReply::Handled();
+                            })
+                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Quick Save (F5)"))) ]
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+                        [
+                            SNew(SButton)
+                            .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->IsNativeOpenTTDViewportMode() ? EVisibility::Visible : EVisibility::Collapsed; })
+                            .ButtonColorAndOpacity(FLinearColor(0.18f, 0.22f, 0.26f, 1.0f))
+                            .HAlign(HAlign_Center)
+                            .OnClicked_Lambda([this]() -> FReply
+                            {
+                                if (ATtdPlayerController* PC = OwnerController.Get())
+                                {
+                                    if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA && WA->QuickLoad()) PC->bShowGameMenu = false;
+                                }
+                                return FReply::Handled();
+                            })
+                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Quick Load (F9)"))) ]
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+                        [
+                            SNew(SButton)
+                            .ButtonColorAndOpacity(FLinearColor(0.18f, 0.22f, 0.26f, 1.0f))
+                            .HAlign(HAlign_Center)
+                            .OnClicked_Lambda([this]() -> FReply
+                            {
+                                if (ATtdPlayerController* PC = OwnerController.Get())
+                                {
+                                    PC->bShowFinancesWindow = true;
+                                    PC->bShowGameMenu = false;
+                                }
+                                return FReply::Handled();
+                            })
+                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Finances & Company"))) ]
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+                        [
+                            SNew(SButton)
+                            .Visibility_Lambda([this]()
+                            {
+                                const auto* PC = OwnerController.Get();
+                                return PC && PC->IsNativeOpenTTDViewportMode()
+                                    ? EVisibility::Visible : EVisibility::Collapsed;
+                            })
+                            .ButtonColorAndOpacity(FLinearColor(0.18f, 0.22f, 0.26f, 1.0f))
+                            .HAlign(HAlign_Center)
+                            .OnClicked_Lambda([this]() -> FReply
+                            {
+                                if (ATtdPlayerController* PC = OwnerController.Get())
+                                {
+                                    PC->bShowNativeSubsidyWindow = true;
+                                    PC->bShowGameMenu = false;
+                                }
+                                return FReply::Handled();
+                            })
+                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Subsidies"))) ]
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+                        [
+                            SNew(SButton)
+                            .ButtonColorAndOpacity(FLinearColor(0.18f, 0.22f, 0.26f, 1.0f))
+                            .HAlign(HAlign_Center)
+                            .OnClicked_Lambda([this]() -> FReply
+                            {
+                                if (ATtdPlayerController* PC = OwnerController.Get())
+                                {
+                                    PC->bShowOptionsWindow = true;
+                                    PC->bShowGameMenu = false;
+                                }
+                                return FReply::Handled();
+                            })
+                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Options & Settings"))) ]
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+                        [
+                            SNew(SButton)
+                            .ButtonColorAndOpacity(FLinearColor(0.16f, 0.28f, 0.38f, 1.0f))
+                            .HAlign(HAlign_Center)
+                            .ToolTipText(FText::FromString(TEXT("Open the official OpenTTD gameplay manual in your web browser.")))
+                            .OnClicked_Lambda([]() -> FReply
+                            {
+                                FPlatformProcess::LaunchURL(TEXT("https://wiki.openttd.org/en/Manual/"), nullptr, nullptr);
+                                return FReply::Handled();
+                            })
+                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Help & OpenTTD Manual"))) ]
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 10.0f, 0.0f, 0.0f)
+                        [
+                            SNew(STextBlock)
+                            .Text_Lambda([this]()
+                            {
+                                const auto* PC = OwnerController.Get();
+                                return FText::FromString(PC && PC->IsNativeOpenTTDViewportMode()
+                                    ? TEXT("Controls: Right-Drag Pan | Middle-Drag Orbit | Wheel Zoom\nF1: Pause | Space: Dismiss news or error")
+                                    : TEXT("Controls: Right-Drag Pan | Middle-Drag Orbit | Wheel Zoom\nX: Rotate Depot/Station | A/B: Rail/Road | Q/W/E: Terrain | Spc: Pause"));
+                            })
+                            .ColorAndOpacity(FLinearColor(0.68f, 0.74f, 0.78f))
+                        ]
+                            ]
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+                        [
+                            SNew(SButton)
+                            .Visibility_Lambda([this]()
+                            {
+                                const auto* PC = OwnerController.Get();
+                                const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                                return WA && WA->IsNativeOpenTTDViewActive() && !WA->IsNativeMainMenu()
+                                    ? EVisibility::Visible : EVisibility::Collapsed;
+                            })
+                            .ButtonColorAndOpacity(FLinearColor(0.18f, 0.22f, 0.26f, 1.0f))
+                            .HAlign(HAlign_Center)
+                            .OnClicked_Lambda([this]() -> FReply
+                            {
+                                if (ATtdPlayerController* PC = OwnerController.Get())
+                                {
+                                    if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA && WA->ReturnNativeToMainMenu())
+                                        PC->bShowGameMenu = false;
+                                }
+                                return FReply::Handled();
+                            })
+                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Return to Main Menu..."))) ]
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 8.0f, 0.0f, 4.0f)
+                        [
+                            SNew(SButton)
+                            .ButtonColorAndOpacity(FLinearColor(0.55f, 0.16f, 0.16f, 1.0f))
+                            .HAlign(HAlign_Center)
+                            .OnClicked_Lambda([this]() -> FReply
+                            {
+                                ShowQuitConfirmation();
+                                return FReply::Handled();
+                            })
+                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Quit to Desktop"))) ]
+                        ]
+                ]
+            ]
+        ];
 }
 
 TSharedRef<SWidget> STtdHudWidget::BuildNativeNewGameSettingsWidget()

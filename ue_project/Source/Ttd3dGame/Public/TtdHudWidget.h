@@ -34,6 +34,7 @@ private:
     FReply ApplyNativeMapSignEdit(bool bDelete);
     TSharedRef<SWidget> BuildNativeAutoReplaceControls();
     TSharedRef<SWidget> BuildNativeMultiplayerWidget();
+    TSharedRef<SWidget> BuildGameMenu();
     TSharedRef<SWidget> BuildNativeTitleLauncher();
     TSharedRef<SWidget> BuildQuitConfirmationWidget();
     void ShowQuitConfirmation();
