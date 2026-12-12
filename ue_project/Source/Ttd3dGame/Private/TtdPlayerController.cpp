@@ -250,17 +250,14 @@ void ATtdPlayerController::PlayerTick(float DeltaTime)
                     NativeWaypointVehicleRows->AddSlot().AutoHeight().Padding(2.0f)
                     [
                         SNew(SButton)
-                        .OnClicked_Lambda([WeakController, VehicleId, VehicleType]()
+                        .OnClicked_Lambda([WeakController, VehicleId, VehicleType, VehicleOwner = Vehicle.owner]()
                         {
                             if (auto* PC = WeakController.Get())
                             {
                                 PC->OpenNativeTownId = -1;
                                 PC->OpenNativeIndustryId = -1;
                                 PC->OpenStationId = -1;
-                                PC->OpenTrainId = VehicleType == 0 ? static_cast<int32>(VehicleId) : -1;
-                                PC->OpenRoadVehId = VehicleType == 1 ? static_cast<int32>(VehicleId) : -1;
-                                PC->OpenShipId = VehicleType == 2 ? static_cast<int32>(VehicleId) : -1;
-                                PC->OpenAircraftId = VehicleType == 3 ? static_cast<int32>(VehicleId) : -1;
+                                PC->OpenNativeVehicleDetails(VehicleId, VehicleType, VehicleOwner);
                             }
                             return FReply::Handled();
                         })
@@ -792,6 +789,24 @@ void ATtdPlayerController::ToggleRemoveMode()
     CancelNativeRailStationJoinPicker();
 }
 
+void ATtdPlayerController::OpenNativeVehicleDetails(uint32 VehicleId, uint8 VehicleType, uint8 VehicleOwner)
+{
+    const auto* WA = GetWorldActor();
+    if (!WA || VehicleType > 3 || VehicleId > static_cast<uint32>(MAX_int32)) return;
+    const auto& Snapshot = WA->GetNativeOpenTTDSnapshot();
+    const bool bOwnVehicle = Snapshot.bCompanyValid && VehicleOwner == Snapshot.LocalCompany;
+    const int32 Id = static_cast<int32>(VehicleId);
+    InspectedForeignServiceId = bOwnVehicle ? -1 : Id;
+    OpenTrainId = bOwnVehicle && VehicleType == 0 ? Id : -1;
+    OpenRoadVehId = bOwnVehicle && VehicleType == 1 ? Id : -1;
+    OpenShipId = bOwnVehicle && VehicleType == 2 ? Id : -1;
+    OpenAircraftId = bOwnVehicle && VehicleType == 3 ? Id : -1;
+    if (!bOwnVehicle) return;
+    if (VehicleType == 0 || VehicleType == 2) bShowTrainListWindow = true;
+    else if (VehicleType == 1) bShowRoadVehListWindow = true;
+    else bShowAircraftListWindow = true;
+}
+
 void ATtdPlayerController::CloseAllWindows()
 {
     CancelNativeRailStationJoinPicker();
@@ -828,6 +843,9 @@ void ATtdPlayerController::CloseAllWindows()
     OpenDepotId = -1;
     OpenRoadDepotId = -1;
     OpenTrainId = -1;
+    OpenShipId = -1;
+    OpenAircraftId = -1;
+    InspectedForeignServiceId = -1;
     bShowNativeGroupWindow = false;
     SelectedNativeGroupId = UINT16_MAX;
     SelectedNativeGroupParentId = UINT16_MAX;
@@ -2345,6 +2363,7 @@ void ATtdPlayerController::HandleLeftPressed()
             OpenRoadVehId = -1;
             OpenShipId = -1;
             OpenAircraftId = -1;
+            InspectedForeignServiceId = -1;
             OpenStationId = -1;
             OpenNativeIndustryId = -1;
             const auto& Tiles = WorldActor->GetNativeOpenTTDSnapshot().Tiles;
@@ -2385,17 +2404,19 @@ void ATtdPlayerController::HandleLeftPressed()
             {
                 CloseNativeTownDetail();
             }
-            for (const Ttd3dBridge::VehicleRecord& Vehicle : WorldActor->GetNativeOpenTTDSnapshot().Vehicles)
+            const auto& Fleet = WorldActor->GetNativeOpenTTDSnapshot();
+            for (const Ttd3dBridge::VehicleRecord& Vehicle : Fleet.Vehicles)
             {
-                if (Vehicle.role_flags & 0x01 && Vehicle.x >= 0 && Vehicle.y >= 0 &&
-                    Vehicle.x / Ttd3dBridge::WORLD_UNITS_PER_TILE == HoveredTile.x &&
-                    Vehicle.y / Ttd3dBridge::WORLD_UNITS_PER_TILE == HoveredTile.y)
-                {
-                    if (Vehicle.vehicle_type == 0) OpenTrainId = static_cast<int32>(Vehicle.id);
-                    else if (Vehicle.vehicle_type == 1) OpenRoadVehId = static_cast<int32>(Vehicle.id);
-                    else if (Vehicle.vehicle_type == 2) OpenShipId = static_cast<int32>(Vehicle.id);
-                    break;
-                }
+                if (Vehicle.x < 0 || Vehicle.y < 0 || Vehicle.vehicle_type > 3 ||
+                    Vehicle.x / Ttd3dBridge::WORLD_UNITS_PER_TILE != HoveredTile.x ||
+                    Vehicle.y / Ttd3dBridge::WORLD_UNITS_PER_TILE != HoveredTile.y) continue;
+                // IsFrontEngine is only defined for ground vehicles. Ships and aircraft
+                // identify their primary vehicle through the native details list.
+                const bool bPrimary = Vehicle.vehicle_type <= 1 ? (Vehicle.role_flags & 0x01) != 0 :
+                    Fleet.VehicleDetails.ContainsByPredicate([&Vehicle](const auto& D) { return D.id == Vehicle.id; });
+                if (!bPrimary) continue;
+                OpenNativeVehicleDetails(Vehicle.id, Vehicle.vehicle_type, Vehicle.owner);
+                break;
             }
             return;
         }

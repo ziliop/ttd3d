@@ -1131,6 +1131,14 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         }
     }
 
+    // Always drain the single request slot, including after a window closes or switches vehicles.
+    UpdateNativeVehicleServiceSelection();
+    Ttd3dBridge::VehicleServiceRecord ServiceResponse{};
+    TtdNativeVehicleService::FTarget ServiceTarget;
+    int32 ServiceSequence = 0;
+    if (NativeOpenTTDClient->TryConsumeVehicleService(ServiceResponse, ServiceTarget, ServiceSequence))
+        NativeVehicleService.Accept(ServiceTarget, ServiceSequence, ServiceResponse, FPlatformTime::Seconds());
+
     if (!bNativeTownDetailPending && NativeTownDetailRequestedId != UINT32_MAX &&
         !NativeOpenTTDClient->HasOutstandingRequest())
         bNativeTownDetailPending = NativeOpenTTDClient->RequestTownDetail(NativeTownDetailRequestedId);
@@ -1562,7 +1570,21 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             if (bMatchedRequest && bMatchingNormalCorrection && CommandResult.bSucceeded)
                 NativeFastForwardReleaseFence.AcknowledgeNormalSpeed();
         }
-        if (CommandResult.Kind == Ttd3dBridge::RequestKind::ConfirmedQuit)
+        if (CommandResult.Kind == Ttd3dBridge::RequestKind::ChangeServiceInterval)
+        {
+            if (NativeVehicleService.CompleteChange(CommandResult.ServiceTarget, CommandResult.Sequence))
+            {
+                if (CommandResult.bSucceeded)
+                {
+                    SetToast(TEXT("OpenTTD updated the vehicle service interval."));
+                }
+                else
+                {
+                    SetToast(TtdNativeVehicleService::RejectionText(CommandResult.ErrorMessage, CommandResult.ExtraErrorMessage));
+                }
+            }
+        }
+        else if (CommandResult.Kind == Ttd3dBridge::RequestKind::ConfirmedQuit)
         {
             if (!CommandResult.bSucceeded)
             {
@@ -2147,6 +2169,12 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         }
     }
 
+    if (NativeVehicleService.ChangeSequence != 0 && !NativeOpenTTDClient->HasOutstandingRequest())
+    {
+        NativeVehicleService.CompleteChange(NativeVehicleService.Selected.Target, NativeVehicleService.ChangeSequence);
+        SetToast(TEXT("Vehicle service update could not be confirmed. Refreshing from OpenTTD."));
+    }
+
     Ttd3dBridge::RequestKind TimedOutKind = Ttd3dBridge::RequestKind::None;
     int32 TimedOutSequence = 0;
     uint32 TimedOutServerEpoch = 0;
@@ -2646,7 +2674,20 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         bNativeAuthorityOverviewRefreshPending = true;
     }
 
+    // A fleet deletion, new map or company change can arrive in the snapshot above.
+    // Recheck before a queued write is allowed to acquire the native slot.
+    UpdateNativeVehicleServiceSelection();
     if (DispatchPendingNativeAction(DeltaTime)) return;
+
+    const auto& SelectedService = NativeVehicleService.Selected.Target;
+    if (SelectedService.IsValid() && !NativeVehicleService.Busy() &&
+        !NativeOpenTTDClient->HasOutstandingRequest() && FPlatformTime::Seconds() >= NativeVehicleService.RefreshAt &&
+        VehicleServiceTarget(SelectedService.VehicleId) == SelectedService &&
+        NativeOpenTTDClient->RequestVehicleService(SelectedService))
+    {
+        NativeVehicleService.QuerySequence = NativeOpenTTDClient->GetOutstandingSequence();
+        return;
+    }
 
     NativeRequestIntervalSeconds += DeltaTime;
 
@@ -3909,6 +3950,7 @@ bool ATtdGameWorldActor::RequestNativeAutoReplaceCandidates(uint16 FromEngineId)
 
 void ATtdGameWorldActor::ResetNativeTownIndustryDetailCache()
 {
+    NativeVehicleService.Select({});
     NativeTownAuthorityZoneTownId = UINT32_MAX;
     NativeTownCatchmentTownId = UINT32_MAX;
     NativeMapOverviewAuthorityTownId = UINT32_MAX;
@@ -4012,6 +4054,107 @@ bool ATtdGameWorldActor::SetNativeSignPresentation(uint8 DisplayOptions, uint8 F
         { return NativeOpenTTDClient && NativeOpenTTDClient->RequestNativeSignPresentation(
             DisplayOptions, FacilityOptions, ExpectedMapGeneration); },
         TEXT("Updated OpenTTD sign display options."), TEXT("OpenTTD could not update sign display options."));
+}
+
+TtdNativeVehicleService::FTarget ATtdGameWorldActor::VehicleServiceTarget(uint32 VehicleId) const
+{
+    if (VehicleId == UINT32_MAX || !IsNativeOpenTTDViewActive() || NativeOpenTTDSnapshot.NativeGameMode != 1 ||
+        !NativeOpenTTDSnapshot.MapGeneration || !NativeSessionEpoch || NativeSessionEpoch != GetNativeOpenTTDServerEpoch())
+        return {};
+    return {VehicleId, NativeOpenTTDSnapshot.MapGeneration, NativeSessionEpoch, NativeOpenTTDSnapshot.LocalCompany};
+}
+
+void ATtdGameWorldActor::UpdateNativeVehicleServiceSelection()
+{
+    auto* PC = Cast<ATtdPlayerController>(GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr);
+    if (!PC || !IsNativeOpenTTDViewActive())
+    {
+        NativeVehicleService.Select({});
+        return;
+    }
+    const auto& Snapshot = NativeOpenTTDSnapshot;
+    const uint32 Epoch = GetNativeOpenTTDServerEpoch();
+    const uint32 Serial = GetNativeFleetSnapshotSerial();
+    const bool bReset = (ServiceMapGeneration && ServiceMapGeneration != Snapshot.MapGeneration) ||
+        (ServiceServerEpoch && ServiceServerEpoch != Epoch);
+    const bool bCompleteFleet = bHasNativeFleetSnapshot && Serial && Serial != ServiceFleetSerial &&
+        !Snapshot.bVehicleDetailsTruncated && !Snapshot.bVehiclesTruncated;
+    ServiceMapGeneration = Snapshot.MapGeneration;
+    ServiceServerEpoch = Epoch;
+    ServiceFleetSerial = Serial;
+    // Region snapshots may omit a distant vehicle. Only a complete fleet can prove it is gone.
+    if (bReset || bCompleteFleet || NativeVehicleService.bMissing)
+    {
+        for (int32* Id : {&PC->OpenTrainId, &PC->OpenRoadVehId, &PC->OpenShipId,
+            &PC->OpenAircraftId, &PC->InspectedForeignServiceId})
+        {
+            if (*Id < 0) continue;
+            const uint32 VehicleId = static_cast<uint32>(*Id);
+            if (bReset || (NativeVehicleService.bMissing && NativeVehicleService.Selected.Target.VehicleId == VehicleId))
+            {
+                *Id = -1;
+                continue;
+            }
+            if (!bCompleteFleet) continue;
+            const auto* Vehicle = Snapshot.Vehicles.FindByPredicate([VehicleId](const auto& V) { return V.id == VehicleId; });
+            const bool bOwned = Vehicle && Snapshot.bCompanyValid && Vehicle->owner == Snapshot.LocalCompany;
+            const bool bExpectOwned = Id != &PC->InspectedForeignServiceId;
+            if (!Vehicle || bOwned != bExpectOwned ||
+                !Snapshot.VehicleDetails.ContainsByPredicate([VehicleId](const auto& D) { return D.id == VehicleId; }))
+                *Id = -1;
+        }
+    }
+
+    int32 Selected = -1;
+    if (PC->IsNativeOpenTTDViewportMode() && Snapshot.NativeGameMode == 1)
+    {
+        if (Snapshot.bCompanyValid)
+        {
+            // The ship and train panels share the train fleet visibility switch.
+            if (PC->bShowTrainListWindow) Selected = PC->OpenTrainId >= 0 ? PC->OpenTrainId : PC->OpenShipId;
+            if (PC->bShowRoadVehListWindow && PC->OpenRoadVehId >= 0) Selected = PC->OpenRoadVehId;
+            if (PC->bShowAircraftListWindow && PC->OpenAircraftId >= 0) Selected = PC->OpenAircraftId;
+        }
+        if (Selected >= 0) PC->InspectedForeignServiceId = -1;
+        else Selected = PC->InspectedForeignServiceId;
+    }
+    NativeVehicleService.Select(VehicleServiceTarget(Selected < 0 ? UINT32_MAX : static_cast<uint32>(Selected)));
+}
+
+const TtdNativeVehicleService::FState* ATtdGameWorldActor::GetNativeVehicleService(uint32 VehicleId) const
+{
+    const auto Target = VehicleServiceTarget(VehicleId);
+    return Target.IsValid() && Target == NativeVehicleService.Selected.Target ? &NativeVehicleService : nullptr;
+}
+
+bool ATtdGameWorldActor::RequestNativeVehicleServiceChange(const TtdNativeVehicleService::FSelection& Selection,
+    TtdNativeVehicleService::EAction Action, bool bControl)
+{
+    const auto* State = GetNativeVehicleService(Selection.Target.VehicleId);
+    TtdNativeVehicleService::FChange Change;
+    if (!State || State->Selected != Selection || State->Busy() ||
+        !TtdNativeVehicleService::MakeChange(State->Record, Action, bControl, Change)) return false;
+
+    // Capture the selection by value. A later selection (even A -> B -> A) must
+    // never inherit an edit queued behind another native request.
+    auto Submit = [this, Selection, Change]()
+    {
+        const auto* Current = GetNativeVehicleService(Selection.Target.VehicleId);
+        if (!Current || Current->Selected != Selection || !NativeOpenTTDClient ||
+            !NativeOpenTTDClient->RequestVehicleService(Selection.Target, &Change)) return false;
+        NativeVehicleService.bChangeQueued = false;
+        NativeVehicleService.ChangeSequence = NativeOpenTTDClient->GetOutstandingSequence();
+        return true;
+    };
+    auto Cancel = [this, Selection]()
+    {
+        if (NativeVehicleService.Selected == Selection) NativeVehicleService.bChangeQueued = false;
+    };
+    NativeVehicleService.bChangeQueued = true;
+    const bool bAccepted = SubmitOrQueueNativeAction(MoveTemp(Submit), TEXT("Updating service interval."),
+        TEXT("OpenTTD could not accept this vehicle service change."), UINT32_MAX, Cancel);
+    if (!bAccepted) Cancel();
+    return bAccepted;
 }
 
 void ATtdGameWorldActor::SetNativeWaypointCatchment(uint32 WaypointId, bool bVisible)

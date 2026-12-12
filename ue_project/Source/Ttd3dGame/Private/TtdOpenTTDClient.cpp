@@ -23,8 +23,10 @@ FText Ttd3dNativeHostInviteCodeStatusText(uint8 CodeState, const FString& Invite
 	}
 }
 
-uint32 Ttd3dNativeCommandTargetEntityId(Ttd3dBridge::RequestKind Kind, int32 RequestX, uint32 RequestStationId)
+uint32 Ttd3dNativeCommandTargetEntityId(Ttd3dBridge::RequestKind Kind, int32 RequestX,
+	uint32 RequestStationId, uint32 RequestArgument)
 {
+	if (Kind == Ttd3dBridge::RequestKind::ChangeServiceInterval) return RequestArgument;
 	if (Kind == Ttd3dBridge::RequestKind::RenameWaypoint) return RequestStationId;
 	if (Kind != Ttd3dBridge::RequestKind::DoTownAction && Kind != Ttd3dBridge::RequestKind::RenameTown &&
 		Kind != Ttd3dBridge::RequestKind::ExpandTown && Kind != Ttd3dBridge::RequestKind::DeleteTown)
@@ -170,6 +172,7 @@ void FTtdOpenTTDClient::Disconnect()
 	OutstandingSequence = 0;
 	OutstandingKind = Ttd3dBridge::RequestKind::None;
 	TimedOutFastForwardCommand.Reset();
+	OutstandingVehicleService = {};
 	ConnectedServerEpoch = 0;
 	OutstandingSinceSeconds = 0.0;
 	LastServerPresenceCheckSeconds = -1.0;
@@ -1205,6 +1208,36 @@ bool FTtdOpenTTDClient::RequestTownDetail(uint32 TownId)
 	if (TownId > UINT16_MAX) return false;
 	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::QueryTownDetail,
 		static_cast<int32>(TownId), 0, 0);
+}
+
+bool FTtdOpenTTDClient::RequestVehicleService(const TtdNativeVehicleService::FTarget& Target,
+	const TtdNativeVehicleService::FChange* Change)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (!Target.IsValid() || !IsConnected() || Target.ServerEpoch != ConnectedServerEpoch ||
+		OutstandingSequence != 0 || !AcquireRequestMutex()) return false;
+	if (SharedState->map_generation != Target.MapGeneration || SharedState->local_company != Target.Company)
+	{
+		ReleaseRequestMutex();
+		return false;
+	}
+	const auto Kind = Change ? Ttd3dBridge::RequestKind::ChangeServiceInterval : Ttd3dBridge::RequestKind::QueryVehicleService;
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = Change ? Change->Interval : 0;
+	SharedState->request_y = Change ? (Change->bCustom ? 1 : 0) | (Change->bPercent ? 2 : 0) : 0;
+	SharedState->request_argument = Target.VehicleId;
+	SharedState->request_expected_map_generation = Target.MapGeneration;
+	SharedState->request_height = Target.ServerEpoch;
+	SharedState->request_kind = static_cast<uint32>(Kind);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Kind;
+	OutstandingVehicleService = Target;
+	return true;
+#endif
 }
 
 bool FTtdOpenTTDClient::RequestWaypointDetail(uint32 WaypointId, uint32 VehicleOffset,
@@ -2985,7 +3018,8 @@ bool FTtdOpenTTDClient::TryConsumeCommand(FTtdOpenTTDCommandResult& OutResult)
 #if !PLATFORM_WINDOWS
 	return false;
 #else
-	if (SharedState == nullptr || OutstandingSequence == 0 || OutstandingKind == Ttd3dBridge::RequestKind::RegionSnapshot || OutstandingKind == Ttd3dBridge::RequestKind::FleetSnapshot)
+	if (SharedState == nullptr || OutstandingSequence == 0 || OutstandingKind == Ttd3dBridge::RequestKind::QueryVehicleService ||
+		OutstandingKind == Ttd3dBridge::RequestKind::RegionSnapshot || OutstandingKind == Ttd3dBridge::RequestKind::FleetSnapshot)
 	{
 		return false;
 	}
@@ -2997,6 +3031,7 @@ bool FTtdOpenTTDClient::TryConsumeCommand(FTtdOpenTTDCommandResult& OutResult)
 		if (Ttd3dNativeCommandShouldExpire(OutstandingKind,
 			FPlatformTime::Seconds() - OutstandingSinceSeconds, false)) {
 			TimedOutFastForwardCommand.Record(OutstandingKind, OutstandingSequence, ConnectedServerEpoch);
+			OutstandingVehicleService = {};
 			OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None;
 			OutstandingSinceSeconds = 0.0; ReleaseRequestMutex();
 		}
@@ -3006,6 +3041,18 @@ bool FTtdOpenTTDClient::TryConsumeCommand(FTtdOpenTTDCommandResult& OutResult)
 	OutResult.bSucceeded = SharedState->command_result != 0;
 	OutResult.Sequence = OutstandingSequence;
 	OutResult.Kind = OutstandingKind;
+	if (OutstandingKind == Ttd3dBridge::RequestKind::ChangeServiceInterval)
+	{
+		OutResult.ServiceTarget = OutstandingVehicleService;
+		OutResult.VehicleId = Ttd3dNativeCommandTargetEntityId(OutstandingKind, SharedState->request_x,
+			SharedState->request_station_id, SharedState->request_argument);
+		OutResult.TargetEntityId = OutResult.VehicleId;
+		OutResult.MapGeneration = OutstandingVehicleService.MapGeneration;
+		if (OutResult.VehicleId != OutstandingVehicleService.VehicleId ||
+			SharedState->map_generation != OutstandingVehicleService.MapGeneration ||
+			SharedState->local_company != OutstandingVehicleService.Company)
+			OutResult.ServiceTarget = {};
+	}
 	if (OutstandingKind == Ttd3dBridge::RequestKind::PlaceMapSign || OutstandingKind == Ttd3dBridge::RequestKind::RenameMapSign)
 	{
 		OutResult.MapGeneration = SharedState->map_generation;
@@ -3069,6 +3116,7 @@ bool FTtdOpenTTDClient::TryConsumeCommand(FTtdOpenTTDCommandResult& OutResult)
 	}
 	OutstandingSequence = 0;
 	OutstandingKind = Ttd3dBridge::RequestKind::None;
+	OutstandingVehicleService = {};
 	ReleaseRequestMutex();
 	return true;
 #endif
@@ -3298,6 +3346,43 @@ bool FTtdOpenTTDClient::TryConsumeWaypointDetail(Ttd3dBridge::WaypointDetailReco
 		FMemory::Memcpy(OutVehicles.GetData(), SharedState->waypoint_vehicles,
 			SharedState->waypoint_vehicle_count * sizeof(Ttd3dBridge::VehicleRecord));
 	OutstandingSequence = 0; OutstandingKind = Ttd3dBridge::RequestKind::None; ReleaseRequestMutex();
+	return true;
+#endif
+}
+
+bool FTtdOpenTTDClient::TryConsumeVehicleService(Ttd3dBridge::VehicleServiceRecord& OutRecord,
+	TtdNativeVehicleService::FTarget& OutTarget, int32& OutSequence)
+{
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (!OutstandingSequence || OutstandingKind != Ttd3dBridge::RequestKind::QueryVehicleService) return false;
+	if (!IsConnected()) { Disconnect(); return false; }
+	const int32 Sequence = std::atomic_ref<int32>(SharedState->response_sequence).load(std::memory_order_acquire);
+	if (Sequence != OutstandingSequence && FPlatformTime::Seconds() - OutstandingSinceSeconds <= 5.0) return false;
+
+	OutTarget = OutstandingVehicleService;
+	OutSequence = OutstandingSequence;
+	OutRecord = {};
+	if (Sequence == OutstandingSequence &&
+		SharedState->status == static_cast<uint32>(Ttd3dBridge::Status::VehicleServiceReady) &&
+		SharedState->request_argument == OutTarget.VehicleId &&
+		SharedState->map_generation == OutTarget.MapGeneration && SharedState->local_company == OutTarget.Company &&
+		ConnectedServerEpoch == OutTarget.ServerEpoch)
+	{
+		// A canonical empty reply means the target is gone. Timeouts and stale
+		// contexts leave a zeroed record so the actor can retry without closing.
+		if (SharedState->command_result != 0)
+			OutRecord = SharedState->vehicle_service;
+		else if (SharedState->command_error == Ttd3dBridge::INVALID_REQUEST &&
+			!SharedState->vehicle_service.valid && SharedState->vehicle_service.vehicle_id == UINT32_MAX)
+			OutRecord.vehicle_id = UINT32_MAX;
+	}
+	OutstandingSequence = 0;
+	OutstandingKind = Ttd3dBridge::RequestKind::None;
+	OutstandingSinceSeconds = 0.0;
+	OutstandingVehicleService = {};
+	ReleaseRequestMutex();
 	return true;
 #endif
 }

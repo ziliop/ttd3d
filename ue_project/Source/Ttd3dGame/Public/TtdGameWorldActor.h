@@ -589,6 +589,9 @@ public:
     void SetNativeWaypointCatchment(uint32 WaypointId, bool bVisible);
     bool IsNativeWaypointCatchmentVisible(uint32 WaypointId) const { return NativeWaypointCatchmentId == WaypointId; }
     bool RequestNativeIndustryDetail(uint32 IndustryId, bool bForceRefresh = false);
+    const TtdNativeVehicleService::FState* GetNativeVehicleService(uint32 VehicleId) const;
+    bool RequestNativeVehicleServiceChange(const TtdNativeVehicleService::FSelection& Selection,
+        TtdNativeVehicleService::EAction Action, bool bControl);
     bool RequestNativeTownAction(uint32 TownId, uint8 Action, bool bQuoteOnly = false);
     bool RequestNativeTownRename(uint32 TownId, const FString& Name);
     bool RequestNativeTownExpansion(uint32 TownId, uint8 Mode);
@@ -798,6 +801,12 @@ private:
     uint32 NativeTownDetailRequestedId = UINT32_MAX;
     bool bNativeTownDetailPending = false;
     TMap<uint32, FString> NativeTownRenamePendingNames;
+    uint32 ServiceMapGeneration = 0;
+    uint32 ServiceServerEpoch = 0;
+    uint32 ServiceFleetSerial = 0;
+    void UpdateNativeVehicleServiceSelection();
+    TtdNativeVehicleService::FState NativeVehicleService;
+    TtdNativeVehicleService::FTarget VehicleServiceTarget(uint32 VehicleId) const;
     TSet<uint32> NativeTownRenameAwaitingReadbackIds;
     Ttd3dBridge::IndustryDetailRecord NativeIndustryDetail{};
     uint32 NativeIndustryDetailId = UINT32_MAX;

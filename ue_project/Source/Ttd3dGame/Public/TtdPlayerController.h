@@ -191,6 +191,8 @@ public:
     int32 OpenTrainId = -1;
     int32 OpenShipId = -1;
     int32 OpenAircraftId = -1;
+    int32 InspectedForeignServiceId = -1;
+    void OpenNativeVehicleDetails(uint32 VehicleId, uint8 VehicleType, uint8 VehicleOwner);
     int32 SelectedNativeWagonId = -1;
     int32 SelectedNativeDestinationVehicleId = -1;
     int32 SelectedNativeOrderIndex = 0;

@@ -4,11 +4,12 @@
 
 #include "ttd3d_bridge_protocol.h"
 #include "TtdNativeCommandTimeout.h"
+#include "TtdNativeVehicleServiceState.h"
 
 /** Format OpenTTD's host invite-code lifecycle for the multiplayer HUD. */
 FText Ttd3dNativeHostInviteCodeStatusText(uint8 CodeState, const FString& InviteCode);
 uint32 Ttd3dNativeCommandTargetEntityId(Ttd3dBridge::RequestKind Kind, int32 RequestX,
-	uint32 RequestStationId = UINT32_MAX);
+	uint32 RequestStationId = UINT32_MAX, uint32 RequestArgument = UINT32_MAX);
 
 struct FTtdOpenTTDNewGameOptions
 {
@@ -195,6 +196,7 @@ struct FTtdOpenTTDCommandResult
 	uint32 VehicleId = UINT32_MAX;
 	uint32 TargetEntityId = UINT32_MAX;
 	uint32 MapGeneration = 0;
+	TtdNativeVehicleService::FTarget ServiceTarget;
 	uint32 MapSignRevision = 0;
 	uint8 ActionIndex = UINT8_MAX;
 	uint8 ScriptKind = 0;
@@ -389,6 +391,8 @@ public:
 	bool RequestRenameWaypoint(uint32 WaypointId, const FString& Name, uint32 ExpectedMapGeneration);
 	bool RequestNativeSignPresentation(uint8 DisplayOptions, uint8 FacilityOptions, uint32 ExpectedMapGeneration);
 	bool RequestIndustryDetail(uint32 IndustryId);
+	bool RequestVehicleService(const TtdNativeVehicleService::FTarget& Target,
+		const TtdNativeVehicleService::FChange* Change = nullptr);
 	bool RequestDoTownAction(uint32 TownId, uint8 Action, bool bQuoteOnly = false);
 	bool RequestRenameTown(uint32 TownId, const FString& Name);
 	bool RequestExpandTown(uint32 TownId, uint8 Mode);
@@ -458,6 +462,8 @@ public:
 		uint32& OutVehicleTotalCount, uint32& OutVehicleOffset, uint32& OutVehicleRevision,
 		TArray<Ttd3dBridge::VehicleRecord>& OutVehicles);
 	bool TryConsumeIndustryDetail(Ttd3dBridge::IndustryDetailRecord& OutDetail);
+	bool TryConsumeVehicleService(Ttd3dBridge::VehicleServiceRecord& OutRecord,
+		TtdNativeVehicleService::FTarget& OutTarget, int32& OutSequence);
 	bool TryConsumeObjectSpecs(uint32& OutRegisteredCount, uint32& OutAvailableCount, uint32& OutOffset,
 		bool& bOutTruncated, TArray<Ttd3dBridge::ObjectSpecRecord>& OutSpecs);
 	bool TryConsumeNewGRFCatalog(uint8& OutKind, uint32& OutTotalCount, uint32& OutOffset,
@@ -504,4 +510,5 @@ private:
 	FTtdNativeCommandTimeoutEvent TimedOutFastForwardCommand;
 	uint32 MultiplayerServerSearchGeneration = 0;
 	uint32 OutstandingTownCatchmentId = UINT32_MAX;
+	TtdNativeVehicleService::FTarget OutstandingVehicleService;
 };

@@ -194,6 +194,7 @@ private:
     TSharedRef<SWidget> BuildNativeRoadTypePicker();
     TSharedRef<SWidget> BuildNativeAircraftOrdersWidget();
     TSharedRef<SWidget> BuildNativeBulkTimetableControls(uint8 VehicleType);
+    TSharedRef<SWidget> BuildNativeVehicleServiceControls(TFunction<int32()> SelectedVehicleId);
     TSharedRef<SWidget> BuildNativeCloneControls(TFunction<int32()> SelectedVehicleId);
     TSharedRef<SWidget> BuildNativeReplaceControls(TFunction<int32()> SelectedVehicleId);
     TSharedRef<SWidget> BuildNativeNewGameSettingsWidget();

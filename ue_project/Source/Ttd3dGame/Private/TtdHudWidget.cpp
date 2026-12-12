@@ -2828,6 +2828,7 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
                         if (Rows.IsValidIndex(Page * 128 + RowIndex))
                         {
                             const auto& V = Rows[Page * 128 + RowIndex];
+                            PC->InspectedForeignServiceId = -1;
                             if (VehicleType == 0)
                             {
                                 PC->OpenShipId = -1;
@@ -4107,6 +4108,38 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
             SNew(SVerticalBox)
             + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)
             [ BuildNativeGameMenuButton() ]
+            + SVerticalBox::Slot().AutoHeight()
+            [
+                SNew(SHorizontalBox)
+                .Visibility_Lambda([this]()
+                {
+                    const auto* PC = OwnerController.Get();
+                    return PC && PC->InspectedForeignServiceId >= 0 ? GetNativeHudVisibility() : EVisibility::Collapsed;
+                })
+                + SHorizontalBox::Slot().FillWidth(1.0f)
+                [
+                    SNew(STextBlock).AutoWrapText(true).Text_Lambda([this]()
+                    {
+                        const auto* PC = OwnerController.Get();
+                        const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                        const auto* State = WA ? WA->GetNativeVehicleService(PC->InspectedForeignServiceId) : nullptr;
+                        if (State && State->Record.valid)
+                            return FText::FromString(UTF8_TO_TCHAR(State->Record.display_label));
+                        return State && State->RefreshAt > 0.0
+                            ? NSLOCTEXT("TtdService", "Unavailable", "Service details unavailable")
+                            : NSLOCTEXT("TtdService", "Loading", "Reading service details...");
+                    })
+                ]
+                + SHorizontalBox::Slot().AutoWidth()
+                [
+                    SNew(SButton).OnClicked_Lambda([this]()
+                    {
+                        if (auto* PC = OwnerController.Get()) PC->InspectedForeignServiceId = -1;
+                        return FReply::Handled();
+                    })
+                    [ SNew(STextBlock).Text(NSLOCTEXT("TtdService", "Close", "Close")) ]
+                ]
+            ]
             + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)
             [
                 SNew(SButton)
@@ -4284,6 +4317,8 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
                         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenTrainId >= 0) WA->RequestNativeRenameVehicle(static_cast<uint32>(PC->OpenTrainId), FString()); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Reset"))) ] ]
                     ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                    [ BuildNativeVehicleServiceControls([this]() { const auto* PC = OwnerController.Get(); return PC ? PC->OpenTrainId : -1; }) ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
                     [ BuildNativeCloneControls([this]() { const auto* PC = OwnerController.Get(); return PC ? PC->OpenTrainId : -1; }) ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
                     [ BuildNativeReplaceControls([this]() { const auto* PC = OwnerController.Get(); return PC ? PC->OpenTrainId : -1; }) ]
@@ -4344,6 +4379,8 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
                         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenShipId < 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenShipId); }); return D && (D->state_flags & 0x10); }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenShipId >= 0) WA->RequestNativeSellShip(static_cast<uint32>(PC->OpenShipId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Sell in depot"))) ] ]
                     ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                    [ BuildNativeVehicleServiceControls([this]() { const auto* PC = OwnerController.Get(); return PC ? PC->OpenShipId : -1; }) ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
                     [ BuildNativeCloneControls([this]() { const auto* PC = OwnerController.Get(); return PC ? PC->OpenShipId : -1; }) ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
                     [ BuildNativeReplaceControls([this]() { const auto* PC = OwnerController.Get(); return PC ? PC->OpenShipId : -1; }) ]
@@ -4398,6 +4435,8 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
                         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ make_tool_btn(TEXT("Add stop order"), ETtdToolMode::PickRoadOrder) ]
                         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenRoadVehId < 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenRoadVehId); }); return D && (D->state_flags & 0x10); }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenRoadVehId >= 0) WA->RequestNativeSellRoadVehicle(static_cast<uint32>(PC->OpenRoadVehId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Sell in depot"))) ] ]
                     ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                    [ BuildNativeVehicleServiceControls([this]() { const auto* PC = OwnerController.Get(); return PC ? PC->OpenRoadVehId : -1; }) ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
                     [ BuildNativeCloneControls([this]() { const auto* PC = OwnerController.Get(); return PC ? PC->OpenRoadVehId : -1; }) ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
@@ -4863,7 +4902,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeAircraftOverlay()
         FleetRows->AddSlot().AutoHeight().Padding(0.0f, 1.0f)
         [ SNew(SButton)
             .Visibility_Lambda([this, Row]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return PC && WA && PC->bShowAircraftListWindow && GetNativeFleetFilteredRows(3).IsValidIndex(AircraftFleetPage * 128 + Row) ? EVisibility::Visible : EVisibility::Collapsed; })
-            .OnClicked_Lambda([this, Row]() -> FReply { auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr; if (PC && WA) { const auto& Rows = GetNativeFleetFilteredRows(3); const int32 Index = AircraftFleetPage * 128 + Row; if (Rows.IsValidIndex(Index)) { const auto& V = Rows[Index]; PC->OpenTrainId = -1; PC->OpenRoadVehId = -1; PC->OpenShipId = -1; PC->OpenAircraftId = static_cast<int32>(V.id); PC->SelectedNativeOrderIndex = 0; NativeAircraftOrderPage = 0; PC->JumpCameraToTile({static_cast<int32>(V.x / Ttd3dBridge::WORLD_UNITS_PER_TILE), static_cast<int32>(V.y / Ttd3dBridge::WORLD_UNITS_PER_TILE), 0}); } } return FReply::Handled(); })
+            .OnClicked_Lambda([this, Row]() -> FReply { auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr; if (PC && WA) { const auto& Rows = GetNativeFleetFilteredRows(3); const int32 Index = AircraftFleetPage * 128 + Row; if (Rows.IsValidIndex(Index)) { const auto& V = Rows[Index]; PC->OpenNativeVehicleDetails(V.id, 3, V.owner); PC->SelectedNativeOrderIndex = 0; NativeAircraftOrderPage = 0; PC->JumpCameraToTile({static_cast<int32>(V.x / Ttd3dBridge::WORLD_UNITS_PER_TILE), static_cast<int32>(V.y / Ttd3dBridge::WORLD_UNITS_PER_TILE), 0}); } } return FReply::Handled(); })
             [ SNew(STextBlock).Text_Lambda([this, Row]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!WA) return FText::GetEmpty(); const auto& Rows = GetNativeFleetFilteredRows(3); const int32 Index = AircraftFleetPage * 128 + Row; if (!Rows.IsValidIndex(Index)) return FText::GetEmpty(); const auto& V = Rows[Index]; return FText::FromString(FString::Printf(TEXT("Aircraft #%u | Engine %u | %u km/h"), V.id, V.engine_id, V.speed)); }) ]
         ];
     }
@@ -4894,6 +4933,8 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeAircraftOverlay()
                     + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)[ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowAircraftListWindow = false; return FReply::Handled(); })[ SNew(STextBlock).Text(FText::FromString(TEXT("Close"))) ] ]
                 ]
                 + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                [ BuildNativeVehicleServiceControls([this]() { const auto* PC = OwnerController.Get(); return PC ? PC->OpenAircraftId : -1; }) ]
+                + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
                 [ BuildNativeCloneControls([this]() { const auto* PC = OwnerController.Get(); return PC ? PC->OpenAircraftId : -1; }) ]
                 + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
                 [ BuildNativeReplaceControls([this]() { const auto* PC = OwnerController.Get(); return PC ? PC->OpenAircraftId : -1; }) ]
@@ -4914,6 +4955,107 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeAircraftOverlay()
                 + SVerticalBox::Slot().AutoHeight()[ BuildNativeRefitWidget(3) ]
                 + SVerticalBox::Slot().AutoHeight().MaxHeight(260.0f)[ SNew(SScrollBox) + SScrollBox::Slot()[ FleetRows ] ]
             ] ];
+}
+
+TSharedRef<SWidget> STtdHudWidget::BuildNativeVehicleServiceControls(TFunction<int32()> SelectedVehicleId)
+{
+    using namespace TtdNativeVehicleService;
+    const auto GetId = MakeShared<TFunction<int32()>>(MoveTemp(SelectedVehicleId));
+    const auto GetState = [this, GetId]() -> const TtdNativeVehicleService::FState*
+    {
+        const int32 Id = (*GetId)();
+        const auto* PC = OwnerController.Get();
+        const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+        return WA && Id >= 0 ? WA->GetNativeVehicleService(static_cast<uint32>(Id)) : nullptr;
+    };
+    const auto CanChange = [GetState](EAction Action)
+    {
+        const auto* State = GetState();
+        FChange Proposal;
+        return State && !State->Busy() && MakeChange(State->Record, Action, false, Proposal);
+    };
+    const auto MakeStepButton = [this, GetState, CanChange](EAction Action, const TCHAR* Label)
+    {
+        return SNew(SButton)
+            .IsEnabled_Lambda([CanChange, Action]() { return CanChange(Action); })
+            .ToolTipText(NSLOCTEXT("TtdService", "Step", "Hold Ctrl for a smaller step"))
+            .OnClicked_Lambda([this, GetState, Action]()
+            {
+                const auto* State = GetState();
+                auto* PC = OwnerController.Get();
+                if (auto* WA = PC ? PC->GetWorldActor() : nullptr; WA && State)
+                    WA->RequestNativeVehicleServiceChange(State->Selected, Action,
+                        FSlateApplication::Get().GetModifierKeys().IsControlDown());
+                return FReply::Handled();
+            })
+            [ SNew(STextBlock).Text(FText::FromString(Label)) ];
+    };
+
+    TSharedPtr<SComboButton> Combo;
+    const auto WeakCombo = MakeShared<TWeakPtr<SComboButton>>();
+    const auto Controls = SNew(SVerticalBox)
+        .Visibility_Lambda([GetState]() { return GetState() ? EVisibility::Visible : EVisibility::Collapsed; })
+        + SVerticalBox::Slot().AutoHeight()
+        [
+            SNew(STextBlock).AutoWrapText(true).Text_Lambda([GetState]()
+            {
+                const auto* State = GetState();
+                if (!State) return FText::GetEmpty();
+                if (!State->Record.valid) return State->RefreshAt > 0.0
+                    ? NSLOCTEXT("TtdService", "Unavailable", "Service details unavailable")
+                    : NSLOCTEXT("TtdService", "Loading", "Reading service details...");
+                return State->Record.display_label[0] ? FText::FromString(UTF8_TO_TCHAR(State->Record.display_label))
+                    : FText::Format(NSLOCTEXT("TtdService", "Interval", "Service interval {0}"), FText::AsNumber(State->Record.interval));
+            })
+        ]
+        + SVerticalBox::Slot().AutoHeight()
+        [
+            SNew(SHorizontalBox)
+            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ MakeStepButton(EAction::Decrease, TEXT("-")) ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ MakeStepButton(EAction::Increase, TEXT("+")) ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+            [
+                SAssignNew(Combo, SComboButton)
+                .IsEnabled_Lambda([CanChange]() { return CanChange(EAction::Default); })
+                .ButtonContent()
+                [
+                    SNew(STextBlock).Text_Lambda([GetState]()
+                    {
+                        const auto* State = GetState();
+                        return State && State->Record.valid
+                            ? FText::FromString(UTF8_TO_TCHAR(State->Record.mode_labels[ModeIndex(State->Record)]))
+                            : FText::GetEmpty();
+                    })
+                ]
+                .OnGetMenuContent_Lambda([this, GetState, WeakCombo]() -> TSharedRef<SWidget>
+                {
+                    const auto* State = GetState();
+                    TSharedRef<SVerticalBox> Choices = SNew(SVerticalBox);
+                    if (!State || !State->Record.valid) return Choices;
+                    const TtdNativeVehicleService::FSelection Selection = State->Selected;
+                    for (uint8 Index = 0; Index < 3; ++Index)
+                    {
+                        const auto Action = static_cast<EAction>(Index);
+                        Choices->AddSlot().AutoHeight()
+                        [
+                            SNew(SButton).HAlign(HAlign_Left)
+                            .OnClicked_Lambda([this, Selection, Action, WeakCombo]()
+                            {
+                                if (auto* PC = OwnerController.Get())
+                                    if (auto* WA = PC->GetWorldActor())
+                                        WA->RequestNativeVehicleServiceChange(Selection, Action, false);
+                                if (const auto Dropdown = WeakCombo->Pin()) Dropdown->SetIsOpen(false);
+                                return FReply::Handled();
+                            })
+                            [ SNew(STextBlock).Text(FText::FromString(UTF8_TO_TCHAR(State->Record.mode_labels[Index]))) ]
+                        ];
+                    }
+                    return Choices;
+                })
+            ]
+        ];
+    *WeakCombo = Combo;
+    return Controls;
 }
 
 TSharedRef<SWidget> STtdHudWidget::BuildNativeCloneControls(TFunction<int32()> SelectedVehicleId)
