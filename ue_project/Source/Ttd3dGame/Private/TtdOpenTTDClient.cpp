@@ -2931,7 +2931,9 @@ bool FTtdOpenTTDClient::TryConsumeScenarioPreview(FTtdOpenTTDScenarioPreview& Ou
 
 	const int32 ResponseSequence = std::atomic_ref<int32>(SharedState->response_sequence).load(std::memory_order_acquire);
 	const bool bResponseMatches = ResponseSequence == OutstandingSequence;
-	const bool bStatusOk = SharedState->status == static_cast<uint32>(Ttd3dBridge::Status::ScenarioPreviewReady);
+	// Do not read shared status or payload until the response sequence matches.
+	const bool bStatusOk = bResponseMatches &&
+		SharedState->status == static_cast<uint32>(Ttd3dBridge::Status::ScenarioPreviewReady);
 	const char* ErrorEnd = bResponseMatches
 		? static_cast<const char*>(std::memchr(SharedState->scenario_preview_error, '\0', sizeof(SharedState->scenario_preview_error)))
 		: nullptr;

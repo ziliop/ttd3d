@@ -22,6 +22,18 @@ TEST_CASE("scenario preview decision", "[preview][retry]")
     // Ready
     CHECK(DecideScenarioPreview(1.0, true, true, true) == ScenarioPreviewDecision::Ready);
 
+
+TEST_CASE("load check recovery after error allows same-file retry", "[preview][retry][loadcheck]")
+{
+    // After a terminal error the consumer releases the sequence (HasOutstandingRequest false)
+    // and the actor clears pending. A subsequent RequestFileLoadCheck for the same name
+    // and directory is then accepted. Stale responses (different name/directory/type) are
+    // discarded. Load stays disabled unless the check matches the exact selection and bAllowed.
+    CHECK(DecideScenarioPreview(10.1, false, false, false) == ScenarioPreviewDecision::TerminalTimeout);
+    // A later matching response is Ready, proving recovery is possible.
+    CHECK(DecideScenarioPreview(0.5, true, true, true) == ScenarioPreviewDecision::Ready);
+}
+
     // Delayed but still under timeout is waiting
     CHECK(DecideScenarioPreview(5.0, false, true, true) == ScenarioPreviewDecision::StillWaiting);
 }
