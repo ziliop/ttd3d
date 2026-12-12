@@ -14,6 +14,7 @@
 #include "TtdCameraPawn.h"
 #include "TtdGameWorldActor.h"
 #include "TtdNativeHudVisibility.h"
+#include "TtdNativeFleetRows.h"
 #include "TtdPlayerController.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SCheckBox.h"
@@ -2727,7 +2728,11 @@ void STtdHudWidget::RefreshNativeFleetFilterCache() const
     auto CopyFiltered = [&MatchesGroup, &DetailsById, this](uint8 VehicleType, const TArray<Ttd3dBridge::VehicleRecord>& Source, TArray<Ttd3dBridge::VehicleRecord>& Target)
     {
         Target.Reset();
-        for (const auto& Vehicle : Source) if (MatchesGroup(Vehicle.group_id)) Target.Add(Vehicle);
+        for (const auto& Vehicle : Source)
+        {
+            const auto* Detail = DetailsById.Find(Vehicle.id);
+            if (TtdNativeFleetRows::Include(Vehicle, Detail ? *Detail : nullptr) && MatchesGroup(Vehicle.group_id)) Target.Add(Vehicle);
+        }
         const int32 SortMode = NativeFleetSortModes[VehicleType];
         constexpr int32 SortFieldCount = static_cast<int32>(ttd3d::presentation::NativeFleetSortField::Count);
         const auto SortField = static_cast<ttd3d::presentation::NativeFleetSortField>(SortMode % SortFieldCount);
@@ -4921,7 +4926,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeAircraftOverlay()
         + SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Center).Padding(FMargin(18.0f, 0.0f, 0.0f, 0.0f))
         [ SNew(SBorder).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->IsNativeOpenTTDViewActive() && TtdNativeHudVisibility::HasCompanyPresentation(WA->GetNativeOpenTTDSnapshot().NativeGameMode, WA->GetNativeOpenTTDSnapshot().bCompanyValid) && PC->bShowAircraftListWindow ? EVisibility::Visible : EVisibility::Collapsed; }).BorderImage(FCoreStyle::Get().GetBrush("White")).BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.96f)).Padding(10.0f)
             [ SNew(SVerticalBox)
-                + SVerticalBox::Slot().AutoHeight()[ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!WA) return FText::GetEmpty(); const int32 Count = GetNativeFleetFilteredRows(3).Num(); return FText::FromString(FString::Printf(TEXT("Aircraft %d-%d of %d%s"), Count == 0 ? 0 : AircraftFleetPage * 128 + 1, FMath::Min((AircraftFleetPage + 1) * 128, Count), Count, PC && PC->bNativeFleetGroupFilter ? (PC->bNativeFleetIncludeSubgroups ? TEXT(" (group and descendants)") : TEXT(" (group filtered)")) : TEXT(""))); }) ]
+                + SVerticalBox::Slot().AutoHeight()[ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!WA) return FText::GetEmpty(); const int32 Count = GetNativeFleetFilteredRows(3).Num(); return FText::FromString(FString::Printf(TEXT("Aircraft %d-%d of %d%s%s"), Count == 0 ? 0 : AircraftFleetPage * 128 + 1, FMath::Min((AircraftFleetPage + 1) * 128, Count), Count, PC && PC->bNativeFleetGroupFilter ? (PC->bNativeFleetIncludeSubgroups ? TEXT(" (group and descendants)") : TEXT(" (group filtered)")) : TEXT(""), (WA->GetNativeOpenTTDSnapshot().bVehiclesTruncated || WA->GetNativeOpenTTDSnapshot().bVehicleDetailsTruncated) ? TEXT(" (fleet snapshot incomplete)") : TEXT(""))); }) ]
                 + SVerticalBox::Slot().AutoHeight()[ BuildNativeFleetSortControl(3) ]
                 + SVerticalBox::Slot().AutoHeight()[ SNew(SHorizontalBox)
                     + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)[ SNew(SButton).IsEnabled_Lambda([this]() { return AircraftFleetPage > 0; }).OnClicked_Lambda([this]() -> FReply { AircraftFleetPage = FMath::Max(0, AircraftFleetPage - 1); return FReply::Handled(); })[ SNew(STextBlock).Text(FText::FromString(TEXT("Previous"))) ] ]
