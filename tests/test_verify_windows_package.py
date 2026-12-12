@@ -131,11 +131,16 @@ class VerifyTests(unittest.TestCase):
             self.assertTrue(any("malformed" in e for e in errs))
 
     def test_symlink_rejected(self):
+        if not hasattr(os, "symlink"):
+            self.skipTest("symlinks not supported")
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             _make_pkg(root, REQUIRED_FILES)
-            link = root / "OpenTTD" / "extra.exe"
-            link.symlink_to(root / "Ttd3dGame.exe")
+            try:
+                link = root / "OpenTTD" / "extra.exe"
+                link.symlink_to(root / "Ttd3dGame.exe")
+            except OSError:
+                self.skipTest("cannot create symlink")
             manifest = json.loads((root / "TTD3D-package-manifest.json").read_text())
             manifest["artifacts"].append({"path": "OpenTTD/extra.exe", "sha256": _sha(b"game-exe")})
             (root / "TTD3D-package-manifest.json").write_text(json.dumps(manifest))
@@ -178,21 +183,27 @@ class VerifyTests(unittest.TestCase):
         if not hasattr(os, "symlink"):
             self.skipTest("symlinks not supported")
         with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            _make_pkg(root, REQUIRED_FILES)
-            outside = Path(td).parent / "outside_secret.exe"
-            outside.write_bytes(b"secret")
+            base = Path(td)
+            package = base / "package"
+            outside = base / "outside"
+            package.mkdir()
+            outside.mkdir()
+            fixture = outside / "fixture.bin"
+            fixture.write_bytes(b"secret-fixture")
             try:
-                link = root / "escape.exe"
-                link.symlink_to(outside)
+                link = package / "link"
+                link.symlink_to(outside, target_is_directory=True)
             except OSError:
                 self.skipTest("cannot create symlink")
-            manifest = json.loads((root / "TTD3D-package-manifest.json").read_text())
-            manifest["artifacts"].append({"path": "escape.exe", "sha256": _sha(b"secret")})
-            (root / "TTD3D-package-manifest.json").write_text(json.dumps(manifest))
-            errs = v.verify(root)
-            self.assertTrue(any("symlink" in e or "escapes" in e for e in errs))
-            outside.unlink(missing_ok=True)
+            _make_pkg(package, REQUIRED_FILES)
+            manifest = json.loads((package / "TTD3D-package-manifest.json").read_text())
+            manifest["artifacts"].append({
+                "path": "link/fixture.bin",
+                "sha256": _sha(b"secret-fixture"),
+            })
+            (package / "TTD3D-package-manifest.json").write_text(json.dumps(manifest))
+            errs = v.verify(package)
+            self.assertTrue(any("symlink" in e or "escapes" in e or "resolution failed" in e for e in errs))
 
 
 if __name__ == "__main__":

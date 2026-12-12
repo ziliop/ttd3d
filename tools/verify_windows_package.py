@@ -101,9 +101,6 @@ def verify(package_dir: Path, expected_protocol: int | None = None) -> list[str]
         if not isinstance(path, str) or not isinstance(digest, str):
             errors.append(f"artifact[{i}] missing path or sha256")
             continue
-        if _is_unsafe(path):
-            errors.append(f"unsafe path rejected: {path}")
-            continue
         key = _norm(path)
         if key is None:
             errors.append(f"unsafe path rejected: {path}")
@@ -120,8 +117,8 @@ def verify(package_dir: Path, expected_protocol: int | None = None) -> list[str]
         try:
             target = raw_target.resolve()
             target.relative_to(package_dir.resolve())
-        except ValueError:
-            errors.append(f"path escapes package root: {path}")
+        except (ValueError, OSError, RuntimeError) as exc:
+            errors.append(f"path resolution failed for {path}: {exc}")
             continue
         if not target.is_file():
             errors.append(f"missing file: {path}")
