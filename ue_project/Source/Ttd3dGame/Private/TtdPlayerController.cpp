@@ -213,6 +213,12 @@ void ATtdPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 void ATtdPlayerController::PlayerTick(float DeltaTime)
 {
     Super::PlayerTick(DeltaTime);
+    if (bShowNativeMapWindow)
+    {
+        const ATtdGameWorldActor* WorldActor = GetWorldActor();
+        if (WorldActor && WorldActor->HasNativeRuntimeStateForCurrentSession() && WorldActor->IsNativeMainMenu())
+            SetNativeMapWindowVisible(false);
+    }
     if (NativeWaypointVehicleRows.IsValid() && OpenNativeWaypointId >= 0)
     {
         const uint32 WaypointId = static_cast<uint32>(OpenNativeWaypointId);
@@ -2413,8 +2419,16 @@ void ATtdPlayerController::HandleOpenTtdHotkeys()
                 case ttd3d::presentation::NativeHotkeyAction::TogglePause:
                     NativeWorld->RequestNativePause(!NativeWorld->GetNativeOpenTTDSnapshot().bPaused);
                     return true;
+                case ttd3d::presentation::NativeHotkeyAction::OpenFinancesWindow:
+                    SetFinancesWindowVisible(true);
+                    return true;
+                case ttd3d::presentation::NativeHotkeyAction::OpenMapWindow:
+                    SetNativeMapWindowVisible(true);
+                    if (NativeWorld->GetNativeOpenTTDSnapshot().MapOverview.IsEmpty())
+                        NativeWorld->RequestNativeMapOverview();
+                    return true;
                 case ttd3d::presentation::NativeHotkeyAction::ToggleMapWindow:
-                    bShowNativeMapWindow = !bShowNativeMapWindow;
+                    SetNativeMapWindowVisible(!bShowNativeMapWindow);
                     if (bShowNativeMapWindow && NativeWorld->GetNativeOpenTTDSnapshot().MapOverview.IsEmpty())
                         NativeWorld->RequestNativeMapOverview();
                     return true;
@@ -2557,6 +2571,8 @@ void ATtdPlayerController::HandleOpenTtdHotkeys()
         ExecuteHotkey(EKeys::Escape, PolicyKey::Escape);
         ExecuteHotkey(EKeys::C, PolicyKey::C);
         ExecuteHotkey(EKeys::SpaceBar, PolicyKey::Space);
+        ExecuteHotkey(EKeys::F4, PolicyKey::F4);
+        ExecuteHotkey(EKeys::F8, PolicyKey::F8);
         if (!ExecuteHotkey(EKeys::F1, PolicyKey::F1))
             ExecuteHotkey(EKeys::Pause, PolicyKey::Pause);
         return;
@@ -2589,7 +2605,7 @@ void ATtdPlayerController::HandleOpenTtdHotkeys()
     // Global OpenTTD hotkeys
     if (WasInputKeyJustPressed(EKeys::B)) { bShowRoadToolbar = !bShowRoadToolbar; if (bShowRoadToolbar) SetToolMode(ETtdToolMode::BuildRoad); }
     if (WasInputKeyJustPressed(EKeys::H)) SetToolMode(ETtdToolMode::BuildHQ);
-    if (WasInputKeyJustPressed(EKeys::F)) bShowFinancesWindow = !bShowFinancesWindow;
+    if (WasInputKeyJustPressed(EKeys::F)) SetFinancesWindowVisible(!bShowFinancesWindow);
     if (WasInputKeyJustPressed(EKeys::N)) bShowNativeNewsWindow = !bShowNativeNewsWindow;
     if (WasInputKeyJustPressed(EKeys::X) &&
         !IsInputKeyDown(EKeys::LeftControl) && !IsInputKeyDown(EKeys::RightControl) &&

@@ -165,6 +165,16 @@ public:
     uint8 NativeAutoReplaceScope = 0; // 0 selected group, 1 all vehicles, 2 ungrouped vehicles.
     bool bNativeGroupFlagRecursive = false;
     bool bShowNativeMapWindow = false;
+    void SetFinancesWindowVisible(bool bVisible)
+    {
+        bShowFinancesWindow = bVisible;
+        if (bVisible) bShowNativeMapWindow = false;
+    }
+    void SetNativeMapWindowVisible(bool bVisible)
+    {
+        bShowNativeMapWindow = bVisible;
+        if (bVisible) bShowFinancesWindow = false;
+    }
     bool bShowNativeMapSignList = false;
     uint32 OpenNativeMapSignId = Ttd3dBridge::MAP_SIGN_NONE;
     uint32 NativeMapSignEditRevision = 0;

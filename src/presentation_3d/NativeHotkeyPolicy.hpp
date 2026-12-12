@@ -26,6 +26,8 @@ enum class NativeHotkeyKey : std::uint8_t {
     Escape,
     Space,
     F1,
+    F4,
+    F8,
     Pause,
     One,
     Two,
@@ -116,6 +118,8 @@ enum class NativeHotkeyAction : std::uint8_t {
     DismissErrorPresentation,
     TogglePause,
     ToggleMapWindow,
+    OpenMapWindow,
+    OpenFinancesWindow,
     CenterCameraOnHoverTile,
     FoundTown,
     SelectEditorIndustry,
@@ -231,6 +235,10 @@ private:
             return NativeHotkeyAction::TogglePause;
         case NativeHotkeyKey::M:
             return NativeHotkeyAction::ToggleMapWindow;
+        case NativeHotkeyKey::F4:
+            return ctx.IsNormalGame() ? NativeHotkeyAction::OpenMapWindow : NativeHotkeyAction::None;
+        case NativeHotkeyKey::F8:
+            return (ctx.IsNormalGame() && ctx.company_valid) ? NativeHotkeyAction::OpenFinancesWindow : NativeHotkeyAction::None;
         case NativeHotkeyKey::C:
             return ctx.has_hover_tile ? NativeHotkeyAction::CenterCameraOnHoverTile
                                       : NativeHotkeyAction::None;

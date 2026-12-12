@@ -1192,6 +1192,16 @@ void PostNativeCommand(int32_t sequence, const CommandCost &estimate, TPost &&po
 	PublishCommandResponse(sequence);
 }
 
+bool RejectPausedLoanCommand(int32_t sequence, Commands command) noexcept
+{
+	if (!_pause_mode.Any() || IsCommandAllowedWhilePaused(command)) return false;
+	const CommandCost result(STR_ERROR_NOT_ALLOWED_WHILE_PAUSED);
+	shared_state->command_error = result.GetErrorMessage().base();
+	SetCommandErrorText(result);
+	PublishCommandResponse(sequence);
+	return true;
+}
+
 bool EnsureMapping() noexcept
 {
 	if (shared_state != nullptr) return true;
@@ -6287,6 +6297,35 @@ void PublishScriptSettings(int32_t sequence, bool game_script)
 	PublishCommandResponse(sequence);
 }
 
+void ProcessLoanCommand(int32_t request_sequence, Ttd3dBridge::RequestKind kind) noexcept
+{
+	shared_state->command_result = 0;
+	shared_state->command_cost = 0;
+	shared_state->command_error = INVALID_STRING_ID.base();
+	shared_state->command_extra_error = INVALID_STRING_ID.base();
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+	if (_networking && _network_dedicated) {
+		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+		PublishCommandResponse(request_sequence);
+	} else if (_game_mode != GameMode::Normal || !Company::IsValidID(_local_company) || !Company::IsValidID(_current_company)) {
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		PublishCommandResponse(request_sequence);
+	} else if (RejectPausedLoanCommand(request_sequence, kind == Ttd3dBridge::RequestKind::IncreaseLoan
+			? Commands::IncreaseLoan : Commands::DecreaseLoan)) {
+		/* The native pause rejection has already been published. */
+	} else {
+		const LoanCommand method = shared_state->request_argument == 0 ? LoanCommand::Interval : LoanCommand::Max;
+		const CommandCost estimate = kind == Ttd3dBridge::RequestKind::IncreaseLoan
+			? Command<Commands::IncreaseLoan>::Do(DoCommandFlag::QueryCost, method, 0)
+			: Command<Commands::DecreaseLoan>::Do(DoCommandFlag::QueryCost, method, 0);
+		PostNativeCommand(request_sequence, estimate, [&](auto callback) {
+			return kind == Ttd3dBridge::RequestKind::IncreaseLoan
+				? Command<Commands::IncreaseLoan>::Post(callback, method, 0)
+				: Command<Commands::DecreaseLoan>::Post(callback, method, 0);
+		});
+	}
+}
+
 void ProcessRequest() noexcept
 {
 	if (!EnsureMapping()) return;
@@ -7736,28 +7775,7 @@ void ProcessRequest() noexcept
 			PublishCommandResponse(request_sequence);
 		}
 	} else if (kind == Ttd3dBridge::RequestKind::IncreaseLoan || kind == Ttd3dBridge::RequestKind::DecreaseLoan) {
-		shared_state->command_result = 0;
-		shared_state->command_cost = 0;
-		shared_state->command_error = INVALID_STRING_ID.base();
-		shared_state->command_extra_error = INVALID_STRING_ID.base();
-		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
-		if (_networking && _network_dedicated) {
-			shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
-			PublishCommandResponse(request_sequence);
-		} else if (_game_mode != GameMode::Normal || !Company::IsValidID(_local_company) || !Company::IsValidID(_current_company)) {
-			shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
-			PublishCommandResponse(request_sequence);
-		} else {
-			const LoanCommand method = shared_state->request_argument == 0 ? LoanCommand::Interval : LoanCommand::Max;
-			const CommandCost estimate = kind == Ttd3dBridge::RequestKind::IncreaseLoan
-				? Command<Commands::IncreaseLoan>::Do(DoCommandFlag::QueryCost, method, 0)
-				: Command<Commands::DecreaseLoan>::Do(DoCommandFlag::QueryCost, method, 0);
-			PostNativeCommand(request_sequence, estimate, [&](auto callback) {
-				return kind == Ttd3dBridge::RequestKind::IncreaseLoan
-					? Command<Commands::IncreaseLoan>::Post(callback, method, 0)
-					: Command<Commands::DecreaseLoan>::Post(callback, method, 0);
-			});
-		}
+		ProcessLoanCommand(request_sequence, kind);
 	} else {
 		PublishUnavailable(Ttd3dBridge::Status::InvalidRequest, request_sequence);
 	}

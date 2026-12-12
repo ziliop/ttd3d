@@ -4119,6 +4119,34 @@ RegisterGS(WaypointFixtureInfo());
                     print(f"PASS: dedicated {args.vehicle_service_only} reads all four saved service policies and rejects writes")
                     return 0
 
+                if not wallclock:
+                    request_snapshot(0, 0)
+                    initial_cash, initial_loan = int(state.company_money), int(state.company_loan)
+                    if request_command(12, 1, 0, 0)[0] != 1:
+                        raise RuntimeError("Could not pause the loan fixture")
+                    try:
+                        for kind in (20, 21):
+                            result, error, _, _ = request_command(kind, 0, 0, 0)
+                            message = bytes(state.command_error_text).decode("utf-8")
+                            if result or error in (0, 0xFFFF) or "not allowed while paused" not in message.lower():
+                                raise RuntimeError(f"Paused loan command {kind} lacked its native error: {result}/{error:#x}/{message!r}")
+                            request_snapshot(0, 0)
+                            if (state.company_money, state.company_loan) != (initial_cash, initial_loan):
+                                raise RuntimeError("Paused loan command changed cash or debt")
+                    finally:
+                        if request_command(12, 0, 0, 0)[0] != 1:
+                            raise RuntimeError("Could not resume the loan fixture")
+                    if request_command(20, 0, 0, 0)[0] != 1:
+                        raise RuntimeError("Unpaused loan interval borrow failed")
+                    request_snapshot(0, 0)
+                    if state.company_money <= initial_cash or state.company_loan <= initial_loan:
+                        raise RuntimeError("Unpaused loan interval did not increase cash and debt")
+                    if request_command(21, 0, 0, 0)[0] != 1:
+                        raise RuntimeError("Unpaused loan interval repayment failed")
+                    request_snapshot(0, 0)
+                    if (state.company_money, state.company_loan) != (initial_cash, initial_loan):
+                        raise RuntimeError("Loan interval repayment did not restore cash and debt")
+
                 if request_command(20, 1, 0, 0)[0] != 1:
                     raise RuntimeError("Could not fund the four-type native service fixture")
                 request_snapshot(0, 0)

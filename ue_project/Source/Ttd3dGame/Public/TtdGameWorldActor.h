@@ -981,6 +981,9 @@ private:
     TSet<FIntPoint> BusStopTiles;
     TSet<FIntPoint> TruckStopTiles;
     FString LastToastMessage = TEXT("Welcome to TTD3D! Right-drag to pan, Wheel to zoom, A=AutoRail, Q/W/E=Land.");
+    uint32 PendingNewGameSessionEpoch = 0;
+    uint32 PendingNewGamePreviousMapGeneration = 0;
+    bool bNativeGenerationToastPending = false;
     uint8 PendingNewGameMapX = 8;
     uint8 PendingNewGameMapY = 8;
     uint8 PendingNewGameLandscape = 0;
