@@ -7,6 +7,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "windows_package_helpers.ps1")
 
 function Remove-PublicationTree([System.IO.DirectoryInfo]$Directory) {
     foreach ($entry in $Directory.GetFileSystemInfos()) {
@@ -42,13 +43,7 @@ function Copy-PublicationFiles([string]$Source, [string]$Destination, [string[]]
 }
 
 function Assert-RuntimeClosed {
-    $runtimeExecutables = $requiredFiles | Where-Object { $_.EndsWith(".exe") } |
-        ForEach-Object { Join-Path $runtime $_ }
-    $runningRuntime = Get-Process -Name Ttd3dGame, openttd -ErrorAction SilentlyContinue |
-        Where-Object { $runtimeExecutables -contains $_.Path }
-    if ($runningRuntime) {
-        throw "Close the running TTD3D package and its OpenTTD helper at $runtime before publishing an update."
-    }
+    Assert-WindowsRuntimeClosed -RuntimeRoot $runtime -RequiredFiles $requiredFiles
 }
 
 function Assert-NoDirectoryRedirect([System.IO.DirectoryInfo]$Directory) {
