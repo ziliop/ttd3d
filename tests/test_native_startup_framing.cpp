@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 using namespace ttd3d::presentation;
@@ -287,11 +288,13 @@ bool TownFitsPaddedViewport(const WorldBounds3d& b, const TestCamera& c)
 TEST_CASE("startup pitch reduces visible off-map ground while fitting the town", "[presentation_3d][startup_framing]")
 {
     constexpr double map_size = 256000.0;
-    const WorldBounds3d central{122500, 122500, 0, 133500, 133500, 1200};
+    constexpr double clear_map_size = 2048000.0;
+    const WorldBounds3d central{1018500, 1018500, 0, 1029500, 1029500, 1200};
     const WorldBounds3d edge{229500, 15500, 0, 240500, 26500, 1200};
     for (const double aspect : {4.0 / 3.0, 16.0 / 9.0, 2.4}) {
         CAPTURE(aspect);
-        CHECK(ChooseStartupPitch(central, map_size, map_size, -45, -38, 90, aspect, 1500, 26000) == -38);
+        CHECK(OffMapGroundSamples(StartupTestCamera(central, -45, -38, aspect), clear_map_size, clear_map_size) == 0);
+        CHECK(ChooseStartupPitch(central, clear_map_size, clear_map_size, -45, -38, 90, aspect, 1500, 26000) == -38);
         CHECK(ChooseStartupPitch(edge, map_size, map_size, -45, -70, 90, aspect, 1500, 26000) == -70);
         const auto before = StartupTestCamera(edge, -45, -38, aspect);
         const double chosen = ChooseStartupPitch(edge, map_size, map_size, -45, -38, 90, aspect, 1500, 26000);
@@ -301,4 +304,26 @@ TEST_CASE("startup pitch reduces visible off-map ground while fitting the town",
         CHECK(OffMapGroundSamples(after, map_size, map_size) < OffMapGroundSamples(before, map_size, map_size));
         CHECK(TownFitsPaddedViewport(edge, after));
     }
+}
+
+TEST_CASE("startup pitch addresses distant edge in a 4:3 centered view", "[presentation_3d][startup_framing]")
+{
+    constexpr double map_size = 256000.0;
+    constexpr double aspect = 4.0 / 3.0;
+    const WorldBounds3d central{122500, 122500, 0, 133500, 133500, 1200};
+    const auto before = StartupTestCamera(central, -45, -38, aspect);
+    const double pitch = ChooseStartupPitch(central, map_size, map_size, -45, -38, 90, aspect, 1500, 26000);
+    const auto after = StartupTestCamera(central, -45, pitch, aspect);
+    REQUIRE(OffMapGroundSamples(before, map_size, map_size) > 0);
+    CHECK(pitch < -38);
+    CHECK(pitch >= -65);
+    CHECK(OffMapGroundSamples(after, map_size, map_size) < OffMapGroundSamples(before, map_size, map_size));
+    CHECK(TownFitsPaddedViewport(central, after));
+}
+
+TEST_CASE("startup pitch preserves extreme positive pitch", "[presentation_3d][startup_framing]")
+{
+    const WorldBounds3d bounds{0, 0, 0, 1000, 1000, 500};
+    const double pitch = std::numeric_limits<double>::max();
+    CHECK(ChooseStartupPitch(bounds, 256000, 256000, -45, pitch, 90, 16.0 / 9.0, 1500, 26000) == pitch);
 }
