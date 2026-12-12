@@ -8229,8 +8229,12 @@ bool ATtdGameWorldActor::DispatchDesiredFileLoadCheck()
         NativeFileLoadCheckDesiredType, Entry.Name, Entry.Directory);
     if (!bNativeFileLoadCheckPending)
     {
+        // Terminal failure: clear desired so we do not auto-retry every tick.
+        // A fresh user selection is required.
         NativeFileLoadCheck.Error = TEXT("OpenTTD is busy. Select the file again to retry its check.");
         NativeFileLoadCheckRequestedType = UINT8_MAX;
+        bNativeFileLoadCheckDesiredValid = false;
+        NativeFileLoadCheckDesiredIndex = -1;
         return false;
     }
     bNativeFileLoadCheckDesiredValid = false; // consumed
