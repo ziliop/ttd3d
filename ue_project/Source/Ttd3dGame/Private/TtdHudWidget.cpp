@@ -5064,7 +5064,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeVehicleServiceControls(TFunction<i
     const auto CanChange = [GetState](EAction Action)
     {
         const auto* State = GetState();
-        FChange Proposal;
+        TtdNativeVehicleService::FChange Proposal;
         return State && !State->Busy() && MakeChange(State->Record, Action, false, Proposal);
     };
     const auto MakeStepButton = [this, GetState, CanChange](EAction Action, const TCHAR* Label)
