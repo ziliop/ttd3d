@@ -2,16 +2,19 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/PlayerController.h"
+#include "TtdNativeMouseUpModifierCapture.h"
 #include "presentation_3d/NativeNewsAlertQueue.hpp"
 #include "sim_core/Types.hpp"
 #include "ttd3d_bridge_protocol.h"
 #include "TtdPlayerController.generated.h"
 
 class ATtdGameWorldActor;
+class FModifierKeysState;
 class STtdHudWidget;
 class UInstancedStaticMeshComponent;
 class UMaterialInstanceDynamic;
 class UStaticMeshComponent;
+class SWindow;
 
 struct FTtdNativeNewsAlert
 {
@@ -66,6 +69,7 @@ enum class ETtdToolMode : uint8
     ConvertRoad = 42,
     BuildIndustry = 43,
     BuildEditorObject = 44,
+    PlaceMapSign = 45,
 };
 
 UCLASS()
@@ -79,14 +83,18 @@ public:
     virtual void BeginPlay() override;
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
     virtual void PlayerTick(float DeltaTime) override;
+    using APlayerController::InputKey;
+    virtual bool InputKey(const FInputKeyEventArgs& Params) override;
+    bool HandleNativeTransparencyKey(const FKey& Key, const FModifierKeysState& Modifiers, bool bIsRepeat);
 
     void SetToolMode(ETtdToolMode Mode);
     void OpenNativeSaveLoadDialog(bool bSaving);
+    void OpenNativeHeightmapSaveDialog();
     void OpenNativeFileDialog(uint8 FileType, bool bEditScenario = false);
     ETtdToolMode GetToolMode() const { return ToolMode; }
     FString GetToolModeName() const;
 
-    void ToggleRemoveMode() { bRemoveMode = !bRemoveMode; }
+    void ToggleRemoveMode();
     bool IsRemoveMode() const { return bRemoveMode; }
 
     void CycleTrainCargo();
@@ -109,6 +117,7 @@ public:
 
     // Floating OpenTTD window toggles
     bool bShowGameMenu = false;
+    bool bQuitConfirmationModalActive = false;
     bool bShowNativeNewGRFManager = false;
     int32 NativeNewGRFActiveSelection = 0;
     int32 NativeNewGRFInstalledSelection = 0;
@@ -119,7 +128,12 @@ public:
     bool bShowNativeSaveLoadWindow = false;
     bool bNativeSaveLoadDialogForSaving = true;
     uint8 NativeFileDialogKind = 0;
+    int32 NativeSelectedSavegameIndex = INDEX_NONE;
     int32 NativeSelectedScenarioIndex = INDEX_NONE;
+    int32 NativeHeightmapSizeXBits = 8;
+    int32 NativeHeightmapSizeYBits = 8;
+    int32 NativeHeightmapPeak = 30;
+    int32 NativeHeightmapRotation = 0;
     bool bNativeScenarioEditDialog = false;
     bool bShowOptionsWindow = false;
     bool bShowTownListWindow = false;
@@ -129,6 +143,7 @@ public:
     bool bShowRailToolbar = true;
     bool bShowRoadToolbar = false;
     bool bShowLandscapeToolbar = false;
+    bool bShowNativeTransparencyToolbar = false;
     bool bShowFinancesWindow = false;
     bool bShowNativeSubsidyWindow = false;
     bool bShowTrainListWindow = false;
@@ -146,6 +161,13 @@ public:
     uint8 NativeAutoReplaceScope = 0; // 0 selected group, 1 all vehicles, 2 ungrouped vehicles.
     bool bNativeGroupFlagRecursive = false;
     bool bShowNativeMapWindow = false;
+    bool bShowNativeMapSignList = false;
+    uint32 OpenNativeMapSignId = Ttd3dBridge::MAP_SIGN_NONE;
+    uint32 NativeMapSignEditRevision = 0;
+    uint8 NativeMapSignEditColour = UINT8_MAX;
+    FString NativeMapSignEditName;
+    void OpenNativeMapSignEditor(uint32 SignId);
+    void CloseNativeMapSignEditor();
     bool bShowNativeNewsWindow = false;
     bool bShowNativeNewsAlert = false;
     uint8 NativeNewsAlertDisplayMode = 0;
@@ -189,12 +211,15 @@ public:
     int32 OpenStationId = -1;
     int32 OpenNativeTownId = -1;
     int32 OpenNativeIndustryId = -1;
+    int32 OpenNativeWaypointId = -1;
     uint8 SelectedNativeTownAction = 0;
     bool bShowNativeTownAuthoritySection = false;
 
     void CloseAllWindows();
     void OpenNativeTownDetail(uint32 TownId, bool bJumpCamera = true);
+    void CloseNativeTownDetail();
     void OpenNativeIndustryDetail(uint32 IndustryId, bool bJumpCamera = true);
+    void OpenNativeWaypointDetail(uint32 WaypointId, bool bJumpCamera = true);
     void JumpCameraToTile(ttd3d::sim::TileCoord Tile);
     bool GetNativeMapViewportOutline(TArray<FVector2D>& OutTilePoints) const;
     FString GetEstimatedToolCostText() const;
@@ -207,9 +232,15 @@ public:
     ATtdGameWorldActor* GetWorldActor() const;
     void SetNativeOpenTTDViewportMode(bool bEnabled);
     bool IsNativeOpenTTDViewportMode() const { return bNativeOpenTTDViewportMode; }
+    bool BeginNativeRailStationJoinPicker(ATtdGameWorldActor* WorldActor,
+        ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 Axis, uint8 TrackCount,
+        bool bQuoteOnly, uint8 RailType);
+    void ShowNativeRailStationJoinPicker(bool bPlacementValid,
+        const TArray<Ttd3dBridge::NativeEntityRecord>& Candidates, bool bMapChanged = false);
 
 protected:
     void UpdateHoverTile();
+    void UpdateNativeFastForwardTabKey(float DeltaTime);
     void HandleOpenTtdHotkeys();
     void HandleLeftPressed();
     void HandleLeftReleased();
@@ -223,12 +254,38 @@ private:
     bool bRemoveMode = false;
     uint8 SelectedCargoSlot = 1;  // Coal
     ttd3d::sim::Direction PlacementFacing = ttd3d::sim::Direction::E;
+    void CancelNativeRailStationJoinPicker();
 
     ttd3d::sim::TileCoord HoveredTile{};
     FVector HoveredWorldPoint = FVector::ZeroVector;
     bool bHasHoverTile = false;
     bool bDraggingTool = false;
+    FTtdNativeMouseUpModifierCapture NativeMouseUpModifierCapture;
     bool bNativeOpenTTDViewportMode = false;
+    bool bNativeFastForwardTabHoldActive = false;
+    float NativeFastForwardTabRetrySeconds = 0.0f;
+    bool bNativeRailStationJoinPickerPending = false;
+    TWeakObjectPtr<ATtdGameWorldActor> NativeRailStationJoinPickerWorld;
+    ttd3d::sim::TileCoord NativeRailStationJoinStart{};
+    ttd3d::sim::TileCoord NativeRailStationJoinEnd{};
+    uint32 NativeRailStationJoinMapGeneration = UINT32_MAX;
+    uint8 NativeRailStationJoinAxis = 0;
+    uint8 NativeRailStationJoinTrackCount = 1;
+    uint8 NativeRailStationJoinRailType = 0;
+    bool bNativeRailStationJoinQuoteOnly = false;
+    uint32 NativeRailStationJoinServerEpoch = 0;
+    double NativeRailStationJoinRequestStartedSeconds = 0.0;
+    TWeakPtr<SWindow> NativeRailStationJoinPickerWindow;
+    TWeakPtr<SWindow> NativeWaypointWindow;
+    uint64 NativeWaypointWindowGeneration = 0;
+    TSharedPtr<class SVerticalBox> NativeWaypointVehicleRows;
+    uint32 NativeWaypointRowsForId = UINT32_MAX;
+    uint32 NativeWaypointRowsRevision = UINT32_MAX;
+    uint32 NativeWaypointRowsOffset = UINT32_MAX;
+    uint32 NativeWaypointRowsTotalCount = UINT32_MAX;
+    int32 NativeWaypointRowsCount = INDEX_NONE;
+    bool bNativeWaypointRowsPending = false;
+    bool bNativeWaypointRowsDetailAvailable = false;
     uint8 NativeRoadAxis = 0;
     uint8 NativeSignalType = 0;
     uint8 NativeSignalVariant = 0;

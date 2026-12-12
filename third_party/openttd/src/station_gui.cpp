@@ -2310,6 +2310,24 @@ static void FindStationsNearby(TileArea ta, bool distant_join)
 	}
 }
 
+/** Return the classic rail-station join choices for a proposed build area. */
+std::vector<StationID> QueryRailStationJoinCandidates(TileArea ta)
+{
+	if (!_settings_game.station.distant_join_stations) return {};
+	/* The bridge query can run while the native picker is open. Preserve its
+	 * backing vectors so its scroll state and deleted-station placeholders survive. */
+	auto old_stations = std::move(_stations_nearby_list);
+	auto old_deleted = std::move(_deleted_stations_nearby);
+	FindStationsNearby<StationTypeFilter>(ta, true);
+	std::vector<StationID> candidates;
+	for (StationID station : _stations_nearby_list) {
+		if (station != NEW_STATION) candidates.push_back(station);
+	}
+	_stations_nearby_list = std::move(old_stations);
+	_deleted_stations_nearby = std::move(old_deleted);
+	return candidates;
+}
+
 static constexpr std::initializer_list<NWidgetPart> _nested_select_station_widgets = {
 	NWidget(NWID_HORIZONTAL),
 		NWidget(WWT_CLOSEBOX, Colours::DarkGreen),

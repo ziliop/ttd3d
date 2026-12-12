@@ -1,19 +1,41 @@
 $ErrorActionPreference = "Stop"
 
 $workspaceRoot = $PSScriptRoot
+$primaryWorkspace = $workspaceRoot
+if (Test-Path -LiteralPath (Join-Path $workspaceRoot ".git")) {
+    $worktrees = & git.exe -C $workspaceRoot worktree list --porcelain
+    if ($LASTEXITCODE -ne 0) { throw "Could not resolve the primary TTD3D checkout." }
+    $primaryEntry = $worktrees | Where-Object { $_.StartsWith("worktree ") } | Select-Object -First 1
+    if (-not $primaryEntry) { throw "Git did not report a primary TTD3D checkout." }
+    $primaryWorkspace = (Resolve-Path -LiteralPath ($primaryEntry.Substring("worktree ".Length))).Path
+}
+
 $engineRoot = "D:\Program Files\Epic Games\UE_5.6\Engine"
 $buildTarget = Join-Path $engineRoot "Build\BatchFiles\Build.bat"
 $runUat = Join-Path $engineRoot "Build\BatchFiles\RunUAT.bat"
+$unrealEditor = Join-Path $engineRoot "Binaries\Win64\UnrealEditor.exe"
 $project = Join-Path $workspaceRoot "ue_project\Ttd3dGame.uproject"
 $nativeBuild = Join-Path $workspaceRoot "tools\build_openttd_windows.ps1"
+$packagePublisher = Join-Path $workspaceRoot "tools\publish_windows_package.ps1"
+$packageHelpers = Join-Path $workspaceRoot "tools\windows_package_helpers.ps1"
 $nativeRuntime = Join-Path $workspaceRoot "build\openttd-runtime\Release"
 $installedBaseSet = "D:\Program Files\OpenTTD\baseset"
-$archive = Join-Path $workspaceRoot "dist\Windows"
-$nativePackage = Join-Path $archive "OpenTTD"
+$archiveBaseRoot = Join-Path $workspaceRoot "build\windows-package"
+$publishRoot = Join-Path $primaryWorkspace "dist"
+$runtime = Join-Path $publishRoot "Windows"
+$requiredFiles = @(
+    "Ttd3dGame.exe",
+    "Ttd3dGame\Binaries\Win64\Ttd3dGame.exe",
+    "Ttd3dGame\Content\Paks\Ttd3dGame-Windows.pak",
+    "OpenTTD\openttd.exe"
+)
 
-foreach ($required in @($buildTarget, $runUat, $project, $nativeBuild)) {
+foreach ($required in @($buildTarget, $runUat, $unrealEditor, $project, $nativeBuild, $packagePublisher, $packageHelpers)) {
     if (-not (Test-Path -LiteralPath $required)) { throw "Required packaging input not found: $required" }
 }
+. $packageHelpers
+
+& $packagePublisher -Archive (Join-Path $archiveBaseRoot "Windows") -PublishRoot $publishRoot -RequiredFiles $requiredFiles -RecoverOnly
 
 & $nativeBuild
 if ($LASTEXITCODE -ne 0) { throw "OpenTTD helper build failed with exit code $LASTEXITCODE" }
@@ -24,9 +46,18 @@ if (-not (Test-Path -LiteralPath (Join-Path $nativeRuntime "openttd.exe"))) {
 & $buildTarget Ttd3dGame Win64 Development "-Project=$project" -WaitMutex
 if ($LASTEXITCODE -ne 0) { throw "Unreal game build failed with exit code $LASTEXITCODE" }
 
+& $buildTarget Ttd3dGameEditor Win64 Development "-Project=$project" -WaitMutex
+if ($LASTEXITCODE -ne 0) { throw "Unreal editor build failed with exit code $LASTEXITCODE" }
+
+$archiveStage = New-WindowsPackageArchiveStage -ArchiveBaseRoot $archiveBaseRoot
+$archiveRoot = $archiveStage.StageRoot
+$archive = $archiveStage.Archive
+$nativePackage = $archiveStage.NativePackage
+
 & $runUat BuildCookRun `
     "-project=$project" -noP4 -platform=Win64 -clientconfig=Development `
-    -noBuild -cook -stage -pak -archive "-archivedirectory=$archive" -utf8output
+    -noBuild -cook -stage -pak -archive "-archivedirectory=$archiveRoot" `
+    "-unrealexe=$unrealEditor" -utf8output -unattended
 if ($LASTEXITCODE -ne 0) { throw "Unreal packaging failed with exit code $LASTEXITCODE" }
 
 New-Item -ItemType Directory -Path $nativePackage -Force | Out-Null
@@ -47,4 +78,6 @@ if (Test-Path -LiteralPath $installedBaseSet) {
     Write-Warning "No local OpenTTD base set found at $installedBaseSet. The packaged helper will need base-set files from its normal user data path."
 }
 
-Write-Host "Packaged TTD3D and its matching OpenTTD runtime to $archive"
+& $packagePublisher -Archive $archive -PublishRoot $publishRoot -RequiredFiles $requiredFiles
+Write-Host "Launch the Windows package from $(Join-Path $runtime 'Ttd3dGame.exe')"
+exit 0

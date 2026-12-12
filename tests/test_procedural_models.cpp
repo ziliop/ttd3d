@@ -9,7 +9,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
+#include <unordered_map>
 #include <vector>
 
 using Catch::Approx;
@@ -235,21 +237,18 @@ TEST_CASE("ProceduralModels generators produce valid unit-normal vertex-colored 
     verify_mesh(evergreen);
     float evergreenGreenMin = 1.0f;
     float evergreenGreenMax = 0.0f;
+    size_t smoothCanopyVerts = 0u;
     for (size_t vertex = 0; vertex < evergreen.positions.size(); ++vertex) {
         if (evergreen.positions[vertex].z < 185.0f) continue;
         evergreenGreenMin = std::min(evergreenGreenMin, evergreen.colors[vertex].y);
         evergreenGreenMax = std::max(evergreenGreenMax, evergreen.colors[vertex].y);
-    }
-    CHECK(evergreenGreenMax - evergreenGreenMin > 0.025f);
-    bool foundSmoothCanopyPole = false;
-    for (size_t vertex = 0; vertex < evergreen.positions.size(); ++vertex) {
-        const Vec3f& p = evergreen.positions[vertex];
-        if (std::abs(p.x) < 0.001f && std::abs(p.y) < 0.001f && std::abs(p.z - 60.0f) < 0.001f) {
-            foundSmoothCanopyPole = true;
-            CHECK(evergreen.normals[vertex].z < -0.999f);
+        const Vec3f& n = evergreen.normals[vertex];
+        if (std::abs(n.x) > 0.15f && std::abs(n.y) > 0.15f && std::abs(n.z) > 0.15f) {
+            ++smoothCanopyVerts;
         }
     }
-    CHECK(foundSmoothCanopyPole);
+    CHECK(evergreenGreenMax - evergreenGreenMin > 0.025f);
+    CHECK(smoothCanopyVerts > 100u);
     verify_mesh(ProceduralModels::BuildConiferTreeMesh());
     const MeshData broadleaf = ProceduralModels::BuildBroadleafTreeMesh();
     verify_mesh(broadleaf);
@@ -437,8 +436,10 @@ TEST_CASE("ProceduralModels ship and aircraft meshes have realistic tapered silh
         CHECK((b.max_y - b.min_y) > 940.0f);
         CHECK((b.max_y - b.min_y) < 1080.0f);
         CHECK(std::abs(b.min_y + b.max_y) < 1.0f);
-        CHECK(b.min_z >= 45.0f);
-        CHECK(b.min_z <= 62.0f);
+        // Landing-gear tire contact patches define the local ground plane (Z = 0); the
+        // nacelles stay well clear of it.
+        CHECK(b.min_z >= -0.01f);
+        CHECK(b.min_z <= 0.05f);
         CHECK(b.max_z >= 250.0f);
         CHECK(b.max_z <= 285.0f);
 
@@ -522,6 +523,287 @@ TEST_CASE("ProceduralModels ship and aircraft meshes have realistic tapered silh
         CHECK(has_port_nacelle);
         CHECK(has_starboard_nacelle);
     }
+}
+
+namespace {
+
+bool NearColor(const Vec3f& c, const Vec3f& ref, float tol = 0.012f) {
+    return std::abs(c.x - ref.x) <= tol && std::abs(c.y - ref.y) <= tol && std::abs(c.z - ref.z) <= tol;
+}
+
+bool MeshesBitIdentical(const MeshData& a, const MeshData& b) {
+    if (a.positions.size() != b.positions.size() || a.indices != b.indices) {
+        return false;
+    }
+    for (size_t i = 0; i < a.positions.size(); ++i) {
+        if (a.positions[i].x != b.positions[i].x || a.positions[i].y != b.positions[i].y ||
+            a.positions[i].z != b.positions[i].z || a.normals[i].x != b.normals[i].x ||
+            a.normals[i].y != b.normals[i].y || a.normals[i].z != b.normals[i].z ||
+            a.colors[i].x != b.colors[i].x || a.colors[i].y != b.colors[i].y ||
+            a.colors[i].z != b.colors[i].z) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// Structural validity: finite unit-normal vertices, in-range indices, non-degenerate triangles that
+/// are front-facing with respect to their vertex normals, and colors in [0, 1].
+size_t CountInvalidVesselVertices(const MeshData& m) {
+    size_t bad = 0u;
+    if (!m.IsValid() || m.positions.empty() || (m.indices.size() % 3u) != 0u ||
+        m.colors.size() != m.positions.size() || m.uvs.size() != m.positions.size()) {
+        return 1u;
+    }
+    for (size_t i = 0; i < m.positions.size(); ++i) {
+        const Vec3f& p = m.positions[i];
+        const Vec3f& c = m.colors[i];
+        const bool finite = std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) &&
+                            std::isfinite(m.normals[i].x) && std::isfinite(m.normals[i].y) &&
+                            std::isfinite(m.normals[i].z);
+        const bool unit = finite && std::abs(m.normals[i].Length() - 1.0f) < 1e-3f;
+        const bool color_ok = c.x >= 0.0f && c.x <= 1.0f && c.y >= 0.0f && c.y <= 1.0f && c.z >= 0.0f && c.z <= 1.0f;
+        if (!finite || !unit || !color_ok) {
+            ++bad;
+        }
+    }
+    for (size_t t = 0; t + 2u < m.indices.size(); t += 3u) {
+        if (m.indices[t] >= m.positions.size() || m.indices[t + 1u] >= m.positions.size() ||
+            m.indices[t + 2u] >= m.positions.size()) {
+            ++bad;
+            continue;
+        }
+        const Vec3f& p0 = m.positions[m.indices[t]];
+        const Vec3f& p1 = m.positions[m.indices[t + 1u]];
+        const Vec3f& p2 = m.positions[m.indices[t + 2u]];
+        const Vec3f cross = Vec3f::Cross(p2 - p0, p1 - p0);
+        const Vec3f n = m.normals[m.indices[t]] + m.normals[m.indices[t + 1u]] + m.normals[m.indices[t + 2u]];
+        if (cross.LengthSquared() <= 1e-6f || (cross.x * n.x + cross.y * n.y + cross.z * n.z) <= 0.0f) {
+            ++bad;
+        }
+    }
+    return bad;
+}
+
+/// Counts vertices whose Y-mirrored position has no counterpart within 0.25 cm (the pre-existing cockpit pane angles are mirrored to ~0.06 cm). Vertices for which
+/// `skip` returns true (intentionally handed parts such as pitched rotor blades) are ignored.
+template <typename SkipFn>
+std::vector<Vec3f> FindYMirrorMismatches(const MeshData& m, SkipFn&& skip) {
+    const auto cell = [](float v) { return static_cast<int64_t>(std::floor(v)); };
+    const auto key = [](int64_t x, int64_t y, int64_t z) { return (x + 4096) * 16777216LL + (y + 4096) * 4096LL + (z + 4096); };
+    std::unordered_map<int64_t, std::vector<size_t>> grid;
+    for (size_t i = 0; i < m.positions.size(); ++i) {
+        const Vec3f& p = m.positions[i];
+        grid[key(cell(p.x), cell(p.y), cell(p.z))].push_back(i);
+    }
+    std::vector<Vec3f> missing;
+    for (const Vec3f& p : m.positions) {
+        if (skip(p)) {
+            continue;
+        }
+        bool found = false;
+        for (int64_t dx = -1; dx <= 1 && !found; ++dx) {
+            for (int64_t dy = -1; dy <= 1 && !found; ++dy) {
+                for (int64_t dz = -1; dz <= 1 && !found; ++dz) {
+                    const auto it = grid.find(key(cell(p.x) + dx, cell(-p.y) + dy, cell(p.z) + dz));
+                    if (it == grid.end()) {
+                        continue;
+                    }
+                    for (size_t j : it->second) {
+                        const Vec3f& q = m.positions[j];
+                        if (std::abs(q.x - p.x) <= 0.25f && std::abs(q.y + p.y) <= 0.25f && std::abs(q.z - p.z) <= 0.25f) {
+                            found = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if (!found) {
+            missing.push_back(p);
+        }
+    }
+    return missing;
+}
+
+}  // namespace
+
+TEST_CASE("Vanilla ship mesh adds propulsion, bulbous bow, rails, sidelights and deck fittings deterministically",
+          "[presentation_3d][models][ship][vessels]") {
+    const MeshData ship = ProceduralModels::BuildShipMesh();
+    REQUIRE(CountInvalidVesselVertices(ship) == 0u);
+    CHECK(MeshesBitIdentical(ship, ProceduralModels::BuildShipMesh()));
+    CHECK(ship.indices.size() / 3u >= 3400u);
+    CHECK(ship.indices.size() / 3u <= 4200u);
+
+    const Vec3f bronze{0.74f, 0.54f, 0.22f};
+    const Vec3f nav_red{0.92f, 0.07f, 0.07f};
+    const Vec3f nav_green{0.06f, 0.82f, 0.22f};
+    const Vec3f funnel_red{0.80f, 0.16f, 0.12f};
+
+    float min_x = 1e9f, max_x = -1e9f, min_z = 1e9f;
+    size_t propeller_verts = 0u;
+    float propeller_reach = 0.0f;
+    float propeller_min_z = 1e9f;
+    size_t aft_appendage_verts = 0u;
+    bool aft_appendages_contained = true;
+    size_t rudder_verts = 0u;
+    size_t bulb_verts = 0u;
+    bool bulb_contained = true;
+    size_t red_light_verts = 0u;
+    size_t green_light_verts = 0u;
+    bool lights_on_correct_sides = true;
+    size_t roof_rail_verts = 0u;
+    size_t vent_verts = 0u;
+    for (size_t i = 0; i < ship.positions.size(); ++i) {
+        const Vec3f& p = ship.positions[i];
+        const Vec3f& c = ship.colors[i];
+        min_x = std::min(min_x, p.x);
+        max_x = std::max(max_x, p.x);
+        min_z = std::min(min_z, p.z);
+        if (NearColor(c, bronze) && p.x < -295.0f) {
+            ++propeller_verts;
+            propeller_min_z = std::min(propeller_min_z, p.z);
+            propeller_reach = std::max(propeller_reach, std::hypot(p.y, p.z - 46.0f));
+        }
+        if (p.x < -293.0f && p.z < 110.0f) {
+            ++aft_appendage_verts;
+            if (std::abs(p.y) > 24.0f || p.z > 82.0f || p.z < 24.0f) {
+                aft_appendages_contained = false;
+            }
+        }
+        if (p.x < -330.0f) {
+            ++rudder_verts;
+        }
+        if (p.x >= 322.0f && p.z < 47.0f) {
+            ++bulb_verts;
+            if (std::abs(p.y) > 12.0f || p.z < 33.0f) {
+                bulb_contained = false;
+            }
+        }
+        if (NearColor(c, nav_red)) {
+            ++red_light_verts;
+            if (p.y > -60.0f) lights_on_correct_sides = false;
+        }
+        if (NearColor(c, nav_green)) {
+            ++green_light_verts;
+            if (p.y < 60.0f) lights_on_correct_sides = false;
+        }
+        if (p.z >= 212.0f && p.z <= 226.0f && p.x >= -165.0f && p.x <= -95.0f && std::abs(p.y) >= 48.0f) {
+            ++roof_rail_verts;
+        }
+        if (NearColor(c, funnel_red) && p.x > -64.0f && p.x < -52.0f && std::abs(p.y) > 60.0f && p.z > 100.0f) {
+            ++vent_verts;
+        }
+    }
+
+    // Fully connected stern frame: hull transom -> shaft/horn -> propeller and rudder, all submerged or low.
+    CHECK(propeller_verts >= 100u);
+    CHECK(propeller_reach > 20.0f);
+    CHECK(propeller_reach < 23.0f);
+    CHECK(propeller_min_z >= 24.0f);
+    CHECK(aft_appendage_verts > 200u);
+    CHECK(aft_appendages_contained);
+    CHECK(rudder_verts >= 20u);
+    // Bulbous bow lies below the keel line and inside the bow entry width.
+    CHECK(bulb_verts >= 40u);
+    CHECK(bulb_contained);
+    // Red port / green starboard (OpenTTD ships and the aircraft in this file both use red on -Y).
+    CHECK(red_light_verts >= 20u);
+    CHECK(green_light_verts >= 20u);
+    CHECK(lights_on_correct_sides);
+    CHECK(roof_rail_verts >= 60u);
+    CHECK(vent_verts >= 40u);
+    // Hull envelope stays inside the established silhouette and the waterline-reference bounds.
+    CHECK(max_x - min_x < 740.0f);
+    CHECK(min_x >= -350.0f);
+    CHECK(max_x <= 356.0f);
+    CHECK(min_z >= 20.0f);
+    CHECK(min_z <= 35.0f);
+}
+
+TEST_CASE("Vanilla aircraft mesh adds ground-contact landing gear, doors, fan blades and beacons deterministically",
+          "[presentation_3d][models][aircraft][vessels]") {
+    const MeshData aircraft = ProceduralModels::BuildAircraftMesh();
+    REQUIRE(CountInvalidVesselVertices(aircraft) == 0u);
+    CHECK(MeshesBitIdentical(aircraft, ProceduralModels::BuildAircraftMesh()));
+    CHECK(aircraft.indices.size() / 3u >= 4400u);
+    CHECK(aircraft.indices.size() / 3u <= 5400u);
+
+    const Vec3f tire{0.07f, 0.07f, 0.08f};
+    const Vec3f door_frame{0.50f, 0.53f, 0.58f};
+    const Vec3f fan_blade{0.35f, 0.37f, 0.41f};
+    const Vec3f beacon_red{0.95f, 0.08f, 0.06f};
+
+    size_t nose_contact = 0u, port_contact = 0u, starboard_contact = 0u, stray_contact = 0u;
+    size_t tire_verts = 0u;
+    float gear_top_z = 0.0f;
+    size_t door_frame_fwd[2] = {0u, 0u};
+    size_t door_frame_aft[2] = {0u, 0u};
+    bool doors_hug_fuselage = true;
+    size_t fan_port = 0u, fan_starboard = 0u;
+    bool fan_blades_in_duct = true;
+    size_t top_beacon = 0u, belly_beacon = 0u;
+    for (size_t i = 0; i < aircraft.positions.size(); ++i) {
+        const Vec3f& p = aircraft.positions[i];
+        const Vec3f& c = aircraft.colors[i];
+        if (p.z < 0.05f) {
+            if (p.x > 195.0f && std::abs(p.y) < 20.0f) ++nose_contact;
+            else if (p.x > -10.0f && p.x < 70.0f && p.y < -60.0f) ++port_contact;
+            else if (p.x > -10.0f && p.x < 70.0f && p.y > 60.0f) ++starboard_contact;
+            else ++stray_contact;
+        }
+        if (NearColor(c, tire)) {
+            ++tire_verts;
+            gear_top_z = std::max(gear_top_z, p.z);
+        }
+        if (NearColor(c, door_frame) && p.z > 100.0f && p.z < 150.0f) {
+            const size_t side_index = (p.y > 0.0f) ? 1u : 0u;
+            if (p.x > 188.0f && p.x < 216.0f) ++door_frame_fwd[side_index];
+            if (p.x > -173.0f && p.x < -147.0f) ++door_frame_aft[side_index];
+            if (std::abs(p.y) < 25.0f || std::abs(p.y) > 47.0f) doors_hug_fuselage = false;
+        }
+        if (NearColor(c, fan_blade) && p.x > 106.0f && p.x < 112.0f) {
+            const float eng_y = (p.y < 0.0f) ? -195.0f : 195.0f;
+            const float r = std::hypot(p.y - eng_y, p.z - 78.0f);
+            if (p.y < 0.0f) ++fan_port; else ++fan_starboard;
+            if (r < 6.5f || r > 19.0f) fan_blades_in_duct = false;
+        }
+        if (NearColor(c, beacon_red)) {
+            if (p.z > 160.0f) ++top_beacon;
+            if (p.z < 90.0f) ++belly_beacon;
+        }
+    }
+
+    // Three distinct tire contact patches: one nose, one per main bogie; nothing else touches Z = 0.
+    CHECK(nose_contact >= 4u);
+    CHECK(port_contact >= 8u);
+    CHECK(starboard_contact >= 8u);
+    CHECK(port_contact == starboard_contact);
+    CHECK(stray_contact == 0u);
+    CHECK(tire_verts >= 400u);
+    // Wheels are small compared to the airframe: the fuselage belly stays far above them.
+    CHECK(gear_top_z < 40.0f);
+    // Doors sit on the skin of both sides, fore and aft.
+    for (size_t s = 0u; s < 2u; ++s) {
+        CHECK(door_frame_fwd[s] >= 8u);
+        CHECK(door_frame_aft[s] >= 8u);
+    }
+    CHECK(doors_hug_fuselage);
+    CHECK(fan_port >= 150u);
+    CHECK(fan_starboard == fan_port);
+    CHECK(fan_blades_in_duct);
+    CHECK(top_beacon >= 20u);
+    CHECK(belly_beacon >= 20u);
+
+    // The airframe is mirror-symmetric about its centerline apart from the handed rotor blades.
+    const std::vector<Vec3f> mismatches = FindYMirrorMismatches(aircraft, [](const Vec3f& p) {
+        return p.x > 106.0f && p.x < 112.0f && std::abs(std::abs(p.y) - 195.0f) < 20.0f && std::abs(p.z - 78.0f) < 20.0f;
+    });
+    if (!mismatches.empty()) {
+        UNSCOPED_INFO("first unmatched vertex: " << mismatches[0].x << ", " << mismatches[0].y << ", " << mismatches[0].z);
+    }
+    CHECK(mismatches.empty());
 }
 
 TEST_CASE("SimulationEngine handles BuildHQ, BuildRoad, BuildRoadDepot, and BuyRoadVehicle", "[sim_core][roads][hq]") {
@@ -860,6 +1142,390 @@ TEST_CASE("Temperate conifer and broadleaf tree meshes have realistic silhouette
     }
 }
 
+TEST_CASE("All native tree families and within-family variants have valid winding, grounding, natural silhouettes, and color variation",
+          "[presentation_3d][models][trees]") {
+    auto verify_mesh_and_winding = [](const MeshData& m) {
+        REQUIRE(m.IsValid());
+        REQUIRE_FALSE(m.positions.empty());
+        REQUIRE_FALSE(m.indices.empty());
+        REQUIRE((m.indices.size() % 3u) == 0u);
+        REQUIRE(m.colors.size() == m.positions.size());
+        REQUIRE(m.uvs.size() == m.positions.size());
+
+        for (size_t i = 0; i < m.positions.size(); ++i) {
+            const Vec3f& p = m.positions[i];
+            const Vec3f& n = m.normals[i];
+            const Vec2f& uv = m.uvs[i];
+            const Vec3f& c = m.colors[i];
+            REQUIRE(std::isfinite(p.x));
+            REQUIRE(std::isfinite(p.y));
+            REQUIRE(std::isfinite(p.z));
+            REQUIRE(std::isfinite(n.x));
+            REQUIRE(std::isfinite(n.y));
+            REQUIRE(std::isfinite(n.z));
+            REQUIRE(std::isfinite(uv.x));
+            REQUIRE(std::isfinite(uv.y));
+            REQUIRE(std::isfinite(c.x));
+            REQUIRE(std::isfinite(c.y));
+            REQUIRE(std::isfinite(c.z));
+            CHECK(n.Length() == Approx(1.0f).margin(1e-3f));
+            CHECK(c.x >= 0.0f);
+            CHECK(c.x <= 1.0f);
+            CHECK(c.y >= 0.0f);
+            CHECK(c.y <= 1.0f);
+            CHECK(c.z >= 0.0f);
+            CHECK(c.z <= 1.0f);
+        }
+
+        for (size_t t = 0; t + 2u < m.indices.size(); t += 3u) {
+            const uint32_t i0 = m.indices[t + 0u];
+            const uint32_t i1 = m.indices[t + 1u];
+            const uint32_t i2 = m.indices[t + 2u];
+            const Vec3f& p0 = m.positions[i0];
+            const Vec3f& p1 = m.positions[i1];
+            const Vec3f& p2 = m.positions[i2];
+            const Vec3f face_cross = Vec3f::Cross(p2 - p0, p1 - p0);
+            CHECK(face_cross.LengthSquared() > 1e-6f);
+            const Vec3f avg_n = m.normals[i0] + m.normals[i1] + m.normals[i2];
+            const float winding_dot = face_cross.x * avg_n.x + face_cross.y * avg_n.y + face_cross.z * avg_n.z;
+            CHECK(winding_dot > 0.0f);
+        }
+    };
+
+    struct Bounds {
+        float min_x = 1e9f, max_x = -1e9f;
+        float min_y = 1e9f, max_y = -1e9f;
+        float min_z = 1e9f, max_z = -1e9f;
+        float max_r = 0.0f;
+    };
+    auto compute_bounds = [](const MeshData& m) {
+        Bounds b;
+        for (const Vec3f& p : m.positions) {
+            b.min_x = std::min(b.min_x, p.x);
+            b.max_x = std::max(b.max_x, p.x);
+            b.min_y = std::min(b.min_y, p.y);
+            b.max_y = std::max(b.max_y, p.y);
+            b.min_z = std::min(b.min_z, p.z);
+            b.max_z = std::max(b.max_z, p.z);
+            b.max_r = std::max(b.max_r, std::sqrt(p.x * p.x + p.y * p.y));
+        }
+        return b;
+    };
+
+    auto meshes_identical = [](const MeshData& a, const MeshData& b) {
+        if (a.positions.size() != b.positions.size() || a.indices != b.indices) return false;
+        for (size_t i = 0; i < a.positions.size(); ++i) {
+            if (a.positions[i].x != b.positions[i].x ||
+                a.positions[i].y != b.positions[i].y ||
+                a.positions[i].z != b.positions[i].z ||
+                a.colors[i].x != b.colors[i].x ||
+                a.colors[i].y != b.colors[i].y ||
+                a.colors[i].z != b.colors[i].z) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    SECTION("Upright temperate deciduous (BuildTreeMesh) has flared trunk, ascending limbs, and distinct silhouette from broadleaf oak") {
+        const MeshData tree0 = ProceduralModels::BuildTreeMesh(0);
+        const MeshData oak0 = ProceduralModels::BuildBroadleafTreeMesh(0);
+        verify_mesh_and_winding(tree0);
+        const Bounds tb = compute_bounds(tree0);
+        const Bounds ob = compute_bounds(oak0);
+        CHECK(tb.min_z == Approx(0.0f).margin(1e-3f));
+        CHECK(tb.max_z >= 455.0f);
+        CHECK(tb.max_z <= 525.0f);
+        CHECK(tb.max_z > ob.max_z + 15.0f);
+        CHECK((tb.max_x - tb.min_x) < (ob.max_x - ob.min_x));
+
+        float root_max_r = 0.0f;
+        float mid_trunk_max_r = 0.0f;
+        float leaf_min_g = 1.0f, leaf_max_g = 0.0f;
+        for (size_t i = 0; i < tree0.positions.size(); ++i) {
+            const Vec3f& p = tree0.positions[i];
+            const Vec3f& c = tree0.colors[i];
+            const float r = std::sqrt(p.x * p.x + p.y * p.y);
+            if (c.x > c.y && c.x > c.z) {
+                if (p.z <= 5.0f) root_max_r = std::max(root_max_r, r);
+                if (p.z >= 75.0f && p.z <= 125.0f) mid_trunk_max_r = std::max(mid_trunk_max_r, r);
+            } else if (c.y > c.x && c.y > c.z) {
+                leaf_min_g = std::min(leaf_min_g, c.y);
+                leaf_max_g = std::max(leaf_max_g, c.y);
+            }
+        }
+        CHECK(root_max_r > mid_trunk_max_r + 10.0f);
+        CHECK((leaf_max_g - leaf_min_g) > 0.16f);
+    }
+
+    SECTION("Dying tree has exposed crooked limbs and sparse senescent autumn foliage") {
+        const MeshData dying = ProceduralModels::BuildDyingTreeMesh(0);
+        verify_mesh_and_winding(dying);
+        const Bounds b = compute_bounds(dying);
+        CHECK(b.min_z == Approx(0.0f).margin(1e-3f));
+        CHECK(b.max_z >= 450.0f);
+        CHECK(b.max_z <= 525.0f);
+        CHECK((b.max_x - b.min_x) >= 240.0f);
+        CHECK((b.max_y - b.min_y) >= 180.0f);
+
+        float root_max_r = 0.0f;
+        float mid_trunk_max_r = 0.0f;
+        float bare_limb_max_r = 0.0f;
+        float autumn_r_min = 1.0f, autumn_r_max = 0.0f;
+        size_t autumn_verts = 0u;
+        for (size_t i = 0; i < dying.positions.size(); ++i) {
+            const Vec3f& p = dying.positions[i];
+            const Vec3f& c = dying.colors[i];
+            const float r = std::sqrt(p.x * p.x + p.y * p.y);
+            const bool is_autumn_leaf = (c.x > 0.40f && c.y > 0.18f && c.x > c.y + 0.08f && c.z < 0.25f);
+            if (is_autumn_leaf && p.z >= 210.0f) {
+                autumn_r_min = std::min(autumn_r_min, c.x);
+                autumn_r_max = std::max(autumn_r_max, c.x);
+                ++autumn_verts;
+            } else {
+                if (p.z <= 5.0f) root_max_r = std::max(root_max_r, r);
+                if (p.z >= 100.0f && p.z <= 150.0f) mid_trunk_max_r = std::max(mid_trunk_max_r, r);
+                if (p.z >= 260.0f) bare_limb_max_r = std::max(bare_limb_max_r, r);
+            }
+        }
+        CHECK(root_max_r > mid_trunk_max_r + 10.0f);
+        CHECK(bare_limb_max_r > 100.0f);
+        CHECK(autumn_verts >= 100u);
+        CHECK((autumn_r_max - autumn_r_min) > 0.15f);
+    }
+
+    SECTION("Dead tree has flared weathered trunk and 3D multi-quadrant crooked branches") {
+        const MeshData dead = ProceduralModels::BuildDeadTreeMesh(0);
+        verify_mesh_and_winding(dead);
+        const Bounds b = compute_bounds(dead);
+        CHECK(b.min_z == Approx(0.0f).margin(1e-3f));
+        CHECK(b.max_z >= 455.0f);
+        CHECK(b.max_z <= 525.0f);
+        // Must span both X and Y (genuinely 3D, not planar XZ sticks).
+        CHECK((b.max_x - b.min_x) >= 220.0f);
+        CHECK((b.max_y - b.min_y) >= 170.0f);
+
+        float bark_min_r = 1.0f, bark_max_r = 0.0f;
+        bool has_green_foliage = false;
+        for (const Vec3f& c : dead.colors) {
+            bark_min_r = std::min(bark_min_r, c.x);
+            bark_max_r = std::max(bark_max_r, c.x);
+            if (c.y > c.x + 0.05f && c.y > c.z + 0.05f) {
+                has_green_foliage = true;
+            }
+        }
+        CHECK_FALSE(has_green_foliage);
+        CHECK((bark_max_r - bark_min_r) > 0.10f);
+    }
+
+    SECTION("Palm tree has curved leaning trunk, crownshaft/coconuts, and arched 3D V-folded fronds") {
+        const MeshData palm = ProceduralModels::BuildPalmTreeMesh(0);
+        verify_mesh_and_winding(palm);
+        const Bounds b = compute_bounds(palm);
+        CHECK(b.min_z == Approx(0.0f).margin(1e-3f));
+        CHECK(b.max_z >= 565.0f);
+        CHECK(b.max_z <= 675.0f);
+        CHECK(b.max_r >= 220.0f);
+        CHECK(b.max_r <= 340.0f);
+
+        // Trunk curves away from (0,0) as it rises.
+        float upper_trunk_x_sum = 0.0f;
+        size_t upper_trunk_count = 0u;
+        size_t upward_frond_verts = 0u;
+        size_t downward_frond_verts = 0u;
+        float frond_min_g = 1.0f, frond_max_g = 0.0f;
+        for (size_t i = 0; i < palm.positions.size(); ++i) {
+            const Vec3f& p = palm.positions[i];
+            const Vec3f& n = palm.normals[i];
+            const Vec3f& c = palm.colors[i];
+            if (c.x > c.y && p.z >= 420.0f && p.z <= 530.0f) {
+                upper_trunk_x_sum += p.x;
+                ++upper_trunk_count;
+            }
+            if (c.y > c.x && c.y > c.z && p.z >= 440.0f) {
+                frond_min_g = std::min(frond_min_g, c.y);
+                frond_max_g = std::max(frond_max_g, c.y);
+                if (n.z > 0.25f) ++upward_frond_verts;
+                if (n.z < -0.25f) ++downward_frond_verts;
+            }
+        }
+        REQUIRE(upper_trunk_count >= 10u);
+        CHECK(std::abs(upper_trunk_x_sum / static_cast<float>(upper_trunk_count)) > 15.0f);
+        CHECK(upward_frond_verts >= 80u);
+        CHECK(downward_frond_verts >= 80u);
+        CHECK((frond_max_g - frond_min_g) > 0.18f);
+    }
+
+    SECTION("Cactus has fluted ribbed stem, 3D curved elbow arms, rounded dome crowns, and ridge-to-pleat shading") {
+        const MeshData cactus = ProceduralModels::BuildCactusTreeMesh(0);
+        verify_mesh_and_winding(cactus);
+        const Bounds b = compute_bounds(cactus);
+        CHECK(b.min_z == Approx(0.0f).margin(1e-3f));
+        CHECK(b.max_z >= 460.0f);
+        CHECK(b.max_z <= 530.0f);
+        // 3D arms spread in both X and Y.
+        CHECK((b.max_x - b.min_x) >= 200.0f);
+        CHECK((b.max_y - b.min_y) >= 120.0f);
+
+        float stem_min_r = 1e9f, stem_max_r = 0.0f;
+        float green_min = 1.0f, green_max = 0.0f;
+        bool has_dome_slope_normals = false;
+        for (size_t i = 0; i < cactus.positions.size(); ++i) {
+            const Vec3f& p = cactus.positions[i];
+            const Vec3f& n = cactus.normals[i];
+            const Vec3f& c = cactus.colors[i];
+            const float r = std::sqrt(p.x * p.x + p.y * p.y);
+            green_min = std::min(green_min, c.y);
+            green_max = std::max(green_max, c.y);
+            if (p.z >= 140.0f && p.z <= 170.0f && r < 65.0f) {
+                stem_min_r = std::min(stem_min_r, r);
+                stem_max_r = std::max(stem_max_r, r);
+            }
+            if (p.z >= b.max_z - 32.0f && n.z > 0.30f && n.z < 0.92f) {
+                has_dome_slope_normals = true;
+            }
+        }
+        // Vertical saguaro fluting modulates stem radius cleanly.
+        REQUIRE(stem_min_r < 1e8f);
+        CHECK((stem_max_r - stem_min_r) > 5.0f);
+        CHECK(has_dome_slope_normals);
+        CHECK((green_max - green_min) > 0.14f);
+    }
+
+    SECTION("Within-family variants 0..2 are valid, grounded, deterministic, and measurably distinct across every tree family") {
+        using TreeBuilderFn = MeshData (*)(uint32_t);
+        const std::array<TreeBuilderFn, 7> builders = {{
+            &ProceduralModels::BuildTreeMesh,
+            &ProceduralModels::BuildBroadleafTreeMesh,
+            &ProceduralModels::BuildConiferTreeMesh,
+            &ProceduralModels::BuildDyingTreeMesh,
+            &ProceduralModels::BuildDeadTreeMesh,
+            &ProceduralModels::BuildPalmTreeMesh,
+            &ProceduralModels::BuildCactusTreeMesh,
+        }};
+
+        for (TreeBuilderFn build : builders) {
+            const MeshData v0 = build(0);
+            const MeshData v1 = build(1);
+            const MeshData v2 = build(2);
+            const MeshData v3 = build(3);
+            for (const MeshData& m : {v0, v1, v2}) {
+                verify_mesh_and_winding(m);
+                const Bounds b = compute_bounds(m);
+                CHECK(b.min_z == Approx(0.0f).margin(1e-3f));
+                CHECK(b.max_z >= 390.0f);
+                CHECK(b.max_z <= 700.0f);
+                const size_t tris = m.indices.size() / 3u;
+                CHECK(tris >= 300u);
+                CHECK(tris <= 2200u);
+            }
+            // Deterministic wrap-around & distinct within-family silhouettes/palettes.
+            CHECK(meshes_identical(v0, v3));
+            CHECK_FALSE(meshes_identical(v0, v1));
+            CHECK_FALSE(meshes_identical(v1, v2));
+            CHECK_FALSE(meshes_identical(v0, v2));
+        }
+    }
+
+    SECTION("Production native tree family and variant selectors match OpenTTD routing and distribute all 21 registrations") {
+        // Growth stage overrides (OpenTTD TreeGrowthStage::Dying1=4, Dying2=5, Dead=6).
+        for (uint32_t tree_type : {0x00u, 0x01u, 0x02u, 0x0Cu, 0x14u, 0x1Bu, 0x1Cu}) {
+            CHECK(ProceduralModels::SelectNativeTreeFamily(tree_type, 4u, false, false) == NativeTreeFamily::Dying);
+            CHECK(ProceduralModels::SelectNativeTreeFamily(tree_type, 5u, true, false) == NativeTreeFamily::Dying);
+            CHECK(ProceduralModels::SelectNativeTreeFamily(tree_type, 6u, false, true) == NativeTreeFamily::Dead);
+        }
+
+        // Desert & cactus (TREE_CACTUS = 0x1B).
+        CHECK(ProceduralModels::SelectNativeTreeFamily(0x1Bu, 3u, false, false) == NativeTreeFamily::Cactus);
+        CHECK(ProceduralModels::SelectNativeTreeFamily(0x02u, 3u, true, false) == NativeTreeFamily::Cactus);
+
+        // Rainforest (0x14..0x1A) & sub-tropical non-desert (0x1C..0x1F) -> Palm.
+        for (uint32_t t = 0x14u; t <= 0x1Au; ++t) {
+            CHECK(ProceduralModels::SelectNativeTreeFamily(t, 3u, false, false) == NativeTreeFamily::Palm);
+        }
+        for (uint32_t t = 0x1Cu; t <= 0x1Fu; ++t) {
+            CHECK(ProceduralModels::SelectNativeTreeFamily(t, 3u, false, false) == NativeTreeFamily::Palm);
+        }
+        CHECK(ProceduralModels::SelectNativeTreeFamily(0x02u, 3u, false, true) == NativeTreeFamily::Palm);
+
+        // Sub-Arctic (0x0C..0x13) & temperate multiples of 3 -> Conifer.
+        for (uint32_t t = 0x0Cu; t <= 0x13u; ++t) {
+            CHECK(ProceduralModels::SelectNativeTreeFamily(t, 3u, false, false) == NativeTreeFamily::Conifer);
+        }
+        for (uint32_t t : {0x00u, 0x03u, 0x06u, 0x09u}) {
+            CHECK(ProceduralModels::SelectNativeTreeFamily(t, 3u, false, false) == NativeTreeFamily::Conifer);
+        }
+
+        // Remaining odd temperate -> Broadleaf; remaining even temperate -> TemperateDeciduous.
+        for (uint32_t t : {0x01u, 0x05u, 0x07u, 0x0Bu}) {
+            CHECK(ProceduralModels::SelectNativeTreeFamily(t, 3u, false, false) == NativeTreeFamily::Broadleaf);
+        }
+        for (uint32_t t : {0x02u, 0x04u, 0x08u, 0x0Au}) {
+            CHECK(ProceduralModels::SelectNativeTreeFamily(t, 3u, false, false) == NativeTreeFamily::TemperateDeciduous);
+        }
+
+        // Deterministic variant selection with balanced distribution across tiles & tree indices.
+        std::array<uint32_t, ProceduralModels::kTreeVariantCount> cactus_counts{};
+        uint32_t multi_tree_varied_tiles = 0u;
+        for (int32_t y = 0; y < 32; ++y) {
+            for (int32_t x = 0; x < 32; ++x) {
+                const uint32_t v0 = ProceduralModels::SelectNativeTreeVariant(0x1Bu, x, y, 0u);
+                const uint32_t v0_repeat = ProceduralModels::SelectNativeTreeVariant(0x1Bu, x, y, 0u);
+                REQUIRE(v0 < ProceduralModels::kTreeVariantCount);
+                CHECK(v0 == v0_repeat);
+                ++cactus_counts[v0];
+
+                const uint32_t t0 = ProceduralModels::SelectNativeTreeVariant(0x01u, x, y, 0u);
+                const uint32_t t1 = ProceduralModels::SelectNativeTreeVariant(0x01u, x, y, 1u);
+                const uint32_t t2 = ProceduralModels::SelectNativeTreeVariant(0x01u, x, y, 2u);
+                const uint32_t t3 = ProceduralModels::SelectNativeTreeVariant(0x01u, x, y, 3u);
+                if (t0 != t1 || t1 != t2 || t2 != t3) {
+                    ++multi_tree_varied_tiles;
+                }
+            }
+        }
+        for (uint32_t count : cactus_counts) {
+            CHECK(count > 260u);  // > 25% of 1024 tiles per variant
+        }
+        CHECK(multi_tree_varied_tiles > 950u);
+
+        // Verify all 7 families x 3 variants = 21 registrations via BuildNativeTreeMesh.
+        for (uint32_t f = 0u; f < ProceduralModels::kNativeTreeFamilyCount; ++f) {
+            const auto family = static_cast<NativeTreeFamily>(f);
+            const MeshData m0 = ProceduralModels::BuildNativeTreeMesh(family, 0u);
+            const MeshData m1 = ProceduralModels::BuildNativeTreeMesh(family, 1u);
+            const MeshData m2 = ProceduralModels::BuildNativeTreeMesh(family, 2u);
+            verify_mesh_and_winding(m0);
+            verify_mesh_and_winding(m1);
+            verify_mesh_and_winding(m2);
+            CHECK_FALSE(meshes_identical(m0, m1));
+            CHECK_FALSE(meshes_identical(m1, m2));
+            CHECK_FALSE(meshes_identical(m0, m2));
+        }
+        CHECK(meshes_identical(
+            ProceduralModels::BuildNativeTreeMesh(NativeTreeFamily::TemperateDeciduous, 1u),
+            ProceduralModels::BuildTreeMesh(1u)));
+        CHECK(meshes_identical(
+            ProceduralModels::BuildNativeTreeMesh(NativeTreeFamily::Broadleaf, 2u),
+            ProceduralModels::BuildBroadleafTreeMesh(2u)));
+        CHECK(meshes_identical(
+            ProceduralModels::BuildNativeTreeMesh(NativeTreeFamily::Conifer, 1u),
+            ProceduralModels::BuildConiferTreeMesh(1u)));
+        CHECK(meshes_identical(
+            ProceduralModels::BuildNativeTreeMesh(NativeTreeFamily::Dying, 2u),
+            ProceduralModels::BuildDyingTreeMesh(2u)));
+        CHECK(meshes_identical(
+            ProceduralModels::BuildNativeTreeMesh(NativeTreeFamily::Dead, 1u),
+            ProceduralModels::BuildDeadTreeMesh(1u)));
+        CHECK(meshes_identical(
+            ProceduralModels::BuildNativeTreeMesh(NativeTreeFamily::Palm, 2u),
+            ProceduralModels::BuildPalmTreeMesh(2u)));
+        CHECK(meshes_identical(
+            ProceduralModels::BuildNativeTreeMesh(NativeTreeFamily::Cactus, 1u),
+            ProceduralModels::BuildCactusTreeMesh(1u)));
+    }
+}
+
 TEST_CASE("Town fountain procedural model is paved, deterministic, grounded, and distinct from town park",
           "[presentation_3d][models][town_buildings]") {
     const MeshData fountain = ProceduralModels::BuildTownFountainMesh();
@@ -915,4 +1581,451 @@ TEST_CASE("Town fountain procedural model is paved, deterministic, grounded, and
     CHECK((max_y - min_y) >= 850.0f);
     CHECK((max_y - min_y) <= 1100.0f);
     CHECK(has_water_blue);
+}
+
+TEST_CASE("Road vehicle procedural models have valid geometry, ground contact, envelopes, and cargo-distinct bodies",
+          "[presentation_3d][models][road_vehicles]") {
+    struct Bounds {
+        float min_x = 1e9f, max_x = -1e9f;
+        float min_y = 1e9f, max_y = -1e9f;
+        float min_z = 1e9f, max_z = -1e9f;
+    };
+    auto compute_bounds = [](const MeshData& m) {
+        Bounds b;
+        for (const Vec3f& p : m.positions) {
+            b.min_x = std::min(b.min_x, p.x);
+            b.max_x = std::max(b.max_x, p.x);
+            b.min_y = std::min(b.min_y, p.y);
+            b.max_y = std::max(b.max_y, p.y);
+            b.min_z = std::min(b.min_z, p.z);
+            b.max_z = std::max(b.max_z, p.z);
+        }
+        return b;
+    };
+
+    SECTION("Bus mesh has raked windshield, side window rows, curb-side doors, lamps, crowned roof, and grounded axles") {
+        const MeshData bus = ProceduralModels::BuildBusMesh();
+        REQUIRE(CountInvalidVesselVertices(bus) == 0u);
+        CHECK(MeshesBitIdentical(bus, ProceduralModels::BuildBusMesh()));
+
+        const size_t tri_count = bus.indices.size() / 3u;
+        CHECK(tri_count >= 1000u);
+        CHECK(tri_count <= 2400u);
+
+        const Bounds b = compute_bounds(bus);
+        CHECK((b.max_x - b.min_x) >= 420.0f);
+        CHECK((b.max_x - b.min_x) <= 465.0f);
+        CHECK((b.max_y - b.min_y) >= 190.0f);
+        CHECK((b.max_y - b.min_y) <= 212.0f);
+        CHECK(std::abs(b.min_y) <= 106.0f);
+        CHECK(std::abs(b.max_y) <= 106.0f);
+        CHECK(b.min_z == Approx(0.0f).margin(1e-2f));
+        CHECK(b.max_z >= 185.0f);
+        CHECK(b.max_z <= 205.0f);
+
+        size_t front_tire_contact = 0u;
+        size_t rear_tire_contact = 0u;
+        size_t stray_low_verts = 0u;
+        bool has_raked_windshield = false;
+        bool has_left_side_windows = false;
+        bool has_right_side_windows = false;
+        bool has_curb_lower_door_glass = false;
+        bool has_offside_lower_door_glass = false;
+        bool has_front_headlights = false;
+        bool has_rear_taillights = false;
+        float roof_top_half_y = 0.0f;
+
+        for (size_t i = 0; i < bus.positions.size(); ++i) {
+            const Vec3f& p = bus.positions[i];
+            const Vec3f& n = bus.normals[i];
+            const Vec3f& c = bus.colors[i];
+
+            if (p.z < 5.0f) {
+                if (std::abs(p.x - 132.0f) < 35.0f && std::abs(p.y) > 60.0f) {
+                    ++front_tire_contact;
+                } else if (std::abs(p.x + 132.0f) < 35.0f && std::abs(p.y) > 60.0f) {
+                    ++rear_tire_contact;
+                } else {
+                    ++stray_low_verts;
+                }
+            }
+            const bool is_glass = (c.z > c.x + 0.15f && c.z < 0.50f);
+            if (is_glass && p.x > 192.0f && p.z >= 104.0f && p.z <= 156.0f && n.x > 0.80f && n.z > 0.10f) {
+                has_raked_windshield = true;
+            }
+            if (is_glass && p.z >= 110.0f && p.z <= 155.0f && p.x > -200.0f && p.x < 185.0f) {
+                if (p.y < -88.0f) has_left_side_windows = true;
+                if (p.y > 88.0f) has_right_side_windows = true;
+            }
+            if (is_glass && p.z >= 55.0f && p.z <= 92.0f && p.x > -30.0f && p.x < 190.0f) {
+                if (p.y > 88.0f) has_curb_lower_door_glass = true;
+                if (p.y < -88.0f) has_offside_lower_door_glass = true;
+            }
+            if (p.x > 208.0f && c.x > 0.90f && c.y > 0.90f && c.z > 0.60f) {
+                has_front_headlights = true;
+            }
+            if (p.x < -215.0f && c.x > 0.85f && c.y < 0.25f && c.z < 0.25f) {
+                has_rear_taillights = true;
+            }
+            if (p.z >= 174.0f && p.z <= 176.0f) {
+                roof_top_half_y = std::max(roof_top_half_y, std::abs(p.y));
+            }
+        }
+
+        CHECK(front_tire_contact >= 4u);
+        CHECK(rear_tire_contact >= 4u);
+        CHECK(stray_low_verts == 0u);
+        CHECK(has_raked_windshield);
+        CHECK(has_left_side_windows);
+        CHECK(has_right_side_windows);
+        CHECK(has_curb_lower_door_glass);
+        CHECK_FALSE(has_offside_lower_door_glass);
+        CHECK(has_front_headlights);
+        CHECK(has_rear_taillights);
+        // Crowned roof narrows cleanly relative to the 90 cm beltline half-width.
+        CHECK(roof_top_half_y > 65.0f);
+        CHECK(roof_top_half_y < 82.0f);
+    }
+
+    SECTION("Truck meshes are valid, grounded on 3 axles, and structurally distinct per cargo class") {
+        const std::array<uint8_t, 5> kCargoSlots = {1u, 3u, 5u, 7u, 8u};
+        std::vector<MeshData> trucks;
+        trucks.reserve(kCargoSlots.size());
+
+        for (uint8_t slot : kCargoSlots) {
+            MeshData truck = ProceduralModels::BuildTruckMesh(slot);
+            REQUIRE(CountInvalidVesselVertices(truck) == 0u);
+            CHECK(MeshesBitIdentical(truck, ProceduralModels::BuildTruckMesh(slot)));
+
+            const size_t tri_count = truck.indices.size() / 3u;
+            CHECK(tri_count >= 1100u);
+            CHECK(tri_count <= 2500u);
+
+            const Bounds b = compute_bounds(truck);
+            CHECK((b.max_x - b.min_x) >= 420.0f);
+            CHECK((b.max_x - b.min_x) <= 460.0f);
+            CHECK((b.max_y - b.min_y) >= 190.0f);
+            CHECK((b.max_y - b.min_y) <= 212.0f);
+            CHECK(std::abs(b.min_y) <= 106.0f);
+            CHECK(std::abs(b.max_y) <= 106.0f);
+            CHECK(b.min_z == Approx(0.0f).margin(1e-2f));
+            CHECK(b.max_z >= 195.0f);
+            CHECK(b.max_z <= 215.0f);
+
+            size_t front_contact = 0u;
+            size_t mid_contact = 0u;
+            size_t rear_contact = 0u;
+            size_t stray_low = 0u;
+            bool has_raked_cab_windshield = false;
+            bool has_headlights = false;
+            bool has_taillights = false;
+
+            for (size_t i = 0; i < truck.positions.size(); ++i) {
+                const Vec3f& p = truck.positions[i];
+                const Vec3f& n = truck.normals[i];
+                const Vec3f& c = truck.colors[i];
+                if (p.z < 5.0f) {
+                    if (std::abs(p.x - 144.0f) < 35.0f && std::abs(p.y) > 60.0f) ++front_contact;
+                    else if (std::abs(p.x + 76.0f) < 35.0f && std::abs(p.y) > 60.0f) ++mid_contact;
+                    else if (std::abs(p.x + 154.0f) < 35.0f && std::abs(p.y) > 60.0f) ++rear_contact;
+                    else ++stray_low;
+                }
+                if (c.z > c.x + 0.15f && c.z < 0.50f && p.x > 190.0f && p.z >= 112.0f && p.z <= 156.0f &&
+                    n.x > 0.80f && n.z > 0.10f) {
+                    has_raked_cab_windshield = true;
+                }
+                if (p.x > 215.0f && c.x > 0.90f && c.y > 0.90f && c.z > 0.60f) {
+                    has_headlights = true;
+                }
+                if (p.x < -216.0f && c.x > 0.85f && c.y < 0.25f && c.z < 0.25f) {
+                    has_taillights = true;
+                }
+            }
+
+            CHECK(front_contact >= 4u);
+            CHECK(mid_contact >= 4u);
+            CHECK(rear_contact >= 4u);
+            CHECK(stray_low == 0u);
+            CHECK(has_raked_cab_windshield);
+            CHECK(has_headlights);
+            CHECK(has_taillights);
+
+            trucks.push_back(std::move(truck));
+        }
+
+        const MeshData& coal = trucks[0];
+        const MeshData& tanker = trucks[1];
+        const MeshData& goods = trucks[2];
+        const MeshData& timber = trucks[3];
+        const MeshData& ore = trucks[4];
+
+        // Every cargo archetype produces a distinct mesh.
+        CHECK_FALSE(MeshesBitIdentical(coal, tanker));
+        CHECK_FALSE(MeshesBitIdentical(coal, goods));
+        CHECK_FALSE(MeshesBitIdentical(coal, timber));
+        CHECK_FALSE(MeshesBitIdentical(coal, ore));
+        CHECK_FALSE(MeshesBitIdentical(tanker, goods));
+        CHECK_FALSE(MeshesBitIdentical(tanker, timber));
+        CHECK_FALSE(MeshesBitIdentical(goods, timber));
+
+        // Distinct structural geometry across body types.
+        CHECK(coal.indices.size() != tanker.indices.size());
+        CHECK(tanker.indices.size() != goods.indices.size());
+        CHECK(timber.indices.size() != coal.indices.size());
+
+        auto count_curved_cargo_verts = [](const MeshData& m) {
+            size_t count = 0u;
+            for (size_t i = 0; i < m.positions.size(); ++i) {
+                const Vec3f& p = m.positions[i];
+                const Vec3f& n = m.normals[i];
+                if (p.x < 50.0f && p.z > 75.0f && std::abs(n.y) > 0.25f && std::abs(n.z) > 0.25f) {
+                    ++count;
+                }
+            }
+            return count;
+        };
+        auto cargo_max_z = [](const MeshData& m) {
+            float mz = -1e9f;
+            for (const Vec3f& p : m.positions) {
+                if (p.x < 50.0f) {
+                    mz = std::max(mz, p.z);
+                }
+            }
+            return mz;
+        };
+
+        // Tanker and timber carry cylindrical curved cargo forms; enclosed box van is flat-sided and taller.
+        CHECK(count_curved_cargo_verts(tanker) >= 100u);
+        CHECK(count_curved_cargo_verts(timber) >= 100u);
+        CHECK(count_curved_cargo_verts(goods) == 0u);
+        CHECK(cargo_max_z(goods) > cargo_max_z(coal) + 10.0f);
+    }
+}
+
+TEST_CASE("Road facility procedural models preserve ground split, footprints, vehicle clearances, and distinct silhouettes",
+          "[presentation_3d][models][road_facilities]") {
+    struct Bounds {
+        float min_x = 1e9f, max_x = -1e9f;
+        float min_y = 1e9f, max_y = -1e9f;
+        float min_z = 1e9f, max_z = -1e9f;
+    };
+    auto compute_bounds = [](const MeshData& m) {
+        Bounds b;
+        for (const Vec3f& p : m.positions) {
+            b.min_x = std::min(b.min_x, p.x);
+            b.max_x = std::max(b.max_x, p.x);
+            b.min_y = std::min(b.min_y, p.y);
+            b.max_y = std::max(b.max_y, p.y);
+            b.min_z = std::min(b.min_z, p.z);
+            b.max_z = std::max(b.max_z, p.z);
+        }
+        return b;
+    };
+    // Conservative triangle-AABB overlap check for clearance corridors.
+    auto count_tris_overlapping_box = [](const MeshData& m, const Vec3f& bmin, const Vec3f& bmax) {
+        size_t hits = 0u;
+        for (size_t t = 0; t + 2u < m.indices.size(); t += 3u) {
+            const Vec3f& p0 = m.positions[m.indices[t + 0u]];
+            const Vec3f& p1 = m.positions[m.indices[t + 1u]];
+            const Vec3f& p2 = m.positions[m.indices[t + 2u]];
+            const float tmin_x = std::min({p0.x, p1.x, p2.x});
+            const float tmax_x = std::max({p0.x, p1.x, p2.x});
+            const float tmin_y = std::min({p0.y, p1.y, p2.y});
+            const float tmax_y = std::max({p0.y, p1.y, p2.y});
+            const float tmin_z = std::min({p0.z, p1.z, p2.z});
+            const float tmax_z = std::max({p0.z, p1.z, p2.z});
+            const bool overlap =
+                tmax_x > bmin.x && tmin_x < bmax.x &&
+                tmax_y > bmin.y && tmin_y < bmax.y &&
+                tmax_z > bmin.z && tmin_z < bmax.z;
+            if (overlap) {
+                ++hits;
+            }
+        }
+        return hits;
+    };
+
+    MeshData depot_ground;
+    const MeshData depot_above = ProceduralModels::BuildRoadDepotMesh(&depot_ground);
+    const MeshData depot_combined = ProceduralModels::BuildRoadDepotMesh(nullptr);
+
+    MeshData bus_ground;
+    const MeshData bus_above = ProceduralModels::BuildBusStopMesh(&bus_ground);
+    const MeshData bus_combined = ProceduralModels::BuildBusStopMesh(nullptr);
+
+    MeshData truck_ground;
+    const MeshData truck_above = ProceduralModels::BuildTruckStopMesh(&truck_ground);
+    const MeshData truck_combined = ProceduralModels::BuildTruckStopMesh(nullptr);
+
+    SECTION("Road depot has valid split ground, open framed +X garage entry, pitched roof, and service details") {
+        REQUIRE(CountInvalidVesselVertices(depot_above) == 0u);
+        REQUIRE(CountInvalidVesselVertices(depot_ground) == 0u);
+        REQUIRE(CountInvalidVesselVertices(depot_combined) == 0u);
+
+        MeshData depot_ground_repeat;
+        const MeshData depot_above_repeat = ProceduralModels::BuildRoadDepotMesh(&depot_ground_repeat);
+        CHECK(MeshesBitIdentical(depot_above, depot_above_repeat));
+        CHECK(MeshesBitIdentical(depot_ground, depot_ground_repeat));
+        CHECK(depot_above.positions.size() + depot_ground.positions.size() == depot_combined.positions.size());
+        CHECK(depot_above.indices.size() + depot_ground.indices.size() == depot_combined.indices.size());
+        CHECK((depot_combined.indices.size() / 3u) <= 1500u);
+
+        const Bounds gb = compute_bounds(depot_ground);
+        CHECK(gb.min_x == Approx(-380.0f).margin(1e-2f));
+        CHECK(gb.max_x == Approx(800.0f).margin(1e-2f));
+        CHECK(gb.min_y == Approx(-260.0f).margin(1e-2f));
+        CHECK(gb.max_y == Approx(260.0f).margin(1e-2f));
+        CHECK(gb.min_z == Approx(0.0f).margin(1e-2f));
+        CHECK(gb.max_z == Approx(20.0f).margin(1e-2f));
+
+        const Bounds ab = compute_bounds(depot_above);
+        CHECK(ab.min_x >= -340.0f);
+        CHECK(ab.max_x <= 380.0f);
+        CHECK(ab.min_y >= -260.0f);
+        CHECK(ab.max_y <= 260.0f);
+        CHECK(ab.min_z >= 15.0f);
+        CHECK(ab.max_z >= 410.0f);
+        CHECK(ab.max_z <= 470.0f);
+
+        // Vehicle passage from +X driveway through open garage aperture into interior bay must be unobstructed
+        // (buses/trucks are up to ~212 cm wide and ~215 cm tall).
+        CHECK(count_tris_overlapping_box(depot_above, {-240.0f, -135.0f, 22.0f}, {800.0f, 135.0f, 234.0f}) == 0u);
+        CHECK(count_tris_overlapping_box(depot_ground, {-240.0f, -135.0f, 22.0f}, {800.0f, 135.0f, 234.0f}) == 0u);
+
+        // Visible door framing: jambs flanking the opening and header lintel above it.
+        CHECK(count_tris_overlapping_box(depot_above, {270.0f, -152.0f, 40.0f}, {322.0f, -138.0f, 220.0f}) > 0u);
+        CHECK(count_tris_overlapping_box(depot_above, {270.0f,  138.0f, 40.0f}, {322.0f,  152.0f, 220.0f}) > 0u);
+        CHECK(count_tris_overlapping_box(depot_above, {270.0f, -130.0f, 238.0f}, {324.0f, 130.0f, 274.0f}) > 0u);
+
+        bool has_pitched_roof_slope = false;
+        bool has_workshop_glazing = false;
+        for (size_t i = 0; i < depot_above.positions.size(); ++i) {
+            const Vec3f& p = depot_above.positions[i];
+            const Vec3f& n = depot_above.normals[i];
+            const Vec3f& c = depot_above.colors[i];
+            if (p.z > 270.0f && std::abs(n.y) > 0.25f && n.z > 0.25f) {
+                has_pitched_roof_slope = true;
+            }
+            if (c.z > c.x + 0.20f && p.z > 140.0f && p.z < 220.0f) {
+                has_workshop_glazing = true;
+            }
+        }
+        CHECK(has_pitched_roof_slope);
+        CHECK(has_workshop_glazing);
+    }
+
+    SECTION("Bus stop has valid split ground, open +Y boarding side, glazed shelter, bench, and corner totem sign") {
+        REQUIRE(CountInvalidVesselVertices(bus_above) == 0u);
+        REQUIRE(CountInvalidVesselVertices(bus_ground) == 0u);
+        REQUIRE(CountInvalidVesselVertices(bus_combined) == 0u);
+
+        MeshData bus_ground_repeat;
+        const MeshData bus_above_repeat = ProceduralModels::BuildBusStopMesh(&bus_ground_repeat);
+        CHECK(MeshesBitIdentical(bus_above, bus_above_repeat));
+        CHECK(MeshesBitIdentical(bus_ground, bus_ground_repeat));
+        CHECK(bus_above.positions.size() + bus_ground.positions.size() == bus_combined.positions.size());
+        CHECK(bus_above.indices.size() + bus_ground.indices.size() == bus_combined.indices.size());
+        CHECK((bus_combined.indices.size() / 3u) <= 1500u);
+
+        const Bounds gb = compute_bounds(bus_ground);
+        CHECK(gb.min_x == Approx(-210.0f).margin(1e-2f));
+        CHECK(gb.max_x == Approx(210.0f).margin(1e-2f));
+        CHECK(gb.min_y == Approx(-110.0f).margin(1e-2f));
+        CHECK(gb.max_y == Approx(110.0f).margin(1e-2f));
+        CHECK(gb.min_z == Approx(0.0f).margin(1e-2f));
+        CHECK(gb.max_z == Approx(24.0f).margin(1e-2f));
+
+        const Bounds ab = compute_bounds(bus_above);
+        CHECK(ab.min_x >= -210.0f);
+        CHECK(ab.max_x <= 210.0f);
+        CHECK(ab.min_y >= -110.0f);
+        CHECK(ab.max_y <= 110.0f);
+        CHECK(ab.min_z >= 23.0f);
+        CHECK(ab.max_z >= 270.0f);
+        CHECK(ab.max_z <= 310.0f);
+
+        // Front boarding zone (+Y edge in front of shelter) must stay clear for passenger boarding.
+        CHECK(count_tris_overlapping_box(bus_above, {-130.0f, 40.0f, 25.0f}, {130.0f, 110.0f, 200.0f}) == 0u);
+        // Shelter bench exists inside shelter (-Y half, seating height).
+        CHECK(count_tris_overlapping_box(bus_above, {-100.0f, -65.0f, 48.0f}, {70.0f, -24.0f, 62.0f}) > 0u);
+        // Tall corner transit sign exists at +X, +Y corner.
+        CHECK(count_tris_overlapping_box(bus_above, {160.0f, 30.0f, 230.0f}, {198.0f, 98.0f, 290.0f}) > 0u);
+
+        bool has_shelter_glazing = false;
+        for (size_t i = 0; i < bus_above.positions.size(); ++i) {
+            const Vec3f& p = bus_above.positions[i];
+            const Vec3f& c = bus_above.colors[i];
+            if (c.z > c.x + 0.20f && p.z > 60.0f && p.z < 190.0f) {
+                has_shelter_glazing = true;
+            }
+        }
+        CHECK(has_shelter_glazing);
+    }
+
+    SECTION("Truck stop has valid split ground, unobstructed +Y loading lane, raised dock, canopy, and freight props") {
+        REQUIRE(CountInvalidVesselVertices(truck_above) == 0u);
+        REQUIRE(CountInvalidVesselVertices(truck_ground) == 0u);
+        REQUIRE(CountInvalidVesselVertices(truck_combined) == 0u);
+
+        MeshData truck_ground_repeat;
+        const MeshData truck_above_repeat = ProceduralModels::BuildTruckStopMesh(&truck_ground_repeat);
+        CHECK(MeshesBitIdentical(truck_above, truck_above_repeat));
+        CHECK(MeshesBitIdentical(truck_ground, truck_ground_repeat));
+        CHECK(truck_above.positions.size() + truck_ground.positions.size() == truck_combined.positions.size());
+        CHECK(truck_above.indices.size() + truck_ground.indices.size() == truck_combined.indices.size());
+        CHECK((truck_combined.indices.size() / 3u) <= 1500u);
+
+        const Bounds gb = compute_bounds(truck_ground);
+        CHECK(gb.min_x == Approx(-280.0f).margin(1e-2f));
+        CHECK(gb.max_x == Approx(280.0f).margin(1e-2f));
+        CHECK(gb.min_y == Approx(-220.0f).margin(1e-2f));
+        CHECK(gb.max_y == Approx(220.0f).margin(1e-2f));
+        CHECK(gb.min_z == Approx(0.0f).margin(1e-2f));
+        CHECK(gb.max_z == Approx(28.0f).margin(1e-2f));
+
+        const Bounds ab = compute_bounds(truck_above);
+        CHECK(ab.min_x >= -280.0f);
+        CHECK(ab.max_x <= 280.0f);
+        CHECK(ab.min_y >= -220.0f);
+        CHECK(ab.max_y <= 220.0f);
+        CHECK(ab.min_z >= 27.0f);
+        CHECK(ab.max_z >= 295.0f);
+        CHECK(ab.max_z <= 330.0f);
+
+        // Full +Y truck loading lane must be completely clear up to Z=248 cm (clears 215 cm trucks).
+        CHECK(count_tris_overlapping_box(truck_above, {-280.0f, -19.0f, 29.0f}, {280.0f, 220.0f, 248.0f}) == 0u);
+        CHECK(count_tris_overlapping_box(truck_ground, {-280.0f, -19.0f, 29.0f}, {280.0f, 220.0f, 248.0f}) == 0u);
+
+        // Overhanging loading canopy extends over the truck bay above Z=270 cm.
+        CHECK(count_tris_overlapping_box(truck_above, {-260.0f, 40.0f, 270.0f}, {260.0f, 75.0f, 305.0f}) > 0u);
+        // Raised freight dock exists on -Y side.
+        CHECK(count_tris_overlapping_box(truck_above, {-240.0f, -200.0f, 40.0f}, {240.0f, -35.0f, 118.0f}) > 0u);
+
+        bool has_cylindrical_cargo_drums = false;
+        for (size_t i = 0; i < truck_above.positions.size(); ++i) {
+            const Vec3f& p = truck_above.positions[i];
+            const Vec3f& n = truck_above.normals[i];
+            if (p.z > 120.0f && p.z < 180.0f && p.y < -40.0f && std::abs(n.x) > 0.25f && std::abs(n.y) > 0.25f) {
+                has_cylindrical_cargo_drums = true;
+            }
+        }
+        CHECK(has_cylindrical_cargo_drums);
+    }
+
+    SECTION("Road depot, bus stop, and truck stop have distinctive silhouettes") {
+        CHECK_FALSE(MeshesBitIdentical(depot_combined, bus_combined));
+        CHECK_FALSE(MeshesBitIdentical(depot_combined, truck_combined));
+        CHECK_FALSE(MeshesBitIdentical(bus_combined, truck_combined));
+
+        const Bounds db = compute_bounds(depot_combined);
+        const Bounds bb = compute_bounds(bus_combined);
+        const Bounds tb = compute_bounds(truck_combined);
+
+        // Road depot is longest along +X driveway and tallest at roof monitor/chimney.
+        CHECK((db.max_x - db.min_x) > (tb.max_x - tb.min_x) + 400.0f);
+        CHECK(db.max_z > tb.max_z + 80.0f);
+        // Truck stop has larger loading apron footprint than compact passenger bus stop.
+        CHECK((tb.max_x - tb.min_x) > (bb.max_x - bb.min_x) + 100.0f);
+        CHECK((tb.max_y - tb.min_y) > (bb.max_y - bb.min_y) + 180.0f);
+    }
 }

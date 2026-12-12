@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <limits>
 #include <span>
+#include <vector>
 
 namespace ttd3d::presentation {
 
@@ -68,70 +69,128 @@ inline NativeStartupFrame SelectNativeStartupFrame(
 	uint32_t map_width, uint32_t map_height) noexcept
 {
 	if (map_width == 0 || map_height == 0) return {};
-	const Ttd3dBridge::NativeEntityRecord *best_town = nullptr;
-	uint64_t best_score = 0;
-	double best_center_distance = std::numeric_limits<double>::infinity();
+
+	struct TownCandidate {
+		const Ttd3dBridge::NativeEntityRecord *entity = nullptr;
+		uint64_t base_score = 0;
+		double center_distance = std::numeric_limits<double>::infinity();
+		double center_x = 0.0;
+		double center_y = 0.0;
+		double nearby_radius = 0.0;
+		uint32_t observed_houses = 0;
+		uint32_t observed_roads = 0;
+		uint32_t observed_facilities = 0;
+		StartupBounds bounds;
+	};
+
 	const double map_center_x = static_cast<double>(map_width) * 0.5;
 	const double map_center_y = static_cast<double>(map_height) * 0.5;
+	std::vector<TownCandidate> candidates;
 	for (const Ttd3dBridge::NativeEntityRecord &entity : entities) {
 		if (entity.kind != static_cast<uint8_t>(Ttd3dBridge::EntityKind::Town) ||
 			entity.tile_x < 0 || entity.tile_y < 0 ||
 			entity.tile_x >= static_cast<int32_t>(map_width) || entity.tile_y >= static_cast<int32_t>(map_height) ||
 			(entity.metric_a == 0 && entity.metric_b == 0)) continue;
-		const uint64_t score = static_cast<uint64_t>(entity.metric_a) + static_cast<uint64_t>(entity.metric_b) * 250u;
-		const double center_distance = std::pow(static_cast<double>(entity.tile_x) - map_center_x, 2.0) +
-			std::pow(static_cast<double>(entity.tile_y) - map_center_y, 2.0);
-		if (best_town == nullptr || score > best_score ||
-			(score == best_score && center_distance < best_center_distance) ||
-			(score == best_score && center_distance == best_center_distance && entity.id < best_town->id)) {
-			best_town = &entity;
-			best_score = score;
-			best_center_distance = center_distance;
-		}
-	}
-	if (best_town == nullptr) return {};
 
-	const double center_x = static_cast<double>(best_town->tile_x) + 0.5;
-	const double center_y = static_cast<double>(best_town->tile_y) + 0.5;
-	const double estimated_radius = std::max(3.0, std::sqrt(static_cast<double>(std::max(best_town->metric_b, 1u))) * 0.85 + 2.0);
-	StartupBounds bounds;
-	bounds.min_x = center_x - estimated_radius;
-	bounds.min_y = center_y - estimated_radius;
-	bounds.max_x = center_x + estimated_radius;
-	bounds.max_y = center_y + estimated_radius;
+		TownCandidate candidate;
+		candidate.entity = &entity;
+		candidate.base_score = static_cast<uint64_t>(entity.metric_a) + static_cast<uint64_t>(entity.metric_b) * 250u;
+		candidate.center_distance = std::pow(static_cast<double>(entity.tile_x) - map_center_x, 2.0) +
+			std::pow(static_cast<double>(entity.tile_y) - map_center_y, 2.0);
+		candidate.center_x = static_cast<double>(entity.tile_x) + 0.5;
+		candidate.center_y = static_cast<double>(entity.tile_y) + 0.5;
+		const double estimated_radius = std::max(3.0, std::sqrt(static_cast<double>(std::max(entity.metric_b, 1u))) * 0.85 + 2.0);
+		candidate.nearby_radius = estimated_radius * 3.0;
+		candidate.bounds.min_x = candidate.center_x - estimated_radius;
+		candidate.bounds.min_y = candidate.center_y - estimated_radius;
+		candidate.bounds.max_x = candidate.center_x + estimated_radius;
+		candidate.bounds.max_y = candidate.center_y + estimated_radius;
+		candidates.push_back(candidate);
+	}
+	if (candidates.empty()) return {};
+
+	std::stable_sort(candidates.begin(), candidates.end(), [](const TownCandidate &lhs, const TownCandidate &rhs) noexcept {
+		return lhs.entity->id < rhs.entity->id;
+	});
+
+	const auto find_town_begin = [&](uint32_t town_id) noexcept {
+		return std::lower_bound(candidates.begin(), candidates.end(), town_id,
+			[](const TownCandidate &candidate, uint32_t id) noexcept {
+				return candidate.entity->id < id;
+			});
+	};
 
 	for (const Ttd3dBridge::TileRecord &tile : tiles) {
 		if (tile.x >= map_width || tile.y >= map_height) continue;
-		bool belongs_to_town = tile.tile_type == 3 && tile.parent_id == best_town->id;
-		if (tile.tile_type == 2 && (tile.feature_flags & 0x10u) == 0 &&
-			(tile.parent_id & kStartupRoadHasTownFlag) != 0 &&
-			(tile.parent_id & kStartupRoadTownIdMask) == best_town->id) {
-			belongs_to_town = true;
+		const bool is_house = tile.tile_type == 3;
+		const bool is_town_road = tile.tile_type == 2 && (tile.feature_flags & 0x10u) == 0 &&
+			(tile.parent_id & kStartupRoadHasTownFlag) != 0;
+		if (!is_house && !is_town_road) continue;
+		const uint32_t town_id = is_house ? tile.parent_id : (tile.parent_id & kStartupRoadTownIdMask);
+		for (auto it = find_town_begin(town_id); it != candidates.end() && it->entity->id == town_id; ++it) {
+			if (is_house) {
+				++it->observed_houses;
+			} else {
+				++it->observed_roads;
+			}
+			it->bounds.IncludeTile(tile);
 		}
-		if (belongs_to_town) bounds.IncludeTile(tile);
 	}
 
-	// Include stations and industries whose native parent is this town, while
+	// Include stations and industries whose native parent is a candidate town, while
 	// excluding distant facilities that merely use the same town as a label.
-	const double nearby_radius = estimated_radius * 3.0;
 	for (const Ttd3dBridge::NativeEntityRecord &entity : entities) {
 		if ((entity.kind != static_cast<uint8_t>(Ttd3dBridge::EntityKind::Station) &&
 			entity.kind != static_cast<uint8_t>(Ttd3dBridge::EntityKind::Industry)) ||
-			entity.parent_id != best_town->id || entity.tile_x < 0 || entity.tile_y < 0 ||
+			entity.tile_x < 0 || entity.tile_y < 0 ||
 			entity.tile_x >= static_cast<int32_t>(map_width) || entity.tile_y >= static_cast<int32_t>(map_height)) continue;
-		const double dx = static_cast<double>(entity.tile_x) + 0.5 - center_x;
-		const double dy = static_cast<double>(entity.tile_y) + 0.5 - center_y;
-		if (std::abs(dx) > nearby_radius || std::abs(dy) > nearby_radius) continue;
-		bounds.IncludeXY(entity.tile_x, entity.tile_y);
-		bounds.IncludeXY(static_cast<double>(entity.tile_x) + 1.0, static_cast<double>(entity.tile_y) + 1.0);
+		for (auto it = find_town_begin(entity.parent_id); it != candidates.end() && it->entity->id == entity.parent_id; ++it) {
+			const double dx = static_cast<double>(entity.tile_x) + 0.5 - it->center_x;
+			const double dy = static_cast<double>(entity.tile_y) + 0.5 - it->center_y;
+			if (std::abs(dx) > it->nearby_radius || std::abs(dy) > it->nearby_radius) continue;
+			++it->observed_facilities;
+			it->bounds.IncludeXY(entity.tile_x, entity.tile_y);
+			it->bounds.IncludeXY(static_cast<double>(entity.tile_x) + 1.0, static_cast<double>(entity.tile_y) + 1.0);
+		}
 	}
 
+	constexpr uint64_t kMaxEvidenceHouses = 48u;
+	constexpr uint64_t kMaxEvidenceRoads = 48u;
+	constexpr uint64_t kMaxEvidenceFacilities = 6u;
+	constexpr uint64_t kHouseEvidenceWeight = 500u;
+	constexpr uint64_t kRoadEvidenceWeight = 150u;
+	constexpr uint64_t kFacilityEvidenceWeight = 1000u;
+	constexpr uint64_t kObservableSettlementBonus = 2000u;
+
+	const TownCandidate *best_candidate = nullptr;
+	uint64_t best_score = 0;
+	for (const TownCandidate &candidate : candidates) {
+		const uint64_t capped_houses = std::min<uint64_t>(static_cast<uint64_t>(candidate.observed_houses), kMaxEvidenceHouses);
+		const uint64_t capped_roads = std::min<uint64_t>(static_cast<uint64_t>(candidate.observed_roads), kMaxEvidenceRoads);
+		const uint64_t capped_facilities = std::min<uint64_t>(static_cast<uint64_t>(candidate.observed_facilities), kMaxEvidenceFacilities);
+		uint64_t evidence_bonus = capped_houses * kHouseEvidenceWeight +
+			capped_roads * kRoadEvidenceWeight +
+			capped_facilities * kFacilityEvidenceWeight;
+		if (capped_houses > 0 && capped_roads > 0) {
+			evidence_bonus += kObservableSettlementBonus;
+		}
+		const uint64_t score = candidate.base_score + evidence_bonus;
+		if (best_candidate == nullptr || score > best_score ||
+			(score == best_score && candidate.center_distance < best_candidate->center_distance) ||
+			(score == best_score && candidate.center_distance == best_candidate->center_distance &&
+				candidate.entity->id < best_candidate->entity->id)) {
+			best_candidate = &candidate;
+			best_score = score;
+		}
+	}
+
+	StartupBounds bounds = best_candidate->bounds;
 	constexpr double margin_tiles = 2.0;
 	bounds.min_x = std::max(0.0, bounds.min_x - margin_tiles);
 	bounds.min_y = std::max(0.0, bounds.min_y - margin_tiles);
 	bounds.max_x = std::min(static_cast<double>(map_width), bounds.max_x + margin_tiles);
 	bounds.max_y = std::min(static_cast<double>(map_height), bounds.max_y + margin_tiles);
-	return {true, best_town->id, best_score,
+	return {true, best_candidate->entity->id, best_score,
 		(bounds.min_x + bounds.max_x) * 0.5, (bounds.min_y + bounds.max_y) * 0.5, bounds};
 }
 

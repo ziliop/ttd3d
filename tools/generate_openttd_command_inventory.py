@@ -172,7 +172,7 @@ def read_commands() -> tuple[list[dict[str, str | int]], int]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
-    parser.add_argument("--check", action="store_true", help="validate sources and print coverage without writing")
+    parser.add_argument("--check", action="store_true", help="validate sources and require the generated inventory to be current")
     args = parser.parse_args()
     try:
         rows, request_count = read_commands()
@@ -185,6 +185,19 @@ def main() -> int:
         print(f"OpenTTD command traits: {len(rows)}; bridge request kinds: {request_count}; "
               f"direct command references: {referenced}; unreferenced command IDs: {len(rows) - referenced}")
         print("Direct reference is lexical evidence only, not workflow-conformance evidence.")
+        try:
+            with args.output.open(encoding="utf-8-sig", newline="") as inventory:
+                reader = csv.DictReader(inventory)
+                current_fields = reader.fieldnames
+                current_rows = list(reader)
+        except (OSError, csv.Error, UnicodeError) as error:
+            print(f"error: cannot read generated inventory {args.output}: {error}", file=sys.stderr)
+            return 1
+        expected_rows = [{key: str(row[key]) for key in FIELDS} for row in rows]
+        if current_fields != FIELDS or current_rows != expected_rows:
+            print(f"error: generated inventory is stale: {args.output}; regenerate it before reviewing coverage", file=sys.stderr)
+            return 1
+        print(f"Generated inventory matches the current sources: {args.output}")
         return 0
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
