@@ -516,6 +516,23 @@ class TownActionRecord(ctypes.Structure):
     ]
 
 
+class VehicleServiceRecord(ctypes.Structure):
+    _fields_ = [
+        ("valid", ctypes.c_uint32),
+        ("vehicle_id", ctypes.c_uint32),
+        ("interval", ctypes.c_uint32),
+        ("company_default", ctypes.c_uint32),
+        ("flags", ctypes.c_uint16),
+        ("reserved", ctypes.c_uint16),
+        ("min_interval", ctypes.c_uint32),
+        ("max_interval", ctypes.c_uint32),
+        ("step", ctypes.c_uint32),
+        ("ctrl_step", ctypes.c_uint32),
+        ("display_label", ctypes.c_char * 160),
+        ("mode_labels", (ctypes.c_char * 32) * 3),
+    ]
+
+
 class TownDetailRecord(ctypes.Structure):
     _fields_ = [
         ("valid", ctypes.c_uint32), ("town_id", ctypes.c_uint32),
@@ -1034,14 +1051,19 @@ class SharedState(ctypes.Structure):
         ("waypoint_vehicle_revision", ctypes.c_uint32),
         ("bridge_candidate_count", ctypes.c_uint32), ("bridge_candidate_reserved", ctypes.c_uint32),
         ("bridge_candidates", BridgeCandidateRecord * 13),
+        ("vehicle_service", VehicleServiceRecord),
     ]
 
 
-if ctypes.sizeof(SharedState) != 29303928:
-    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != {29303928}")
+if ctypes.sizeof(SharedState) != 29304224:
+    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != {29304224}")
 if (ctypes.sizeof(BridgeCandidateRecord), SharedState.bridge_candidate_count.offset,
     SharedState.bridge_candidates.offset) != (272, 29300384, 29300392):
     raise RuntimeError("Python bridge chooser layout differs from the native ABI")
+if (ctypes.sizeof(VehicleServiceRecord), SharedState.vehicle_service.offset,
+    VehicleServiceRecord.display_label.offset, VehicleServiceRecord.mode_labels.offset
+) != (292, 29303928, 36, 196):
+    raise RuntimeError("Python vehicle service layout differs from the native ABI")
 if ctypes.sizeof(MapSignRecord) != 148 or SharedState.signs.offset != 29214092:
     raise RuntimeError("Python map sign directory differs from the native ABI")
 if (ctypes.sizeof(NativeSignPresentationRecord), ctypes.sizeof(WaypointDetailRecord),
@@ -1096,12 +1118,23 @@ def validate_multiplayer_lobby_snapshot(state: SharedState) -> None:
         previous_sequence = row.sequence
 
 
-MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v167.BridgeChooser"
-REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v167.BridgeChooser.RequestMutex"
-SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v167.BridgeChooser.ServerMutex"
+MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v168.VehicleService"
+REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v168.VehicleService.RequestMutex"
+SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v168.VehicleService.ServerMutex"
 FILE_MAP_ALL_ACCESS = 0xF001F
 EXPECTED_MAGIC = 0x33445454
-EXPECTED_VERSION = 167
+EXPECTED_VERSION = 168
+QUERY_VEHICLE_SERVICE = 143
+CHANGE_VEHICLE_SERVICE = 144
+VEHICLE_SERVICE_READY = 27
+VEHICLE_SERVICE_CONTEXT_CHANGED = 0xFFFFFFF8
+SERVICE_CUSTOM = 1 << 0
+SERVICE_PERCENT = 1 << 1
+SERVICE_CAN_SELECT_MODE = 1 << 2
+SERVICE_WALLCLOCK = 1 << 3
+SERVICE_PRIMARY = 1 << 4
+SERVICE_CAN_ADJUST = 1 << 5
+SERVICE_COMPANY_PERCENT = 1 << 6
 SURFACE_SNOW = 0x20
 SURFACE_DESERT = 0x40
 SURFACE_RAINFOREST = 0x80
@@ -1160,6 +1193,10 @@ def main() -> int:
     parser.add_argument("--multiplayer-expect-failure", action="store_true", help="Verify an unsuccessful password/server join never reaches networked map state.")
     parser.add_argument("--multiplayer-lobby-actions", action="store_true", help="On a disposable server, test roster publication, native company creation/spectating, and broadcast chat after joining as spectator.")
     parser.add_argument("--multiplayer-host-fixture", action="store_true", help="Verify generated-world host start/stop and client/admin listener-failure cleanup through the bridge.")
+    parser.add_argument("--vehicle-service-only", choices=("calendar", "wallclock", "hosted"),
+                        help="Verify native vehicle servicing in a focused local, saved dedicated, or hosted fixture.")
+    parser.add_argument("--vehicle-service-fixture-save", type=Path,
+                        help="Write a service fixture world in single player or load it in dedicated mode.")
     parser.add_argument("--native-command-errors-only", action="store_true",
                         help="Check localized native ownership and ordinary command errors on a disposable LAN host.")
     parser.add_argument("--multiplayer-dedicated-host-check", action="store_true", help="Verify dedicated OpenTTD authority rejects a local host request without advertising a hosted client server.")
@@ -1180,6 +1217,24 @@ def main() -> int:
         help="Choose which native scenario transition order the fixture smoke exercises.",
     )
     args = parser.parse_args()
+    if args.vehicle_service_only and any((
+        args.intro_startup, args.new_game_only, args.multiplayer_join, args.multiplayer_host_fixture,
+        args.multiplayer_lobby_fixture, args.bridge_chooser_only, args.bridge_road_autoconnect_only,
+        args.bridge_road_autoconnect_network_only, args.native_command_errors_only, args.map_signs_only,
+        args.station_waypoint_labels_only, args.catenary_only, args.file_catalogs_only,
+        args.town_industry_only, args.canal_only, args.lock_only, args.timetable_mode,
+        args.multiplayer_dedicated_host_check, args.multiplayer_discovery_only,
+        args.multiplayer_internet_discovery_only, args.online_content_only, args.online_catalog_only,
+        args.scenario_editor_only
+    )):
+        parser.error("--vehicle-service-only must be the only focused fixture")
+    if args.vehicle_service_only == "hosted":
+        if args.mode != "singleplayer" or args.vehicle_service_fixture_save is not None:
+            parser.error("The hosted service fixture requires single-player launcher mode and no fixture save")
+        args.multiplayer_host_fixture = True
+        args.intro_startup = True
+        args.new_game_only = True
+
     if args.bridge_road_autoconnect_network_only or args.native_command_errors_only:
         if args.mode != "singleplayer" or all((args.bridge_road_autoconnect_network_only, args.native_command_errors_only)) or any((
             args.multiplayer_join, args.multiplayer_lobby_fixture, args.multiplayer_host_fixture,
@@ -1262,6 +1317,18 @@ def main() -> int:
         )):
             parser.error("--bridge-road-autoconnect-only requires an ordinary singleplayer fixture")
         args.bridge_chooser_only = True
+    service_fixture_save = args.vehicle_service_fixture_save
+    if service_fixture_save is not None:
+        service_fixture_save = service_fixture_save.resolve()
+        if args.vehicle_service_only not in ("calendar", "wallclock") or service_fixture_save.suffix.lower() != ".sav":
+            parser.error("--vehicle-service-fixture-save requires a calendar or wallclock service fixture and a .sav path")
+        if args.mode == "singleplayer" and (service_fixture_save.exists() or not service_fixture_save.parent.is_dir()):
+            parser.error("Service fixture save output must be a new file in an existing directory")
+        if args.mode == "dedicated" and not service_fixture_save.is_file():
+            parser.error("Dedicated service fixture requires the save produced by the single-player run")
+    if args.mode == "dedicated" and args.vehicle_service_only and service_fixture_save is None:
+        parser.error("Dedicated service fixture requires --vehicle-service-fixture-save")
+
     waypoint_fixture_save = args.waypoint_fixture_save
     if waypoint_fixture_save is not None:
         waypoint_fixture_save = waypoint_fixture_save.resolve()
@@ -1375,8 +1442,21 @@ RegisterGS(Ttd3dSmokeGS());
             "[graphicsset]\nname = OpenGFX2 Classic\nshortname = 6f676678\n"
             "\n[misc]\nsoundsset = NoSound\nmusicset = NoMusic\n"
         )
-        if args.native_command_errors_only:
+        if args.native_command_errors_only or args.vehicle_service_only:
             config_text += "language = english.lng\n"
+        if args.vehicle_service_only:
+            wallclock = args.vehicle_service_only == "wallclock"
+            config_text += (
+                "\n[game_creation]\nstarting_year = 1980\n"
+                "\n[difficulty]\nmax_loan = 1000000\nmax_no_competitors = 0\n"
+                f"\n[economy]\ntimekeeping_units = {int(wallclock)}\ninflation = false\n"
+                "\n[construction]\ncommand_pause_level = 0\n"
+                "\n[station]\nnever_expire_airports = true\n"
+                "\n[vehicle]\nnever_expire_vehicles = true\nservint_ispercent = false\nservint_trains = 0\n"
+                f"servint_roadveh = {12 if wallclock else 150}\n"
+                f"servint_ships = {15 if wallclock else 180}\n"
+                f"servint_aircraft = {18 if wallclock else 120}\n"
+            )
         if args.station_waypoint_labels_only:
             config_text += 'language = english.lng\n\n[game_scripts]\n"TTD3D Waypoint Fixture" =\n'
             buoy_script_dir = temp_path / "game" / "ttd3d_waypoint_fixture"
@@ -1585,8 +1665,10 @@ RegisterGS(WaypointFixtureInfo());
         # are discovered there without a non-existent -u command-line switch.
         if not args.intro_startup:
             command.insert(3, "-g")
-            if waypoint_fixture_save is not None and args.mode == "dedicated":
-                command.insert(4, str(waypoint_fixture_save))
+            if args.mode == "dedicated":
+                fixture_world = waypoint_fixture_save or service_fixture_save
+                if fixture_world is not None:
+                    command.insert(4, str(fixture_world))
         if args.mode == "dedicated":
             command.insert(1, "-D")
         process = subprocess.Popen(
@@ -1835,6 +1917,8 @@ RegisterGS(WaypointFixtureInfo());
                                     "water_border_preset": 1, "water_borders": 5, "freeform_edges": 1}
                     if args.bridge_road_autoconnect_network_only or args.native_command_errors_only:
                         host_options.update(starting_year=2050, generation_seed=0x1234ABCD)
+                    if args.vehicle_service_only == "hosted":
+                        host_options.update(starting_year=1980, generation_seed=0x1234ABCD)
                     for native_visibility in (0, 1, 2):
                         intro_request(123, x=8, y=8, options=host_options,
                                       host_config=(native_visibility, 8, 4, "TTD3D occupied-port fixture"),
@@ -2088,6 +2172,86 @@ RegisterGS(WaypointFixtureInfo());
                         print(f"PASS: hosted bridge under company {original_host_company} cost {selected.cost} plus "
                               f"one approach bit costing {piece_cost}; company {created_host_company}'s approach and cash "
                               f"were unchanged after native ownership error {owner_error:#x} ({owner_text})")
+                        intro_request(124)
+                        wait_for_mode(0)
+                        return 0
+
+                    if args.vehicle_service_only == "hosted":
+                        owner_name = "São Tomé Service"
+                        epoch = int(state.server_epoch)
+                        generation = int(state.map_generation)
+                        intro_request(112, filename=owner_name)
+                        if state.command_result != 1:
+                            raise RuntimeError("Could not name the hosted vehicle's owner")
+                        intro_request(1, x=1, y=1, request_width=128, request_height=128)
+                        ground = sorted((row.x, row.y) for row in state.tiles[:state.tile_count]
+                                        if row.slope == 0 and row.tile_type in (0, 4) and row.x > 3 and row.y > 3)
+                        engines = sorted((EngineRecord.from_buffer_copy(row) for row in state.engines[:state.engine_count]
+                                          if row.vehicle_type == 1 and row.reserved[1] == 0),
+                                         key=lambda row: (row.purchase_cost, row.id))
+                        for x, y in ground[:128]:
+                            intro_request(28, x, y, argument=1)
+                            if state.command_result == 1:
+                                break
+                        else:
+                            raise RuntimeError("Could not build the hosted service fixture road depot")
+                        for engine in engines:
+                            intro_request(29, x, y, argument=engine.id)
+                            if state.command_result == 1:
+                                break
+                        else:
+                            raise RuntimeError("Could not buy a stock road vehicle on the hosted company")
+                        intro_request(32)
+                        vehicles = [int(row.id) for row in state.vehicles[:state.vehicle_count]
+                                    if row.vehicle_type == 1 and row.owner == created_host_company and row.role_flags & 1]
+                        if state.status != 6 or len(vehicles) != 1:
+                            raise RuntimeError(f"Hosted service fixture did not identify exactly one road vehicle: {vehicles}")
+                        vehicle = vehicles[0]
+
+                        def hosted_service_query() -> VehicleServiceRecord:
+                            intro_request(QUERY_VEHICLE_SERVICE, argument=vehicle, request_height=epoch,
+                                          expected_map_generation=generation)
+                            row = VehicleServiceRecord.from_buffer_copy(state.vehicle_service)
+                            if (state.status, state.command_result, row.valid, row.vehicle_id) != (VEHICLE_SERVICE_READY, 1, 1, vehicle):
+                                raise RuntimeError(f"Hosted native service query lost its target {vehicle}")
+                            return row
+
+                        def hosted_service_write(interval: int) -> tuple[int, int, int]:
+                            intro_request(CHANGE_VEHICLE_SERVICE, x=interval, y=3, argument=vehicle,
+                                          request_height=epoch, expected_map_generation=generation)
+                            if state.status != 4 or state.vehicle_service.valid:
+                                raise RuntimeError("Hosted write returned the wrong status or a stale read record")
+                            return state.command_result, state.command_error, state.command_cost
+
+                        writable = SERVICE_CAN_SELECT_MODE | SERVICE_CAN_ADJUST
+                        if hosted_service_query().flags & writable != writable:
+                            raise RuntimeError("Hosted owner did not receive both service controls")
+                        if hosted_service_write(45) != (1, 0xFFFF, 0):
+                            raise RuntimeError("Owned network service command did not complete via its native callback")
+                        owned = hosted_service_query()
+                        if owned.interval != 45 or owned.flags & (SERVICE_CUSTOM | SERVICE_PERCENT) != (
+                            SERVICE_CUSTOM | SERVICE_PERCENT
+                        ):
+                            raise RuntimeError("Hosted native command did not apply the selected percent mode")
+
+                        intro_request(120, argument=original_host_company)
+                        wait_for_host_company(original_host_company, "foreign vehicle service view")
+                        foreign = hosted_service_query()
+                        if foreign.flags & writable or foreign.interval != owned.interval:
+                            raise RuntimeError("Foreign service view had write controls or stale policy data")
+                        result, error, cost = hosted_service_write(50)
+                        message = bytes(state.command_error_text).decode("utf-8")
+                        if (result, error, cost) != (0, 0xFAC, 0) or owner_name not in message or "(invalid parameter)" in message:
+                            raise RuntimeError(f"Foreign service edit lost its native ownership error: {result}/{error:#x}/{message!r}")
+                        if bytes(hosted_service_query()) != bytes(foreign):
+                            raise RuntimeError("Hosted foreign ownership refusal changed the service policy")
+
+                        intro_request(120, argument=created_host_company)
+                        wait_for_host_company(created_host_company, "restore owning service company")
+                        if hosted_service_write(50) != (1, 0xFFFF, 0) or hosted_service_query().interval != 50:
+                            raise RuntimeError("A denied request stranded the hosted owning callback or its selected vehicle")
+                        print("PASS: hosted native service writes completed for the original company; foreign read-only "
+                              f"view and formatted UTF-8 ownership denial retained the vehicle policy ({owner_name})")
                         intro_request(124)
                         wait_for_mode(0)
                         return 0
@@ -3869,6 +4033,270 @@ RegisterGS(WaypointFixtureInfo());
                             f"Native reserved TrackBits exceed published rail geometry at "
                             f"{tile.x},{tile.y}: reserved={reserved_tracks:#04x}, tracks={tile.rail_track_bits:#04x}"
                         )
+
+            if args.vehicle_service_only in ("calendar", "wallclock"):
+                wallclock = args.vehicle_service_only == "wallclock"
+                default_values = (0, 12, 15, 18) if wallclock else (0, 150, 180, 120)
+                request_snapshot(0, 0)
+                generation, epoch = int(state.map_generation), int(state.server_epoch)
+
+                def service_query(vehicle: int, map_gen: int = generation, server_epoch: int = epoch):
+                    result, error, _, _ = request_command(
+                        QUERY_VEHICLE_SERVICE, vehicle, 0, 0, command_height=server_epoch,
+                        expected_map_generation=map_gen, expected_status=VEHICLE_SERVICE_READY
+                    )
+                    return result, error, VehicleServiceRecord.from_buffer_copy(state.vehicle_service)
+
+                def service_write(vehicle: int, interval: int, mode: int,
+                                  map_gen: int = generation, server_epoch: int = epoch):
+                    result, error, cost, extra = request_command(
+                        CHANGE_VEHICLE_SERVICE, vehicle, interval, mode, command_height=server_epoch,
+                        expected_map_generation=map_gen
+                    )
+                    if state.vehicle_service.valid or state.vehicle_service.vehicle_id != 0xFFFFFFFF:
+                        raise RuntimeError("A service write exposed a stale selected-vehicle record")
+                    return result, error, cost, extra
+
+                def read_service(vehicle: int) -> VehicleServiceRecord:
+                    result, error, row = service_query(vehicle)
+                    if (result, error, row.valid, row.vehicle_id) != (1, 0xFFFF, 1, vehicle):
+                        raise RuntimeError(f"Native service query failed for vehicle {vehicle}: {result}/{error:#x}")
+                    return row
+
+                def require_empty_service(response, expected_error: int) -> None:
+                    result, error, row = response
+                    if (result, error, row.valid, row.vehicle_id) != (0, expected_error, 0, 0xFFFFFFFF):
+                        raise RuntimeError(f"Invalid service query exposed data: {result}/{error:#x}/{row.vehicle_id}")
+
+                def fleet_rows() -> list[VehicleRecord]:
+                    request_command(32, 0, 0, 0, expected_status=6)
+                    return [VehicleRecord.from_buffer_copy(row) for row in state.vehicles[:state.vehicle_count]]
+
+                def check_service_metadata(row: VehicleServiceRecord, percent: bool, editable: bool) -> None:
+                    expected_limits = (5, 90, 10, 5) if percent else ((1, 30, 5, 1) if wallclock else (30, 800, 10, 5))
+                    if (row.min_interval, row.max_interval, row.step, row.ctrl_step) != expected_limits:
+                        raise RuntimeError(f"Native service bounds/steps are incorrect for vehicle {row.vehicle_id}")
+                    expected_flags = SERVICE_PRIMARY | (SERVICE_WALLCLOCK if wallclock else 0)
+                    if percent:
+                        expected_flags |= SERVICE_PERCENT
+                    if editable:
+                        expected_flags |= SERVICE_CAN_SELECT_MODE
+                        if row.company_default != 0:
+                            expected_flags |= SERVICE_CAN_ADJUST
+                    if row.flags & ~(SERVICE_CUSTOM | SERVICE_COMPANY_PERCENT) != expected_flags:
+                        raise RuntimeError(f"Native service units/editability mismatch: {row.flags:#x}/{expected_flags:#x}")
+                    labels = tuple(item.value.decode("utf-8") for item in row.mode_labels)
+                    display = bytes(row.display_label).decode("utf-8")
+                    unit = "%" if percent else ("minute" if wallclock else "days")
+                    if (labels != ("Default", "Minutes" if wallclock else "Days", "Percentage") or
+                        "Servicing interval:" not in display or "Last service:" not in display or
+                        unit not in display or "(invalid parameter)" in display):
+                        raise RuntimeError(f"Incomplete native service labels: {labels!r}/{display!r}")
+
+                if args.mode == "dedicated":
+                    rows = fleet_rows()
+                    # Front-engine bits are ground-only. Native details are emitted
+                    # for all primary vehicles, excluding aircraft shadows and rotors.
+                    primary_ids = {detail.id for detail in state.vehicle_details[:state.vehicle_detail_count]}
+                    vehicles = {row.vehicle_type: row.id for row in rows
+                                if row.id in primary_ids and row.vehicle_type in range(4)}
+                    if set(vehicles) != set(range(4)):
+                        raise RuntimeError(f"Dedicated helper did not load the saved four-type fleet: {vehicles}")
+                    for vehicle_type, vehicle in vehicles.items():
+                        row = read_service(vehicle)
+                        check_service_metadata(row, bool(row.flags & SERVICE_PERCENT), False)
+                        if row.company_default != default_values[vehicle_type]:
+                            raise RuntimeError("Dedicated service query lost the saved company default")
+                        if service_write(vehicle, 45, 3) != (0, NETWORK_COMMAND_NOT_SUPPORTED, 0, 0xFFFF):
+                            raise RuntimeError("Dedicated service mutation was accepted")
+                        if bytes(read_service(vehicle)) != bytes(row):
+                            raise RuntimeError("Dedicated rejection changed the native servicing state")
+                    print(f"PASS: dedicated {args.vehicle_service_only} reads all four saved service policies and rejects writes")
+                    return 0
+
+                if request_command(20, 1, 0, 0)[0] != 1:
+                    raise RuntimeError("Could not fund the four-type native service fixture")
+                request_snapshot(0, 0)
+                clear = {(row.x, row.y): row.corner_north_height for row in state.tiles[:state.tile_count]
+                         if row.tile_type in (0, 4) and row.slope == 0 and 3 <= row.x < 122 and 3 <= row.y < 122}
+                water = {(row.x, row.y) for row in state.tiles[:state.tile_count]
+                         if row.tile_type == 6 and row.slope == 0 and row.x >= 2 and row.y >= 2}
+                engines = [EngineRecord.from_buffer_copy(row) for row in state.engines[:state.engine_count]]
+                places: dict[int, tuple[int, int]] = {}
+                for kind, depot, argument in ((0, 22, 0), (1, 28, 1)):
+                    for x, y in sorted(clear)[:128]:
+                        if request_command(depot, argument, x, y)[0] == 1:
+                            places[kind] = (x, y)
+                            del clear[x, y]
+                            break
+                    if kind not in places:
+                        raise RuntimeError(f"Could not build service fixture depot for vehicle type {kind}")
+                for x, y in sorted(water):
+                    if (x + 1, y) in water and request_command(41, 0, x, y)[0] == 1:
+                        places[2] = (x, y)
+                        break
+                if 2 not in places:
+                    raise RuntimeError("Could not build a stock ship depot in the service fixture")
+
+                airport_sites = sorted(
+                    ((x, y) for x, y in clear
+                     if all(clear.get((x + dx, y + dy)) == clear[x, y] for dx in range(4) for dy in range(3))),
+                    key=lambda point: (abs(point[0] - 64) + abs(point[1] - 64), point)
+                )
+                airport_tiles = []
+                for x, y in airport_sites[:128]:
+                    if request_command(47, 0, x, y)[0] != 1:
+                        continue
+                    request_snapshot(x, y)
+                    airport_tiles = [(row.x, row.y) for row in state.tiles[:state.tile_count]
+                                     if row.tile_type == 5 and row.station_type == 1
+                                     and x <= row.x < x + 4 and y <= row.y < y + 3]
+                    break
+                if not airport_tiles:
+                    raise RuntimeError("Could not build a stock small airport in the service fixture")
+
+                def buy(service_type: int, wagon: bool = False) -> int:
+                    buy_kind = (23, 29, 42, 48)[service_type]
+                    locations = airport_tiles if service_type == 3 else [places[service_type]]
+                    options = sorted((row for row in engines if row.vehicle_type == service_type and
+                                      (service_type != 0 or bool(row.flags & 1) == wagon)),
+                                     key=lambda row: (row.purchase_cost, row.id))
+                    before = {row.id for row in fleet_rows()}
+                    for point in locations:
+                        for engine in options:
+                            if request_command(buy_kind, engine.id, *point)[0] != 1:
+                                continue
+                            fleet = fleet_rows()
+                            primary_ids = {detail.id for detail in state.vehicle_details[:state.vehicle_detail_count]}
+                            rows = [row for row in fleet if row.id not in before and
+                                    row.owner == state.local_company and row.vehicle_type == service_type and
+                                    (bool(row.role_flags & 0x08) if wagon else row.id in primary_ids)]
+                            if len(rows) != 1:
+                                raise RuntimeError(f"Native type {service_type} purchase published unexpected IDs")
+                            return int(rows[0].id)
+                    raise RuntimeError(f"Could not buy native service type {service_type}, wagon={wagon}")
+
+                vehicles = {kind: buy(kind) for kind in range(4)}
+                wagon = buy(0, wagon=True)
+                for kind, vehicle in vehicles.items():
+                    initial = read_service(vehicle)
+                    check_service_metadata(initial, False, True)
+                    if initial.flags & (SERVICE_CUSTOM | SERVICE_COMPANY_PERCENT) or (
+                        initial.interval, initial.company_default
+                    ) != (default_values[kind], default_values[kind]):
+                        raise RuntimeError(f"Vehicle type {kind} did not inherit stock configured defaults")
+                    if bytes(read_service(vehicle)) != bytes(initial):
+                        raise RuntimeError("Selected read-only query changed service state")
+                    if service_write(vehicle, initial.interval, 1) != (1, 0xFFFF, 0, 0xFFFF):
+                        raise RuntimeError("Selecting custom time from default failed")
+                    custom_time = read_service(vehicle)
+                    if custom_time.interval != max(initial.interval, initial.min_interval) or not custom_time.flags & SERVICE_CUSTOM:
+                        raise RuntimeError("Custom time did not clamp the disabled company default")
+                    if service_write(vehicle, 91, 3)[0] or bytes(read_service(vehicle)) != bytes(custom_time):
+                        raise RuntimeError("An arbitrary invalid edit was treated as a dropdown selection")
+                    if service_write(vehicle, custom_time.interval, 3) != (1, 0xFFFF, 0, 0xFFFF):
+                        raise RuntimeError("Selecting percentage from custom time failed")
+                    switched = read_service(vehicle)
+                    check_service_metadata(switched, True, True)
+                    if switched.interval != max(5, min(90, custom_time.interval)):
+                        raise RuntimeError("Percentage selection did not clamp the existing time interval")
+                    time_interval = 10 if wallclock else 130
+                    if service_write(vehicle, time_interval, 1) != (1, 0xFFFF, 0, 0xFFFF):
+                        raise RuntimeError("Stock command refused custom time mode")
+                    custom = read_service(vehicle)
+                    if custom.interval != time_interval or not custom.flags & SERVICE_CUSTOM:
+                        raise RuntimeError("Custom servicing time did not round trip")
+                    check_service_metadata(custom, False, True)
+                    if service_write(vehicle, 45, 3) != (1, 0xFFFF, 0, 0xFFFF):
+                        raise RuntimeError("Stock command refused custom percent mode")
+                    percent = read_service(vehicle)
+                    check_service_metadata(percent, True, True)
+                    if percent.interval != 45 or not percent.flags & SERVICE_CUSTOM:
+                        raise RuntimeError("Custom percent did not round trip")
+                    for invalid_interval, mode in ((4, 3), (91, 3), (-1, 3), (65536, 3), (45, 4)):
+                        if service_write(vehicle, invalid_interval, mode)[0] or bytes(read_service(vehicle)) != bytes(percent):
+                            raise RuntimeError("Denied native service mutation changed the selected policy")
+                    if service_write(vehicle, percent.interval, 1) != (1, 0xFFFF, 0, 0xFFFF):
+                        raise RuntimeError("Selecting time mode from percent failed")
+                    switched_back = read_service(vehicle)
+                    check_service_metadata(switched_back, False, True)
+                    if switched_back.interval != (30 if wallclock else 45):
+                        raise RuntimeError("Time selection did not clamp the existing percentage")
+                    if service_write(vehicle, 65535, 2) != (1, 0xFFFF, 0, 0xFFFF):
+                        raise RuntimeError("Returning to default improperly validated the ignored interval or percent bit")
+                    default = read_service(vehicle)
+                    check_service_metadata(default, False, True)
+                    if default.interval != initial.company_default or default.flags & SERVICE_CUSTOM:
+                        raise RuntimeError("Returning to default did not inherit the company's current policy")
+
+                require_empty_service(service_query(wagon), INVALID_REQUEST)
+                if service_write(wagon, 45, 3)[0]:
+                    raise RuntimeError("A non-primary train wagon accepted a service policy")
+                require_empty_service(service_query(0xFFFFFFFF), INVALID_REQUEST)
+                if service_write(0xFFFFFFFF, 45, 3)[0]:
+                    raise RuntimeError("An invalid vehicle ID accepted a service policy")
+
+                target = vehicles[1]
+                require_empty_service(service_query(target, server_epoch=0), VEHICLE_SERVICE_CONTEXT_CHANGED)
+                require_empty_service(service_query(target, server_epoch=epoch ^ 0x80000000), VEHICLE_SERVICE_CONTEXT_CHANGED)
+                if service_write(target, 45, 3, map_gen=0)[1] != VEHICLE_SERVICE_CONTEXT_CHANGED or (
+                    service_write(target, 45, 3, server_epoch=epoch ^ 0x80000000)[1] != VEHICLE_SERVICE_CONTEXT_CHANGED
+                ):
+                    raise RuntimeError("Service writes accepted absent generation or stale epoch")
+
+                paused_service = read_service(target)
+                if request_command(12, 1, 0, 0)[0] != 1:
+                    raise RuntimeError("Could not pause the service fixture")
+                try:
+                    result, error, _, _ = service_write(target, 45, 3)
+                    if result or error in (0, 0xFFFF) or not bytes(state.command_error_text):
+                        raise RuntimeError("Pre-post failure while paused lacked its native error")
+                    if bytes(read_service(target)) != bytes(paused_service):
+                        raise RuntimeError("Service changed despite a paused native rejection")
+                finally:
+                    if request_command(12, 0, 0, 0)[0] != 1:
+                        raise RuntimeError("Could not resume the service fixture")
+
+                if service_fixture_save is not None:
+                    save_name = "ttd3d_vehicle_service_dedicated_fixture"
+                    if request_command(17, 0, 0, 0, filename=save_name)[0] != 1:
+                        raise RuntimeError("Could not save the four-type service fixture for dedicated verification")
+                    fixture_file = temp_path / "save" / f"{save_name}.sav"
+                    deadline = time.monotonic() + 15
+                    while (not fixture_file.is_file() or fixture_file.stat().st_size == 0) and time.monotonic() < deadline:
+                        time.sleep(0.1)
+                    saved_world = fixture_file.read_bytes()
+                    if not saved_world:
+                        raise RuntimeError("The service fixture produced an empty save")
+                    with service_fixture_save.open("xb") as destination:
+                        destination.write(saved_world)
+
+                if request_command(31, 0, target, 0)[0] != 1:
+                    raise RuntimeError("Could not sell an isolated road vehicle for deleted-target checks")
+                require_empty_service(service_query(target), INVALID_REQUEST)
+                if service_write(target, 45, 3)[0]:
+                    raise RuntimeError("A sold native vehicle still accepted service writes")
+
+                if request_command(61, 0, 7, 7, command_width=3,
+                                   command_new_game_options={"landscape": 0, "land_generator": 0, "starting_year": 1980})[0] != 1:
+                    raise RuntimeError("Could not replace the test map for the service request fence")
+                deadline = time.monotonic() + 30
+                while time.monotonic() < deadline:
+                    try:
+                        request_snapshot(0, 0, max_region_side=64)
+                    except TimeoutError:
+                        continue
+                    if state.map_generation != generation and state.native_game_mode == 2:
+                        break
+                    time.sleep(0.05)
+                else:
+                    raise RuntimeError("Service fixture map replacement did not settle")
+                require_empty_service(service_query(vehicles[0]), VEHICLE_SERVICE_CONTEXT_CHANGED)
+                if service_write(vehicles[0], 45, 3)[1] != VEHICLE_SERVICE_CONTEXT_CHANGED:
+                    raise RuntimeError("A service action crossed map replacement")
+                print(f"PASS: {args.vehicle_service_only} service policies for distinct train/road/ship/air vehicles, "
+                      "custom/default, disabled train adjustment, localized labels, paused/invalid/deleted and session fences")
+                return 0
 
             if args.station_waypoint_labels_only:
                 generation = int(state.map_generation)
