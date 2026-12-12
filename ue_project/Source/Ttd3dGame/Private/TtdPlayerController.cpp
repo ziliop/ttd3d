@@ -197,6 +197,7 @@ void ATtdPlayerController::BeginPlay()
 
 void ATtdPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+    NativeHotkeyFence.Reset();
     if (GEngine && GEngine->GameViewport && HudWidget.IsValid())
     {
         GEngine->GameViewport->RemoveViewportWidgetContent(HudWidget.ToSharedRef());
@@ -275,7 +276,11 @@ void ATtdPlayerController::PlayerTick(float DeltaTime)
         }
     }
     UpdateNativeFastForwardTabKey(DeltaTime);
-    if (bQuitConfirmationModalActive) return;
+    if (bQuitConfirmationModalActive)
+    {
+        (void)NativeHotkeyFence.ConsumeEscapeFenceForTick();
+        return;
+    }
 
     const bool bJoinPickerPending = bNativeRailStationJoinPickerPending;
     const bool bJoinPickerOpen = NativeRailStationJoinPickerWindow.IsValid();
@@ -738,6 +743,10 @@ void ATtdPlayerController::OpenNativeFileDialog(uint8 FileType, bool bEditScenar
 
 void ATtdPlayerController::SetNativeOpenTTDViewportMode(bool bEnabled)
 {
+    if (bNativeOpenTTDViewportMode != bEnabled)
+    {
+        NativeHotkeyFence.Reset();
+    }
     bNativeOpenTTDViewportMode = bEnabled;
     if (HudWidget.IsValid())
     {
@@ -1975,17 +1984,64 @@ bool ATtdPlayerController::InputKey(const FInputKeyEventArgs& Params)
     return Super::InputKey(Params);
 }
 
+void ATtdPlayerController::MarkNativeEscapeConsumedBySlate()
+{
+    NativeHotkeyFence.MarkEscapeConsumedBySlate();
+}
+
+ttd3d::presentation::NativeHotkeyContext ATtdPlayerController::BuildNativeHotkeyContext(
+    const ATtdGameWorldActor* WorldActor) const
+{
+    ttd3d::presentation::NativeHotkeyContext Context;
+    if (WorldActor)
+    {
+        const auto& Snapshot = WorldActor->GetNativeOpenTTDSnapshot();
+        Context.native_game_mode = Snapshot.NativeGameMode;
+        Context.has_runtime_state = WorldActor->HasNativeRuntimeStateForCurrentSession();
+        Context.company_valid = Snapshot.bCompanyValid;
+        Context.error_presentation_active = WorldActor->HasActiveNativeErrorPresentation();
+    }
+    Context.text_entry_focused = IsSlateTextEntryFocused();
+    Context.quit_confirmation_modal_active = bQuitConfirmationModalActive;
+    Context.active_slate_modal_window =
+        FSlateApplication::IsInitialized() && FSlateApplication::Get().GetActiveModalWindow().IsValid();
+    Context.join_picker_window_open = NativeRailStationJoinPickerWindow.IsValid();
+    Context.game_menu_open = bShowGameMenu;
+    Context.high_score_table_open = bShowHighScoreTable;
+    Context.save_load_window_open = bShowNativeSaveLoadWindow;
+    Context.options_window_open = bShowOptionsWindow;
+    Context.newgrf_manager_open = bShowNativeNewGRFManager;
+    Context.transparency_toolbar_open = bShowNativeTransparencyToolbar;
+    Context.dragging_tool = bDraggingTool;
+    switch (ToolMode)
+    {
+        case ETtdToolMode::Inspect: Context.tool_state = ttd3d::presentation::NativeHotkeyToolState::Inspect; break;
+        case ETtdToolMode::Signal: Context.tool_state = ttd3d::presentation::NativeHotkeyToolState::Signal; break;
+        case ETtdToolMode::BridgeRail: Context.tool_state = ttd3d::presentation::NativeHotkeyToolState::BridgeRail; break;
+        case ETtdToolMode::BridgeRoad: Context.tool_state = ttd3d::presentation::NativeHotkeyToolState::BridgeRoad; break;
+        case ETtdToolMode::BuildIndustry: Context.tool_state = ttd3d::presentation::NativeHotkeyToolState::BuildIndustry; break;
+        case ETtdToolMode::BuildEditorObject: Context.tool_state = ttd3d::presentation::NativeHotkeyToolState::BuildEditorObject; break;
+        default: Context.tool_state = ttd3d::presentation::NativeHotkeyToolState::OtherPlacement; break;
+    }
+    Context.has_hover_tile = bHasHoverTile;
+    Context.news_alert_visible = bShowNativeNewsAlert && !bShowNativeNewsWindow;
+    return Context;
+}
+
 bool ATtdPlayerController::HandleNativeTransparencyKey(const FKey& Key, const FModifierKeysState& Modifiers, bool bIsRepeat)
 {
     const bool bCtrl = Modifiers.IsControlDown();
     const bool bShift = Modifiers.IsShiftDown();
-    if ((Key != EKeys::X && !bCtrl) || Modifiers.IsAltDown() || Modifiers.IsCommandDown() ||
-        bQuitConfirmationModalActive || IsSlateTextEntryFocused())
+    if ((Key != EKeys::X && !bCtrl) || Modifiers.IsAltDown() || Modifiers.IsCommandDown())
     {
         return false;
     }
     ATtdGameWorldActor* WorldActor = GetWorldActor();
-    if (!WorldActor || !WorldActor->IsNativeOpenTTDViewActive() || WorldActor->IsNativeMainMenu()) return false;
+    if (!WorldActor || !WorldActor->IsNativeOpenTTDViewActive()) return false;
+    if (!ttd3d::presentation::CanHandleNativeTransparencyHotkey(BuildNativeHotkeyContext(WorldActor)))
+    {
+        return false;
+    }
 
     if (Key == EKeys::X)
     {
@@ -2024,146 +2080,180 @@ void ATtdPlayerController::HandleOpenTtdHotkeys()
 {
     if (ATtdGameWorldActor* NativeWorld = GetWorldActor(); NativeWorld && NativeWorld->IsNativeOpenTTDViewActive())
     {
-        if (IsSlateTextEntryFocused()) return;
-        if (!NativeWorld->GetNativeOpenTTDSnapshot().bCompanyValid && WasInputKeyJustPressed(EKeys::E))
+        const bool bEscapeConsumedBySlate = NativeHotkeyFence.ConsumeEscapeFenceForTick();
+        const ttd3d::presentation::NativeHotkeyModifiers Modifiers{
+            IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl),
+            IsInputKeyDown(EKeys::LeftAlt) || IsInputKeyDown(EKeys::RightAlt),
+            IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift),
+            IsInputKeyDown(EKeys::LeftCommand) || IsInputKeyDown(EKeys::RightCommand),
+        };
+
+        auto ExecuteHotkey = [this, NativeWorld, Modifiers, bEscapeConsumedBySlate](
+            const FKey& UnrealKey, ttd3d::presentation::NativeHotkeyKey PolicyKey) -> bool
         {
-            SetToolMode(ETtdToolMode::FoundTown);
-            NativeWorld->SetToast(TEXT("Found Town: click a clear tile. OpenTTD validates placement."));
-        }
-        if (NativeWorld->GetNativeOpenTTDSnapshot().NativeGameMode == 2 && WasInputKeyJustPressed(EKeys::G))
-        {
-            if (ToolMode == ETtdToolMode::BuildIndustry ||
-                !NativeWorld->GetNativeOpenTTDSnapshot().IndustryTypes.ContainsByPredicate(
-                    [this](const auto& Entry) { return Entry.type == SelectedNativeIndustryType && (Entry.flags & 0x03) == 0x03; }))
-                CycleNativeIndustryType(1);
-            SetToolMode(ETtdToolMode::BuildIndustry);
-            NativeWorld->SetToast(FString::Printf(TEXT("Scenario Editor industry: %s"), *GetNativeIndustryTypeLabel()));
-        }
-        if (NativeWorld->GetNativeOpenTTDSnapshot().NativeGameMode == 2 && ToolMode == ETtdToolMode::BuildIndustry &&
-            WasInputKeyJustPressed(EKeys::L))
-        {
-            CycleNativeIndustryLayout(1);
-            NativeWorld->SetToast(FString::Printf(TEXT("Scenario Editor industry: %s"), *GetNativeIndustryLayoutLabel()));
-        }
-        if (NativeWorld->GetNativeOpenTTDSnapshot().NativeGameMode == 2 && WasInputKeyJustPressed(EKeys::O))
-        {
-            if (ToolMode != ETtdToolMode::BuildEditorObject || SelectedNativeEditorObject == UINT16_MAX)
-                CycleNativeEditorObject(1);
-            SetToolMode(ETtdToolMode::BuildEditorObject);
-            NativeWorld->SetToast(FString::Printf(TEXT("Scenario Editor object: %s"), *GetNativeEditorObjectLabel()));
-        }
-        if (WasInputKeyJustPressed(EKeys::M))
-        {
-            bShowNativeMapWindow = !bShowNativeMapWindow;
-            if (bShowNativeMapWindow && NativeWorld->GetNativeOpenTTDSnapshot().MapOverview.IsEmpty())
-                NativeWorld->RequestNativeMapOverview();
-        }
-        if ((ToolMode == ETtdToolMode::BridgeRail || ToolMode == ETtdToolMode::BridgeRoad) && WasInputKeyJustPressed(EKeys::T))
-        {
-            SelectedNativeBridgeType = static_cast<uint8>((SelectedNativeBridgeType + 1) % 13);
-            NativeWorld->RequestNativeBridgeSpec(SelectedNativeBridgeType, ToolMode == ETtdToolMode::BridgeRoad);
-        }
-        const bool bModifiedNumberRow = IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl) ||
-            IsInputKeyDown(EKeys::LeftAlt) || IsInputKeyDown(EKeys::RightAlt);
-        if (!bModifiedNumberRow)
-        {
-            if (WasInputKeyJustPressed(EKeys::One)) SetToolMode(ETtdToolMode::RailNS);
-            if (WasInputKeyJustPressed(EKeys::Two)) SetToolMode(ETtdToolMode::RailNE);
-            if (WasInputKeyJustPressed(EKeys::Three)) SetToolMode(ETtdToolMode::RailEW);
-            if (WasInputKeyJustPressed(EKeys::Four)) SetToolMode(ETtdToolMode::RailNW);
-            if (WasInputKeyJustPressed(EKeys::Five)) SetToolMode(ETtdToolMode::RailLeft);
-            if (WasInputKeyJustPressed(EKeys::Six)) SetToolMode(ETtdToolMode::RailRight);
-            if (WasInputKeyJustPressed(EKeys::Nine)) SetToolMode(ETtdToolMode::Station);
-        }
-        if (WasInputKeyJustPressed(EKeys::A)) SetToolMode(ETtdToolMode::AutoRail);
-        if (WasInputKeyJustPressed(EKeys::S))
-        {
-            if (ToolMode == ETtdToolMode::Signal)
+            if (!WasInputKeyJustPressed(UnrealKey)) return false;
+            const ttd3d::presentation::NativeHotkeyContext Context = BuildNativeHotkeyContext(NativeWorld);
+            const ttd3d::presentation::NativeHotkeyAction Action =
+                ttd3d::presentation::ResolveNativeHotkey(Context, PolicyKey, Modifiers, bEscapeConsumedBySlate);
+            switch (Action)
             {
-                NativeSignalType = static_cast<uint8>((NativeSignalType + 1) % 6);
-                if (ATtdGameWorldActor* World = GetWorldActor())
-                {
-                    static const TCHAR* SignalNames[] = {TEXT("Block"), TEXT("Entry"), TEXT("Exit"), TEXT("Combo"), TEXT("Path"), TEXT("Path one-way")};
-                    World->SetToast(FString::Printf(TEXT("Signal type: %s"), SignalNames[NativeSignalType]));
-                }
+                case ttd3d::presentation::NativeHotkeyAction::None:
+                    return false;
+                case ttd3d::presentation::NativeHotkeyAction::DismissNewsAlert:
+                    bShowNativeNewsAlert = false;
+                    return true;
+                case ttd3d::presentation::NativeHotkeyAction::DismissErrorPresentation:
+                    NativeWorld->DismissNativeErrorPresentation();
+                    return true;
+                case ttd3d::presentation::NativeHotkeyAction::TogglePause:
+                    NativeWorld->RequestNativePause(!NativeWorld->GetNativeOpenTTDSnapshot().bPaused);
+                    return true;
+                case ttd3d::presentation::NativeHotkeyAction::ToggleMapWindow:
+                    bShowNativeMapWindow = !bShowNativeMapWindow;
+                    if (bShowNativeMapWindow && NativeWorld->GetNativeOpenTTDSnapshot().MapOverview.IsEmpty())
+                        NativeWorld->RequestNativeMapOverview();
+                    return true;
+                case ttd3d::presentation::NativeHotkeyAction::CenterCameraOnHoverTile:
+                    if (ATtdCameraPawn* Cam = Cast<ATtdCameraPawn>(GetPawn()))
+                        Cam->CenterOnWorldLocation(NativeWorld->TileToWorldCenter(HoveredTile));
+                    return true;
+                case ttd3d::presentation::NativeHotkeyAction::FoundTown:
+                    SetToolMode(ETtdToolMode::FoundTown);
+                    NativeWorld->SetToast(TEXT("Found Town: click a clear tile. OpenTTD validates placement."));
+                    return true;
+                case ttd3d::presentation::NativeHotkeyAction::SelectEditorIndustry:
+                    if (ToolMode == ETtdToolMode::BuildIndustry ||
+                        !NativeWorld->GetNativeOpenTTDSnapshot().IndustryTypes.ContainsByPredicate(
+                            [this](const auto& Entry) { return Entry.type == SelectedNativeIndustryType && (Entry.flags & 0x03) == 0x03; }))
+                        CycleNativeIndustryType(1);
+                    SetToolMode(ETtdToolMode::BuildIndustry);
+                    NativeWorld->SetToast(FString::Printf(TEXT("Scenario Editor industry: %s"), *GetNativeIndustryTypeLabel()));
+                    return true;
+                case ttd3d::presentation::NativeHotkeyAction::CycleEditorIndustryLayout:
+                    CycleNativeIndustryLayout(1);
+                    NativeWorld->SetToast(FString::Printf(TEXT("Scenario Editor industry: %s"), *GetNativeIndustryLayoutLabel()));
+                    return true;
+                case ttd3d::presentation::NativeHotkeyAction::SelectEditorObject:
+                    if (ToolMode != ETtdToolMode::BuildEditorObject || SelectedNativeEditorObject == UINT16_MAX)
+                        CycleNativeEditorObject(1);
+                    SetToolMode(ETtdToolMode::BuildEditorObject);
+                    NativeWorld->SetToast(FString::Printf(TEXT("Scenario Editor object: %s"), *GetNativeEditorObjectLabel()));
+                    return true;
+                case ttd3d::presentation::NativeHotkeyAction::CycleEditorObjectView:
+                    CycleNativeEditorObjectView(1);
+                    NativeWorld->SetToast(FString::Printf(TEXT("Scenario Editor object view %u"), SelectedNativeEditorObjectView + 1));
+                    return true;
+                case ttd3d::presentation::NativeHotkeyAction::SelectRailNS:
+                    SetToolMode(ETtdToolMode::RailNS);
+                    return true;
+                case ttd3d::presentation::NativeHotkeyAction::SelectRailNE:
+                    SetToolMode(ETtdToolMode::RailNE);
+                    return true;
+                case ttd3d::presentation::NativeHotkeyAction::SelectRailEW:
+                    SetToolMode(ETtdToolMode::RailEW);
+                    return true;
+                case ttd3d::presentation::NativeHotkeyAction::SelectRailNW:
+                    SetToolMode(ETtdToolMode::RailNW);
+                    return true;
+                case ttd3d::presentation::NativeHotkeyAction::SelectRailLeft:
+                    SetToolMode(ETtdToolMode::RailLeft);
+                    return true;
+                case ttd3d::presentation::NativeHotkeyAction::SelectRailRight:
+                    SetToolMode(ETtdToolMode::RailRight);
+                    return true;
+                case ttd3d::presentation::NativeHotkeyAction::SelectStation:
+                    SetToolMode(ETtdToolMode::Station);
+                    return true;
+                case ttd3d::presentation::NativeHotkeyAction::SelectAutoRail:
+                    SetToolMode(ETtdToolMode::AutoRail);
+                    return true;
+                case ttd3d::presentation::NativeHotkeyAction::SelectOrCycleSignal:
+                    if (ToolMode == ETtdToolMode::Signal)
+                    {
+                        NativeSignalType = static_cast<uint8>((NativeSignalType + 1) % 6);
+                        static const TCHAR* SignalNames[] = {TEXT("Block"), TEXT("Entry"), TEXT("Exit"), TEXT("Combo"), TEXT("Path"), TEXT("Path one-way")};
+                        NativeWorld->SetToast(FString::Printf(TEXT("Signal type: %s"), SignalNames[NativeSignalType]));
+                    }
+                    else
+                    {
+                        SetToolMode(ETtdToolMode::Signal);
+                    }
+                    return true;
+                case ttd3d::presentation::NativeHotkeyAction::CycleSignalVariant:
+                    NativeSignalVariant = static_cast<uint8>((NativeSignalVariant + 1) % 2);
+                    NativeWorld->SetToast(NativeSignalVariant == 0 ? TEXT("Signal appearance: electric") : TEXT("Signal appearance: semaphore"));
+                    return true;
+                case ttd3d::presentation::NativeHotkeyAction::SelectBuildRoad:
+                    SetToolMode(ETtdToolMode::BuildRoad);
+                    return true;
+                case ttd3d::presentation::NativeHotkeyAction::CycleBridgeType:
+                    SelectedNativeBridgeType = static_cast<uint8>((SelectedNativeBridgeType + 1) % 13);
+                    NativeWorld->RequestNativeBridgeSpec(SelectedNativeBridgeType, ToolMode == ETtdToolMode::BridgeRoad);
+                    return true;
+                case ttd3d::presentation::NativeHotkeyAction::SelectBuyTrain:
+                    SetToolMode(ETtdToolMode::BuyTrain);
+                    return true;
+                case ttd3d::presentation::NativeHotkeyAction::SelectBuyRoadVehicle:
+                    SetToolMode(ETtdToolMode::BuyRoadVehicle);
+                    return true;
+                case ttd3d::presentation::NativeHotkeyAction::ToggleRoadAxis:
+                    NativeRoadAxis ^= 1;
+                    SelectedDescription = NativeRoadAxis == 0 ? TEXT("Native road axis: X") : TEXT("Native road axis: Y");
+                    return true;
+                case ttd3d::presentation::NativeHotkeyAction::ToggleRemoveMode:
+                    ToggleRemoveMode();
+                    return true;
+                case ttd3d::presentation::NativeHotkeyAction::CloseSaveLoadWindow:
+                    bShowNativeSaveLoadWindow = false;
+                    return true;
+                case ttd3d::presentation::NativeHotkeyAction::CloseOptionsWindow:
+                    bShowOptionsWindow = false;
+                    return true;
+                case ttd3d::presentation::NativeHotkeyAction::CloseNewGRFManager:
+                    bShowNativeNewGRFManager = false;
+                    return true;
+                case ttd3d::presentation::NativeHotkeyAction::CloseGameMenu:
+                    bShowGameMenu = false;
+                    return true;
+                case ttd3d::presentation::NativeHotkeyAction::CancelActivePlacement:
+                    bDraggingTool = false;
+                    SetToolMode(ETtdToolMode::Inspect);
+                    return true;
+                case ttd3d::presentation::NativeHotkeyAction::CloseTransparencyToolbar:
+                    bShowNativeTransparencyToolbar = false;
+                    return true;
+                case ttd3d::presentation::NativeHotkeyAction::ToggleGameMenu:
+                    bShowGameMenu = !bShowGameMenu;
+                    return true;
             }
-            else
-            {
-                SetToolMode(ETtdToolMode::Signal);
-            }
-        }
-        if (WasInputKeyJustPressed(EKeys::B)) SetToolMode(ETtdToolMode::BuildRoad);
-        if (WasInputKeyJustPressed(EKeys::T) &&
-            ToolMode != ETtdToolMode::BridgeRail && ToolMode != ETtdToolMode::BridgeRoad)
-        {
-            SetToolMode(ETtdToolMode::BuyTrain);
-        }
-        if (WasInputKeyJustPressed(EKeys::U) && (IsInputKeyDown(EKeys::LeftAlt) || IsInputKeyDown(EKeys::RightAlt)))
-            SetToolMode(ETtdToolMode::BuyRoadVehicle);
-        if (WasInputKeyJustPressed(EKeys::V) && ToolMode == ETtdToolMode::Signal)
-        {
-            NativeSignalVariant = static_cast<uint8>((NativeSignalVariant + 1) % 2);
-            if (ATtdGameWorldActor* World = GetWorldActor())
-            {
-                World->SetToast(NativeSignalVariant == 0 ? TEXT("Signal appearance: electric") : TEXT("Signal appearance: semaphore"));
-            }
-        }
-        else if (WasInputKeyJustPressed(EKeys::V) && ToolMode == ETtdToolMode::BuildEditorObject)
-        {
-            CycleNativeEditorObjectView(1);
-            NativeWorld->SetToast(FString::Printf(TEXT("Scenario Editor object view %u"), SelectedNativeEditorObjectView + 1));
-        }
-        else if (WasInputKeyJustPressed(EKeys::V))
-        {
-            NativeRoadAxis ^= 1;
-            SelectedDescription = NativeRoadAxis == 0 ? TEXT("Native road axis: X") : TEXT("Native road axis: Y");
-        }
-        if (WasInputKeyJustPressed(EKeys::R)) ToggleRemoveMode();
-        if (WasInputKeyJustPressed(EKeys::Escape))
-        {
-            if (bShowNativeSaveLoadWindow)
-            {
-                bShowNativeSaveLoadWindow = false;
-            }
-            else if (bShowOptionsWindow)
-            {
-                bShowOptionsWindow = false;
-            }
-            else if (bShowNativeNewGRFManager)
-            {
-                bShowNativeNewGRFManager = false;
-            }
-            else if (bShowNativeTransparencyToolbar)
-            {
-                bShowNativeTransparencyToolbar = false;
-            }
-            else if (ATtdGameWorldActor* World = GetWorldActor(); World && World->IsNativeMainMenu())
-            {
-                bShowGameMenu = false;
-            }
-            else if (bDraggingTool || ToolMode != ETtdToolMode::Inspect)
-            {
-                bDraggingTool = false;
-                SetToolMode(ETtdToolMode::Inspect);
-            }
-            else
-            {
-                bShowGameMenu = !bShowGameMenu;
-            }
-        }
-        if (WasInputKeyJustPressed(EKeys::C) && bHasHoverTile)
-        {
-            if (ATtdCameraPawn* Cam = Cast<ATtdCameraPawn>(GetPawn()))
-            {
-                Cam->CenterOnWorldLocation(NativeWorld->TileToWorldCenter(HoveredTile));
-            }
-        }
-        const bool bShiftDown = IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift);
-        if (WasInputKeyJustPressed(EKeys::SpaceBar) ||
-            (WasInputKeyJustPressed(EKeys::F1) && !bShiftDown))
-        {
-            NativeWorld->RequestNativePause(!NativeWorld->GetNativeOpenTTDSnapshot().bPaused);
-        }
+            return false;
+        };
+
+        using PolicyKey = ttd3d::presentation::NativeHotkeyKey;
+        ExecuteHotkey(EKeys::E, PolicyKey::E);
+        ExecuteHotkey(EKeys::G, PolicyKey::G);
+        ExecuteHotkey(EKeys::L, PolicyKey::L);
+        ExecuteHotkey(EKeys::O, PolicyKey::O);
+        ExecuteHotkey(EKeys::M, PolicyKey::M);
+        ExecuteHotkey(EKeys::One, PolicyKey::One);
+        ExecuteHotkey(EKeys::Two, PolicyKey::Two);
+        ExecuteHotkey(EKeys::Three, PolicyKey::Three);
+        ExecuteHotkey(EKeys::Four, PolicyKey::Four);
+        ExecuteHotkey(EKeys::Five, PolicyKey::Five);
+        ExecuteHotkey(EKeys::Six, PolicyKey::Six);
+        ExecuteHotkey(EKeys::Nine, PolicyKey::Nine);
+        ExecuteHotkey(EKeys::A, PolicyKey::A);
+        ExecuteHotkey(EKeys::S, PolicyKey::S);
+        ExecuteHotkey(EKeys::B, PolicyKey::B);
+        ExecuteHotkey(EKeys::T, PolicyKey::T);
+        ExecuteHotkey(EKeys::U, PolicyKey::U);
+        ExecuteHotkey(EKeys::V, PolicyKey::V);
+        ExecuteHotkey(EKeys::R, PolicyKey::R);
+        ExecuteHotkey(EKeys::Escape, PolicyKey::Escape);
+        ExecuteHotkey(EKeys::C, PolicyKey::C);
+        ExecuteHotkey(EKeys::SpaceBar, PolicyKey::Space);
+        if (!ExecuteHotkey(EKeys::F1, PolicyKey::F1))
+            ExecuteHotkey(EKeys::Pause, PolicyKey::Pause);
         return;
     }
 

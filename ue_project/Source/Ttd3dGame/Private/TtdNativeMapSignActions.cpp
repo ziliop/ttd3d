@@ -126,7 +126,7 @@ void ATtdGameWorldActor::CompleteNativeMapSignCommand(const FTtdOpenTTDCommandRe
     LatestNativeMapSignRevision = Result.MapSignRevision;
     if (!Result.bSucceeded)
     {
-        SetToast(Result.ErrorMessage.IsEmpty()
+        SetNativeErrorToast(Result.ErrorMessage.IsEmpty()
             ? TEXT("OpenTTD rejected the sign request. Check the map, permissions, and 31-character limit.")
             : Result.ErrorMessage);
         return;
