@@ -143,5 +143,57 @@ class VerifyTests(unittest.TestCase):
             self.assertTrue(any("symlink" in e for e in errs))
 
 
+
+    def test_dot_component_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _make_pkg(root, REQUIRED_FILES)
+            manifest = json.loads((root / "TTD3D-package-manifest.json").read_text())
+            # Same real hash but with a leading dot component
+            real = next(a for a in manifest["artifacts"] if a["path"].lower().endswith("ttd3dgame.exe") and "/" not in a["path"].replace("\\","/"))
+            manifest["artifacts"].append({"path": "./Ttd3dGame.exe", "sha256": real["sha256"]})
+            (root / "TTD3D-package-manifest.json").write_text(json.dumps(manifest))
+            errs = v.verify(root)
+            self.assertTrue(any("unsafe" in e or "duplicate" in e for e in errs))
+
+    def test_trailing_dot_and_colon(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _make_pkg(root, REQUIRED_FILES, extra_artifacts=[
+                {"path": "foo./bar.exe", "sha256": "ab"},
+                {"path": "weird:name.exe", "sha256": "ab"},
+            ])
+            errs = v.verify(root)
+            self.assertTrue(any("unsafe" in e for e in errs))
+
+    def test_cli_exit_status(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _make_pkg(root, REQUIRED_FILES)
+            self.assertEqual(v.main([str(root)]), 0)
+            self.assertEqual(v.main([str(root), "--expected-protocol", "999"]), 1)
+            self.assertEqual(v.main([str(root / "missing")]), 2)
+
+    def test_parent_symlink_escape(self):
+        if not hasattr(os, "symlink"):
+            self.skipTest("symlinks not supported")
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _make_pkg(root, REQUIRED_FILES)
+            outside = Path(td).parent / "outside_secret.exe"
+            outside.write_bytes(b"secret")
+            try:
+                link = root / "escape.exe"
+                link.symlink_to(outside)
+            except OSError:
+                self.skipTest("cannot create symlink")
+            manifest = json.loads((root / "TTD3D-package-manifest.json").read_text())
+            manifest["artifacts"].append({"path": "escape.exe", "sha256": _sha(b"secret")})
+            (root / "TTD3D-package-manifest.json").write_text(json.dumps(manifest))
+            errs = v.verify(root)
+            self.assertTrue(any("symlink" in e or "escapes" in e for e in errs))
+            outside.unlink(missing_ok=True)
+
+
 if __name__ == "__main__":
     unittest.main()

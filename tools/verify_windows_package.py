@@ -19,22 +19,38 @@ REQUIRED = {
 }
 
 
-def _norm(path: str) -> str:
-    return path.replace("\\", "/").lower()
+def _components(raw: str) -> list[str] | None:
+    """Return normalized components or None if the path is unsafe.
+    Rejects empty, dot, '..', trailing dot/space, colon, absolute,
+    drive, UNC, and repeated separators before any case folding.
+    """
+    if not raw or raw.startswith(("/", "\\")):
+        return None
+    if len(raw) >= 2 and raw[1] == ":":
+        return None
+    if raw.startswith("\\\\") or raw.startswith("//"):
+        return None
+    # Split on both separators; repeated separators produce empty parts
+    parts = raw.replace("\\", "/").split("/")
+    cleaned = []
+    for p in parts:
+        if p == "" or p == "." or p == "..":
+            return None
+        if p.endswith(".") or p.endswith(" ") or ":" in p:
+            return None
+        cleaned.append(p)
+    return cleaned
+
+
+def _norm(raw: str) -> str | None:
+    parts = _components(raw)
+    if parts is None:
+        return None
+    return "/".join(parts).lower()
 
 
 def _is_unsafe(raw: str) -> bool:
-    if not raw or raw.startswith(("/", "\\")):
-        return True
-    # Drive letter or UNC
-    if len(raw) >= 2 and raw[1] == ":":
-        return True
-    if raw.startswith("\\\\") or raw.startswith("//"):
-        return True
-    parts = Path(raw.replace("\\", "/")).parts
-    if ".." in parts:
-        return True
-    return False
+    return _components(raw) is None
 
 
 def _sha256(path: Path) -> str:
@@ -48,6 +64,8 @@ def _sha256(path: Path) -> str:
 def verify(package_dir: Path, expected_protocol: int | None = None) -> list[str]:
     errors: list[str] = []
     manifest_path = package_dir / "TTD3D-package-manifest.json"
+    if manifest_path.is_symlink():
+        return [f"manifest symlink rejected: {manifest_path}"]
     if not manifest_path.is_file():
         return [f"manifest not found: {manifest_path}"]
 
@@ -87,6 +105,9 @@ def verify(package_dir: Path, expected_protocol: int | None = None) -> list[str]
             errors.append(f"unsafe path rejected: {path}")
             continue
         key = _norm(path)
+        if key is None:
+            errors.append(f"unsafe path rejected: {path}")
+            continue
         if key in seen:
             errors.append(f"ambiguous duplicate path: {path}")
             continue
@@ -105,7 +126,11 @@ def verify(package_dir: Path, expected_protocol: int | None = None) -> list[str]
         if not target.is_file():
             errors.append(f"missing file: {path}")
             continue
-        actual = _sha256(target)
+        try:
+            actual = _sha256(target)
+        except OSError as exc:
+            errors.append(f"hash I/O error for {path}: {exc}")
+            continue
         if actual.lower() != digest.lower():
             errors.append(f"hash mismatch for {path}: expected {digest}, got {actual}")
 
