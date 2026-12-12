@@ -8830,7 +8830,7 @@ FText STtdHudWidget::GetNativeStatusText() const
     return FText::FromString(FString::Printf(
         TEXT("OPEN TTD NATIVE VIEW   |   %04d-%02u-%02u   |   %s\n"
              "Company %u: Cash $%lld | Loan $%lld\n"
-             "Simulation: %s | %s   |   Space/F1 pause, Tab fast forward\n"
+             "Simulation: %s | %s   |   F1 or Pause: pause/resume, Tab: fast forward, Space: dismiss news or error\n"
              "Tool: %s   |   Tile: (%d, %d)\n" 
              "Keys: 1–6 rail piece  •  A AutoRail drag  •  9 station drag  •  S signal / cycle type  •  B road drag  •  V signal variant / road axis  •  R remove  •  Esc inspect  •  C recenter\nInspect: %s\n%s"),
         Native.CalendarYear, static_cast<uint32>(Native.CalendarMonth) + 1, Native.CalendarDay,
