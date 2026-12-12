@@ -17,11 +17,10 @@ $unrealEditor = Join-Path $engineRoot "Binaries\Win64\UnrealEditor.exe"
 $project = Join-Path $workspaceRoot "ue_project\Ttd3dGame.uproject"
 $nativeBuild = Join-Path $workspaceRoot "tools\build_openttd_windows.ps1"
 $packagePublisher = Join-Path $workspaceRoot "tools\publish_windows_package.ps1"
+$packageHelpers = Join-Path $workspaceRoot "tools\windows_package_helpers.ps1"
 $nativeRuntime = Join-Path $workspaceRoot "build\openttd-runtime\Release"
 $installedBaseSet = "D:\Program Files\OpenTTD\baseset"
-$archiveRoot = Join-Path $workspaceRoot "build\windows-package"
-$archive = Join-Path $archiveRoot "Windows"
-$nativePackage = Join-Path $archive "OpenTTD"
+$archiveBaseRoot = Join-Path $workspaceRoot "build\windows-package"
 $publishRoot = Join-Path $primaryWorkspace "dist"
 $runtime = Join-Path $publishRoot "Windows"
 $requiredFiles = @(
@@ -31,11 +30,12 @@ $requiredFiles = @(
     "OpenTTD\openttd.exe"
 )
 
-foreach ($required in @($buildTarget, $runUat, $unrealEditor, $project, $nativeBuild, $packagePublisher)) {
+foreach ($required in @($buildTarget, $runUat, $unrealEditor, $project, $nativeBuild, $packagePublisher, $packageHelpers)) {
     if (-not (Test-Path -LiteralPath $required)) { throw "Required packaging input not found: $required" }
 }
+. $packageHelpers
 
-& $packagePublisher -Archive $archive -PublishRoot $publishRoot -RequiredFiles $requiredFiles -RecoverOnly
+& $packagePublisher -Archive (Join-Path $archiveBaseRoot "Windows") -PublishRoot $publishRoot -RequiredFiles $requiredFiles -RecoverOnly
 
 & $nativeBuild
 if ($LASTEXITCODE -ne 0) { throw "OpenTTD helper build failed with exit code $LASTEXITCODE" }
@@ -48,6 +48,11 @@ if ($LASTEXITCODE -ne 0) { throw "Unreal game build failed with exit code $LASTE
 
 & $buildTarget Ttd3dGameEditor Win64 Development "-Project=$project" -WaitMutex
 if ($LASTEXITCODE -ne 0) { throw "Unreal editor build failed with exit code $LASTEXITCODE" }
+
+$archiveStage = New-WindowsPackageArchiveStage -ArchiveBaseRoot $archiveBaseRoot
+$archiveRoot = $archiveStage.StageRoot
+$archive = $archiveStage.Archive
+$nativePackage = $archiveStage.NativePackage
 
 & $runUat BuildCookRun `
     "-project=$project" -noP4 -platform=Win64 -clientconfig=Development `
