@@ -82,6 +82,7 @@ Invoke-Test "D2: allocates unique per-build staging dirs without deleting existi
     $fakeArchiveBase = Join-Path $tempRoot "build\windows-package"
     $legacyArchive = Join-Path $fakeArchiveBase "Windows"
     $existingStage = Join-Path $fakeArchiveBase "stage-existing"
+    $stage1 = $stage2 = $null
     try {
         New-Item -ItemType Directory -Path $legacyArchive -Force | Out-Null
         New-Item -ItemType Directory -Path $existingStage -Force | Out-Null
@@ -100,8 +101,16 @@ Invoke-Test "D2: allocates unique per-build staging dirs without deleting existi
         Assert-True (Test-Path -LiteralPath $legacyArchive -PathType Container) "existing legacy Windows archive must not be deleted"
         Assert-True (Test-Path -LiteralPath $existingStage -PathType Container) "existing stage dir must not be deleted"
     } finally {
-        if (Test-Path -LiteralPath $tempRoot) {
-            Remove-Item -LiteralPath $tempRoot -Recurse -Force
+        # Only remove the empty directories created by this fixture.
+        $paths = @($legacyArchive, $existingStage)
+        foreach ($stage in @($stage1, $stage2)) {
+            if ($null -ne $stage) { $paths += $stage.StageRoot }
+        }
+        foreach ($path in ($paths + @($fakeArchiveBase, (Join-Path $tempRoot 'build'), $tempRoot))) {
+            if ($path -ne $tempRoot -and -not (Test-PathUnderDirectory $path $tempRoot)) {
+                throw "Unexpected test path: $path"
+            }
+            if ([IO.Directory]::Exists($path)) { [IO.Directory]::Delete($path, $false) }
         }
     }
 }

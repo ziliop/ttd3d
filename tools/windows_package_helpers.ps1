@@ -46,7 +46,6 @@ function New-WindowsPackageArchiveStage {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$ArchiveBaseRoot,
-        [string]$Prefix = "stage",
         [int]$MaxAttempts = 16
     )
 
@@ -66,7 +65,7 @@ function New-WindowsPackageArchiveStage {
     for ($attempt = 0; $attempt -lt $MaxAttempts; $attempt++) {
         $timestamp = [DateTime]::UtcNow.ToString("yyyyMMdd-HHmmss-fff")
         $nonce = [Guid]::NewGuid().ToString("N").Substring(0, 8)
-        $stageName = "{0}-{1}-{2}-{3}" -f $Prefix, $timestamp, $PID, $nonce
+        $stageName = "stage-{0}-{1}-{2}" -f $timestamp, $PID, $nonce
         $stageRoot = Join-Path $canonicalBaseRoot $stageName
         if (Test-Path -LiteralPath $stageRoot) {
             continue
