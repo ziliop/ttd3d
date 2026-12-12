@@ -44,6 +44,7 @@ public:
 private:
     bool bRightDragging = false;
     bool bMiddleDragging = false;
+    TOptional<float> ManualStartupPitch;
     FVector2D LastMousePos = FVector2D::ZeroVector;
     float MapBoundX = 80000.0f;
     float MapBoundY = 80000.0f;

@@ -86,6 +86,7 @@ void ATtdCameraPawn::Tick(float DeltaTime)
             FRotator ArmRot = SpringArm->GetRelativeRotation();
             ArmRot.Yaw += DeltaPx.X * 0.35f;
             ArmRot.Pitch = FMath::Clamp(ArmRot.Pitch - DeltaPx.Y * 0.25f, -75.0f, -22.0f);
+            if (DeltaPx.Y != 0.0f) ManualStartupPitch = ArmRot.Pitch;
             SpringArm->SetRelativeRotation(ArmRot);
         }
     }
@@ -176,7 +177,7 @@ void ATtdCameraPawn::FrameNativeWorldBounds(const FVector& MinBounds, const FVec
             FMath::Tan(HalfVerticalFov) * AspectRatio));
     }
 
-    const FRotator ArmRotation = SpringArm->GetRelativeRotation();
+    FRotator ArmRotation = SpringArm->GetRelativeRotation();
     const ttd3d::presentation::WorldBounds3d Bounds{
         MinBounds.X, MinBounds.Y, MinBounds.Z,
         MaxBounds.X, MaxBounds.Y, MaxBounds.Z};
@@ -184,6 +185,11 @@ void ATtdCameraPawn::FrameNativeWorldBounds(const FVector& MinBounds, const FVec
     // Preserve the ordinary zoom limit for normal scenes, but allow startup
     // framing to zoom out far enough for a genuinely large settlement/map.
     const double MaxFrameArm = FMath::Max(static_cast<double>(MaxZoom), BoundsDiagonal * 128.0 + 1000.0);
+    if (!ManualStartupPitch.IsSet()) ManualStartupPitch = ArmRotation.Pitch;
+    ArmRotation.Pitch = ttd3d::presentation::ChooseStartupPitch(
+        Bounds, MapBoundX, MapBoundY, ArmRotation.Yaw, ManualStartupPitch.GetValue(),
+        FitHorizontalFov, AspectRatio, MinZoom, MaxFrameArm);
+    SpringArm->SetRelativeRotation(ArmRotation);
     const double ArmLength = ttd3d::presentation::ComputeStartupArmLength(
         Bounds, ArmRotation.Yaw, ArmRotation.Pitch, FitHorizontalFov, AspectRatio,
         MinZoom, MaxFrameArm, 0.82);
