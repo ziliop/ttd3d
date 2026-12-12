@@ -7,6 +7,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "windows_package_helpers.ps1")
 
 function Remove-PublicationTree([System.IO.DirectoryInfo]$Directory) {
     foreach ($entry in $Directory.GetFileSystemInfos()) {
@@ -42,13 +43,7 @@ function Copy-PublicationFiles([string]$Source, [string]$Destination, [string[]]
 }
 
 function Assert-RuntimeClosed {
-    $runtimeExecutables = $requiredFiles | Where-Object { $_.EndsWith(".exe") } |
-        ForEach-Object { Join-Path $runtime $_ }
-    $runningRuntime = Get-Process -Name Ttd3dGame, openttd -ErrorAction SilentlyContinue |
-        Where-Object { $runtimeExecutables -contains $_.Path }
-    if ($runningRuntime) {
-        throw "Close the running TTD3D package and its OpenTTD helper at $runtime before publishing an update."
-    }
+    Assert-WindowsRuntimeClosed -RuntimeRoot $runtime -RequiredFiles $requiredFiles
 }
 
 function Assert-NoDirectoryRedirect([System.IO.DirectoryInfo]$Directory) {
@@ -111,23 +106,27 @@ try {
         if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
             throw "The staged Windows package is missing $source."
         }
-        $hashes[$file] = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
+        $hashes[$file] = Get-FileSha256Hex -Path $source
     }
 
     Remove-PublicationDirectory $next
     Copy-PublicationFiles $archive $next @('/XJ', '/XD', 'Saved', '/XF', 'openttd.cfg', 'private.cfg', 'secrets.cfg', 'windows.cfg')
     if (Test-Path -LiteralPath $runtime) {
         # Carry forward local saves and config, including junctions. Only the
-        # new archive supplies cooked containers and executable runtime files.
+        # new archive supplies cooked containers, executables, and the package manifest.
         Copy-PublicationFiles $runtime $next @(
             '/XC', '/XN', '/XO', '/SL', '/SJ', '/XF',
             '*.ucas', '*.utoc', '*.pak', '*.sig', '*.exe', '*.dll', '*.pdb', '*.target', '*.modules',
-            'Manifest_*_Win64.txt'
+            'Manifest_*_Win64.txt', 'TTD3D-package-manifest.json'
         )
     }
     foreach ($file in $requiredFiles) {
-        $pendingHash = (Get-FileHash -LiteralPath (Join-Path $next $file) -Algorithm SHA256).Hash
+        $pendingHash = Get-FileSha256Hex -Path (Join-Path $next $file)
         if ($hashes[$file] -ne $pendingHash) { throw "Windows package validation failed for $file at $next." }
+    }
+
+    if ($hashes.ContainsKey('TTD3D-package-manifest.json')) {
+        Assert-WindowsPackageManifestHashes -ManifestPath (Join-Path $next 'TTD3D-package-manifest.json') -VerifiedHashes $hashes
     }
 
     Remove-PublicationDirectory $previous
