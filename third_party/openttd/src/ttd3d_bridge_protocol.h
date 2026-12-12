@@ -23,11 +23,11 @@ static_assert(IsCurrentMultiplayerAttempt(1, 1));
 static_assert(!IsCurrentMultiplayerAttempt(1, 2));
 static_assert(!IsCurrentMultiplayerAttempt(0, 0));
 
-inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v166.WaypointView";
-inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v166.WaypointView.RequestMutex";
-inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v166.WaypointView.ServerMutex";
+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v168.VehicleService";
+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v168.VehicleService.RequestMutex";
+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v168.VehicleService.ServerMutex";
 inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-inline constexpr uint32_t VERSION = 166;
+inline constexpr uint32_t VERSION = 168;
 /** request_argument bit used by native build requests that should only quote QueryCost. */
 inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
 /** BuildRailStation: ctrl/distant-join placement permits selected adjacent join semantics. */
@@ -141,6 +141,15 @@ inline constexpr uint32_t SAVE_LOAD_FAILED = 0xFFFFFFFDu;
 inline constexpr uint32_t SAVE_OVERWRITE_CONFIRM_REQUIRED = 0xFFFFFFFCu;
 inline constexpr uint32_t INVALID_REQUEST = 0xFFFFFFFBu;
 inline constexpr uint32_t RAIL_STATION_MAP_CHANGED = 0xFFFFFFFAu;
+inline constexpr uint32_t BRIDGE_MAP_CHANGED = 0xFFFFFFF9u;
+inline constexpr uint32_t VEHICLE_SERVICE_CONTEXT_CHANGED = 0xFFFFFFF8u;
+inline constexpr uint16_t VEHICLE_SERVICE_CUSTOM = 1u << 0;
+inline constexpr uint16_t VEHICLE_SERVICE_PERCENT = 1u << 1;
+inline constexpr uint16_t VEHICLE_SERVICE_CAN_SELECT_MODE = 1u << 2;
+inline constexpr uint16_t VEHICLE_SERVICE_WALLCLOCK = 1u << 3;
+inline constexpr uint16_t VEHICLE_SERVICE_PRIMARY = 1u << 4;
+inline constexpr uint16_t VEHICLE_SERVICE_CAN_ADJUST_INTERVAL = 1u << 5;
+inline constexpr uint16_t VEHICLE_SERVICE_COMPANY_DEFAULT_PERCENT = 1u << 6;
 
 enum class Status : uint32_t {
 	Unavailable = 0,
@@ -169,6 +178,8 @@ enum class Status : uint32_t {
 	RailStationJoinCandidatesReady = 23,
 	MapSignsReady = 24,
 	WaypointDetailReady = 25,
+	BridgeCandidatesReady = 26,
+	VehicleServiceReady = 27,
 };
 
 enum class RequestKind : uint32_t {
@@ -314,6 +325,9 @@ enum class RequestKind : uint32_t {
 	QueryWaypointDetail = 139,
 	RenameWaypoint = 140,
 	SetNativeSignPresentation = 141,
+	QueryBridgeCandidates = 142,
+	QueryVehicleService = 143,
+	ChangeServiceInterval = 144,
 };
 
 enum class TownCatchmentHighlight : uint8_t {
@@ -1191,6 +1205,36 @@ struct WaypointDetailRecord {
 	char name[MAX_ENTITY_NAME_BYTES];
 };
 
+inline constexpr uint32_t MAX_BRIDGE_CANDIDATES = 13; // Native MAX_BRIDGES.
+inline constexpr uint8_t BRIDGE_CANDIDATE_SHOW_COST = 0x01;
+
+struct BridgeCandidateRecord {
+	int64_t cost; // Native chooser price, including terrain, material and infrastructure.
+	uint16_t speed; // Native BridgeSpec speed. UINT16_MAX means unlimited.
+	uint8_t bridge_type;
+	uint8_t flags; // BRIDGE_CANDIDATE_*
+	uint8_t reserved[4];
+	char name[96]; // Localized native bridge material.
+	char display_text[160]; // Localized native chooser row, including units/currency if shown.
+};
+
+
+/** Bounded detail for one primary vehicle. Fleet VehicleRecord is unchanged. */
+struct VehicleServiceRecord {
+	uint32_t valid;
+	uint32_t vehicle_id;       // UINT32_MAX when no primary vehicle was read.
+	uint32_t interval;
+	uint32_t company_default;
+	uint16_t flags;
+	uint16_t reserved;
+	uint32_t min_interval;
+	uint32_t max_interval;
+	uint32_t step;
+	uint32_t ctrl_step;
+	char display_label[160];   // Localized servicing interval and last-service line.
+	char mode_labels[3][32];   // Localized Default, Days or Minutes, Percent.
+};
+
 struct SharedState {
 	uint32_t magic;
 	uint32_t version;
@@ -1449,7 +1493,7 @@ struct SharedState {
 	char multiplayer_host_error[128]; // UTF-8 host-start diagnostic.
 	MultiplayerHostConfigRecord request_host_config;
 	char request_host_password[MAX_MULTIPLAYER_HOST_PASSWORD_BYTES]; // UTF-8, cleared by OpenTTD after submission.
-	uint32_t request_expected_map_generation; // Picker-origin station, map sign, and waypoint operations.
+	uint32_t request_expected_map_generation; // Picker-origin station, map sign, waypoint, and bridge operations.
 	uint32_t sign_revision; // Nonzero version of the native sign directory associated with this response.
 	uint32_t sign_count;
 	uint32_t sign_next_cursor; // Next ordered directory offset, or MAP_SIGN_NONE.
@@ -1462,12 +1506,17 @@ struct SharedState {
 	uint32_t waypoint_vehicle_offset;
 	VehicleRecord waypoint_vehicles[MAX_WAYPOINT_VEHICLE_PAGE];
 	uint32_t waypoint_vehicle_revision; // Opaque fence for the ordered page membership; zero without a vehicle page.
+	uint32_t bridge_candidate_count;
+	uint32_t bridge_candidate_reserved;
+	BridgeCandidateRecord bridge_candidates[MAX_BRIDGE_CANDIDATES];
+	VehicleServiceRecord vehicle_service;
 };
 
 static_assert(sizeof(TileRecord) == 56);
 static_assert(offsetof(TileRecord, rail_catenary_track_bits) == 49);
 static_assert(offsetof(TileRecord, catenary_flags) == 52);
 static_assert(sizeof(VehicleRecord) == 40);
+static_assert(sizeof(VehicleServiceRecord) == 292);
 static_assert(sizeof(MultiplayerCompanyRecord) == 232);
 static_assert(sizeof(MultiplayerClientRecord) == 40);
 static_assert(sizeof(MultiplayerChatRecord) == 912);
@@ -1532,7 +1581,11 @@ static_assert(offsetof(SharedState, native_sign_presentation) == 29289868);
 static_assert(offsetof(SharedState, waypoint_detail) == 29290000);
 static_assert(offsetof(SharedState, waypoint_vehicles) == 29290140);
 static_assert(offsetof(SharedState, waypoint_vehicle_revision) == 29300380);
-static_assert(sizeof(SharedState) == 29300384);
+static_assert(sizeof(BridgeCandidateRecord) == 272);
+static_assert(offsetof(SharedState, bridge_candidate_count) == 29300384);
+static_assert(offsetof(SharedState, bridge_candidates) == 29300392);
+static_assert(offsetof(SharedState, vehicle_service) == 29303928);
+static_assert(sizeof(SharedState) == 29304224);
 
 } // namespace Ttd3dBridge
 
