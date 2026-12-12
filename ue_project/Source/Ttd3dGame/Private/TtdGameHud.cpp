@@ -398,20 +398,6 @@ void ATtdGameHud::DrawHUD()
         if (!TtdNativeHudVisibility::IsNativeTitle(WA->GetNativeOpenTTDSnapshot().NativeGameMode))
         {
             DrawNativeTownViewportLabels(WA, PC);
-            UFont* Font = GEngine ? GEngine->GetSmallFont() : nullptr;
-            if (Font)
-            {
-                DrawText(TEXT("LIVE OpenTTD 3D viewport | 1-6: rail | B: build road | V: road axis | R: remove rail | click: inspect/build | more actions in HUD menus"),
-                    FLinearColor::White, 24.0f, 20.0f, Font, 1.25f, false);
-                if (!WA->GetLastToastMessage().IsEmpty())
-                {
-                    DrawText(WA->GetLastToastMessage(), FLinearColor(1.0f, 0.84f, 0.35f), 24.0f, 50.0f, Font, 1.1f, false);
-                }
-                if (PC && !PC->GetSelectedDescription().IsEmpty())
-                {
-                    DrawText(PC->GetSelectedDescription(), FLinearColor(0.80f, 0.90f, 1.0f), 24.0f, 78.0f, Font, 1.0f, false);
-                }
-            }
         }
         return;
     }
