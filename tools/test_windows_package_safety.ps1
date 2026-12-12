@@ -69,6 +69,54 @@ function Invoke-Test {
     }
 }
 
+function Remove-ExplicitFixturePaths {
+    param(
+        [Parameter(Mandatory)][string]$TempRoot,
+        [string[]]$Files = @(),
+        [string[]]$Directories = @()
+    )
+
+    $canonicalSystemTemp = Get-CanonicalWindowsPath -Path ([System.IO.Path]::GetTempPath())
+    $canonicalTempRoot = Get-CanonicalWindowsPath -Path $TempRoot
+    if (-not (Test-PathUnderDirectory -CandidatePath $canonicalTempRoot -DirectoryPath $canonicalSystemTemp)) {
+        throw "Refusing to clean fixture root outside system temp: $canonicalTempRoot"
+    }
+    $leafName = Split-Path -Leaf $canonicalTempRoot
+    if (-not $leafName.StartsWith("ttd3d-pkg-", [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Refusing to clean unexpected fixture root name: $canonicalTempRoot"
+    }
+
+    foreach ($file in $Files) {
+        if ([string]::IsNullOrWhiteSpace($file)) { continue }
+        $canonicalFile = Get-CanonicalWindowsPath -Path $file
+        if (-not (Test-PathUnderDirectory -CandidatePath $canonicalFile -DirectoryPath $canonicalTempRoot)) {
+            throw "Refusing to delete fixture file outside temp root: $canonicalFile"
+        }
+        if ([System.IO.File]::Exists($canonicalFile)) {
+            [System.IO.File]::Delete($canonicalFile)
+        }
+    }
+
+    $dirSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $orderedDirs = [System.Collections.Generic.List[string]]::new()
+    foreach ($dir in (@($Directories) + @($canonicalTempRoot))) {
+        if ([string]::IsNullOrWhiteSpace($dir)) { continue }
+        $canonicalDir = Get-CanonicalWindowsPath -Path $dir
+        if ($canonicalDir -ne $canonicalTempRoot -and -not (Test-PathUnderDirectory -CandidatePath $canonicalDir -DirectoryPath $canonicalTempRoot)) {
+            throw "Refusing to delete fixture directory outside temp root: $canonicalDir"
+        }
+        if ($dirSet.Add($canonicalDir)) {
+            $orderedDirs.Add($canonicalDir)
+        }
+    }
+
+    foreach ($dir in ($orderedDirs | Sort-Object -Property Length -Descending)) {
+        if ([System.IO.Directory]::Exists($dir)) {
+            [System.IO.Directory]::Delete($dir, $false)
+        }
+    }
+}
+
 $fakeRuntime = "C:\FakePrimary\dist\Windows"
 $defaultRequiredFiles = @(
     "Ttd3dGame.exe",
@@ -275,8 +323,265 @@ Invoke-Test "D4: supports Get-Process shaped objects (ProcessName/Id/Path)" {
     Assert-Equal 6006 $result.BlockingProcesses[0].ProcessId "Id property mapped to ProcessId"
 }
 
+Invoke-Test "Manifest: reads matching nativeProtocol from real and dummy headers and rejects mismatch" {
+    $realPrimary = Join-Path $repoRoot "src\ttd3d_bridge_protocol.h"
+    $realVendor = Join-Path $repoRoot "third_party\openttd\src\ttd3d_bridge_protocol.h"
+    $realVersion = Get-NativeBridgeProtocolVersion -PrimaryHeaderPath $realPrimary -VendorHeaderPath $realVendor
+    Assert-True ($realVersion -is [int] -and $realVersion -gt 0) "real protocol headers must yield positive integer"
+
+    $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("ttd3d-pkg-proto-test-" + [Guid]::NewGuid().ToString("N"))
+    $headerA = Join-Path $tempRoot "primary.h"
+    $headerB = Join-Path $tempRoot "vendor.h"
+    $headerMismatch = Join-Path $tempRoot "mismatch.h"
+    $headerInvalid = Join-Path $tempRoot "invalid.h"
+    $headerDuplicate = Join-Path $tempRoot "duplicate.h"
+    $headerMissing = Join-Path $tempRoot "missing.h"
+    $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+    try {
+        New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
+        [System.IO.File]::WriteAllText($headerA, "namespace Ttd3dBridge {`ninline constexpr uint32_t VERSION = 204;`n}`n", $utf8NoBom)
+        [System.IO.File]::WriteAllText($headerB, "namespace Ttd3dBridge {`ninline constexpr uint32_t VERSION = 204;`n}`n", $utf8NoBom)
+        [System.IO.File]::WriteAllText($headerMismatch, "namespace Ttd3dBridge {`ninline constexpr uint32_t VERSION = 205;`n}`n", $utf8NoBom)
+        [System.IO.File]::WriteAllText($headerInvalid, "namespace Ttd3dBridge {`ninline constexpr uint32_t OTHER = 204;`n}`n", $utf8NoBom)
+        [System.IO.File]::WriteAllText($headerDuplicate, "inline constexpr uint32_t VERSION = 204;`ninline constexpr uint32_t VERSION = 204;`n", $utf8NoBom)
+
+        $dummyVersion = Get-NativeBridgeProtocolVersion -PrimaryHeaderPath $headerA -VendorHeaderPath $headerB
+        Assert-Equal 204 $dummyVersion "matching dummy protocol headers"
+
+        Assert-Throws -Action {
+            Get-NativeBridgeProtocolVersion -PrimaryHeaderPath $headerA -VendorHeaderPath $headerMismatch
+        } -ExpectedPattern "mismatch" -Message "must reject mismatched protocol versions"
+
+        Assert-Throws -Action {
+            Get-NativeBridgeProtocolVersion -PrimaryHeaderPath $headerInvalid -VendorHeaderPath $headerB
+        } -ExpectedPattern "Expected exactly one" -Message "must reject header without VERSION"
+
+        Assert-Throws -Action {
+            Get-NativeBridgeProtocolVersion -PrimaryHeaderPath $headerDuplicate -VendorHeaderPath $headerB
+        } -ExpectedPattern "Expected exactly one" -Message "must reject header with duplicate VERSION"
+
+        Assert-Throws -Action {
+            Get-NativeBridgeProtocolVersion -PrimaryHeaderPath $headerMissing -VendorHeaderPath $headerB
+        } -ExpectedPattern "not found" -Message "must reject missing protocol header"
+    } finally {
+        Remove-ExplicitFixturePaths `
+            -TempRoot $tempRoot `
+            -Files @($headerA, $headerB, $headerMismatch, $headerInvalid, $headerDuplicate)
+    }
+}
+
+Invoke-Test "Manifest: resolves valid 40-char sourceCommit from workspace" {
+    $commit = Get-PackageSourceCommit -WorkspaceRoot $repoRoot
+    Assert-True ($commit -cmatch '^[0-9a-f]{40}$') "sourceCommit must be 40 lowercase hex chars"
+}
+
+Invoke-Test "Manifest: generates deterministic UTF-8 manifest with relative paths, no duplicates, and no secrets" {
+    $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("ttd3d-pkg-manifest-test-" + [Guid]::NewGuid().ToString("N"))
+    $archiveDir = Join-Path $tempRoot "Windows"
+    $binDir = Join-Path $archiveDir "Ttd3dGame\Binaries\Win64"
+    $paksDir = Join-Path $archiveDir "Ttd3dGame\Content\Paks"
+    $paksSubDir = Join-Path $paksDir "Subdir"
+    $savedDir = Join-Path $archiveDir "Ttd3dGame\Saved\SaveGames"
+    $openTtdDir = Join-Path $archiveDir "OpenTTD"
+    $createdDirs = @(
+        $archiveDir,
+        (Join-Path $archiveDir "Ttd3dGame"),
+        (Join-Path $archiveDir "Ttd3dGame\Binaries"),
+        $binDir,
+        (Join-Path $archiveDir "Ttd3dGame\Content"),
+        $paksDir,
+        $paksSubDir,
+        (Join-Path $archiveDir "Ttd3dGame\Saved"),
+        $savedDir,
+        $openTtdDir
+    )
+    $fixtureFiles = [ordered]@{
+        "Ttd3dGame.exe"                                 = "launcher-dummy-bytes"
+        "Ttd3dGame\Binaries\Win64\Ttd3dGame.exe"        = "game-exe-dummy-bytes"
+        "OpenTTD\openttd.exe"                           = "openttd-dummy-bytes"
+        "Ttd3dGame\Content\Paks\Ttd3dGame-Windows.pak"  = "main-pak-dummy-bytes"
+        "Ttd3dGame\Content\Paks\Ttd3dGame-Windows.ucas" = "main-ucas-dummy-bytes"
+        "Ttd3dGame\Content\Paks\Ttd3dGame-Windows.utoc" = "main-utoc-dummy-bytes"
+        "Ttd3dGame\Content\Paks\Ttd3dGame-Windows.sig"  = "main-sig-dummy-bytes"
+        "Ttd3dGame\Content\Paks\Subdir\chunk0.ucas"     = "sub-ucas-dummy-bytes"
+        "Ttd3dGame\Content\Paks\Subdir\chunk0.utoc"     = "sub-utoc-dummy-bytes"
+        "Ttd3dGame\Content\Paks\notes.txt"              = "non-container-notes"
+        "Ttd3dGame\Saved\SaveGames\player.sav"          = "private-save-data"
+        "OpenTTD\openttd.cfg"                           = "user-config-data"
+        "OpenTTD\private.cfg"                           = "private-config-data"
+        "OpenTTD\secrets.cfg"                           = "secret-token-value"
+        "OpenTTD\windows.cfg"                           = "window-layout-data"
+    }
+    $createdFiles = [System.Collections.Generic.List[string]]::new()
+    $manifestPath = Join-Path $archiveDir "TTD3D-package-manifest.json"
+    $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+    try {
+        foreach ($dir in $createdDirs) {
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        }
+        foreach ($entry in $fixtureFiles.GetEnumerator()) {
+            $fullPath = Join-Path $archiveDir $entry.Key
+            [System.IO.File]::WriteAllText($fullPath, $entry.Value, $utf8NoBom)
+            $createdFiles.Add($fullPath)
+        }
+        $createdFiles.Add($manifestPath)
+
+        $aliasedRequiredFiles = @(
+            $defaultRequiredFiles + @(
+                "./Ttd3dGame/Content/Paks/Ttd3dGame-Windows.pak",
+                "ttd3dgame\content\paks\TTD3DGAME-WINDOWS.PAK",
+                "OpenTTD/openttd.exe"
+            )
+        )
+        $dummyCommit = "0123456789abcdef0123456789abcdef01234567"
+
+        $first = Write-WindowsPackageManifest `
+            -ArchiveRoot $archiveDir `
+            -SourceCommit $dummyCommit `
+            -NativeProtocol 166 `
+            -Configuration "Development" `
+            -RequiredFiles $aliasedRequiredFiles
+
+        Assert-Equal $manifestPath $first.ManifestPath "manifest output path"
+        Assert-Equal "TTD3D-package-manifest.json" $first.RelativePath "manifest relative path"
+
+        $bytes1 = [System.IO.File]::ReadAllBytes($manifestPath)
+        Assert-True ($bytes1.Length -gt 0) "manifest must not be empty"
+        Assert-True (-not ($bytes1.Length -ge 3 -and $bytes1[0] -eq 0xEF -and $bytes1[1] -eq 0xBB -and $bytes1[2] -eq 0xBF)) "manifest must be UTF-8 without BOM"
+        $strictUtf8 = [System.Text.UTF8Encoding]::new($false, $true)
+        $rawJson1 = $strictUtf8.GetString($bytes1)
+
+        # Regenerating on unchanged archive must be byte-identical.
+        $second = Write-WindowsPackageManifest `
+            -ArchiveRoot $archiveDir `
+            -SourceCommit $dummyCommit `
+            -NativeProtocol 166 `
+            -Configuration "Development" `
+            -RequiredFiles $defaultRequiredFiles
+        $bytes2 = [System.IO.File]::ReadAllBytes($second.ManifestPath)
+        Assert-Equal $bytes1.Length $bytes2.Length "regenerated manifest byte length must match"
+        for ($i = 0; $i -lt $bytes1.Length; $i++) {
+            if ($bytes1[$i] -ne $bytes2[$i]) {
+                throw "Regenerated manifest differed at byte offset $i"
+            }
+        }
+
+        $parsed = $rawJson1 | ConvertFrom-Json
+        Assert-Equal $dummyCommit $parsed.sourceCommit "sourceCommit field"
+        Assert-Equal 166 ([int]$parsed.nativeProtocol) "nativeProtocol field"
+        Assert-Equal "Development" $parsed.configuration "configuration field"
+
+        $expectedPaths = @(
+            "OpenTTD/openttd.exe",
+            "Ttd3dGame.exe",
+            "Ttd3dGame/Binaries/Win64/Ttd3dGame.exe",
+            "Ttd3dGame/Content/Paks/Subdir/chunk0.ucas",
+            "Ttd3dGame/Content/Paks/Subdir/chunk0.utoc",
+            "Ttd3dGame/Content/Paks/Ttd3dGame-Windows.pak",
+            "Ttd3dGame/Content/Paks/Ttd3dGame-Windows.sig",
+            "Ttd3dGame/Content/Paks/Ttd3dGame-Windows.ucas",
+            "Ttd3dGame/Content/Paks/Ttd3dGame-Windows.utoc"
+        )
+        $actualPaths = @($parsed.artifacts | ForEach-Object { [string]$_.path })
+        Assert-Equal $expectedPaths.Count $actualPaths.Count "artifact count must exclude decoys and deduplicate aliases"
+        for ($i = 0; $i -lt $expectedPaths.Count; $i++) {
+            Assert-Equal $expectedPaths[$i] $actualPaths[$i] "deterministic sorted relative path at index $i"
+            Assert-True (-not $actualPaths[$i].Contains('\')) "manifest path must use forward slashes"
+            Assert-True (-not $actualPaths[$i].Contains(':')) "manifest path must be relative without drive"
+            $expectedHash = Get-FileSha256Hex -Path (Join-Path $archiveDir ($actualPaths[$i].Replace('/', '\')))
+            Assert-Equal $expectedHash $parsed.artifacts[$i].sha256 "sha256 for $($actualPaths[$i])"
+        }
+
+        foreach ($forbidden in @("notes.txt", "player.sav", "openttd.cfg", "private.cfg", "secrets.cfg", "windows.cfg", "TTD3D-package-manifest.json", $tempRoot)) {
+            Assert-True ($rawJson1.IndexOf($forbidden, [System.StringComparison]::OrdinalIgnoreCase) -lt 0) "manifest must not contain $forbidden"
+        }
+
+        $publishRequired = Get-WindowsPackagePublishRequiredFiles -Manifest $first.Manifest -ManifestRelativePath $first.RelativePath
+        Assert-Equal ($expectedPaths.Count + 1) $publishRequired.Count "publish requiredFiles must include every artifact plus manifest"
+        Assert-True ($publishRequired -contains "TTD3D-package-manifest.json") "publish requiredFiles must include manifest"
+        Assert-True ($publishRequired -contains "Ttd3dGame\Content\Paks\Subdir\chunk0.ucas") "publish requiredFiles must include nested cooked containers"
+        $uniquePublish = @($publishRequired | Select-Object -Unique)
+        Assert-Equal $publishRequired.Count $uniquePublish.Count "publish requiredFiles must not contain duplicates"
+        $verified = @{}
+        foreach ($file in $publishRequired) {
+            $verified[$file] = Get-FileSha256Hex -Path (Join-Path $archiveDir $file)
+        }
+        Assert-WindowsPackageManifestHashes $manifestPath $verified
+        $chunk = 'Ttd3dGame\Content\Paks\Subdir\chunk0.ucas'
+        [IO.File]::WriteAllText((Join-Path $archiveDir $chunk), 'changed after manifest generation')
+        $verified[$chunk] = Get-FileSha256Hex -Path (Join-Path $archiveDir $chunk)
+        Assert-Throws -Action {
+            Assert-WindowsPackageManifestHashes $manifestPath $verified
+        } -ExpectedPattern 'manifest mismatch' -Message 'a changed container must prevent the runtime swap'
+    } finally {
+        Remove-ExplicitFixturePaths `
+            -TempRoot $tempRoot `
+            -Files @($createdFiles) `
+            -Directories $createdDirs
+    }
+}
+
+Invoke-Test "Manifest: rejects missing required artifacts and escaping or rooted paths" {
+    $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("ttd3d-pkg-manifest-err-" + [Guid]::NewGuid().ToString("N"))
+    $archiveDir = Join-Path $tempRoot "Windows"
+    $binDir = Join-Path $archiveDir "Ttd3dGame\Binaries\Win64"
+    $paksDir = Join-Path $archiveDir "Ttd3dGame\Content\Paks"
+    $createdDirs = @(
+        $archiveDir,
+        (Join-Path $archiveDir "Ttd3dGame"),
+        (Join-Path $archiveDir "Ttd3dGame\Binaries"),
+        $binDir,
+        (Join-Path $archiveDir "Ttd3dGame\Content"),
+        $paksDir
+    )
+    $launcher = Join-Path $archiveDir "Ttd3dGame.exe"
+    $gameExe = Join-Path $binDir "Ttd3dGame.exe"
+    $pak = Join-Path $paksDir "Ttd3dGame-Windows.pak"
+    $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+    try {
+        foreach ($dir in $createdDirs) {
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        }
+        [System.IO.File]::WriteAllText($launcher, "a", $utf8NoBom)
+        [System.IO.File]::WriteAllText($gameExe, "b", $utf8NoBom)
+        [System.IO.File]::WriteAllText($pak, "c", $utf8NoBom)
+
+        Assert-Throws -Action {
+            Write-WindowsPackageManifest `
+                -ArchiveRoot $archiveDir `
+                -SourceCommit "0123456789abcdef0123456789abcdef01234567" `
+                -NativeProtocol 166 `
+                -Configuration "Development" `
+                -RequiredFiles $defaultRequiredFiles
+        } -ExpectedPattern "missing" -Message "must reject missing OpenTTD\openttd.exe"
+
+        Assert-Throws -Action {
+            Write-WindowsPackageManifest `
+                -ArchiveRoot $archiveDir `
+                -SourceCommit "0123456789abcdef0123456789abcdef01234567" `
+                -NativeProtocol 166 `
+                -Configuration "Development" `
+                -RequiredFiles @("..\escape.exe")
+        } -ExpectedPattern "escapes" -Message "must reject parent-directory traversal"
+
+        Assert-Throws -Action {
+            Write-WindowsPackageManifest `
+                -ArchiveRoot $archiveDir `
+                -SourceCommit "0123456789abcdef0123456789abcdef01234567" `
+                -NativeProtocol 166 `
+                -Configuration "Development" `
+                -RequiredFiles @("C:\Windows\System32\cmd.exe")
+        } -ExpectedPattern "relative" -Message "must reject rooted required file path"
+    } finally {
+        Remove-ExplicitFixturePaths `
+            -TempRoot $tempRoot `
+            -Files @($launcher, $gameExe, $pak) `
+            -Directories $createdDirs
+    }
+}
+
 Invoke-Test "Static integrity: scripts parse cleanly and retain all required protections" {
-    foreach ($scriptFile in @($helpersPath, $packageScriptPath, $publishScriptPath)) {
+    foreach ($scriptFile in @($helpersPath, $packageScriptPath, $publishScriptPath, $PSCommandPath)) {
         $tokens = $null
         $errors = $null
         [void][System.Management.Automation.Language.Parser]::ParseFile($scriptFile, [ref]$tokens, [ref]$errors)
@@ -288,12 +593,20 @@ Invoke-Test "Static integrity: scripts parse cleanly and retain all required pro
     Assert-True ($packageText -match 'build\\windows-package') "package_windows.ps1 must stage under build\windows-package"
     Assert-True ($packageText -notmatch 'Remove-Item|Directory\]::Delete') "package_windows.ps1 must never delete existing archives"
     Assert-True ($packageText -match '-RecoverOnly') "package_windows.ps1 must retain recovery step"
+    Assert-True ($packageText -match 'Get-NativeBridgeProtocolVersion') "package_windows.ps1 must read nativeProtocol from protocol headers"
+    Assert-True ($packageText -match 'Get-PackageSourceCommit') "package_windows.ps1 must resolve sourceCommit"
+    Assert-True ($packageText -match 'Write-WindowsPackageManifest') "package_windows.ps1 must generate TTD3D-package-manifest.json before publishing"
+    Assert-True ($packageText -match 'Get-WindowsPackagePublishRequiredFiles') "package_windows.ps1 must pass all manifest artifacts and manifest to publisher"
+    Assert-True ($packageText -match '-RequiredFiles\s+\$publishRequiredFiles') "package_windows.ps1 must publish with expanded requiredFiles"
+    Assert-True ($packageText -notmatch '\bpython(\.exe)?\b') "package_windows.ps1 must not add a Python dependency"
 
     $publishText = Get-Content -LiteralPath $publishScriptPath -Raw
     Assert-True ($publishText -match 'Assert-WindowsRuntimeClosed\s+-RuntimeRoot\s+\$runtime\s+-RequiredFiles\s+\$requiredFiles') "publish_windows_package.ps1 must delegate to Assert-WindowsRuntimeClosed"
     Assert-True ($publishText -match '\.windows-package\.lock') "publish_windows_package.ps1 must retain lock protection"
     Assert-True ($publishText -match '\.windows-package\.previous') "publish_windows_package.ps1 must retain recovery protection"
     Assert-True ($publishText -match "'Saved'" -and $publishText -match "'openttd\.cfg'") "publish_windows_package.ps1 must retain save/config protection"
+    Assert-True ($publishText -match "'TTD3D-package-manifest\.json'") "publish_windows_package.ps1 must exclude stale manifest from old runtime carry-forward"
+    Assert-True ($publishText -notmatch '\bpython(\.exe)?\b') "publish_windows_package.ps1 must not add a Python dependency"
     $assertCalls = ([regex]::Matches($publishText, '(?m)^\s*Assert-RuntimeClosed\s*$')).Count
     Assert-Equal 2 $assertCalls "publish_windows_package.ps1 must keep both pre-stage and pre-swap Assert-RuntimeClosed checks"
 }
