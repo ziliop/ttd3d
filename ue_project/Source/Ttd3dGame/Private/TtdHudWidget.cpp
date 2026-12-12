@@ -4100,6 +4100,7 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
             [
                 SNew(STextBlock)
                 .Text(this, &STtdHudWidget::GetNativeStatusText)
+                .Font(FCoreStyle::GetDefaultFontStyle("Regular", 14))
                 .ColorAndOpacity(FLinearColor(0.93f, 0.96f, 0.98f))
                 .AutoWrapText(true)
             ]
@@ -5752,29 +5753,29 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeNewGameSettingsWidget()
 {
     TSharedRef<SHorizontalBox> WorldOptions = SNew(SHorizontalBox)
         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-        [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { NativeNewGameMapX = NativeNewGameMapX > 6 ? NativeNewGameMapX - 1 : 12; return FReply::Handled(); }) [ SNew(STextBlock).Text_Lambda([this]() { return FText::FromString(FString::Printf(TEXT("Width: %u"), 1u << NativeNewGameMapX)); }) ] ]
+        [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { NativeNewGameMapX = NativeNewGameMapX > 6 ? NativeNewGameMapX - 1 : 12; return FReply::Handled(); }) [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text_Lambda([this]() { return FText::FromString(FString::Printf(TEXT("Width: %u"), 1u << NativeNewGameMapX)); }) ] ]
         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-        [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { NativeNewGameMapX = NativeNewGameMapX < 12 ? NativeNewGameMapX + 1 : 6; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("+"))) ] ]
+        [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { NativeNewGameMapX = NativeNewGameMapX < 12 ? NativeNewGameMapX + 1 : 6; return FReply::Handled(); }) [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text(FText::FromString(TEXT("+"))) ] ]
         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-        [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { NativeNewGameMapY = NativeNewGameMapY > 6 ? NativeNewGameMapY - 1 : 12; return FReply::Handled(); }) [ SNew(STextBlock).Text_Lambda([this]() { return FText::FromString(FString::Printf(TEXT("Height: %u"), 1u << NativeNewGameMapY)); }) ] ]
+        [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { NativeNewGameMapY = NativeNewGameMapY > 6 ? NativeNewGameMapY - 1 : 12; return FReply::Handled(); }) [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text_Lambda([this]() { return FText::FromString(FString::Printf(TEXT("Height: %u"), 1u << NativeNewGameMapY)); }) ] ]
         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-        [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { NativeNewGameMapY = NativeNewGameMapY < 12 ? NativeNewGameMapY + 1 : 6; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("+"))) ] ]
+        [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { NativeNewGameMapY = NativeNewGameMapY < 12 ? NativeNewGameMapY + 1 : 6; return FReply::Handled(); }) [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text(FText::FromString(TEXT("+"))) ] ]
         ;
 
     TSharedRef<SHorizontalBox> LandscapeOptions = SNew(SHorizontalBox)
         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-        [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { NativeNewGameLandscape = (NativeNewGameLandscape + 3) % 4; return FReply::Handled(); }) [ SNew(STextBlock).Text_Lambda([this]() { static const TCHAR* Names[] = { TEXT("Temperate"), TEXT("Arctic"), TEXT("Tropic"), TEXT("Toyland") }; return FText::FromString(FString::Printf(TEXT("Climate: %s"), Names[NativeNewGameLandscape])); }) ] ]
+        [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { NativeNewGameLandscape = (NativeNewGameLandscape + 3) % 4; return FReply::Handled(); }) [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text_Lambda([this]() { static const TCHAR* Names[] = { TEXT("Temperate"), TEXT("Arctic"), TEXT("Tropic"), TEXT("Toyland") }; return FText::FromString(FString::Printf(TEXT("Climate: %s"), Names[NativeNewGameLandscape])); }) ] ]
         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-        [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { NativeNewGameLandscape = (NativeNewGameLandscape + 1) % 4; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Next climate"))) ] ];
+        [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { NativeNewGameLandscape = (NativeNewGameLandscape + 1) % 4; return FReply::Handled(); }) [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text(FText::FromString(TEXT("Next climate"))) ] ];
 
     TSharedRef<SHorizontalBox> ClimateCoverageOptions = SNew(SHorizontalBox)
         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
         [ SNew(SButton)
             .IsEnabled_Lambda([this]() { InitializeNativeNewGameWorldOptions(); return NativeNewGameLandscape == 1; })
             .OnClicked_Lambda([this]() -> FReply { InitializeNativeNewGameWorldOptions(); NativeNewGameSnowCoverage = NativeNewGameSnowCoverage >= 100 ? 0 : NativeNewGameSnowCoverage + 10; return FReply::Handled(); })
-            [ SNew(STextBlock).Text_Lambda([this]() { InitializeNativeNewGameWorldOptions(); return FText::FromString(FString::Printf(TEXT("Snow coverage: %u%%"), NativeNewGameSnowCoverage)); }) ] ]
+            [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text_Lambda([this]() { InitializeNativeNewGameWorldOptions(); return FText::FromString(FString::Printf(TEXT("Snow coverage: %u%%"), NativeNewGameSnowCoverage)); }) ] ]
         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-        [ SNew(SEditableTextBox).IsEnabled_Lambda([this]() { InitializeNativeNewGameWorldOptions(); return NativeNewGameLandscape == 1; }).MinDesiredWidth(58.0f)
+        [ SNew(SEditableTextBox).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).IsEnabled_Lambda([this]() { InitializeNativeNewGameWorldOptions(); return NativeNewGameLandscape == 1; }).MinDesiredWidth(58.0f)
             .Text_Lambda([this]() { InitializeNativeNewGameWorldOptions(); return FText::AsNumber(NativeNewGameSnowCoverage); })
             .HintText(FText::FromString(TEXT("0–100%")))
             .OnTextCommitted_Lambda([this](const FText& Text, ETextCommit::Type) { const FString Value = Text.ToString().TrimStartAndEnd(); if (Value.IsNumeric()) NativeNewGameSnowCoverage = static_cast<uint8>(FMath::Clamp(FCString::Atoi(*Value), 0, 100)); }) ]
@@ -5782,9 +5783,9 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeNewGameSettingsWidget()
         [ SNew(SButton)
             .IsEnabled_Lambda([this]() { InitializeNativeNewGameWorldOptions(); return NativeNewGameLandscape == 2; })
             .OnClicked_Lambda([this]() -> FReply { InitializeNativeNewGameWorldOptions(); NativeNewGameDesertCoverage = NativeNewGameDesertCoverage >= 100 ? 0 : NativeNewGameDesertCoverage + 10; return FReply::Handled(); })
-            [ SNew(STextBlock).Text_Lambda([this]() { InitializeNativeNewGameWorldOptions(); return FText::FromString(FString::Printf(TEXT("Desert coverage: %u%%"), NativeNewGameDesertCoverage)); }) ] ]
+            [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text_Lambda([this]() { InitializeNativeNewGameWorldOptions(); return FText::FromString(FString::Printf(TEXT("Desert coverage: %u%%"), NativeNewGameDesertCoverage)); }) ] ]
         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-        [ SNew(SEditableTextBox).IsEnabled_Lambda([this]() { InitializeNativeNewGameWorldOptions(); return NativeNewGameLandscape == 2; }).MinDesiredWidth(58.0f)
+        [ SNew(SEditableTextBox).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).IsEnabled_Lambda([this]() { InitializeNativeNewGameWorldOptions(); return NativeNewGameLandscape == 2; }).MinDesiredWidth(58.0f)
             .Text_Lambda([this]() { InitializeNativeNewGameWorldOptions(); return FText::AsNumber(NativeNewGameDesertCoverage); })
             .HintText(FText::FromString(TEXT("0–100%")))
             .OnTextCommitted_Lambda([this](const FText& Text, ETextCommit::Type) { const FString Value = Text.ToString().TrimStartAndEnd(); if (Value.IsNumeric()) NativeNewGameDesertCoverage = static_cast<uint8>(FMath::Clamp(FCString::Atoi(*Value), 0, 100)); }) ];
@@ -5801,7 +5802,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeNewGameSettingsWidget()
                 else { NativeNewGameWaterBorders = 15; bNativeNewGameFreeformEdges = false; }
                 return FReply::Handled();
             })
-            [ SNew(STextBlock).Text_Lambda([this]()
+            [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text_Lambda([this]()
                 {
                     InitializeNativeNewGameWorldOptions();
                     static const TCHAR* Names[] = { TEXT("Random borders"), TEXT("Manual borders"), TEXT("Infinite water") };
@@ -5816,7 +5817,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeNewGameSettingsWidget()
             SNew(SButton)
             .IsEnabled_Lambda([this]() { InitializeNativeNewGameWorldOptions(); return NativeNewGameWaterBorderPreset == 1; })
             .OnClicked_Lambda([this, Bit]() -> FReply { InitializeNativeNewGameWorldOptions(); NativeNewGameWaterBorders ^= (1u << Bit); return FReply::Handled(); })
-            [ SNew(STextBlock).Text_Lambda([this, Name, Bit]()
+            [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text_Lambda([this, Name, Bit]()
                 {
                     InitializeNativeNewGameWorldOptions();
                     const bool bWater = (NativeNewGameWaterBorders & (1u << Bit)) != 0;
@@ -5831,48 +5832,48 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeNewGameSettingsWidget()
 
     TSharedRef<SHorizontalBox> TerrainOptions = SNew(SHorizontalBox)
         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-        [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { NativeNewGameGenerator = (NativeNewGameGenerator + 1) % 2; return FReply::Handled(); }) [ SNew(STextBlock).Text_Lambda([this]() { return FText::FromString(NativeNewGameGenerator ? TEXT("Generator: TerraGenesis") : TEXT("Generator: Original")); }) ] ]
+        [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { NativeNewGameGenerator = (NativeNewGameGenerator + 1) % 2; return FReply::Handled(); }) [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text_Lambda([this]() { return FText::FromString(NativeNewGameGenerator ? TEXT("Generator: TerraGenesis") : TEXT("Generator: Original")); }) ] ]
         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-        [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { NativeNewGameSmoothness = (NativeNewGameSmoothness + 1) % 4; return FReply::Handled(); }) [ SNew(STextBlock).Text_Lambda([this]() { static const TCHAR* Names[] = { TEXT("Very smooth"), TEXT("Smooth"), TEXT("Rough"), TEXT("Very rough") }; return FText::FromString(FString::Printf(TEXT("Terrain: %s"), Names[NativeNewGameSmoothness])); }) ] ]
+        [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { NativeNewGameSmoothness = (NativeNewGameSmoothness + 1) % 4; return FReply::Handled(); }) [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text_Lambda([this]() { static const TCHAR* Names[] = { TEXT("Very smooth"), TEXT("Smooth"), TEXT("Rough"), TEXT("Very rough") }; return FText::FromString(FString::Printf(TEXT("Terrain: %s"), Names[NativeNewGameSmoothness])); }) ] ]
         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-        [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { NativeNewGameVariety = (NativeNewGameVariety + 1) % 4; return FReply::Handled(); }) [ SNew(STextBlock).Text_Lambda([this]() { return FText::FromString(FString::Printf(TEXT("Variety: %u"), NativeNewGameVariety)); }) ] ];
+        [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { NativeNewGameVariety = (NativeNewGameVariety + 1) % 4; return FReply::Handled(); }) [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text_Lambda([this]() { return FText::FromString(FString::Printf(TEXT("Variety: %u"), NativeNewGameVariety)); }) ] ];
 
     TSharedRef<SHorizontalBox> HeightOptions = SNew(SHorizontalBox)
         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-        [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { NativeNewGameTerrainType = (NativeNewGameTerrainType + 1) % 6; return FReply::Handled(); }) [ SNew(STextBlock).Text_Lambda([this]() { static const TCHAR* Names[] = { TEXT("Very flat"), TEXT("Flat"), TEXT("Hilly"), TEXT("Mountainous"), TEXT("Alpinist"), TEXT("Custom peak") }; return FText::FromString(FString::Printf(TEXT("Max height: %s%s"), Names[NativeNewGameTerrainType], NativeNewGameTerrainType == 5 ? *FString::Printf(TEXT(" (%u)"), NativeNewGameCustomTerrain) : TEXT(""))); }) ] ]
+        [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { NativeNewGameTerrainType = (NativeNewGameTerrainType + 1) % 6; return FReply::Handled(); }) [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text_Lambda([this]() { static const TCHAR* Names[] = { TEXT("Very flat"), TEXT("Flat"), TEXT("Hilly"), TEXT("Mountainous"), TEXT("Alpinist"), TEXT("Custom peak") }; return FText::FromString(FString::Printf(TEXT("Max height: %s%s"), Names[NativeNewGameTerrainType], NativeNewGameTerrainType == 5 ? *FString::Printf(TEXT(" (%u)"), NativeNewGameCustomTerrain) : TEXT(""))); }) ] ]
         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-        [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { NativeNewGameSeaLakes = (NativeNewGameSeaLakes + 1) % 5; return FReply::Handled(); }) [ SNew(STextBlock).Text_Lambda([this]() { static const TCHAR* Names[] = { TEXT("Very low sea"), TEXT("Low sea"), TEXT("Medium sea"), TEXT("High sea"), TEXT("Custom sea") }; return FText::FromString(FString::Printf(TEXT("Water: %s%s"), Names[NativeNewGameSeaLakes], NativeNewGameSeaLakes == 4 ? *FString::Printf(TEXT(" (%u%%)"), NativeNewGameCustomSeaLevel) : TEXT(""))); }) ] ];
+        [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { NativeNewGameSeaLakes = (NativeNewGameSeaLakes + 1) % 5; return FReply::Handled(); }) [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text_Lambda([this]() { static const TCHAR* Names[] = { TEXT("Very low sea"), TEXT("Low sea"), TEXT("Medium sea"), TEXT("High sea"), TEXT("Custom sea") }; return FText::FromString(FString::Printf(TEXT("Water: %s%s"), Names[NativeNewGameSeaLakes], NativeNewGameSeaLakes == 4 ? *FString::Printf(TEXT(" (%u%%)"), NativeNewGameCustomSeaLevel) : TEXT(""))); }) ] ];
 
     TSharedRef<SHorizontalBox> DensityOptions = SNew(SHorizontalBox)
         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-            [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { NativeNewGameTowns = (NativeNewGameTowns + 1) % 5; return FReply::Handled(); }) [ SNew(STextBlock).Text_Lambda([this]() { static const TCHAR* Names[] = { TEXT("Very few towns"), TEXT("Few towns"), TEXT("Normal towns"), TEXT("Many towns") }; return NativeNewGameTowns == 4 ? FText::FromString(FString::Printf(TEXT("Custom towns: %u"), NativeNewGameCustomTowns)) : FText::FromString(Names[NativeNewGameTowns]); }) ] ]
+            [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { NativeNewGameTowns = (NativeNewGameTowns + 1) % 5; return FReply::Handled(); }) [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text_Lambda([this]() { static const TCHAR* Names[] = { TEXT("Very few towns"), TEXT("Few towns"), TEXT("Normal towns"), TEXT("Many towns") }; return NativeNewGameTowns == 4 ? FText::FromString(FString::Printf(TEXT("Custom towns: %u"), NativeNewGameCustomTowns)) : FText::FromString(Names[NativeNewGameTowns]); }) ] ]
         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-            [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { NativeNewGameIndustries = (NativeNewGameIndustries + 1) % 7; return FReply::Handled(); }) [ SNew(STextBlock).Text_Lambda([this]() { static const TCHAR* Names[] = { TEXT("Funded industries"), TEXT("Minimal industries"), TEXT("Very few industries"), TEXT("Few industries"), TEXT("Normal industries"), TEXT("Many industries") }; return NativeNewGameIndustries == 6 ? FText::FromString(FString::Printf(TEXT("Custom industries: %u"), NativeNewGameCustomIndustries)) : FText::FromString(Names[NativeNewGameIndustries]); }) ] ]
+            [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { NativeNewGameIndustries = (NativeNewGameIndustries + 1) % 7; return FReply::Handled(); }) [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text_Lambda([this]() { static const TCHAR* Names[] = { TEXT("Funded industries"), TEXT("Minimal industries"), TEXT("Very few industries"), TEXT("Few industries"), TEXT("Normal industries"), TEXT("Many industries") }; return NativeNewGameIndustries == 6 ? FText::FromString(FString::Printf(TEXT("Custom industries: %u"), NativeNewGameCustomIndustries)) : FText::FromString(Names[NativeNewGameIndustries]); }) ] ]
         ;
 
     TSharedRef<SHorizontalBox> EconomyOptions = SNew(SHorizontalBox)
         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-            [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { NativeNewGameAverageHeight = (NativeNewGameAverageHeight + 1) % 4; return FReply::Handled(); }) [ SNew(STextBlock).Text_Lambda([this]() { static const TCHAR* Names[] = { TEXT("Height: Auto"), TEXT("Height: Lowlands"), TEXT("Height: Normal"), TEXT("Height: Plateaus") }; return FText::FromString(Names[NativeNewGameAverageHeight]); }) ] ]
+            [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { NativeNewGameAverageHeight = (NativeNewGameAverageHeight + 1) % 4; return FReply::Handled(); }) [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text_Lambda([this]() { static const TCHAR* Names[] = { TEXT("Height: Auto"), TEXT("Height: Lowlands"), TEXT("Height: Normal"), TEXT("Height: Plateaus") }; return FText::FromString(Names[NativeNewGameAverageHeight]); }) ] ]
         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-            [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { NativeNewGameRivers = (NativeNewGameRivers + 1) % 4; return FReply::Handled(); }) [ SNew(STextBlock).Text_Lambda([this]() { static const TCHAR* Names[] = { TEXT("No rivers"), TEXT("Few rivers"), TEXT("Moderate rivers"), TEXT("Many rivers") }; return FText::FromString(Names[NativeNewGameRivers]); }) ] ]
+            [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { NativeNewGameRivers = (NativeNewGameRivers + 1) % 4; return FReply::Handled(); }) [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text_Lambda([this]() { static const TCHAR* Names[] = { TEXT("No rivers"), TEXT("Few rivers"), TEXT("Moderate rivers"), TEXT("Many rivers") }; return FText::FromString(Names[NativeNewGameRivers]); }) ] ]
         ;
 
     TSharedRef<SHorizontalBox> CustomCountOptions = SNew(SHorizontalBox)
         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-        [ SNew(SEditableTextBox).Visibility_Lambda([this]() { return NativeNewGameTowns == 4 ? EVisibility::Visible : EVisibility::Collapsed; }).MinDesiredWidth(84.0f).Text_Lambda([this]() { return FText::AsNumber(NativeNewGameCustomTowns); }).HintText(FText::FromString(TEXT("Towns 1-5000"))).OnTextCommitted_Lambda([this](const FText& Text, ETextCommit::Type) { const FString Value = Text.ToString(); if (Value.IsNumeric()) NativeNewGameCustomTowns = static_cast<uint16>(FMath::Clamp(FCString::Atoi(*Value), 1, 5000)); }) ]
+        [ SNew(SEditableTextBox).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Visibility_Lambda([this]() { return NativeNewGameTowns == 4 ? EVisibility::Visible : EVisibility::Collapsed; }).MinDesiredWidth(84.0f).Text_Lambda([this]() { return FText::AsNumber(NativeNewGameCustomTowns); }).HintText(FText::FromString(TEXT("Towns 1-5000"))).OnTextCommitted_Lambda([this](const FText& Text, ETextCommit::Type) { const FString Value = Text.ToString(); if (Value.IsNumeric()) NativeNewGameCustomTowns = static_cast<uint16>(FMath::Clamp(FCString::Atoi(*Value), 1, 5000)); }) ]
         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-        [ SNew(SEditableTextBox).Visibility_Lambda([this]() { return NativeNewGameIndustries == 6 ? EVisibility::Visible : EVisibility::Collapsed; }).MinDesiredWidth(96.0f).Text_Lambda([this]() { return FText::AsNumber(NativeNewGameCustomIndustries); }).HintText(FText::FromString(TEXT("Industries 1-64000"))).OnTextCommitted_Lambda([this](const FText& Text, ETextCommit::Type) { const FString Value = Text.ToString(); if (Value.IsNumeric()) NativeNewGameCustomIndustries = static_cast<uint16>(FMath::Clamp(FCString::Atoi(*Value), 1, 64000)); }) ];
+        [ SNew(SEditableTextBox).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Visibility_Lambda([this]() { return NativeNewGameIndustries == 6 ? EVisibility::Visible : EVisibility::Collapsed; }).MinDesiredWidth(96.0f).Text_Lambda([this]() { return FText::AsNumber(NativeNewGameCustomIndustries); }).HintText(FText::FromString(TEXT("Industries 1-64000"))).OnTextCommitted_Lambda([this](const FText& Text, ETextCommit::Type) { const FString Value = Text.ToString(); if (Value.IsNumeric()) NativeNewGameCustomIndustries = static_cast<uint16>(FMath::Clamp(FCString::Atoi(*Value), 1, 64000)); }) ];
 
     TSharedRef<SHorizontalBox> CustomTerrainOptions = SNew(SHorizontalBox)
         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-        [ SNew(SEditableTextBox).Visibility_Lambda([this]() { return NativeNewGameTerrainType == 5 ? EVisibility::Visible : EVisibility::Collapsed; }).MinDesiredWidth(80.0f).Text_Lambda([this]() { return FText::AsNumber(NativeNewGameCustomTerrain); }).HintText(FText::FromString(TEXT("Peak height 1–255"))).OnTextCommitted_Lambda([this](const FText& Text, ETextCommit::Type) { const FString Value = Text.ToString(); if (Value.IsNumeric()) NativeNewGameCustomTerrain = static_cast<uint8>(FMath::Clamp(FCString::Atoi(*Value), 1, 255)); }) ]
+        [ SNew(SEditableTextBox).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Visibility_Lambda([this]() { return NativeNewGameTerrainType == 5 ? EVisibility::Visible : EVisibility::Collapsed; }).MinDesiredWidth(80.0f).Text_Lambda([this]() { return FText::AsNumber(NativeNewGameCustomTerrain); }).HintText(FText::FromString(TEXT("Peak height 1–255"))).OnTextCommitted_Lambda([this](const FText& Text, ETextCommit::Type) { const FString Value = Text.ToString(); if (Value.IsNumeric()) NativeNewGameCustomTerrain = static_cast<uint8>(FMath::Clamp(FCString::Atoi(*Value), 1, 255)); }) ]
         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-        [ SNew(SEditableTextBox).Visibility_Lambda([this]() { return NativeNewGameSeaLakes == 4 ? EVisibility::Visible : EVisibility::Collapsed; }).MinDesiredWidth(80.0f).Text_Lambda([this]() { return FText::AsNumber(NativeNewGameCustomSeaLevel); }).HintText(FText::FromString(TEXT("Sea % 1–90"))).OnTextCommitted_Lambda([this](const FText& Text, ETextCommit::Type) { const FString Value = Text.ToString(); if (Value.IsNumeric()) NativeNewGameCustomSeaLevel = static_cast<uint8>(FMath::Clamp(FCString::Atoi(*Value), 1, 90)); }) ];
+        [ SNew(SEditableTextBox).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Visibility_Lambda([this]() { return NativeNewGameSeaLakes == 4 ? EVisibility::Visible : EVisibility::Collapsed; }).MinDesiredWidth(80.0f).Text_Lambda([this]() { return FText::AsNumber(NativeNewGameCustomSeaLevel); }).HintText(FText::FromString(TEXT("Sea % 1–90"))).OnTextCommitted_Lambda([this](const FText& Text, ETextCommit::Type) { const FString Value = Text.ToString(); if (Value.IsNumeric()) NativeNewGameCustomSeaLevel = static_cast<uint8>(FMath::Clamp(FCString::Atoi(*Value), 1, 90)); }) ];
     TSharedRef<SHorizontalBox> SeedOptions = SNew(SHorizontalBox)
         + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(2.0f)
-        [ SNew(STextBlock).Text(FText::FromString(TEXT("World seed:"))) ]
+        [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text(FText::FromString(TEXT("World seed:"))) ]
         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-        [ SNew(SEditableTextBox).MinDesiredWidth(150.0f)
+        [ SNew(SEditableTextBox).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).MinDesiredWidth(150.0f)
             .Text_Lambda([this]() { return NativeNewGameSeed == MAX_uint32
                 ? FText::FromString(TEXT("Random")) : FText::AsNumber(NativeNewGameSeed); })
             .HintText(FText::FromString(TEXT("Random or 0–4294967295")))
@@ -5892,9 +5893,9 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeNewGameSettingsWidget()
             }) ];
     TSharedRef<SHorizontalBox> StartingYearOptions = SNew(SHorizontalBox)
         + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(2.0f)
-        [ SNew(STextBlock).Text(FText::FromString(TEXT("Starting year:"))) ]
+        [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text(FText::FromString(TEXT("Starting year:"))) ]
         + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-        [ SNew(SEditableTextBox).MinDesiredWidth(110.0f)
+        [ SNew(SEditableTextBox).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).MinDesiredWidth(110.0f)
             .Text_Lambda([this]()
             {
                 InitializeNativeNewGameWorldOptions();
@@ -5929,10 +5930,10 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeNewGameSettingsWidget()
             + SVerticalBox::Slot().AutoHeight().Padding(1.0f)
             [ SNew(SHorizontalBox)
                 + SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center).Padding(2.0f)
-                [ SNew(STextBlock).Text_Lambda([GetScriptTitle, bGameScript]() { return FText::FromString(FString::Printf(
+                [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).AutoWrapText(true).Text_Lambda([GetScriptTitle, bGameScript]() { return FText::FromString(FString::Printf(
                     TEXT("%s: %s"), bGameScript ? TEXT("GameScript") : TEXT("First AI competitor"), *GetScriptTitle(bGameScript).ToString())); }) ]
                 + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
-                [ SNew(SButton).OnClicked_Lambda([this, bGameScript, Slot]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor()) WA->RequestNativeScriptCatalog(bGameScript, Slot); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Refresh"))) ] ]
+                [ SNew(SButton).OnClicked_Lambda([this, bGameScript, Slot]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor()) WA->RequestNativeScriptCatalog(bGameScript, Slot); return FReply::Handled(); }) [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text(FText::FromString(TEXT("Refresh"))) ] ]
                 + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
                 [ SNew(SButton).OnClicked_Lambda([this, bGameScript, Slot]() -> FReply
                     {
@@ -5947,12 +5948,12 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeNewGameSettingsWidget()
                         FUTF8ToTCHAR Name(Next.name, NameLength);
                         WA->SelectNativeScript(bGameScript, Slot, FString(Name.Length(), Name.Get()), Next.version);
                         return FReply::Handled();
-                    }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Next installed"))) ] ]
+                    }) [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text(FText::FromString(TEXT("Next installed"))) ] ]
                 + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
-                [ SNew(SButton).OnClicked_Lambda([this, bGameScript, Slot]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor()) WA->SelectNativeScript(bGameScript, Slot, FString(), -1); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(bGameScript ? TEXT("Disable") : TEXT("Random AI"))) ] ]
+                [ SNew(SButton).OnClicked_Lambda([this, bGameScript, Slot]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor()) WA->SelectNativeScript(bGameScript, Slot, FString(), -1); return FReply::Handled(); }) [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text(FText::FromString(bGameScript ? TEXT("Disable") : TEXT("Random AI"))) ] ]
             ]
             + SVerticalBox::Slot().AutoHeight().Padding(1.0f)
-            [ SNew(SButton).OnClicked_Lambda([this, bGameScript, Slot]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor()) WA->RequestNativeScriptSettings(bGameScript, Slot); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Load script settings"))) ] ];
+            [ SNew(SButton).OnClicked_Lambda([this, bGameScript, Slot]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor()) WA->RequestNativeScriptSettings(bGameScript, Slot); return FReply::Handled(); }) [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text(FText::FromString(TEXT("Load script settings"))) ] ];
     };
     TSharedRef<SVerticalBox> ScriptOptions = SNew(SVerticalBox)
         + SVerticalBox::Slot().AutoHeight()[ BuildScriptRow(false) ]
@@ -5964,7 +5965,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeNewGameSettingsWidget()
         ScriptSettingPagers->AddSlot().AutoWidth().Padding(2.0f)
         [ SNew(SHorizontalBox)
             + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(1.0f)
-            [ SNew(STextBlock).Text_Lambda([this, bGameScript]() {
+            [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text_Lambda([this, bGameScript]() {
                 const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr;
                 if (!WA) return FText::GetEmpty();
                 const auto& Settings = WA->GetNativeScriptSettings(bGameScript);
@@ -5977,13 +5978,13 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeNewGameSettingsWidget()
                 auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr;
                 if (WA) { const auto& Settings = WA->GetNativeScriptSettings(bGameScript); if (Settings.Offset > 0) WA->RequestNativeScriptSettings(bGameScript, Settings.CompanySlot, Settings.Offset > 16 ? Settings.Offset - 16 : 0, 16); }
                 return FReply::Handled();
-            }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Prev"))) ] ]
+            }) [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text(FText::FromString(TEXT("Prev"))) ] ]
             + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
             [ SNew(SButton).IsEnabled_Lambda([this, bGameScript]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!WA) return false; const auto& Settings = WA->GetNativeScriptSettings(bGameScript); return Settings.Offset + Settings.Records.Num() < Settings.TotalCount; }).OnClicked_Lambda([this, bGameScript]() -> FReply {
                 auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr;
                 if (WA) { const auto& Settings = WA->GetNativeScriptSettings(bGameScript); const uint32 NextOffset = Settings.Offset + Settings.Records.Num(); if (NextOffset < Settings.TotalCount) WA->RequestNativeScriptSettings(bGameScript, Settings.CompanySlot, NextOffset, 16); }
                 return FReply::Handled();
-            }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Next"))) ] ]
+            }) [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text(FText::FromString(TEXT("Next"))) ] ]
         ];
     }
     TSharedRef<SVerticalBox> ScriptSettingRows = SNew(SVerticalBox);
@@ -5997,7 +5998,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeNewGameSettingsWidget()
             [ SNew(SHorizontalBox)
                 .Visibility_Lambda([this, bGameScript, RowIndex]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->GetNativeScriptSettings(bGameScript).Records.IsValidIndex(RowIndex) ? EVisibility::Visible : EVisibility::Collapsed; })
                 + SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center).Padding(2.0f)
-                [ SNew(STextBlock).Text_Lambda([this, bGameScript, RowIndex]() {
+                [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text_Lambda([this, bGameScript, RowIndex]() {
                     const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr;
                     if (!WA || !WA->GetNativeScriptSettings(bGameScript).Records.IsValidIndex(RowIndex)) return FText::GetEmpty();
                     const auto& Setting = WA->GetNativeScriptSettings(bGameScript).Records[RowIndex];
@@ -6013,7 +6014,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeNewGameSettingsWidget()
                     const int32 NameLength = static_cast<int32>(std::strlen(Setting.name)); FUTF8ToTCHAR Name(Setting.name, NameLength);
                     WA->SetNativeScriptSetting(bGameScript, bGameScript ? 1 : WA->GetNativeScriptSettings(bGameScript).CompanySlot, FString(Name.Length(), Name.Get()), FMath::Max(Setting.minimum, Setting.value - FMath::Max(1, Setting.step)));
                     return FReply::Handled();
-                }) [ SNew(STextBlock).Text(FText::FromString(TEXT("−"))) ] ]
+                }) [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text(FText::FromString(TEXT("−"))) ] ]
                 + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
                 [ SNew(SButton).IsEnabled_Lambda([this, bGameScript, RowIndex]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->GetNativeScriptSettings(bGameScript).Records.IsValidIndex(RowIndex) && (WA->GetNativeScriptSettings(bGameScript).Records[RowIndex].flags & (1u << 2)) == 0; }).OnClicked_Lambda([this, bGameScript, RowIndex]() -> FReply {
                     auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr;
@@ -6022,7 +6023,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeNewGameSettingsWidget()
                     const int32 NameLength = static_cast<int32>(std::strlen(Setting.name)); FUTF8ToTCHAR Name(Setting.name, NameLength);
                     WA->SetNativeScriptSetting(bGameScript, bGameScript ? 1 : WA->GetNativeScriptSettings(bGameScript).CompanySlot, FString(Name.Length(), Name.Get()), FMath::Min(Setting.maximum, Setting.value + FMath::Max(1, Setting.step)));
                     return FReply::Handled();
-                }) [ SNew(STextBlock).Text(FText::FromString(TEXT("+"))) ] ]
+                }) [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text(FText::FromString(TEXT("+"))) ] ]
             ];
         }
     }
@@ -6052,7 +6053,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeNewGameSettingsWidget()
         [ StartingYearOptions ]
         + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Fill).Padding(0.0f, 4.0f)
         [ SNew(SBorder).Padding(4.0f)[ SNew(SVerticalBox)
-            + SVerticalBox::Slot().AutoHeight()[ SNew(STextBlock).Text(FText::FromString(TEXT("AI and GameScript (OpenTTD installed content)"))) ]
+            + SVerticalBox::Slot().AutoHeight()[ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text(FText::FromString(TEXT("AI and GameScript (OpenTTD installed content)"))) ]
             + SVerticalBox::Slot().AutoHeight()[ ScriptOptions ]
             + SVerticalBox::Slot().AutoHeight()[ ScriptSettingPagers ]
             + SVerticalBox::Slot().AutoHeight()[ ScriptSettingRows ]
@@ -8828,16 +8829,13 @@ FText STtdHudWidget::GetNativeStatusText() const
         return FText::FromString(TEXT("OPEN TTD MAIN MENU\nOpenTTD is ready. Start a new game, load a save, open a scenario, or choose another route."));
     }
     return FText::FromString(FString::Printf(
-        TEXT("OPEN TTD NATIVE VIEW   |   %04d-%02u-%02u   |   %s\n"
-             "Company %u: Cash $%lld | Loan $%lld\n"
-             "Simulation: %s | %s   |   F1 or Pause: pause/resume, Tab: fast forward, Space: dismiss news or error\n"
-             "Tool: %s   |   Tile: (%d, %d)\n" 
-             "Keys: 1–6 rail piece  •  A AutoRail drag  •  9 station drag  •  S signal / cycle type  •  B road drag  •  V signal variant / road axis  •  R remove  •  Esc inspect  •  C recenter\nInspect: %s\n%s"),
+        TEXT("%04d-%02u-%02u  |  %s  |  Cash $%lld  |  Loan $%lld  |  %s%s  |  F1: pause  Space: dismiss\n"
+             "Tool: %s  |  Tile: (%d, %d)  |  %s\n%s"),
         Native.CalendarYear, static_cast<uint32>(Native.CalendarMonth) + 1, Native.CalendarDay,
         Native.bCompanyValid ? TEXT("Connected") : TEXT("No active company"),
-        Native.LocalCompany, Native.CompanyMoney, Native.CompanyLoan,
+        Native.CompanyMoney, Native.CompanyLoan,
         Native.bPaused ? TEXT("Paused") : TEXT("Running"),
-        Native.bFastForward ? TEXT("Fast forward") : TEXT("Normal speed"),
+        Native.bFastForward ? TEXT(" (fast forward)") : TEXT(""),
         *PC->GetToolModeName(), Tile.x, Tile.y, *PC->GetSelectedDescription(), *WA->GetLastToastMessage()));
 }
 
@@ -8879,7 +8877,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTitleLauncher()
         {
             if (ATtdPlayerController* PC = OwnerController.Get()) Action(PC);
             return FReply::Handled();
-        })[ SNew(STextBlock).Text(FText::FromString(Label)) ];
+        })[ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text(FText::FromString(Label)) ];
     };
     auto BackButton = [this]()
     {
@@ -8894,7 +8892,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTitleLauncher()
                 return FReply::Handled().SetUserFocus(NativeTitleFirstButton.ToSharedRef(), EFocusCause::Navigation);
             }
             return FReply::Handled();
-        })[ SNew(STextBlock).Text(FText::FromString(TEXT("Back to Title"))) ];
+        })[ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text(FText::FromString(TEXT("Back to Title"))) ];
     };
 
     return SNew(SBorder)
@@ -8906,16 +8904,16 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTitleLauncher()
             SNew(SBorder).BorderImage(WhiteBrush)
             .BorderBackgroundColor(FLinearColor(0.07f, 0.11f, 0.14f, 0.97f)).Padding(FMargin(28.0f, 22.0f))
             [
-                SNew(SBox).WidthOverride(460.0f)
+                SNew(SBox).WidthOverride(800.0f)
                 [
                     SNew(SVerticalBox)
                     + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 0.0f, 0.0f, 6.0f)
-                    [ SNew(STextBlock).Text(FText::FromString(TEXT("TRANSPORT TYCOON 3D"))).ColorAndOpacity(FLinearColor(0.98f, 0.84f, 0.34f)) ]
+                    [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold", 20)).Text(FText::FromString(TEXT("TRANSPORT TYCOON 3D"))).ColorAndOpacity(FLinearColor(0.98f, 0.84f, 0.34f)) ]
                     + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 0.0f, 0.0f, 14.0f)
-                    [ SNew(STextBlock).Text(FText::FromString(TEXT("OpenTTD 16  |  Choose a game"))).ColorAndOpacity(FLinearColor(0.76f, 0.84f, 0.88f)) ]
+                    [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text(FText::FromString(TEXT("OpenTTD 16  |  Choose a game"))).ColorAndOpacity(FLinearColor(0.76f, 0.84f, 0.88f)) ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 8.0f)
                     [ SAssignNew(NativeTitleHomeBox, SVerticalBox).Visibility_Lambda([this]() { return NativeTitlePage == ENativeTitlePage::Home ? EVisibility::Visible : EVisibility::Collapsed; })
-                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ SAssignNew(NativeTitleFirstButton, SButton).OnClicked_Lambda([this]() -> FReply { InitializeNativeNewGameWorldOptions(); NativeTitlePage = ENativeTitlePage::NewGame; return FReply::Handled(); })[ SNew(STextBlock).Text(FText::FromString(TEXT("New Game Setup"))) ] ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ SAssignNew(NativeTitleFirstButton, SButton).OnClicked_Lambda([this]() -> FReply { InitializeNativeNewGameWorldOptions(); NativeTitlePage = ENativeTitlePage::NewGame; return FReply::Handled(); })[ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text(FText::FromString(TEXT("New Game Setup"))) ] ]
                         + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Play Scenario..."), [](ATtdPlayerController* PC) { PC->OpenNativeFileDialog(1); }) ]
                         + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Play Heightmap..."), [](ATtdPlayerController* PC) { PC->OpenNativeFileDialog(2); }) ]
                         + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("New Scenario Editor"), [this](ATtdPlayerController*) { NativeTitlePage = ENativeTitlePage::Scenario; }) ]
@@ -8923,14 +8921,14 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTitleLauncher()
                         + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Load Game..."), [](ATtdPlayerController* PC) { PC->OpenNativeSaveLoadDialog(false); }) ]
                         + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Multiplayer"), [this](ATtdPlayerController*) { NativeTitlePage = ENativeTitlePage::Multiplayer; }) ]
                         + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("High Scores"), [this](ATtdPlayerController* PC) { PC->bShowHighScoreTable = true; PC->NativeHighScoreProfile = 3; NativeTitlePage = ENativeTitlePage::HighScores; }) ]
-                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ SNew(SButton).IsEnabled(false).ToolTipText(FText::FromString(TEXT("The content browser is currently unavailable. Custom NewGRF graphics are outside the current project scope.")))[ SNew(STextBlock).Text(FText::FromString(TEXT("Online Content (Unavailable)"))) ] ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ SNew(SButton).IsEnabled(false).ToolTipText(FText::FromString(TEXT("The content browser is currently unavailable. Custom NewGRF graphics are outside the current project scope.")))[ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text(FText::FromString(TEXT("Online Content (Unavailable)"))) ] ]
                         + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Options & Settings"), [](ATtdPlayerController* PC) { PC->bShowOptionsWindow = true; }) ]
                         + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Help & OpenTTD Manual"), [](ATtdPlayerController*) { FPlatformProcess::LaunchURL(TEXT("https://wiki.openttd.org/en/Manual/"), nullptr, nullptr); }) ]
                         + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Quit to Desktop"), [this](ATtdPlayerController*) { ShowQuitConfirmation(); }) ] ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
                     [ SAssignNew(NativeTitleNewGameBox, SVerticalBox).Visibility_Lambda([this]() { return NativeTitlePage == ENativeTitlePage::NewGame ? EVisibility::Visible : EVisibility::Collapsed; })
-                        + SVerticalBox::Slot().AutoHeight()[ SNew(STextBlock).Text(FText::FromString(TEXT("New Game Settings"))) ]
-                        + SVerticalBox::Slot().AutoHeight().MaxHeight(410.0f)[ SNew(SScrollBox) + SScrollBox::Slot()[ BuildNativeNewGameSettingsWidget() ] ]
+                        + SVerticalBox::Slot().AutoHeight()[ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text(FText::FromString(TEXT("New Game Settings"))) ]
+                        + SVerticalBox::Slot().AutoHeight().MaxHeight(510.0f)[ SNew(SScrollBox).ScrollWhenFocusChanges(EScrollWhenFocusChanges::InstantScroll) + SScrollBox::Slot()[ BuildNativeNewGameSettingsWidget() ] ]
                         + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Start New Game"), [this](ATtdPlayerController*) { StartNativeTitleNewGame(); }) ]
                         + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ BackButton() ] ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
@@ -8944,11 +8942,11 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTitleLauncher()
                         + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ BackButton() ] ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
                     [ SAssignNew(NativeTitleHighScoresBox, SVerticalBox).Visibility_Lambda([this]() { return NativeTitlePage == ENativeTitlePage::HighScores ? EVisibility::Visible : EVisibility::Collapsed; })
-                        + SVerticalBox::Slot().AutoHeight()[ SNew(STextBlock).Text(this, &STtdHudWidget::GetMenuSubtitleText).AutoWrapText(true) ]
-                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (ATtdPlayerController* PC = OwnerController.Get()) PC->NativeHighScoreProfile = PC->NativeHighScoreProfile > 0 ? PC->NativeHighScoreProfile - 1 : 3; return FReply::Handled(); })[ SNew(STextBlock).Text_Lambda([this]() { const ATtdPlayerController* PC = OwnerController.Get(); return FText::FromString(PC ? FString::Printf(TEXT("Change profile (current: %u)"), PC->NativeHighScoreProfile) : TEXT("Change profile")); }) ] ]
+                        + SVerticalBox::Slot().AutoHeight()[ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text(this, &STtdHudWidget::GetMenuSubtitleText).AutoWrapText(true) ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (ATtdPlayerController* PC = OwnerController.Get()) PC->NativeHighScoreProfile = PC->NativeHighScoreProfile > 0 ? PC->NativeHighScoreProfile - 1 : 3; return FReply::Handled(); })[ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text_Lambda([this]() { const ATtdPlayerController* PC = OwnerController.Get(); return FText::FromString(PC ? FString::Printf(TEXT("Change profile (current: %u)"), PC->NativeHighScoreProfile) : TEXT("Change profile")); }) ] ]
                         + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ BackButton() ] ]
                     + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 8.0f, 0.0f, 0.0f)
-                    [ SNew(STextBlock).Text(FText::FromString(TEXT("Keyboard: Tab / Shift+Tab to move, Enter or Space to select, Esc to go back."))).ColorAndOpacity(FLinearColor(0.68f, 0.74f, 0.78f)) ]
+                    [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text(FText::FromString(TEXT("Keyboard: Tab / Shift+Tab to move, Enter or Space to select, Esc to go back."))).ColorAndOpacity(FLinearColor(0.68f, 0.74f, 0.78f)) ]
                 ]
             ]
         ];
