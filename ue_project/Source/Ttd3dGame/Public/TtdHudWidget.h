@@ -188,6 +188,9 @@ private:
     TSharedRef<SWidget> BuildNativeSubsidyWindow();
     TSharedRef<SWidget> BuildNativeNewsAlert();
     void InitializeNativeNewGameWorldOptions();
+    TSharedRef<SWidget> BuildNativeTrainFleetPanel(TSharedRef<SVerticalBox> NativeTrainFleetRows);
+    TSharedRef<SWidget> BuildNativeShipFleetPanel(TSharedRef<SVerticalBox> NativeShipFleetRows);
+    TSharedRef<SWidget> BuildNativeRoadFleetPanel(TSharedRef<SVerticalBox> NativeRoadFleetRows);
     TSharedRef<SWidget> BuildNativeAircraftOverlay();
     TSharedRef<SWidget> BuildNativeAirportPicker();
     TSharedRef<SWidget> BuildNativeRailTypePicker();
