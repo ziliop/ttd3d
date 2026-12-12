@@ -1903,6 +1903,12 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 const uint8 LandscapeIndex = FMath::Min<uint8>(PendingNewGameLandscape, 3);
                 SetToast(FString::Printf(TEXT("OpenTTD is generating the selected %u x %u %s world."),
                     1u << PendingNewGameMapX, 1u << PendingNewGameMapY, LandscapeNames[LandscapeIndex]));
+                bNativeGenerationToastPending = true;
+            }
+            else if (CommandResult.Kind == Ttd3dBridge::RequestKind::SetPaused)
+            {
+                if (LastToastMessage == TEXT("Pausing OpenTTD...") || LastToastMessage == TEXT("Resuming OpenTTD..."))
+                    SetToast(FString());
             }
             else if (CommandResult.Kind == Ttd3dBridge::RequestKind::StartHostedNewGame)
             {
@@ -2320,6 +2326,13 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                     TEXT("TTD3D received OpenTTD runtime state: protocol=%u epoch=%u mode=%u map=%ux%u company_valid=%d."),
                     Ttd3dBridge::VERSION, NativeSessionEpoch, NewSnapshot.NativeGameMode,
                     NewSnapshot.MapWidth, NewSnapshot.MapHeight, NewSnapshot.bCompanyValid);
+            }
+            if (bNativeGenerationToastPending && NativeSessionEpoch == PendingNewGameSessionEpoch &&
+                NewSnapshot.NativeGameMode == 1 && NewSnapshot.MapGeneration != 0 &&
+                NewSnapshot.MapGeneration != PendingNewGamePreviousMapGeneration &&
+                NewSnapshot.MapWidth == (1u << PendingNewGameMapX) && NewSnapshot.MapHeight == (1u << PendingNewGameMapY))
+            {
+                SetToast(TEXT("OpenTTD finished generating the world."));
             }
             bNativeRuntimeStateSeen = true;
             if (bFirstRuntimeStateForSession && bLastToastIsNativeConnectionStatus)
@@ -3458,6 +3471,8 @@ void ATtdGameWorldActor::InvalidateNativeOpenTTDSession(const FString& Reason)
         bQuitRequestCancelled = true;
     }
     bNativeRuntimeStateSeen = false;
+    bNativeGenerationToastPending = false;
+    PendingNewGameSessionEpoch = 0;
     NativeFastForwardTabHold.Cancel();
     TArray<FPendingNativeAction> Cancelled = MoveTemp(PendingNativeActions);
     const int32 CancelledActions = Cancelled.Num();
@@ -7654,11 +7669,18 @@ bool ATtdGameWorldActor::QuickLoad()
 
 bool ATtdGameWorldActor::StartNativeNewGame(const FTtdOpenTTDNewGameOptions& Options)
 {
-    const bool bRequested = SubmitOrQueueNativeAction([this, Options]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestStartNewGame(Options); },
+    const bool bRequested = SubmitOrQueueNativeAction([this, Options]()
+        {
+            if (!NativeOpenTTDClient || !NativeOpenTTDClient->RequestStartNewGame(Options)) return false;
+            PendingNewGameSessionEpoch = NativeSessionEpoch;
+            PendingNewGamePreviousMapGeneration = NativeMapGeneration;
+            return true;
+        },
         FString::Printf(TEXT("Starting a new OpenTTD game (%u x %u, climate %u). The current unsaved game will be replaced."),
             1u << Options.MapX, 1u << Options.MapY, Options.Landscape), TEXT("OpenTTD is busy; try starting a new game again."));
     if (bRequested)
     {
+        bNativeGenerationToastPending = true;
         PendingNewGameMapX = Options.MapX;
         PendingNewGameMapY = Options.MapY;
         PendingNewGameLandscape = Options.Landscape;
@@ -9553,6 +9575,7 @@ UStaticMesh* ATtdGameWorldActor::GetPreviewMeshForTool(uint8 ToolModeIndex) cons
 
 void ATtdGameWorldActor::SetToast(const FString& Msg)
 {
+    bNativeGenerationToastPending = false;
     LastToastMessage = Msg;
     bLastToastIsNativeConnectionStatus = false;
     bLastToastIsNativeError = false;
@@ -9560,6 +9583,7 @@ void ATtdGameWorldActor::SetToast(const FString& Msg)
 
 void ATtdGameWorldActor::SetNativeErrorToast(const FString& Msg)
 {
+    bNativeGenerationToastPending = false;
     LastToastMessage = Msg;
     bLastToastIsNativeConnectionStatus = false;
     bLastToastIsNativeError = !Msg.IsEmpty();
@@ -9567,6 +9591,7 @@ void ATtdGameWorldActor::SetNativeErrorToast(const FString& Msg)
 
 void ATtdGameWorldActor::SetNativeConnectionToast(const FString& Msg)
 {
+    bNativeGenerationToastPending = false;
     LastToastMessage = Msg;
     bLastToastIsNativeConnectionStatus = true;
     bLastToastIsNativeError = false;
