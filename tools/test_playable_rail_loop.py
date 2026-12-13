@@ -37,6 +37,7 @@ REQ_REMOVE_SINGLE_RAIL = 3
 REQ_BUILD_RAIL_LINE = 6
 REQ_BUILD_SIGNAL = 8
 REQ_BUILD_RAIL_STATION = 10
+REQ_FAST_FORWARD = 13
 REQ_QUICK_SAVE = 14
 REQ_QUICK_LOAD = 15
 REQ_INCREASE_LOAN = 20
@@ -416,11 +417,24 @@ class BridgeClient:
             )
 
 
+def check_station_orders(state: Any, train_id: int, stops: tuple[int, int]) -> None:
+    """Require both station destinations in order, without relying on fleet row order."""
+    if state.vehicle_orders_truncated or stops[0] == stops[1]:
+        raise BridgeResponseError("Incomplete orders or duplicate station IDs")
+    actual = sorted((int(o.order_index), int(o.order_type), int(o.destination))
+                    for o in state.vehicle_orders[:state.vehicle_order_count]
+                    if int(o.vehicle_id) == train_id)
+    expected = [(i, 1, stop) for i, stop in enumerate(stops)]  # OT_GOTO_STATION
+    if actual != expected:
+        raise BridgeResponseError(f"Train {train_id} station orders {actual}, expected {expected}")
+
+
 def execute_rail_loop(
     client: BridgeClient,
     *,
     private_save: pathlib.Path,
     quickload_timeout_s: float = 10.0,
+    service_timeout_s: float = 60.0,
     exit_timeout_s: float = 10.0,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
@@ -449,36 +463,38 @@ def execute_rail_loop(
     )
 
     # 2. Find flat clear patch & build depot, track, signal, station
-    ox, oy = find_flat_clear_origin(state.tiles, int(state.tile_count), width=8, height=3)
-    client.command(REQ_BUILD_RAIL_LINE, "BuildRailLine", arg=0, x=ox + 1, y=oy + 1, w=ox + 3, h=oy + 1)
-    client.command(REQ_BUILD_RAIL_DEPOT, "BuildRailDepot", arg=0, x=ox, y=oy + 1)
-    client.command(REQ_BUILD_SIGNAL, "BuildSignal", arg=0, x=ox + 2, y=oy + 1)
-    # Station from (ox+4, oy+1) to (ox+5, oy+1), axis=0 (X-axis), tracks=1 -> arg = (1 << 1) | 0 = 2
+    ox, oy = find_flat_clear_origin(state.tiles, int(state.tile_count), width=12, height=1)
+    client.command(REQ_BUILD_RAIL_LINE, "BuildRailLine", arg=0, x=ox + 1, y=oy, w=ox + 3, h=oy)
+    # DiagDirection::SW (2) exits toward increasing X, onto our track.
+    client.command(REQ_BUILD_RAIL_DEPOT, "BuildRailDepot", arg=2, x=ox, y=oy)
+    client.command(REQ_BUILD_SIGNAL, "BuildSignal", arg=0, x=ox + 2, y=oy)
+    # Station from (ox+4, oy) to (ox+5, oy), axis=0 (X-axis), tracks=1 -> arg = (1 << 1) | 0 = 2
     client.command(
         REQ_BUILD_RAIL_STATION,
         "BuildRailStation",
         arg=2,
         x=ox + 4,
-        y=oy + 1,
+        y=oy,
         w=ox + 5,
-        h=oy + 1,
+        h=oy,
     )
+    # Extend the X-axis line through the first platform to a second terminus.
+    client.command(REQ_BUILD_RAIL_LINE, "ExtendRailLine", arg=0, x=ox + 6, y=oy, w=ox + 9, h=oy)
+    client.command(REQ_BUILD_RAIL_STATION, "BuildSecondStation", arg=2, x=ox + 10, y=oy,
+                   w=ox + 11, h=oy)
     client.request(REQ_LIST_ENTITIES, expected_status=STATUS_ENTITY_DIRECTORY_READY, arg=8192)
-    station_entity = None
-    for i in range(int(state.entity_count)):
-        ent = state.entities[i]
-        if int(ent.tile_x) == ox + 4 and int(ent.tile_y) == oy + 1:
-            station_entity = ent
-            break
-    if station_entity is None:
-        raise BridgeResponseError(
-            f"Built station not found in ListEntities at ({ox + 4}, {oy + 1})"
-        )
-    station_id = int(station_entity.id)
-    log(
-        f"PASS: Built rail depot=({ox},{oy + 1}), line, signal=({ox + 2},{oy + 1}), "
-        f"station_id={station_id}"
-    )
+
+    def station_at(x: int) -> int:
+        matches = [int(e.id) for e in state.entities[:state.entity_count]
+                   if (int(e.tile_x), int(e.tile_y)) == (x, oy)]
+        if len(matches) != 1:
+            raise BridgeResponseError(f"Expected one station at ({x}, {oy}), found {matches}")
+        return matches[0]
+
+    stops = (station_at(ox + 4), station_at(ox + 10))
+    if stops[0] == stops[1]:
+        raise BridgeResponseError("Two separate station IDs required")
+    log(f"PASS: Depot=({ox},{oy}), signal=({ox + 2},{oy}), stations={stops}")
 
     # 3. Rejected build preserves cash
     client.request(REQ_REGION_SNAPSHOT, expected_status=STATUS_READY, w=128, h=128)
@@ -488,7 +504,7 @@ def execute_rail_loop(
         "RejectedBuildSingleRail",
         arg=0,
         x=ox + 4,
-        y=oy + 1,
+        y=oy,
         expect_success=False,
     )
     client.request(REQ_REGION_SNAPSHOT, expected_status=STATUS_READY, w=128, h=128)
@@ -499,7 +515,7 @@ def execute_rail_loop(
     log(f"PASS: Rejected invalid rail build (err={err}) with zero cash drift")
 
     # 4. Buy train, insert station order, start train
-    client.command(REQ_BUY_TRAIN, "BuyTrain", arg=0, x=ox, y=oy + 1)
+    client.command(REQ_BUY_TRAIN, "BuyTrain", arg=0, x=ox, y=oy)
     client.request(REQ_FLEET_SNAPSHOT, expected_status=STATUS_FLEET_READY)
     trains = [
         state.vehicles[i]
@@ -509,9 +525,11 @@ def execute_rail_loop(
     if not trains:
         raise BridgeResponseError("BuyTrain succeeded but FleetSnapshot reported zero trains")
     train_id = int(trains[-1].id)
-    client.command(REQ_INSERT_STATION_ORDER, "InsertStationOrder", arg=0, x=train_id, y=station_id)
-    client.command(REQ_START_STOP_VEHICLE, "StartStopVehicle", arg=0, x=train_id, y=0)
-    log(f"PASS: Bought train_id={train_id}, inserted order for station_id={station_id}, started train")
+    for index, destination in enumerate(stops):
+        client.command(REQ_INSERT_STATION_ORDER, "InsertStationOrder", arg=index, x=train_id, y=destination)
+    client.request(REQ_FLEET_SNAPSHOT, expected_status=STATUS_FLEET_READY)
+    check_station_orders(state, train_id, stops)
+    log(f"PASS: Bought train {train_id}, confirmed orders {stops}")
 
     # 5. QuickSave -> mutate track -> QuickLoad -> verify restoration
     if private_save.exists():
@@ -520,10 +538,10 @@ def execute_rail_loop(
     if not private_save.is_file() or private_save.is_symlink():
         raise RailLoopSafetyError(f"Fresh private quick save missing: {private_save}")
     saved_gen = int(state.map_generation)
-    client.command(REQ_REMOVE_SINGLE_RAIL, "RemoveSingleRail", arg=0, x=ox + 1, y=oy + 1)
+    client.command(REQ_REMOVE_SINGLE_RAIL, "RemoveSingleRail", arg=0, x=ox + 1, y=oy)
     client.request(REQ_REGION_SNAPSHOT, expected_status=STATUS_READY, w=128, h=128)
     removed = [state.tiles[i] for i in range(int(state.tile_count))
-               if (state.tiles[i].x, state.tiles[i].y) == (ox + 1, oy + 1)]
+               if (state.tiles[i].x, state.tiles[i].y) == (ox + 1, oy)]
     if len(removed) != 1 or int(removed[0].rail_track_bits) != 0:
         raise BridgeResponseError("Expected a removed rail tile before QuickLoad")
     if client.proc.poll() is not None or not private_save.is_file() or private_save.is_symlink():
@@ -544,28 +562,58 @@ def execute_rail_loop(
     restored = None
     for i in range(int(state.tile_count)):
         tile = state.tiles[i]
-        if int(tile.x) == ox + 1 and int(tile.y) == oy + 1:
+        if int(tile.x) == ox + 1 and int(tile.y) == oy:
             restored = tile
             break
     if restored is None:
         raise BridgeResponseError(
-            f"Post-QuickLoad snapshot missing rail tile ({ox + 1}, {oy + 1})"
+            f"Post-QuickLoad snapshot missing rail tile ({ox + 1}, {oy})"
         )
     if int(restored.rail_track_bits) == 0:
         raise BridgeResponseError(
-            f"QuickLoad did not restore rail_track_bits at ({ox + 1}, {oy + 1})"
+            f"QuickLoad did not restore rail_track_bits at ({ox + 1}, {oy})"
         )
     log(
-        f"PASS: QuickSave/QuickLoad restored rail tile ({ox + 1},{oy + 1}) "
+        f"PASS: QuickSave/QuickLoad restored rail tile ({ox + 1},{oy}) "
         f"across map_generation {saved_gen}->{int(state.map_generation)}"
     )
 
-    # 6. ConfirmedQuit and clean exit validation
+    # 6. Check orders, observe service and confirm clean exit
     client.request(REQ_FLEET_SNAPSHOT, expected_status=STATUS_FLEET_READY)
     if not any(int(state.vehicles[i].vehicle_type) == 0 and int(state.vehicles[i].id) == train_id
                for i in range(int(state.vehicle_count))):
         raise BridgeResponseError("Purchased train absent after QuickLoad")
-    log(f"PASS: Restored train_id={train_id}")
+    check_station_orders(state, train_id, stops)
+    # Keep the train in the depot during the track-removal check.
+    client.command(REQ_START_STOP_VEHICLE, "StartStopVehicle", arg=0, x=train_id, y=0)
+    log(f"PASS: Restored train {train_id} with orders {stops}, then started it")
+    # OpenTTD positions use 16 units per tile. Loading on the two platforms
+    # proves actual stops rather than a train merely passing a station tile.
+    start = clock()
+    visits = []
+    previous = None
+    client.command(REQ_FAST_FORWARD, "EnableFastForward", arg=1)
+    try:
+        while len(visits) < 2 and clock() - start < service_timeout_s:
+            client.request(REQ_FLEET_SNAPSHOT, expected_status=STATUS_FLEET_READY)
+            train = next((v for v in state.vehicles[:state.vehicle_count] if v.id == train_id), None)
+            detail = next((d for d in state.vehicle_details[:state.vehicle_detail_count] if d.id == train_id), None)
+            if train is None or detail is None:
+                raise BridgeResponseError("Missing train in service snapshot")
+            position = (train.x // 16, train.y // 16, detail.current_order_type)
+            if position != previous:
+                log(f"Train {train_id}: tile={position[:2]} order_type={position[2]}")
+                previous = position
+            platform = ox + (4 if not visits else 10)
+            if position[1] == oy and platform <= position[0] <= platform + 1 and position[2] == 3:
+                visits.append(stops[len(visits)])
+            sleep(0.01)
+    finally:
+        client.command(REQ_FAST_FORWARD, "DisableFastForward", arg=0)
+    if tuple(visits) != stops:
+        raise BridgeResponseError(f"Expected loading at {stops}, saw {visits}. Last state {previous}")
+    log(f"PASS: Train {train_id} entered native loading state at both stations {visits}")
+
     client.confirmed_quit_and_wait(exit_timeout_s=exit_timeout_s)
     log("PASS: Rail command smoke completed and exited cleanly")
 

@@ -55,9 +55,20 @@ class FakeEntity:
 
 
 @dataclass
+class FakeOrder:
+    vehicle_id: int
+    order_index: int
+    destination: int
+    order_type: int = 1
+
+
+@dataclass
 class FakeVehicle:
     id: int
     vehicle_type: int = 0
+    x: int = 0
+    y: int = 0
+    current_order_type: int = 0
 
 
 class FakeProc:
@@ -131,6 +142,9 @@ class FakeSharedState:
         self.tile_count = len(self.tiles)
         self.entities: list[FakeEntity] = []
         self.entity_count = 0
+        self.vehicle_orders: list[FakeOrder] = []
+        self.vehicle_order_count = 0
+        self.vehicle_orders_truncated = 0
         self.vehicles: list[FakeVehicle] = []
         self.vehicle_count = 0
 
@@ -182,7 +196,7 @@ class FakeSharedState:
             self.command_result = 1
             self.command_error = 0
         elif kind == rl.REQ_BUILD_RAIL_STATION:
-            self.entities.append(FakeEntity(id=77, tile_x=int(self.request_x), tile_y=int(self.request_y)))
+            self.entities.append(FakeEntity(id=77 + len(self.entities), tile_x=int(self.request_x), tile_y=int(self.request_y)))
             self.entity_count = len(self.entities)
             self.status = rl.STATUS_COMMAND_COMPLETE
             self.command_result = 1
@@ -203,10 +217,23 @@ class FakeSharedState:
             self.command_result = 1
             self.command_error = 0
         elif kind == rl.REQ_FLEET_SNAPSHOT:
+            if rl.REQ_START_STOP_VEHICLE in self.requests_seen:
+                platform = self.entities[self.visits]
+                self.vehicles[0].x = 16 * platform.tile_x
+                self.vehicles[0].y = 16 * platform.tile_y
+                self.vehicles[0].current_order_type = 3
+                self.vehicle_details = self.vehicles
+                self.vehicle_detail_count = 1
+                self.visits += 1
             self.status = rl.STATUS_FLEET_READY
             self.command_result = 1
             self.command_error = 0
-        elif kind in (rl.REQ_INSERT_STATION_ORDER, rl.REQ_START_STOP_VEHICLE):
+        elif kind in (rl.REQ_INSERT_STATION_ORDER, rl.REQ_START_STOP_VEHICLE, rl.REQ_FAST_FORWARD):
+            if kind == rl.REQ_START_STOP_VEHICLE:
+                self.visits = 0
+            if kind == rl.REQ_INSERT_STATION_ORDER:
+                self.vehicle_orders.append(FakeOrder(self.request_x, self.request_argument, self.request_y))
+                self.vehicle_order_count = len(self.vehicle_orders)
             self.status = rl.STATUS_COMMAND_COMPLETE
             self.command_result = 1
             self.command_error = 0
@@ -509,6 +536,44 @@ class RailLoopSafetyTests(unittest.TestCase):
         with self.assertRaises(rl.BridgeResponseError) as ctx5:
             rl.execute_rail_loop(client5, private_save=state5.save_path, sleep=lambda _s: None, log=lambda _m: None)
         self.assertIn("did not restore rail_track_bits", str(ctx5.exception))
+
+    def test_pass_through_does_not_count_as_loading(self) -> None:
+        def drive_past(st, seq):
+            if st.request_kind != rl.REQ_FLEET_SNAPSHOT or rl.REQ_START_STOP_VEHICLE not in st.requests_seen:
+                return False
+            train = st.vehicles[0]
+            train.x = st.entities[0].tile_x * 16
+            train.y = st.entities[0].tile_y * 16
+            train.current_order_type = 1  # travelling, not loading
+            st.vehicle_details = [train]
+            st.vehicle_detail_count = 1
+            st.status = rl.STATUS_FLEET_READY
+            st.response_sequence = seq
+            return True
+
+        with tempfile.TemporaryDirectory() as td:
+            save = pathlib.Path(td) / "save" / "ttd3d_quick.sav"
+            state = FakeSharedState(on_request=drive_past, save_path=save)
+            client = rl.BridgeClient(state, FakeKernel32(), 55, FakeProc(), expected_epoch=1)
+            ticks = iter(range(10))
+            with self.assertRaisesRegex(rl.BridgeResponseError, "Expected loading"):
+                rl.execute_rail_loop(client, private_save=save, service_timeout_s=3,
+                                     clock=lambda: next(ticks), sleep=lambda _: None, log=lambda _: None)
+            self.assertEqual(state.requests_seen[-1], rl.REQ_FAST_FORWARD)
+            self.assertEqual(state.request_argument, 0)
+            self.assertNotIn(rl.REQ_CONFIRMED_QUIT, state.requests_seen)
+
+    def test_exact_station_order_readback(self):
+        st = FakeSharedState()
+        st.vehicle_orders = [FakeOrder(3, 1, 9), FakeOrder(8, 0, 1), FakeOrder(3, 0, 5)]
+        st.vehicle_order_count = 3
+        rl.check_station_orders(st, 3, (5, 9))
+        for stops in ((9, 5), (5, 5), (5, 6)):
+            with self.assertRaises(rl.BridgeResponseError):
+                rl.check_station_orders(st, 3, stops)
+        st.vehicle_orders_truncated = 1
+        with self.assertRaises(rl.BridgeResponseError):
+            rl.check_station_orders(st, 3, (5, 9))
 
     def test_noop_removal_cannot_pass_restoration_check(self):
         def ignore_removal(st, seq):
