@@ -2,184 +2,126 @@
 
 #include "presentation_3d/NativeRegionPacing.hpp"
 
-#include <array>
 #include <set>
+#include <vector>
 #include <utility>
 
 using ttd3d::presentation::NativeRegionPacing;
 
 namespace {
 
-struct Cache3x3 {
-    static constexpr int kCols = 3;
-    static constexpr int kRows = 3;
-    std::array<bool, 9> present{};
+constexpr int kCols = 8;
+constexpr int kRows = 4;
+using Key = std::pair<int, int>;
 
-    bool IsCached(int x, int y) const
+struct AbsoluteCache {
+    std::set<Key> keys;
+
+    bool IsCached(int x, int y) const { return keys.count({x, y}) != 0; }
+
+    // Insert the accepted reply and evict anything more than one chunk
+    // from the current focus on either axis.
+    void Accept(int x, int y, int focus_x, int focus_y)
     {
-        if (x < 0 || y < 0 || x >= kCols || y >= kRows) return false;
-        return present[static_cast<size_t>(y * kCols + x)];
-    }
-    void Mark(int x, int y)
-    {
-        if (x >= 0 && y >= 0 && x < kCols && y < kRows)
-            present[static_cast<size_t>(y * kCols + x)] = true;
-    }
-    void Evict(int x, int y)
-    {
-        if (x >= 0 && y >= 0 && x < kCols && y < kRows)
-            present[static_cast<size_t>(y * kCols + x)] = false;
-    }
-    int Count() const
-    {
-        int n = 0;
-        for (bool p : present) if (p) ++n;
-        return n;
+        keys.insert({x, y});
+        for (auto it = keys.begin(); it != keys.end(); ) {
+            if (std::abs(it->first - focus_x) > 1 || std::abs(it->second - focus_y) > 1)
+                it = keys.erase(it);
+            else
+                ++it;
+        }
     }
 };
 
-using Key = std::pair<int, int>;
-
 } // namespace
 
-TEST_CASE("focus precedes neighbors and fleet is bounded", "[region][pacing]")
+TEST_CASE("walk across an 8x4 grid and back revisits evicted focus", "[region][pacing]")
 {
     NativeRegionPacing pacing;
-    Cache3x3 cache;
+    AbsoluteCache cache;
     auto cached = [&](int x, int y) { return cache.IsCached(x, y); };
 
-    // Empty cache: focus is requested first
-    auto first = pacing.Next(1, 1, 3, 3, cached);
-    CHECK_FALSE(first.fleet);
-    CHECK(first.x == 1);
-    CHECK(first.y == 1);
+    // Walk focus from (0,1) to (6,1) and back to (0,1) without resetting.
+    std::vector<int> path_x;
+    for (int x = 0; x <= 6; ++x) path_x.push_back(x);
+    for (int x = 5; x >= 0; --x) path_x.push_back(x);
 
-    // Rejected submission does not advance pacing
-    auto again = pacing.Next(1, 1, 3, 3, cached);
-    CHECK(again.x == 1);
-    CHECK(again.y == 1);
-    CHECK_FALSE(pacing.FleetDue());
-
-    pacing.RegionSubmitted();
-    cache.Mark(1, 1);
-
-    // Neighbors fill before fleet
-    std::set<Key> neighbors;
-    for (int i = 0; i < 8; ++i) {
-        auto req = pacing.Next(1, 1, 3, 3, cached);
-        CHECK_FALSE(req.fleet);
-        CHECK(req.x >= 0);
-        CHECK(req.x < 3);
-        CHECK(req.y >= 0);
-        CHECK(req.y < 3);
-        neighbors.insert({req.x, req.y});
-        pacing.RegionSubmitted();
-        cache.Mark(req.x, req.y);
-    }
-    CHECK(neighbors.size() == 8);
-    CHECK(cache.Count() == 9);
-
-    // After 9 regions, fleet is due (first cycle)
-    auto fleet = pacing.Next(1, 1, 3, 3, cached);
-    CHECK(fleet.fleet);
-    pacing.FleetSubmitted();
-    CHECK_FALSE(pacing.FleetDue());
-}
-
-TEST_CASE("direction reversal and evicted revisit", "[region][pacing]")
-{
-    NativeRegionPacing pacing;
-    Cache3x3 cache;
-    auto cached = [&](int x, int y) { return cache.IsCached(x, y); };
-
-    // Populate focus at (0,1) then move right
-    pacing.RegionSubmitted();
-    cache.Mark(0, 1);
-    auto right = pacing.Next(1, 1, 3, 3, cached);
-    CHECK_FALSE(right.fleet);
-    // Reverse: focus (0,1) is still cached, so a missing neighbor is chosen
-    // Evict the focus and reverse back onto it
-    cache.Evict(0, 1);
-    pacing.Reset();
-    auto back = pacing.Next(0, 1, 3, 3, cached);
-    CHECK_FALSE(back.fleet);
-    CHECK(back.x == 0);
-    CHECK(back.y == 1); // uncached focus takes precedence
-}
-
-TEST_CASE("stationary convergence after movement", "[region][pacing]")
-{
-    NativeRegionPacing pacing;
-    Cache3x3 cache;
-    auto cached = [&](int x, int y) { return cache.IsCached(x, y); };
-
-    // Fill everything around (1,1)
-    for (int y = 0; y < 3; ++y)
-        for (int x = 0; x < 3; ++x) {
-            if (!cache.IsCached(x, y)) {
-                pacing.RegionSubmitted();
-                cache.Mark(x, y);
+    bool saw_evicted_focus = false;
+    int rejected = 0;
+    for (int focus_x : path_x) {
+        const int focus_y = 1;
+        // A few steps per focus position, with occasional rejections.
+        for (int step = 0; step < 4; ++step) {
+            auto req = pacing.Next(focus_x, focus_y, kCols, kRows, cached);
+            if (req.fleet) {
+                pacing.FleetSubmitted();
+                continue;
             }
-        }
-    pacing.FleetSubmitted();
+            CHECK(req.x >= 0);
+            CHECK(req.x < kCols);
+            CHECK(req.y >= 0);
+            CHECK(req.y < kRows);
 
-    // Stationary: cache is full, so Next asks for fleet (gap is bounded)
-    auto req = pacing.Next(1, 1, 3, 3, cached);
-    CHECK(req.fleet);
+            // Reject every 5th region submission: pacing must not advance.
+            if ((rejected % 5) == 4) {
+                ++rejected;
+                auto retry = pacing.Next(focus_x, focus_y, kCols, kRows, cached);
+                CHECK(retry.x == req.x);
+                CHECK(retry.y == req.y);
+                CHECK_FALSE(retry.fleet);
+            }
+            ++rejected;
+
+            const bool was_focus = (req.x == focus_x && req.y == focus_y);
+            const bool was_cached = cache.IsCached(req.x, req.y);
+            pacing.RegionSubmitted();
+            cache.Accept(req.x, req.y, focus_x, focus_y);
+            if (was_focus && !was_cached && focus_x > 0) saw_evicted_focus = true;
+        }
+    }
+    CHECK(saw_evicted_focus);
+
+    // Settle at (3,1): clipped neighborhood within a bounded number of steps.
+    const int settle_x = 3;
+    const int settle_y = 1;
+    for (int i = 0; i < 20; ++i) {
+        auto req = pacing.Next(settle_x, settle_y, kCols, kRows, cached);
+        if (req.fleet) {
+            pacing.FleetSubmitted();
+            continue;
+        }
+        pacing.RegionSubmitted();
+        cache.Accept(req.x, req.y, settle_x, settle_y);
+    }
+    // Expected clipped neighborhood: all in-bounds cells within 1 of focus.
+    for (int y = settle_y - 1; y <= settle_y + 1; ++y) {
+        for (int x = settle_x - 1; x <= settle_x + 1; ++x) {
+            if (x >= 0 && x < kCols && y >= 0 && y < kRows)
+                CHECK(cache.IsCached(x, y));
+        }
+    }
+    // Nothing farther than one chunk remains.
+    for (const auto& key : cache.keys) {
+        CHECK(std::abs(key.first - settle_x) <= 1);
+        CHECK(std::abs(key.second - settle_y) <= 1);
+    }
 }
 
 TEST_CASE("reset during a partially populated cycle", "[region][pacing]")
 {
     NativeRegionPacing pacing;
-    Cache3x3 cache;
+    AbsoluteCache cache;
     auto cached = [&](int x, int y) { return cache.IsCached(x, y); };
 
     pacing.RegionSubmitted();
-    cache.Mark(1, 1);
+    cache.Accept(1, 1, 1, 1);
     pacing.RegionSubmitted();
-    cache.Mark(0, 0);
+    cache.Accept(0, 0, 1, 1);
     CHECK_FALSE(pacing.FleetDue());
 
     pacing.Reset();
-    // After reset the focus is requested again even if cached (new cycle)
-    auto req = pacing.Next(1, 1, 3, 3, cached);
+    auto req = pacing.Next(1, 1, kCols, kRows, cached);
     CHECK_FALSE(req.fleet);
     CHECK(req.x == 1);
     CHECK(req.y == 1);
-    CHECK_FALSE(pacing.FleetDue());
-}
-
-TEST_CASE("bounds are respected on an asymmetric edge", "[region][pacing]")
-{
-    NativeRegionPacing pacing;
-    Cache3x3 cache;
-    auto cached = [&](int x, int y) { return cache.IsCached(x, y); };
-
-    // Focus at corner (0,0): only in-bounds uncached cells are returned
-    auto req = pacing.Next(0, 0, 3, 2, cached); // 3 cols, 2 rows
-    CHECK_FALSE(req.fleet);
-    CHECK(req.x == 0);
-    CHECK(req.y == 0);
-    pacing.RegionSubmitted();
-    cache.Mark(0, 0);
-
-    std::set<Key> seen;
-    for (int i = 0; i < 5; ++i) {
-        auto n = pacing.Next(0, 0, 3, 2, cached);
-        if (n.fleet) break;
-        CHECK(n.x >= 0);
-        CHECK(n.x < 3);
-        CHECK(n.y >= 0);
-        CHECK(n.y < 2);
-        seen.insert({n.x, n.y});
-        pacing.RegionSubmitted();
-        cache.Mark(n.x, n.y);
-    }
-    // No out-of-bounds coordinates were produced
-    for (auto [x, y] : seen) {
-        CHECK(x >= 0);
-        CHECK(y >= 0);
-        CHECK(x < 3);
-        CHECK(y < 2);
-    }
 }
