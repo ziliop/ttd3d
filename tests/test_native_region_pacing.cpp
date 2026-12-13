@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "presentation_3d/NativeRegionPacing.hpp"
+#include "presentation_3d/NativeTerrainRefresh.hpp"
 
 using ttd3d::presentation::NativeRegionPacing;
 
@@ -229,5 +230,20 @@ TEST_CASE("Refill interval remains fast after fleet submission only for an activ
                 }
             }
         }
+    }
+}
+
+TEST_CASE("Successful terrain changes refresh cached neighbors while quotes and failures leave them alone",
+          "[presentation][native_region_pacing]") {
+    using Kind = Ttd3dBridge::RequestKind;
+    using ttd3d::presentation::NeedsTerrainRefresh;
+    for (Kind kind : {Kind::BuildRailLine, Kind::BuildBridge, Kind::TerraformLand,
+                      Kind::ClearArea, Kind::BuildRoadStop, Kind::PlantTreeArea, Kind::RemoveSignal}) {
+        CHECK(NeedsTerrainRefresh(kind, true, false));
+        CHECK_FALSE(NeedsTerrainRefresh(kind, false, false));
+        CHECK_FALSE(NeedsTerrainRefresh(kind, true, true));
+    }
+    for (Kind kind : {Kind::SetPaused, Kind::IncreaseLoan, Kind::QueryBridgeSpec, Kind::BuyTrain}) {
+        CHECK_FALSE(NeedsTerrainRefresh(kind, true, false));
     }
 }

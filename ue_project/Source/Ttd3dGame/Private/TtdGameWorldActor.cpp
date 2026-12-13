@@ -47,6 +47,7 @@
 #include "presentation_3d/NativeBridgeSpan.hpp"
 #include "presentation_3d/NativeCatenary.hpp"
 #include "presentation_3d/NativeTerrainAppearance.hpp"
+#include "presentation_3d/NativeTerrainRefresh.hpp"
 #include "presentation_3d/NativeDiagDirection.hpp"
 #include "presentation_3d/NativeVehiclePresentation.hpp"
 #include "presentation_3d/TownBuildingModels.hpp"
@@ -1594,6 +1595,12 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
     FTtdOpenTTDCommandResult CommandResult;
     if (NativeOpenTTDClient->TryConsumeCommand(CommandResult))
     {
+        // Command replies have no authoritative changed-tile bounds. Keep the
+        // old geometry visible while refreshing the bounded neighborhood.
+        if (ttd3d::presentation::NeedsTerrainRefresh(CommandResult.Kind, CommandResult.bSucceeded, CommandResult.bQuoteOnly))
+        {
+            for (const auto& Chunk : NativeChunkCache) NativeDirtyChunks.Add(Chunk.Key);
+        }
         if (CommandResult.Kind == Ttd3dBridge::RequestKind::SetFastForward)
         {
             const uint32 ServerEpoch = NativeOpenTTDClient->GetConnectedServerEpoch();
@@ -1873,6 +1880,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             {
                 SetToast(TEXT("OpenTTD quick load accepted"));
                 NativeChunkCache.Reset();
+                NativeDirtyChunks.Reset();
                 NativeEntityDirectory.Reset();
                 NativeEntityDirectoryTotalCount = 0;
                 bNativeEntityDirectoryLoaded = false;
@@ -1927,6 +1935,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 NativeMapHeight = 0;
                 NativeMapGeneration = 0;
                 NativeChunkCache.Reset();
+                NativeDirtyChunks.Reset();
                 NativeOpenTTDSnapshot = FTtdOpenTTDRegionSnapshot{};
                 bHasNativeFleetSnapshot = false;
                 NativeRegionPacing.Reset();
@@ -2023,6 +2032,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             {
                 SetToast(TEXT("OpenTTD load completed."));
                 NativeChunkCache.Reset();
+                NativeDirtyChunks.Reset();
                 NativeEntityDirectory.Reset();
                 NativeEntityDirectoryTotalCount = 0;
                 bNativeEntityDirectoryLoaded = false;
@@ -2283,6 +2293,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             NativeObjectSpecCatalogTotalCount = 0;
             bNativeObjectSpecCatalogLoaded = false;
             NativeChunkCache.Reset();
+            NativeDirtyChunks.Reset();
             NativeEntityDirectory.Reset();
             NativeEntityDirectoryTotalCount = 0;
             bNativeEntityDirectoryLoaded = false;
@@ -2496,6 +2507,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                     NewSnapshot.Tiles[0].x / static_cast<int32>(Ttd3dBridge::MAX_REGION_SIDE),
                     NewSnapshot.Tiles[0].y / static_cast<int32>(Ttd3dBridge::MAX_REGION_SIDE));
                 NativeChunkCache.Add(ChunkKey, MoveTemp(NewSnapshot));
+                NativeDirtyChunks.Remove(ChunkKey);
                 if (++NativeRegionSnapshotSerial == 0) ++NativeRegionSnapshotSerial;
 
                 const FIntPoint FocusChunk(
@@ -2505,7 +2517,8 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 {
                     if (FMath::Abs(It.Key().X - FocusChunk.X) > 1 || FMath::Abs(It.Key().Y - FocusChunk.Y) > 1)
                     {
-                        It.RemoveCurrent();
+                        NativeDirtyChunks.Remove(It.Key());
+                    It.RemoveCurrent();
                     }
                 }
 
@@ -2842,7 +2855,11 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
     const auto Next = NativeRegionPacing.Next(FocusX, FocusY,
         FMath::DivideAndRoundUp(static_cast<int32>(NativeMapWidth), Side),
         FMath::DivideAndRoundUp(static_cast<int32>(NativeMapHeight), Side),
-        [this](int32 X, int32 Y) { return NativeChunkCache.Contains(FIntPoint(X, Y)); });
+        [this](int32 X, int32 Y)
+        {
+            const FIntPoint Key(X, Y);
+            return NativeChunkCache.Contains(Key) && !NativeDirtyChunks.Contains(Key);
+        });
     const float PollInterval = NativeRegionPacing.IntervalSeconds(
         bNativeOpenTTDViewActive && !IsNativeMainMenu(),
         NativeOpenTTDSnapshot.MapOverview.Num() == Ttd3dBridge::MAP_OVERVIEW_CELLS,
@@ -3520,6 +3537,7 @@ void ATtdGameWorldActor::InvalidateNativeOpenTTDSession(const FString& Reason)
     bNativeObjectSpecRequestPending = false;
     bNativeObjectSpecCatalogLoaded = false;
     NativeChunkCache.Reset();
+    NativeDirtyChunks.Reset();
     NativeEntityDirectory.Reset();
     NativeEntityDirectoryTotalCount = 0;
     bNativeEntityDirectoryRequestPending = false;
@@ -4372,6 +4390,7 @@ void ATtdGameWorldActor::SetNativeTownCatchment(uint32 TownId, bool bVisible)
     // The selected town is part of each region request. Discard old chunks so
     // the next neighbourhood stream recomputes per-tile service status.
     NativeChunkCache.Reset();
+    NativeDirtyChunks.Reset();
     for (Ttd3dBridge::TileRecord& Tile : NativeOpenTTDSnapshot.Tiles)
         Tile.town_catchment = static_cast<uint8>(Ttd3dBridge::TownCatchmentHighlight::None);
     NativeTileHash = UINT32_MAX;

@@ -858,6 +858,7 @@ private:
     uint8 PendingNativeSavegameFileType = UINT8_MAX;
     uint8 PendingOverwriteSavegameFileType = UINT8_MAX;
     TMap<FIntPoint, FTtdOpenTTDRegionSnapshot> NativeChunkCache;
+    TSet<FIntPoint> NativeDirtyChunks;
     TArray<FPendingNativeAction> PendingNativeActions;
     FTtdNativeFastForwardRequestState NativeFastForwardRequestState;
     FTtdNativeFastForwardTabHold NativeFastForwardTabHold;
