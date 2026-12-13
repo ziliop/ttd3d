@@ -87,6 +87,7 @@ public:
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
     virtual void PlayerTick(float DeltaTime) override;
     using APlayerController::InputKey;
+    virtual void FlushPressedKeys() override;
     virtual bool InputKey(const FInputKeyEventArgs& Params) override;
     bool HandleNativeTransparencyKey(const FKey& Key, const FModifierKeysState& Modifiers, bool bIsRepeat);
     void MarkNativeEscapeConsumedBySlate();
@@ -288,6 +289,7 @@ private:
     ttd3d::presentation::NativeHotkeyContext BuildNativeHotkeyContext(const ATtdGameWorldActor* WorldActor) const;
     ttd3d::presentation::NativeHotkeyInputFence NativeHotkeyFence;
     FTtdNativeMouseUpModifierCapture NativeMouseUpModifierCapture;
+    TSharedPtr<class FTtdPlacementPointerState> PlacementPointerState;
     bool bNativeOpenTTDViewportMode = false;
     bool bNativeFastForwardTabHoldActive = false;
     float NativeFastForwardTabRetrySeconds = 0.0f;

@@ -67,4 +67,64 @@ bool FTtdNativeMouseUpModifierCaptureTest::RunTest(const FString& Parameters)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTtdNativePlacementShiftAtMouseDownTest,
+    "Ttd3d.OpenTTD.PlacementShiftAtMouseDown",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTtdNativePlacementShiftAtMouseDownTest::RunTest(const FString& Parameters)
+{
+    using EModifierKey = FTtdNativeMouseUpModifierCapture::EModifierKey;
+    FTtdNativeMouseUpModifierCapture Capture;
+
+    Capture.SetModifierKey(EModifierKey::LeftShift, true);
+    Capture.OnLeftMouseButtonPressed();
+    Capture.SetModifierKey(EModifierKey::LeftShift, false);
+    Capture.OnLeftMouseButtonReleased(false, false, false);
+    TestTrue(TEXT("Shift at mouse-down survives key-up and mouse-up before PlayerTick"), Capture.ConsumePressShift(false));
+    TestFalse(TEXT("Press Shift is consumed only once"), Capture.ConsumePressShift(false));
+    auto Modifiers = Capture.Consume(false, false);
+    TestFalse(TEXT("Press Shift does not leak into the mouse-up snapshot"), Modifiers.bShift);
+
+    Capture.SetModifierKey(EModifierKey::RightShift, true);
+    Capture.OnLeftMouseButtonPressed();
+    Capture.SetModifierKey(EModifierKey::RightShift, false);
+    TestTrue(TEXT("Right Shift is captured at mouse-down"), Capture.ConsumePressShift(false));
+
+    Capture.OnLeftMouseButtonPressed(true);
+    TestTrue(TEXT("Slate Shift is captured at mouse-down"), Capture.ConsumePressShift(false));
+
+    Capture.OnLeftMouseButtonPressed(true);
+    Capture.OnLeftMouseButtonReleased(false, false, false);
+    Capture.OnLeftMouseButtonPressed(false);
+    Capture.OnLeftMouseButtonReleased(false, false, false);
+    TestFalse(TEXT("A later press supersedes an unconsumed Shift snapshot"), Capture.ConsumePressShift(true));
+
+    Capture.OnLeftMouseButtonPressed(false);
+    Capture.OnLeftMouseButtonDoubleClick(true);
+    Capture.OnLeftMouseButtonReleased(false, false, false);
+    TestTrue(TEXT("Double-click captures its own Slate Shift state"), Capture.ConsumePressShift(false));
+    Modifiers = Capture.Consume(false, false);
+    TestFalse(TEXT("Double-click press Shift does not leak into release"), Modifiers.bShift);
+
+    Capture.OnLeftMouseButtonDoubleClick(true);
+    Capture.OnLeftMouseButtonPressed(false);
+    TestTrue(TEXT("Fallback press for the same double-click retains Shift"), Capture.ConsumePressShift(false));
+    Capture.OnLeftMouseButtonPressed(false);
+    TestFalse(TEXT("Consumed double-click cannot modify a later press"), Capture.ConsumePressShift(true));
+
+    Capture.OnLeftMouseButtonDoubleClick(true);
+    Capture.OnLeftMouseButtonReleased(true, false, false);
+    Capture.OnLeftMouseButtonPressed(false);
+    TestFalse(TEXT("Release separates a double-click from a fresh plain press"), Capture.ConsumePressShift(true));
+
+    Capture.SetModifierKey(EModifierKey::RightShift, true);
+    Capture.OnLeftMouseButtonDoubleClick();
+    Capture.SetModifierKey(EModifierKey::RightShift, false);
+    TestTrue(TEXT("Double-click captures tracked Shift state"), Capture.ConsumePressShift(false));
+    TestTrue(TEXT("Fallback is used when no press snapshot remains"), Capture.ConsumePressShift(true));
+    TestFalse(TEXT("False fallback is used when no press snapshot remains"), Capture.ConsumePressShift(false));
+
+    return true;
+}
+
 #endif
