@@ -6994,7 +6994,8 @@ void ATtdGameWorldActor::RebuildNativeOverviewTerrain()
             ColorSource.x = static_cast<uint16>(TileX);
             ColorSource.y = static_cast<uint16>(TileY);
             ColorSource.tile_type = Overview.tile_type;
-            ColorSource.feature_flags = Overview.feature_flags;
+            // Overview flags describe tile classes present in the entire cell.
+            // They do not carry the representative tile's climate surface flags.
             ColorSource.slope = Overview.slope;
             FLinearColor Color = NativeTileColor(ColorSource);
             if (NativeTownAuthorityZoneTownId != UINT32_MAX &&
