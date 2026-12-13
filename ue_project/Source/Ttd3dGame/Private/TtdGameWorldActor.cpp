@@ -7023,8 +7023,9 @@ void ATtdGameWorldActor::RebuildNativeOverviewTerrain()
             const FVector NE(X1, Y0, CornerHeights[CellY * CornerSide + CellX + 1]);
             ttd3d::presentation::MeshData& Mesh = Overview.tile_type == 6
                 ? NativeFarWaterMesh : NativeFarTerrainMesh;
-            AppendNativeTriangle(Mesh, NW, SW, SE, Color, UVScale);
-            AppendNativeTriangle(Mesh, NW, SE, NE, Color, UVScale);
+            // Match detailed terrain's XY winding before Unreal's index reversal.
+            AppendNativeTriangle(Mesh, NW, SE, SW, Color, UVScale);
+            AppendNativeTriangle(Mesh, NW, NE, SE, Color, UVScale);
         }
     }
 
