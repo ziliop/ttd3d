@@ -668,6 +668,7 @@ private:
 #if WITH_DEV_AUTOMATION_TESTS
     friend class FTtdNativeRoadVehiclePresentationSyncTest;
     friend class FTtdNativeWaterSeamsTest;
+    friend class FTtdNativeOverviewWindingTest;
     friend class FTtdNativeHotkeyErrorPresentationTest;
     friend class FTtdNativeHotkeyEscapeFenceTest;
 #endif
