@@ -1977,14 +1977,14 @@ bool FTtdOpenTTDClient::RequestBuildSingleRail(int32 X, int32 Y, uint8 Track, ui
 	return RequestRailTrack(X, Y, Track, Ttd3dBridge::RequestKind::BuildSingleRail, RailType, bQuoteOnly);
 }
 
-bool FTtdOpenTTDClient::RequestRemoveSingleRail(int32 X, int32 Y, uint8 Track)
+bool FTtdOpenTTDClient::RequestRemoveSingleRail(int32 X, int32 Y, uint8 Track, bool bQuoteOnly)
 {
-	return RequestRailTrack(X, Y, Track, Ttd3dBridge::RequestKind::RemoveSingleRail);
+	return RequestRailTrack(X, Y, Track, Ttd3dBridge::RequestKind::RemoveSingleRail, 0, bQuoteOnly);
 }
 
-bool FTtdOpenTTDClient::RequestRailLine(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 Track, bool bRemove, uint8 RailType)
+bool FTtdOpenTTDClient::RequestRailLine(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 Track, bool bRemove, uint8 RailType, bool bQuoteOnly)
 {
-	return RequestRail(StartX, StartY, EndX, EndY, Track, bRemove, RailType);
+	return RequestRail(StartX, StartY, EndX, EndY, Track, bRemove, RailType, bQuoteOnly);
 }
 
 bool FTtdOpenTTDClient::RequestSignal(int32 X, int32 Y, uint8 Track, uint8 SignalType, uint8 SignalVariant, bool bRemove, bool bQuoteOnly)
@@ -2059,7 +2059,7 @@ bool FTtdOpenTTDClient::RequestRailStation(int32 StartX, int32 StartY, int32 End
 	SharedState->request_width = static_cast<uint32>(EndX);
 	SharedState->request_height = static_cast<uint32>(EndY);
 	SharedState->request_argument = (static_cast<uint32>(RailType) << 8) | (static_cast<uint32>(TrackCount) << 1) | Axis |
-		((!bRemove && bQuoteOnly) ? Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY : 0u) |
+		(bQuoteOnly ? Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY : 0u) |
 		((!bRemove && bAdjacent) ? Ttd3dBridge::REQUEST_FLAG_JOIN_ADJACENT : 0u);
 	SharedState->request_station_id = !bRemove ? JoinStationId : UINT32_MAX;
 	SharedState->request_expected_map_generation = ExpectedMapGeneration;
@@ -2088,14 +2088,14 @@ bool FTtdOpenTTDClient::RequestQueryRailWaypointCost(int32 X, int32 Y, uint8 Axi
 		static_cast<uint32>(Axis) | (static_cast<uint32>(TrackCount - 1) << 1));
 }
 
-bool FTtdOpenTTDClient::RequestRemoveRailWaypoint(int32 X, int32 Y, uint8 Axis, uint8 TrackCount)
+bool FTtdOpenTTDClient::RequestRemoveRailWaypoint(int32 X, int32 Y, uint8 Axis, uint8 TrackCount, bool bQuoteOnly)
 {
 	if (Axis > 1 || TrackCount == 0 || TrackCount > 64) return false;
 	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::RemoveRailWaypoint, X, Y,
-		static_cast<uint32>(Axis) | (static_cast<uint32>(TrackCount - 1) << 1));
+		static_cast<uint32>(Axis) | (static_cast<uint32>(TrackCount - 1) << 1) | (bQuoteOnly ? Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY : 0u));
 }
 
-bool FTtdOpenTTDClient::RequestRail(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 Track, bool bRemove, uint8 RailType)
+bool FTtdOpenTTDClient::RequestRail(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 Track, bool bRemove, uint8 RailType, bool bQuoteOnly)
 {
 #if !PLATFORM_WINDOWS
 	return false;
@@ -2110,7 +2110,8 @@ bool FTtdOpenTTDClient::RequestRail(int32 StartX, int32 StartY, int32 EndX, int3
 	SharedState->request_y = StartY;
 	SharedState->request_width = static_cast<uint32>(EndX);
 	SharedState->request_height = static_cast<uint32>(EndY);
-	SharedState->request_argument = static_cast<uint32>(Track) | (static_cast<uint32>(RailType) << 8);
+	SharedState->request_argument = static_cast<uint32>(Track) | (static_cast<uint32>(RailType) << 8) |
+		(bQuoteOnly ? Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY : 0u);
 	SharedState->request_kind = static_cast<uint32>(bRemove
 		? Ttd3dBridge::RequestKind::RemoveRailLine
 		: Ttd3dBridge::RequestKind::BuildRailLine);
@@ -2127,9 +2128,9 @@ bool FTtdOpenTTDClient::RequestBuildSingleRoad(int32 X, int32 Y, uint8 Axis, uin
 	return RequestRoad(X, Y, X, Y, Axis, false, RoadType);
 }
 
-bool FTtdOpenTTDClient::RequestRemoveSingleRoad(int32 X, int32 Y, uint8 Axis)
+bool FTtdOpenTTDClient::RequestRemoveSingleRoad(int32 X, int32 Y, uint8 Axis, uint8 RoadType, bool bQuoteOnly)
 {
-	return RequestRoad(X, Y, X, Y, Axis, true);
+	return RequestRoad(X, Y, X, Y, Axis, true, RoadType, bQuoteOnly);
 }
 
 bool FTtdOpenTTDClient::RequestRoadLine(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 Axis, bool bRemove, uint8 RoadType, bool bQuoteOnly)
@@ -2370,7 +2371,7 @@ bool FTtdOpenTTDClient::RequestRoad(int32 StartX, int32 StartY, int32 EndX, int3
 	SharedState->request_width = static_cast<uint32>(EndX);
 	SharedState->request_height = static_cast<uint32>(EndY);
 	SharedState->request_argument = Axis | (static_cast<uint32>(RoadType) << 8) |
-		((bQuoteOnly && !bRemove) ? Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY : 0u);
+		(bQuoteOnly ? Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY : 0u);
 	SharedState->request_kind = static_cast<uint32>(bRemove
 		? Ttd3dBridge::RequestKind::RemoveSingleRoad
 		: Ttd3dBridge::RequestKind::BuildSingleRoad);
@@ -2402,7 +2403,7 @@ bool FTtdOpenTTDClient::RequestRailTrack(int32 X, int32 Y, uint8 Track, Ttd3dBri
 	SharedState->request_width = 0;
 	SharedState->request_height = 0;
 	SharedState->request_argument = static_cast<uint32>(Track) | (static_cast<uint32>(RailType) << 8) |
-		((bQuoteOnly && Kind == Ttd3dBridge::RequestKind::BuildSingleRail) ? Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY : 0u);
+		(bQuoteOnly ? Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY : 0u);
 	SharedState->request_kind = static_cast<uint32>(Kind);
 	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
 	OutstandingSequence = Sequence;

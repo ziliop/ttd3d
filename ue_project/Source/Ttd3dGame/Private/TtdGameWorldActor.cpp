@@ -3268,7 +3268,7 @@ bool ATtdGameWorldActor::RequestNativeRail(ttd3d::sim::TileCoord Tile, uint8 Tra
     }
     RailType = GetNativeRailTypeForBuild(RailType);
     const bool bSubmitted = PendingNativeActions.IsEmpty() && (bRemoveMode
-        ? NativeOpenTTDClient->RequestRemoveSingleRail(Tile.x, Tile.y, Track)
+        ? NativeOpenTTDClient->RequestRemoveSingleRail(Tile.x, Tile.y, Track, bQuoteOnly)
         : NativeOpenTTDClient->RequestBuildSingleRail(Tile.x, Tile.y, Track, RailType, bQuoteOnly));
     if (!bSubmitted)
     {
@@ -3276,7 +3276,7 @@ bool ATtdGameWorldActor::RequestNativeRail(ttd3d::sim::TileCoord Tile, uint8 Tra
                 [this, Tile, Track, bRemoveMode, RailType, bQuoteOnly]()
                 {
                     return NativeOpenTTDClient && (bRemoveMode
-                        ? NativeOpenTTDClient->RequestRemoveSingleRail(Tile.x, Tile.y, Track)
+                        ? NativeOpenTTDClient->RequestRemoveSingleRail(Tile.x, Tile.y, Track, bQuoteOnly)
                         : NativeOpenTTDClient->RequestBuildSingleRail(Tile.x, Tile.y, Track, RailType, bQuoteOnly));
                 },
                 bQuoteOnly ? TEXT("Sent native rail quote request.") : bRemoveMode ? TEXT("Sent native rail removal request.") : TEXT("Sent native rail construction request."))) return true;
@@ -4625,18 +4625,21 @@ bool ATtdGameWorldActor::RequestNativeSetVehicleOrderRefit(uint32 VehicleId, uin
         TEXT("Sent native order refit request."), TEXT("OpenTTD is busy or rejected the order refit request."));
 }
 
-bool ATtdGameWorldActor::RequestNativeRailLine(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 Track, bool bRemoveMode, uint8 RailType)
+bool ATtdGameWorldActor::RequestNativeRailLine(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 Track, bool bRemoveMode, uint8 RailType, bool bQuoteOnly)
 {
     if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient) return false;
     RailType = GetNativeRailTypeForBuild(RailType);
-    if (!PendingNativeActions.IsEmpty() || !NativeOpenTTDClient->RequestRailLine(Start.x, Start.y, End.x, End.y, Track, bRemoveMode, RailType))
+    const TCHAR* ToastText = bQuoteOnly
+        ? (bRemoveMode ? TEXT("Sent native rail removal quote request.") : TEXT("Sent native rail construction quote request."))
+        : (bRemoveMode ? TEXT("Sent native rail removal drag request.") : TEXT("Sent native rail construction drag request."));
+    if (!PendingNativeActions.IsEmpty() || !NativeOpenTTDClient->RequestRailLine(Start.x, Start.y, End.x, End.y, Track, bRemoveMode, RailType, bQuoteOnly))
     {
-        if (QueueNativeAction([this, Start, End, Track, bRemoveMode, RailType]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestRailLine(Start.x, Start.y, End.x, End.y, Track, bRemoveMode, RailType); },
-                bRemoveMode ? TEXT("Sent native rail removal drag request.") : TEXT("Sent native rail construction drag request."))) return true;
+        if (QueueNativeAction([this, Start, End, Track, bRemoveMode, RailType, bQuoteOnly]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestRailLine(Start.x, Start.y, End.x, End.y, Track, bRemoveMode, RailType, bQuoteOnly); },
+                ToastText)) return true;
         SetToast(TEXT("OpenTTD is processing another request; try the rail drag again shortly."));
         return false;
     }
-    SetToast(bRemoveMode ? TEXT("Sent native rail removal drag request.") : TEXT("Sent native rail construction drag request."));
+    SetToast(ToastText);
     return true;
 }
 
@@ -4835,11 +4838,11 @@ uint32 ATtdGameWorldActor::GetNativeOpenTTDServerEpoch() const
 
 bool ATtdGameWorldActor::RequestNativeRailWaypoint(ttd3d::sim::TileCoord Tile, uint8 Axis, uint8 TrackCount, bool bRemoveMode, bool bQuoteOnly)
 {
-    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || Axis > 1 || TrackCount == 0 || TrackCount > 64 || (bRemoveMode && bQuoteOnly)) return false;
+    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || Axis > 1 || TrackCount == 0 || TrackCount > 64) return false;
     auto Submit = [this, Tile, Axis, TrackCount, bRemoveMode, bQuoteOnly]()
     {
         return NativeOpenTTDClient && (bRemoveMode
-            ? NativeOpenTTDClient->RequestRemoveRailWaypoint(Tile.x, Tile.y, Axis, TrackCount)
+            ? NativeOpenTTDClient->RequestRemoveRailWaypoint(Tile.x, Tile.y, Axis, TrackCount, bQuoteOnly)
             : NativeOpenTTDClient->RequestBuildRailWaypoint(Tile.x, Tile.y, Axis, TrackCount, bQuoteOnly));
     };
     const TCHAR* Action = bRemoveMode ? TEXT("removal") : (bQuoteOnly ? TEXT("cost quote") : TEXT("construction"));

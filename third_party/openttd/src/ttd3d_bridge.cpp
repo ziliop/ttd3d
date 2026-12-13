@@ -1305,7 +1305,7 @@ void ProcessSingleRailCommand(int32_t sequence, bool remove) noexcept
 		const CommandCost estimate = remove
 			? Command<Commands::RemoveRail>::Do(DoCommandFlag::QueryCost, tile, rail_track)
 			: Command<Commands::BuildRail>::Do(DoCommandFlag::QueryCost, tile, rail_type, rail_track, false);
-		if (quote_only && !remove) {
+		if (quote_only) {
 			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
 			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
 			if (estimate.Failed()) {
@@ -1335,6 +1335,7 @@ void ProcessRailLineCommand(int32_t sequence, bool remove) noexcept
 	const int32_t end_y = static_cast<int32_t>(shared_state->request_height);
 	const uint32_t track_value = shared_state->request_argument & 0xFFu;
 	const uint32_t rail_type_value = (shared_state->request_argument >> 8) & 0xFFu;
+	const bool quote_only = (shared_state->request_argument & Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY) != 0;
 	shared_state->command_result = 0;
 	shared_state->command_cost = 0;
 	shared_state->command_error = INVALID_STRING_ID.base();
@@ -1356,6 +1357,17 @@ void ProcessRailLineCommand(int32_t sequence, bool remove) noexcept
 		CommandCost estimate = remove
 			? ExtractCommandCost(Command<Commands::RemoveRailLong>::Do(DoCommandFlag::QueryCost, end_tile, start_tile, track))
 			: Command<Commands::BuildRailLong>::Do(DoCommandFlag::QueryCost, end_tile, start_tile, RailType{static_cast<uint8_t>(rail_type_value)}, track, false, false);
+		if (quote_only) {
+			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
+			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
+			if (estimate.Failed()) {
+				shared_state->command_error = estimate.GetErrorMessage().base();
+				shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
+			}
+			SetCommandErrorText(estimate);
+			PublishCommandResponse(sequence);
+			return;
+		}
 		PostNativeCommand(sequence, estimate, [&](auto callback) {
 			return remove
 				? Command<Commands::RemoveRailLong>::Post(callback, end_tile, start_tile, track)
@@ -1577,7 +1589,7 @@ void ProcessRailStationCommand(int32_t sequence, bool remove) noexcept
 			? Command<Commands::RemoveFromRailStation>::Do(DoCommandFlag::QueryCost, geometry.start, geometry.end, false)
 			: Command<Commands::BuildRailStation>::Do(DoCommandFlag::QueryCost, geometry.start, RailType{geometry.rail_type}, geometry.axis,
 				geometry.track_count, geometry.length, STAT_CLASS_DFLT, 0, station_to_join, geometry.adjacent);
-		if (geometry.quote_only && !remove) {
+		if (geometry.quote_only) {
 			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
 			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
 			if (estimate.Failed()) { shared_state->command_error = estimate.GetErrorMessage().base(); shared_state->command_extra_error = estimate.GetExtraErrorMessage().base(); }
@@ -2359,8 +2371,20 @@ void ProcessRemoveRailWaypointCommand(int32_t sequence) noexcept
 		return;
 	}
 	const TileIndex end = TileXY(static_cast<uint32_t>(x) + width - 1, static_cast<uint32_t>(y) + height - 1);
+	const bool quote_only = (shared_state->request_argument & (Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY | 0x80u)) != 0;
 	const CommandCost estimate = Command<Commands::RemoveFromRailWaypoint>::Do(
 		DoCommandFlag::QueryCost, tile, end, true);
+	if (quote_only) {
+		shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
+		shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
+		if (estimate.Failed()) {
+			shared_state->command_error = estimate.GetErrorMessage().base();
+			shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
+		}
+		SetCommandErrorText(estimate);
+		PublishCommandResponse(sequence);
+		return;
+	}
 	PostNativeCommand(sequence, estimate, [&](auto callback) {
 		return Command<Commands::RemoveFromRailWaypoint>::Post(callback, tile, end, true);
 	});
@@ -2521,8 +2545,9 @@ void ProcessBuildRoadStopCommand(int32_t sequence) noexcept
 		const TileIndex tile = TileXY(static_cast<uint32_t>(x), static_cast<uint32_t>(y));
 		const RoadType road_type = static_cast<RoadType>(road_type_value);
 		const DiagDirection entrance = static_cast<DiagDirection>(direction);
+		const bool is_drive_through = ((packed & (1u << 3)) != 0) || RoadTypeIsTram(road_type);
 		const CommandCost estimate = Command<Commands::BuildRoadStop>::Do(
-			DoCommandFlag::QueryCost, tile, 1, 1, stop_type, false, entrance, road_type,
+			DoCommandFlag::QueryCost, tile, 1, 1, stop_type, is_drive_through, entrance, road_type,
 			ROADSTOP_CLASS_DFLT, 0, StationID::Invalid(), false);
 		if (quote_only) {
 			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
@@ -2531,7 +2556,7 @@ void ProcessBuildRoadStopCommand(int32_t sequence) noexcept
 			SetCommandErrorText(estimate); PublishCommandResponse(sequence); return;
 		}
 		PostNativeCommand(sequence, estimate, [&](auto callback) {
-			return Command<Commands::BuildRoadStop>::Post(callback, tile, 1, 1, stop_type, false, entrance,
+			return Command<Commands::BuildRoadStop>::Post(callback, tile, 1, 1, stop_type, is_drive_through, entrance,
 				road_type, ROADSTOP_CLASS_DFLT, 0, StationID::Invalid(), false);
 		});
 		return;
@@ -4952,7 +4977,10 @@ void ProcessRemoveSingleRoadCommand(int32_t sequence) noexcept
 	const int32_t y = shared_state->request_y;
 	const int32_t end_x = static_cast<int32_t>(shared_state->request_width);
 	const int32_t end_y = static_cast<int32_t>(shared_state->request_height);
-	const uint32_t axis_value = shared_state->request_argument;
+	const uint32_t packed_argument = shared_state->request_argument;
+	const uint32_t axis_value = packed_argument & 0xFFu;
+	const uint32_t road_type_value = (packed_argument >> 8) & 0xFFu;
+	const bool quote_only = (packed_argument & Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY) != 0;
 	shared_state->command_result = 0;
 	shared_state->command_cost = 0;
 	shared_state->command_error = INVALID_STRING_ID.base();
@@ -4966,10 +4994,11 @@ void ProcessRemoveSingleRoadCommand(int32_t sequence) noexcept
 
 	if (Map::SizeX() != 0 && Map::SizeY() != 0 && x >= 0 && y >= 0 && end_x >= 0 && end_y >= 0 &&
 		static_cast<uint32_t>(x) < Map::SizeX() && static_cast<uint32_t>(y) < Map::SizeY() &&
-		static_cast<uint32_t>(end_x) < Map::SizeX() && static_cast<uint32_t>(end_y) < Map::SizeY() && axis_value < 2) {
+		static_cast<uint32_t>(end_x) < Map::SizeX() && static_cast<uint32_t>(end_y) < Map::SizeY() &&
+		axis_value < 2 && road_type_value < ROADTYPE_END) {
 		TileIndex start_tile = TileXY(static_cast<uint32_t>(x), static_cast<uint32_t>(y));
 		TileIndex end_tile = TileXY(static_cast<uint32_t>(end_x), static_cast<uint32_t>(end_y));
-		const RoadType road_type{0};
+		const RoadType road_type{static_cast<uint8_t>(road_type_value)};
 		const Axis axis = axis_value == 0 ? Axis::X : Axis::Y;
 		if ((axis == Axis::X && static_cast<uint32_t>(y) != static_cast<uint32_t>(end_y)) ||
 			(axis == Axis::Y && static_cast<uint32_t>(x) != static_cast<uint32_t>(end_x))) {
@@ -4978,6 +5007,17 @@ void ProcessRemoveSingleRoadCommand(int32_t sequence) noexcept
 			auto estimate_result = Command<Commands::RemoveRoadLong>::Do(
 				DoCommandFlag::QueryCost, end_tile, start_tile, road_type, axis, true, false);
 			const CommandCost &estimate = ExtractCommandCost(estimate_result);
+			if (quote_only) {
+				shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
+				shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
+				if (estimate.Failed()) {
+					shared_state->command_error = estimate.GetErrorMessage().base();
+					shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
+				}
+				SetCommandErrorText(estimate);
+				PublishCommandResponse(sequence);
+				return;
+			}
 			PostNativeCommand(sequence, estimate, [&](auto callback) {
 				return Command<Commands::RemoveRoadLong>::Post(
 					callback, end_tile, start_tile, road_type, axis, true, false);
