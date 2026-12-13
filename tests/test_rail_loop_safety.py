@@ -37,16 +37,6 @@ if sys.platform != "win32":
 
 rl = _load_harness()
 
-MOCK_PROVABLE_CAPABILITIES = rl.ProtocolCapabilities(
-    version=168,
-    supports_per_instance_mapping=False,
-    exposes_server_pid=True,
-    exposes_session_nonce=True,
-    exposes_verified_save_root=True,
-    supports_explicit_private_save_path=False,
-)
-
-
 @dataclass
 class FakeTile:
     x: int
@@ -105,9 +95,7 @@ class FakeSharedState:
     def __init__(
         self,
         *,
-        pid: int = 4242,
-        nonce: str = "test-nonce-1234",
-        save_root: str = "",
+        save_path: pathlib.Path | None = None,
         on_request=None,
     ):
         self._on_request = on_request
@@ -116,9 +104,7 @@ class FakeSharedState:
         self.version = rl.EXPECTED_VERSION
         self.server_epoch = 1
         self.map_generation = 1
-        self.server_pid = pid
-        self.session_nonce = nonce.encode("utf-8")
-        self.save_root = save_root.encode("utf-8")
+        self.save_path = save_path
 
         self.response_sequence = 0
         self.status = rl.STATUS_READY
@@ -225,6 +211,9 @@ class FakeSharedState:
             self.command_result = 1
             self.command_error = 0
         elif kind == rl.REQ_QUICK_SAVE:
+            if self.save_path is not None:
+                self.save_path.parent.mkdir(parents=True, exist_ok=True)
+                self.save_path.write_bytes(b"private fixture")
             self.saved_tiles_rail = {(t.x, t.y): t.rail_track_bits for t in self.tiles}
             self.status = rl.STATUS_COMMAND_COMPLETE
             self.command_result = 1
@@ -273,6 +262,7 @@ class FakeKernel32:
         self.released_mutexes: list[int] = []
         self.open_mapping_accesses: list[int] = []
         self._next_handle = 100
+        self.names: list[str] = []
 
     def get_last_error(self) -> int:
         return self.last_error
@@ -281,24 +271,29 @@ class FakeKernel32:
         self.last_error = value
 
     def CreateMutexW(self, _sa, _initial_owner, name: str) -> int:
+        self.names.append(name)
         self._next_handle += 1
-        if name == rl.SERVER_MUTEX_NAME and self.server_mutex_exists:
+        if name.startswith(rl.SERVER_MUTEX_NAME + ".Test.") and self.server_mutex_exists:
             self.last_error = rl.ERROR_ALREADY_EXISTS
         else:
             self.last_error = 0
         return self._next_handle
 
     def OpenMutexW(self, _access: int, _inherit: bool, name: str) -> int:
-        if name == rl.REQUEST_MUTEX_NAME and self.request_mutex_exists:
+        self.names.append(name)
+        if name.startswith(rl.REQUEST_MUTEX_NAME + ".Test.") and self.request_mutex_exists:
             self._next_handle += 1
             return self._next_handle
+        self.last_error = rl.ERROR_FILE_NOT_FOUND
         return 0
 
     def OpenFileMappingW(self, access: int, _inherit: bool, _name: str) -> int:
+        self.names.append(_name)
         self.open_mapping_accesses.append(access)
         if self.mapping_exists:
             self._next_handle += 1
             return self._next_handle
+        self.last_error = rl.ERROR_FILE_NOT_FOUND
         return 0
 
     def MapViewOfFile(self, _mapping, _access, _hi, _lo, _size) -> int:
@@ -372,114 +367,39 @@ class RailLoopSafetyTests(unittest.TestCase):
                         require_exists=True,
                     )
 
-    def test_protocol_168_refuses_live_mutation_and_reports_dependency(self) -> None:
-        with self.assertRaises(rl.ProtocolOwnershipError) as ctx:
-            rl.require_provable_live_mutation_protocol(rl.PROTOCOL_168_CAPABILITIES)
-        msg = str(ctx.exception)
-        self.assertIn("v168", msg)
-        self.assertIn("server_pid", msg)
-        self.assertIn("session_nonce", msg)
-        self.assertIn("save_root", msg)
-        self.assertIn("ttd3d_quick.sav", msg)
-
-        # Partial capabilities must also be refused
-        only_ownership = rl.ProtocolCapabilities(
-            version=169,
-            supports_per_instance_mapping=True,
-            exposes_server_pid=True,
-            exposes_session_nonce=True,
-            exposes_verified_save_root=False,
-            supports_explicit_private_save_path=False,
-        )
-        with self.assertRaises(rl.ProtocolOwnershipError):
-            rl.require_provable_live_mutation_protocol(only_ownership)
-
-        only_save = rl.ProtocolCapabilities(
-            version=169,
-            supports_per_instance_mapping=False,
-            exposes_server_pid=True,
-            exposes_session_nonce=False,
-            exposes_verified_save_root=True,
-            supports_explicit_private_save_path=True,
-        )
-        with self.assertRaises(rl.ProtocolOwnershipError):
-            rl.require_provable_live_mutation_protocol(only_save)
-
-    def test_main_refuses_protocol_168_without_launching_or_touching_bridge(self) -> None:
-        stderr_buf = io.StringIO()
-        with (
-            mock.patch.object(rl, "validate_executable_path", return_value=rl.FIXED_OPENTTD_EXE),
-            mock.patch.object(rl.subprocess, "Popen", side_effect=AssertionError("Popen must not run")),
-            mock.patch.object(rl, "probe_no_existing_bridge", side_effect=AssertionError("probe must not run")),
-            mock.patch("sys.stderr", stderr_buf),
-        ):
-            rc = rl.main([str(rl.FIXED_OPENTTD_EXE)])
-        self.assertEqual(rc, 3)
-        self.assertIn("REFUSED:", stderr_buf.getvalue())
-        self.assertIn("server_pid", stderr_buf.getvalue())
-
     def test_probe_refuses_existing_server_mutex_mapping_or_request_mutex(self) -> None:
+        mapping, request, server = rl.private_names("a" * 32)
+        names = dict(mapping_name=mapping, request_mutex_name=request, server_mutex_name=server)
         # 1. Existing server mutex
         k1 = FakeKernel32(server_mutex_exists=True)
         with self.assertRaises(rl.RailLoopSafetyError):
-            rl.probe_no_existing_bridge(k1, get_last_error=k1.get_last_error, set_last_error=k1.set_last_error)
+            rl.probe_no_existing_bridge(k1, get_last_error=k1.get_last_error, set_last_error=k1.set_last_error, **names)
         self.assertEqual(len(k1.closed_handles), 1)
 
         # 2. Existing mapping (must be probed read-only)
         k2 = FakeKernel32(mapping_exists_initially=True)
         with self.assertRaises(rl.RailLoopSafetyError):
-            rl.probe_no_existing_bridge(k2, get_last_error=k2.get_last_error, set_last_error=k2.set_last_error)
+            rl.probe_no_existing_bridge(k2, get_last_error=k2.get_last_error, set_last_error=k2.set_last_error, **names)
         self.assertEqual(k2.open_mapping_accesses, [rl.FILE_MAP_READ])
         self.assertEqual(len(k2.closed_handles), 2)
 
         # 3. Existing request mutex
         k3 = FakeKernel32(request_mutex_exists=True)
         with self.assertRaises(rl.RailLoopSafetyError):
-            rl.probe_no_existing_bridge(k3, get_last_error=k3.get_last_error, set_last_error=k3.set_last_error)
+            rl.probe_no_existing_bridge(k3, get_last_error=k3.get_last_error, set_last_error=k3.set_last_error, **names)
         self.assertEqual(len(k3.closed_handles), 2)
 
         # 4. Clean system passes
         k4 = FakeKernel32()
-        rl.probe_no_existing_bridge(k4, get_last_error=k4.get_last_error, set_last_error=k4.set_last_error)
+        rl.probe_no_existing_bridge(k4, get_last_error=k4.get_last_error, set_last_error=k4.set_last_error, **names)
         self.assertEqual(k4.open_mapping_accesses, [rl.FILE_MAP_READ])
         self.assertEqual(len(k4.closed_handles), 1)
 
-    def test_validate_exclusive_ownership_and_save_path(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            root = pathlib.Path(td)
-            valid_save = root / "save"
-            state = FakeSharedState(pid=4242, nonce="abc", save_root=str(valid_save))
-            rl.validate_exclusive_ownership_and_save_path(
-                state, expected_pid=4242, expected_nonce="abc", private_root=root
-            )
-
-            # Wrong PID
-            with self.assertRaises(rl.ProtocolOwnershipError):
-                rl.validate_exclusive_ownership_and_save_path(
-                    state, expected_pid=9999, expected_nonce="abc", private_root=root
-                )
-
-            # Wrong nonce
-            with self.assertRaises(rl.ProtocolOwnershipError):
-                rl.validate_exclusive_ownership_and_save_path(
-                    state, expected_pid=4242, expected_nonce="wrong", private_root=root
-                )
-
-            # Save root escaping private temp root
-            escaped = FakeSharedState(
-                pid=4242, nonce="abc", save_root=str(root.parent / "other_save")
-            )
-            with self.assertRaises(rl.ProtocolOwnershipError):
-                rl.validate_exclusive_ownership_and_save_path(
-                    escaped, expected_pid=4242, expected_nonce="abc", private_root=root
-                )
-
-            # Relative save root
-            rel = FakeSharedState(pid=4242, nonce="abc", save_root="save")
-            with self.assertRaises(rl.ProtocolOwnershipError):
-                rl.validate_exclusive_ownership_and_save_path(
-                    rel, expected_pid=4242, expected_nonce="abc", private_root=root
-                )
+    def test_token_validation(self) -> None:
+        for token in ("", "a" * 31, "A" * 32, "g" * 32, "a" * 33):
+            with self.assertRaises(rl.RailLoopSafetyError):
+                rl.private_names(token)
+        self.assertEqual(rl.private_names("a" * 32), tuple(n + ".Test." + "a" * 32 for n in (rl.MAPPING_NAME, rl.REQUEST_MUTEX_NAME, rl.SERVER_MUTEX_NAME)))
 
     def test_full_offline_mock_rail_loop_happy_path(self) -> None:
         kernel = FakeKernel32()
@@ -488,31 +408,32 @@ class RailLoopSafetyTests(unittest.TestCase):
         logs: list[str] = []
         captured_cfg: dict[str, str] = {}
 
-        def fake_popen(cmd, **_kwargs):
+        def fake_popen(cmd, **kwargs):
             cfg_path = pathlib.Path(cmd[cmd.index("-c") + 1])
             captured_cfg["text"] = cfg_path.read_text(encoding="utf-8")
+            self.assertTrue(cfg_path.is_absolute())
+            self.assertEqual(cfg_path.name, "ttd3d-" + "a" * 32 + ".cfg")
+            self.assertEqual(kwargs["env"]["TTD3D_BRIDGE_INSTANCE"], "a" * 32)
             kernel.mapping_exists = True
-            state_holder["state"] = FakeSharedState(
-                pid=proc.pid,
-                nonce="fixed-test-nonce",
-                save_root=str(cfg_path.parent / "save"),
-            )
+            kernel.request_mutex_exists = True
+            state_holder["state"] = FakeSharedState(save_path=cfg_path.parent / "save" / "ttd3d_quick.sav")
             return proc
 
         rc = rl.run_live_rail_loop(
             rl.FIXED_OPENTTD_EXE,
             require_exe_exists=False,
-            capabilities=MOCK_PROVABLE_CAPABILITIES,
             kernel32=kernel,
             get_last_error=kernel.get_last_error,
             set_last_error=kernel.set_last_error,
             popen_factory=fake_popen,
             view_to_state=lambda _v: state_holder["state"],
-            session_nonce_factory=lambda: "fixed-test-nonce",
+            token_factory=lambda: "a" * 32,
             sleep=lambda _s: None,
             log=logs.append,
         )
         self.assertEqual(rc, 0)
+        self.assertTrue(kernel.names)
+        self.assertTrue(all(name.endswith(".Test." + "a" * 32) for name in kernel.names))
         self.assertEqual(proc.returncode, 0)
         self.assertFalse(proc.terminated)
         self.assertIn("autosave = off", captured_cfg["text"])
@@ -567,7 +488,7 @@ class RailLoopSafetyTests(unittest.TestCase):
         state4 = FakeSharedState(on_request=cash_drift_on_reject)
         client4 = rl.BridgeClient(state4, FakeKernel32(), 55, FakeProc(), expected_epoch=1, sleep=lambda _s: None)
         with self.assertRaises(rl.BridgeResponseError) as ctx:
-            rl.execute_rail_loop(client4, sleep=lambda _s: None, log=lambda _m: None)
+            rl.execute_rail_loop(client4, private_save=pathlib.Path("unused"), sleep=lambda _s: None, log=lambda _m: None)
         self.assertIn("drifted cash", str(ctx.exception))
 
         # 5. QuickLoad failing to restore track bits raises explicit error
@@ -581,11 +502,57 @@ class RailLoopSafetyTests(unittest.TestCase):
                 return True
             return False
 
-        state5 = FakeSharedState(on_request=no_restore)
+        temp_save = tempfile.TemporaryDirectory()
+        self.addCleanup(temp_save.cleanup)
+        state5 = FakeSharedState(on_request=no_restore, save_path=pathlib.Path(temp_save.name) / "save" / "ttd3d_quick.sav")
         client5 = rl.BridgeClient(state5, FakeKernel32(), 55, FakeProc(), expected_epoch=1, sleep=lambda _s: None)
         with self.assertRaises(rl.BridgeResponseError) as ctx5:
-            rl.execute_rail_loop(client5, sleep=lambda _s: None, log=lambda _m: None)
+            rl.execute_rail_loop(client5, private_save=state5.save_path, sleep=lambda _s: None, log=lambda _m: None)
         self.assertIn("did not restore rail_track_bits", str(ctx5.exception))
+
+    def test_noop_removal_cannot_pass_restoration_check(self):
+        def ignore_removal(st, seq):
+            if st.request_kind != rl.REQ_REMOVE_SINGLE_RAIL:
+                return False
+            st.status = rl.STATUS_COMMAND_COMPLETE
+            st.command_result = 1
+            st.response_sequence = seq
+            return True
+
+        with tempfile.TemporaryDirectory() as td:
+            save = pathlib.Path(td) / "save" / "ttd3d_quick.sav"
+            state = FakeSharedState(on_request=ignore_removal, save_path=save)
+            client = rl.BridgeClient(state, FakeKernel32(), 55, FakeProc(), expected_epoch=1, sleep=lambda _s: None)
+            with self.assertRaisesRegex(rl.BridgeResponseError, "removed rail tile"):
+                rl.execute_rail_loop(client, private_save=save, sleep=lambda _s: None, log=lambda _m: None)
+            self.assertNotIn(rl.REQ_QUICK_LOAD, state.requests_seen)
+
+    def test_missing_or_preexisting_save_blocks_quickload(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            save = pathlib.Path(td) / "save" / "ttd3d_quick.sav"
+            state = FakeSharedState()
+            client = rl.BridgeClient(state, FakeKernel32(), 55, FakeProc(), expected_epoch=1, sleep=lambda _s: None)
+            with self.assertRaises(rl.RailLoopSafetyError):
+                rl.execute_rail_loop(client, private_save=save, sleep=lambda _s: None, log=lambda _m: None)
+            self.assertNotIn(rl.REQ_QUICK_LOAD, state.requests_seen)
+            save.parent.mkdir()
+            save.write_bytes(b"old")
+            state2 = FakeSharedState()
+            client2 = rl.BridgeClient(state2, FakeKernel32(), 55, FakeProc(), expected_epoch=1, sleep=lambda _s: None)
+            with self.assertRaises(rl.RailLoopSafetyError):
+                rl.execute_rail_loop(client2, private_save=save, sleep=lambda _s: None, log=lambda _m: None)
+            self.assertNotIn(rl.REQ_QUICK_SAVE, state2.requests_seen)
+
+    def test_probe_failure_is_not_treated_as_absence(self) -> None:
+        kernel = FakeKernel32()
+        def denied(*args):
+            kernel.last_error = 5
+            return 0
+        kernel.OpenFileMappingW = denied
+        mapping, request, server = rl.private_names("a" * 32)
+        with self.assertRaises(rl.RailLoopSafetyError):
+            rl.probe_no_existing_bridge(kernel, get_last_error=kernel.get_last_error, set_last_error=kernel.set_last_error,
+                mapping_name=mapping, request_mutex_name=request, server_mutex_name=server)
 
     def test_confirmed_quit_and_exit_validation(self) -> None:
         # 1. Non-zero exit code after ConfirmedQuit rejected
@@ -643,13 +610,13 @@ except mod.RailLoopSafetyError:
 else:
     raise SystemExit("validate_executable_path did not fail under -O")
 
-# 2. Protocol 168 refusal enforced under -O
+# 2. Token validation enforced under -O
 try:
-    mod.require_provable_live_mutation_protocol(mod.PROTOCOL_168_CAPABILITIES)
-except mod.ProtocolOwnershipError:
+    mod.private_names("invalid")
+except mod.RailLoopSafetyError:
     pass
 else:
-    raise SystemExit("require_provable_live_mutation_protocol did not fail under -O")
+    raise SystemExit("invalid token accepted under -O")
 
 # 3. Header validation enforced under -O
 class BadState:

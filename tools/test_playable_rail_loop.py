@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import ctypes
 import os
 import pathlib
+import re
 import secrets
 import subprocess
 import sys
@@ -28,6 +28,7 @@ SYNCHRONIZE = 0x00100000
 WAIT_OBJECT_0 = 0x00000000
 WAIT_ABANDONED = 0x00000080
 ERROR_ALREADY_EXISTS = 183
+ERROR_FILE_NOT_FOUND = 2
 
 # Bridge RequestKind values (src/ttd3d_bridge_protocol.h).
 REQ_REGION_SNAPSHOT = 1
@@ -70,62 +71,11 @@ class BridgeResponseError(RailLoopError):
     """Raised when a bridge response or process exit status is invalid."""
 
 
-@dataclass(frozen=True)
-class ProtocolCapabilities:
-    """Safety capabilities required to prove exclusive ownership and private save isolation."""
-
-    version: int
-    supports_per_instance_mapping: bool
-    exposes_server_pid: bool
-    exposes_session_nonce: bool
-    exposes_verified_save_root: bool
-    supports_explicit_private_save_path: bool
-
-
-# Audited against src/ttd3d_bridge_protocol.h (VERSION = 168) and
-# tools/patches/openttd-16.0-RC2-ttd3d.patch (ttd3d_bridge.cpp):
-# - Mapping and mutex names are fixed session-global constants with no per-instance namespace.
-# - SharedState exposes neither server_pid nor a launch session_nonce/token (server_epoch is not PID-bound).
-# - QuickSave/QuickLoad hardcode "ttd3d_quick.sav" in Subdirectory::Save without accepting a private path
-#   or reporting the resolved save root in SharedState; SaveNamed rejects path separators.
-PROTOCOL_168_CAPABILITIES = ProtocolCapabilities(
-    version=EXPECTED_VERSION,
-    supports_per_instance_mapping=False,
-    exposes_server_pid=False,
-    exposes_session_nonce=False,
-    exposes_verified_save_root=False,
-    supports_explicit_private_save_path=False,
-)
-
-
-def require_provable_live_mutation_protocol(
-    capabilities: ProtocolCapabilities = PROTOCOL_168_CAPABILITIES,
-) -> None:
-    """Refuse live mutation when the bridge protocol cannot prove ownership and private save paths."""
-    missing: list[str] = []
-    can_prove_ownership = capabilities.supports_per_instance_mapping or (
-        capabilities.exposes_server_pid and capabilities.exposes_session_nonce
-    )
-    if not can_prove_ownership:
-        missing.append(
-            "exclusive ownership proof (requires per-instance bridge mapping namespace or "
-            "SharedState.server_pid + SharedState.session_nonce verified against the spawned child)"
-        )
-    can_prove_private_save = (
-        capabilities.exposes_verified_save_root or capabilities.supports_explicit_private_save_path
-    )
-    if not can_prove_private_save:
-        missing.append(
-            "private save path proof (requires SharedState.save_root bound to the private temp dir "
-            "or QuickSave/SaveNamed accepting and echoing an explicit private save path)"
-        )
-    if missing:
-        raise ProtocolOwnershipError(
-            f"Refusing live mutation on native bridge protocol v{capabilities.version}: "
-            f"unprovable safety invariants. Missing bridge/protocol dependency: {'; '.join(missing)}. "
-            "Protocol 168 hardcodes session-global mapping/mutex names, omits server_pid/session_nonce "
-            "from SharedState, and hardcodes QuickSave to Subdirectory::Save/ttd3d_quick.sav."
-        )
+def private_names(token: str) -> tuple[str, str, str]:
+    if not isinstance(token, str) or re.fullmatch(r"[0-9a-f]{32}", token) is None:
+        raise RailLoopSafetyError("Instance token must be exactly 32 lowercase hexadecimal characters")
+    suffix = ".Test." + token
+    return MAPPING_NAME + suffix, REQUEST_MUTEX_NAME + suffix, SERVER_MUTEX_NAME + suffix
 
 
 def _norm_windows_path(path: pathlib.Path) -> str:
@@ -204,9 +154,9 @@ def probe_no_existing_bridge(
     *,
     get_last_error: Callable[[], int] = lambda: ctypes.get_last_error(),
     set_last_error: Callable[[int], None] = lambda value: ctypes.set_last_error(value),
-    mapping_name: str = MAPPING_NAME,
-    server_mutex_name: str = SERVER_MUTEX_NAME,
-    request_mutex_name: str = REQUEST_MUTEX_NAME,
+    mapping_name: str,
+    server_mutex_name: str,
+    request_mutex_name: str,
 ) -> None:
     """Refuse to proceed if any TTD3D bridge mutex or shared memory mapping already exists."""
     set_last_error(0)
@@ -225,7 +175,9 @@ def probe_no_existing_bridge(
     finally:
         kernel32.CloseHandle(server_mutex)
 
+    set_last_error(0)
     existing_mapping = kernel32.OpenFileMappingW(FILE_MAP_READ, False, mapping_name)
+    mapping_error = get_last_error()
     if existing_mapping:
         kernel32.CloseHandle(existing_mapping)
         raise RailLoopSafetyError(
@@ -233,24 +185,20 @@ def probe_no_existing_bridge(
             "refusing to write into an existing or unowned mapping"
         )
 
+    if mapping_error != ERROR_FILE_NOT_FOUND:
+        raise RailLoopSafetyError(f"Cannot establish mapping absence (Win32 error {mapping_error})")
+
+    set_last_error(0)
     existing_req_mutex = kernel32.OpenMutexW(SYNCHRONIZE, False, request_mutex_name)
+    request_error = get_last_error()
     if existing_req_mutex:
         kernel32.CloseHandle(existing_req_mutex)
         raise RailLoopSafetyError(
             f"Existing request mutex {request_mutex_name!r} detected; "
             "refusing to share an existing or unowned bridge session"
         )
-
-
-def _decode_c_text(value: Any) -> str:
-    if isinstance(value, str):
-        return value.split("\x00", 1)[0]
-    if isinstance(value, (bytes, bytearray)):
-        return bytes(value).split(b"\x00", 1)[0].decode("utf-8", errors="strict")
-    try:
-        return bytes(value).split(b"\x00", 1)[0].decode("utf-8", errors="strict")
-    except (TypeError, ValueError) as exc:
-        raise ProtocolOwnershipError(f"Bridge text field could not be decoded: {exc}") from exc
+    if request_error != ERROR_FILE_NOT_FOUND:
+        raise RailLoopSafetyError(f"Cannot establish request mutex absence (Win32 error {request_error})")
 
 
 def validate_bridge_header(
@@ -276,54 +224,6 @@ def validate_bridge_header(
             f"Bridge published invalid map_generation={int(state.map_generation)}"
         )
     return epoch
-
-
-def validate_exclusive_ownership_and_save_path(
-    state: Any,
-    *,
-    expected_pid: int,
-    expected_nonce: str,
-    private_root: pathlib.Path,
-) -> None:
-    """Verify server PID, launch session nonce, and private save root before any mutation."""
-    if not hasattr(state, "server_pid"):
-        raise ProtocolOwnershipError("Bridge state does not expose server_pid for ownership proof")
-    actual_pid = int(state.server_pid)
-    if actual_pid != expected_pid:
-        raise ProtocolOwnershipError(
-            f"Bridge mapping is owned by unexpected PID {actual_pid}, expected child PID {expected_pid}"
-        )
-
-    if not hasattr(state, "session_nonce"):
-        raise ProtocolOwnershipError(
-            "Bridge state does not expose session_nonce for ownership proof"
-        )
-    actual_nonce = _decode_c_text(state.session_nonce)
-    if not actual_nonce or actual_nonce != expected_nonce:
-        raise ProtocolOwnershipError(
-            "Bridge mapping session_nonce does not match launched test instance"
-        )
-
-    if not hasattr(state, "save_root"):
-        raise ProtocolOwnershipError(
-            "Bridge state does not expose save_root to prove private save path isolation"
-        )
-    raw_save_root = _decode_c_text(state.save_root).strip()
-    if not raw_save_root:
-        raise ProtocolOwnershipError("Bridge reported empty save_root")
-
-    save_path = pathlib.Path(raw_save_root)
-    if not save_path.is_absolute():
-        raise ProtocolOwnershipError(f"Bridge save_root must be absolute, got {raw_save_root!r}")
-
-    resolved_root = private_root.resolve(strict=False)
-    resolved_save = save_path.resolve(strict=False)
-    try:
-        resolved_save.relative_to(resolved_root)
-    except ValueError as exc:
-        raise ProtocolOwnershipError(
-            f"Bridge save_root {str(resolved_save)!r} escapes private temp root {str(resolved_root)!r}"
-        ) from exc
 
 
 def find_flat_clear_origin(tiles: Any, count: int, width: int = 8, height: int = 3) -> tuple[int, int]:
@@ -519,6 +419,7 @@ class BridgeClient:
 def execute_rail_loop(
     client: BridgeClient,
     *,
+    private_save: pathlib.Path,
     quickload_timeout_s: float = 10.0,
     exit_timeout_s: float = 10.0,
     clock: Callable[[], float] = time.monotonic,
@@ -613,9 +514,20 @@ def execute_rail_loop(
     log(f"PASS: Bought train_id={train_id}, inserted order for station_id={station_id}, started train")
 
     # 5. QuickSave -> mutate track -> QuickLoad -> verify restoration
+    if private_save.exists():
+        raise RailLoopSafetyError(f"Private quick save already exists: {private_save}")
     client.command(REQ_QUICK_SAVE, "QuickSave", arg=0)
+    if not private_save.is_file() or private_save.is_symlink():
+        raise RailLoopSafetyError(f"Fresh private quick save missing: {private_save}")
     saved_gen = int(state.map_generation)
     client.command(REQ_REMOVE_SINGLE_RAIL, "RemoveSingleRail", arg=0, x=ox + 1, y=oy + 1)
+    client.request(REQ_REGION_SNAPSHOT, expected_status=STATUS_READY, w=128, h=128)
+    removed = [state.tiles[i] for i in range(int(state.tile_count))
+               if (state.tiles[i].x, state.tiles[i].y) == (ox + 1, oy + 1)]
+    if len(removed) != 1 or int(removed[0].rail_track_bits) != 0:
+        raise BridgeResponseError("Expected a removed rail tile before QuickLoad")
+    if client.proc.poll() is not None or not private_save.is_file() or private_save.is_symlink():
+        raise RailLoopSafetyError("Child exited or private quick save disappeared before QuickLoad")
     client.command(REQ_QUICK_LOAD, "QuickLoad", arg=0)
     gen_deadline = clock() + quickload_timeout_s
     while int(state.map_generation) == saved_gen and clock() < gen_deadline:
@@ -649,8 +561,13 @@ def execute_rail_loop(
     )
 
     # 6. ConfirmedQuit and clean exit validation
+    client.request(REQ_FLEET_SNAPSHOT, expected_status=STATUS_FLEET_READY)
+    if not any(int(state.vehicles[i].vehicle_type) == 0 and int(state.vehicles[i].id) == train_id
+               for i in range(int(state.vehicle_count))):
+        raise BridgeResponseError("Purchased train absent after QuickLoad")
+    log(f"PASS: Restored train_id={train_id}")
     client.confirmed_quit_and_wait(exit_timeout_s=exit_timeout_s)
-    log("PASS: Gate 2 playable rail loop completed and exited cleanly")
+    log("PASS: Rail command smoke completed and exited cleanly")
 
 
 def _load_shared_state_type() -> type:
@@ -674,13 +591,12 @@ def run_live_rail_loop(
     *,
     expected_exe: pathlib.Path = FIXED_OPENTTD_EXE,
     require_exe_exists: bool = True,
-    capabilities: ProtocolCapabilities = PROTOCOL_168_CAPABILITIES,
     kernel32: Any | None = None,
     get_last_error: Callable[[], int] = lambda: ctypes.get_last_error(),
     set_last_error: Callable[[int], None] = lambda value: ctypes.set_last_error(value),
     popen_factory: Callable[..., Any] | None = None,
     view_to_state: Callable[[Any], Any] | None = None,
-    session_nonce_factory: Callable[[], str] | None = None,
+    token_factory: Callable[[], str] | None = None,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
     log: Callable[[str], None] = print,
@@ -689,29 +605,21 @@ def run_live_rail_loop(
     exe = validate_executable_path(
         exe_arg, expected_exe=expected_exe, require_exists=require_exe_exists
     )
-    # The injected protocol models a future handshake in offline tests only.
-    # A real launch must always satisfy the actual compiled protocol contract.
     if popen_factory is None:
-        require_provable_live_mutation_protocol(PROTOCOL_168_CAPABILITIES)
         popen_factory = subprocess.Popen
-    require_provable_live_mutation_protocol(capabilities)
-
     if kernel32 is None:
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     _configure_kernel32(kernel32)
+    token = secrets.token_hex(16) if token_factory is None else token_factory()
+    mapping_name, request_mutex_name, server_mutex_name = private_names(token)
+    probe_no_existing_bridge(kernel32, get_last_error=get_last_error, set_last_error=set_last_error,
+                             mapping_name=mapping_name, request_mutex_name=request_mutex_name,
+                             server_mutex_name=server_mutex_name)
 
-    probe_no_existing_bridge(
-        kernel32,
-        get_last_error=get_last_error,
-        set_last_error=set_last_error,
-    )
-
-    session_nonce = (
-        secrets.token_hex(16) if session_nonce_factory is None else session_nonce_factory()
-    )
     with tempfile.TemporaryDirectory(prefix="ttd3d_rail_loop_") as tmp:
-        tmp_path = pathlib.Path(tmp)
-        cfg = tmp_path / "openttd.cfg"
+        tmp_path = pathlib.Path(tmp).resolve()
+        cfg = tmp_path / f"ttd3d-{token}.cfg"
+        private_save = tmp_path / "save" / "ttd3d_quick.sav"
         cfg.write_text(
             "[graphicsset]\nname = OpenGFX2 Classic\nshortname = 6f676678\n"
             "\n[misc]\nsoundsset = NoSound\nmusicset = NoMusic\n"
@@ -728,6 +636,7 @@ def run_live_rail_loop(
             proc = popen_factory(
                 [str(exe), "-d", "3", "-x", "-c", str(cfg), "-g", "-G", str(13129393)],
                 cwd=str(exe.parent),
+                env={**os.environ, "TTD3D_BRIDGE_INSTANCE": token},
                 stdout=stdout,
                 stderr=stderr,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
@@ -736,20 +645,20 @@ def run_live_rail_loop(
             while mapping is None and clock() < deadline:
                 if proc.poll() is not None:
                     raise BridgeResponseError(f"OpenTTD exited early: {proc.returncode}")
-                mapping = kernel32.OpenFileMappingW(FILE_MAP_ALL_ACCESS, False, MAPPING_NAME)
+                mapping = kernel32.OpenFileMappingW(FILE_MAP_ALL_ACCESS, False, mapping_name)
                 if not mapping:
                     mapping = None
                     sleep(0.1)
             if mapping is None:
                 raise TimeoutError("Timed out waiting for shared memory mapping")
 
-            mutex = kernel32.CreateMutexW(None, False, REQUEST_MUTEX_NAME)
+            mutex = kernel32.OpenMutexW(SYNCHRONIZE | 0x0001, False, request_mutex_name)  # MUTEX_MODIFY_STATE
             if not mutex:
-                raise RailLoopSafetyError(f"Failed to open request mutex {REQUEST_MUTEX_NAME!r}")
+                raise RailLoopSafetyError(f"Failed to open request mutex {request_mutex_name!r}")
 
             view = kernel32.MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, 0)
             if not view:
-                raise RailLoopSafetyError(f"Failed to map view of {MAPPING_NAME!r}")
+                raise RailLoopSafetyError(f"Failed to map view of {mapping_name!r}")
 
             if view_to_state is None:
                 shared_state_cls = _load_shared_state_type()
@@ -768,13 +677,6 @@ def run_live_rail_loop(
                 sleep(0.01)
 
             epoch = validate_bridge_header(state)
-            validate_exclusive_ownership_and_save_path(
-                state,
-                expected_pid=int(proc.pid),
-                expected_nonce=session_nonce,
-                private_root=tmp_path,
-            )
-
             client = BridgeClient(
                 state,
                 kernel32,
@@ -784,7 +686,7 @@ def run_live_rail_loop(
                 clock=clock,
                 sleep=sleep,
             )
-            execute_rail_loop(client, clock=clock, sleep=sleep, log=log)
+            execute_rail_loop(client, private_save=private_save, clock=clock, sleep=sleep, log=log)
             return 0
         finally:
             if view:
