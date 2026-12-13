@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import hashlib
 import pathlib
 import re
 import subprocess
@@ -38,14 +39,13 @@ def run_checks(checks: list[CheckSpec]) -> dict:
     failed = 0
     for chk in checks:
         t0 = time.monotonic()
-        proc = subprocess.run(
-            chk.command,
-            cwd=str(chk.cwd),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
+        try:
+            proc = subprocess.run(
+                chk.command, cwd=str(chk.cwd), capture_output=True,
+                text=True, encoding="utf-8", errors="replace",
+            )
+        except OSError as exc:
+            proc = subprocess.CompletedProcess(chk.command, 127, "", str(exc))
         elapsed = round(time.monotonic() - t0, 3)
         ok = proc.returncode == 0
         if ok:
@@ -61,11 +61,24 @@ def run_checks(checks: list[CheckSpec]) -> dict:
             "stdout_tail": proc.stdout[-1000:],
             "stderr_tail": proc.stderr[-1000:],
         })
+    # #225 requires every tier on the same candidate. A successful
+    # selection (including all currently supported checks) is only a subset.
+    required = {
+        "verify_openttd_integration_patch", "test_verify_windows_package",
+        "grok_dispatch_node_tests", "portable_ctest_suite",
+        "bridge_smoke_dedicated", "bridge_smoke_singleplayer",
+        "editor_automation", "packaged_desktop", "visual_comparison",
+    }
+    missing = sorted(required.difference(chk.name for chk in checks))
     return {
         "passed": passed,
         "failed": failed,
         "total": len(checks),
-        "promotion_allowed": failed == 0 and len(checks) > 0,
+        "checks_passed": failed == 0 and bool(checks),
+        "missing_checks": missing,
+        # Check names and exit codes alone cannot attest package provenance.
+        "promotion_allowed": False,
+        "promotion_blockers": missing + ["integrated_candidate_evidence_required"],
         "results": results,
     }
 
@@ -100,7 +113,7 @@ def build_default_checks(
             checks.append(CheckSpec(
                 name="portable_ctest_suite",
                 tier="portable",
-                command=["ctest", "--test-dir", str(build_dir), "--output-on-failure"],
+                command=["ctest", "--test-dir", str(build_dir), "--output-on-failure", "--no-tests=error"],
                 cwd=root,
             ))
     if tier in ("native", "all") and openttd_exe is not None:
@@ -124,9 +137,11 @@ def main(argv: list[str] | None = None) -> int:
     root = pathlib.Path(__file__).resolve().parent.parent
     checks = build_default_checks(root, args.tier, args.build_dir, args.openttd_exe)
     summary = run_checks(checks)
+    header = root / "src" / "ttd3d_bridge_protocol.h"
     report = {
         "source_commit": read_git_head(root),
-        "bridge_protocol": read_protocol_version(root / "src" / "ttd3d_bridge_protocol.h"),
+        "bridge_protocol": read_protocol_version(header),
+        "protocol_sha256": hashlib.sha256(header.read_bytes()).hexdigest(),
         "tier": args.tier,
         **summary,
     }
@@ -138,7 +153,10 @@ def main(argv: list[str] | None = None) -> int:
         f"Regression tier={args.tier}: {report['passed']}/{report['total']} passed, "
         f"promotion_allowed={report['promotion_allowed']}"
     )
-    return 0 if report["promotion_allowed"] else 1
+    if report["missing_checks"]:
+        print("Outstanding checks: " + ", ".join(report["missing_checks"]))
+    # An explicit all run is a release check. Subsets report their own result.
+    return 0 if report["promotion_allowed" if args.tier == "all" else "checks_passed"] else 1
 
 
 if __name__ == "__main__":
