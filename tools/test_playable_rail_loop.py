@@ -16,12 +16,40 @@ from typing import Any, Callable
 
 FIXED_OPENTTD_EXE = pathlib.Path(r"D:\Projects\ttd3d\dist\Windows\OpenTTD\openttd.exe")
 
-# Protocol 168 constants mirrored from src/ttd3d_bridge_protocol.h (no import-time side effects).
-MAPPING_NAME = r"Local\TTD3D.OpenTTD.16.0-RC2.v168.VehicleService"
-REQUEST_MUTEX_NAME = r"Local\TTD3D.OpenTTD.16.0-RC2.v168.VehicleService.RequestMutex"
-SERVER_MUTEX_NAME = r"Local\TTD3D.OpenTTD.16.0-RC2.v168.VehicleService.ServerMutex"
+# Protocol constants read dynamically from src/ttd3d_bridge_protocol.h (no import-time side effects).
+_DEFAULT_MAPPING_NAME = r"Local\TTD3D.OpenTTD.16.0-RC2.v168.VehicleService"
+_DEFAULT_REQUEST_MUTEX_NAME = r"Local\TTD3D.OpenTTD.16.0-RC2.v168.VehicleService.RequestMutex"
+_DEFAULT_SERVER_MUTEX_NAME = r"Local\TTD3D.OpenTTD.16.0-RC2.v168.VehicleService.ServerMutex"
 EXPECTED_MAGIC = 0x33445454  # "TTD3"
-EXPECTED_VERSION = 168
+_DEFAULT_VERSION = 168
+
+
+def _load_protocol_constants() -> tuple[str, str, str, int]:
+    header = pathlib.Path(__file__).resolve().parents[1] / "src" / "ttd3d_bridge_protocol.h"
+    if not header.is_file():
+        return (
+            _DEFAULT_MAPPING_NAME,
+            _DEFAULT_REQUEST_MUTEX_NAME,
+            _DEFAULT_SERVER_MUTEX_NAME,
+            _DEFAULT_VERSION,
+        )
+    text = header.read_text(encoding="utf-8")
+
+    def _str(name: str, default: str) -> str:
+        m = re.search(rf'\b{name}\[\]\s*=\s*"([^"]+)"', text)
+        return m.group(1).replace("\\\\", "\\") if m else default
+
+    m_ver = re.search(r"\bVERSION\s*=\s*(\d+)\s*;", text)
+    version = int(m_ver.group(1)) if m_ver else _DEFAULT_VERSION
+    return (
+        _str("SHARED_MEMORY_NAME", _DEFAULT_MAPPING_NAME),
+        _str("REQUEST_MUTEX_NAME", _DEFAULT_REQUEST_MUTEX_NAME),
+        _str("SERVER_MUTEX_NAME", _DEFAULT_SERVER_MUTEX_NAME),
+        version,
+    )
+
+
+MAPPING_NAME, REQUEST_MUTEX_NAME, SERVER_MUTEX_NAME, EXPECTED_VERSION = _load_protocol_constants()
 
 FILE_MAP_READ = 0x0004
 FILE_MAP_ALL_ACCESS = 0xF001F
