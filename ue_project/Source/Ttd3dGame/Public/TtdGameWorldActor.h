@@ -500,6 +500,19 @@ public:
     bool RequestNativeTerraform(ttd3d::sim::TileCoord Tile, uint8 Slope, bool bRaise);
     bool RequestNativeLevelLand(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, bool bDiagonal);
     bool RequestNativeLoan(bool bBorrow, bool bMaximum);
+    bool RequestNativeRemoveRoadStop(ttd3d::sim::TileCoord Tile, uint8 Width, uint8 Height, bool bTruckStop, bool bRemoveRoad = false, bool bQuoteOnly = false);
+    bool RequestNativeBuildBuoy(ttd3d::sim::TileCoord Tile, bool bQuoteOnly = false);
+    bool RequestNativeBuildRoadWaypoint(ttd3d::sim::TileCoord Tile, uint8 Axis, uint8 Width = 1, uint8 Height = 1, uint32 JoinStationId = UINT32_MAX, bool bAdjacent = false, bool bQuoteOnly = false);
+    bool RequestNativeRemoveRoadWaypoint(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, bool bQuoteOnly = false);
+    bool RequestNativeRenameStation(uint32 StationId, const FString& Name);
+    bool RequestNativeRenameDepot(uint32 DepotId, const FString& Name);
+    bool RequestNativeCloneOrder(uint32 DestVehicleId, uint32 SourceVehicleId, uint8 CloneMode);
+    bool RequestNativeForceTrainProceed(uint32 VehicleId);
+    bool RequestNativeTurnRoadVehicle(uint32 VehicleId);
+    bool RequestNativeOpenCloseAirport(uint32 StationId);
+    bool RequestNativeMassStartStop(ttd3d::sim::TileCoord DepotTile, bool bStart, bool bVehicleListWindow, uint8 VehicleType);
+    bool RequestNativeDepotMassSell(ttd3d::sim::TileCoord DepotTile, uint8 VehicleType);
+    bool RequestNativeBuildObjectArea(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint16 ObjectType, uint8 View = 0, bool bDiagonal = false, bool bQuoteOnly = false);
     FString GetNativeTileDescription(ttd3d::sim::TileCoord Tile) const;
     uint32 GetNativeOpenTTDMapWidth() const { return NativeMapWidth; }
     uint32 GetNativeOpenTTDMapHeight() const { return NativeMapHeight; }

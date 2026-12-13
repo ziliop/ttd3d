@@ -459,6 +459,19 @@ public:
 	bool RequestSetAutoReplace(uint16 GroupId, uint16 FromEngine, uint16 ToEngine, bool bWhenOld);
 	bool RequestSetVehicleGroupFlag(uint16 GroupId, uint8 Flag, bool bValue, bool bRecursive = false);
 	bool RequestSetVehicleGroupParent(uint16 GroupId, uint16 ParentGroupId);
+	bool RequestRemoveRoadStop(int32 X, int32 Y, uint8 Width, uint8 Height, bool bTruckStop, bool bRemoveRoad = false, bool bQuoteOnly = false);
+	bool RequestBuildBuoy(int32 X, int32 Y, bool bQuoteOnly = false);
+	bool RequestBuildRoadWaypoint(int32 X, int32 Y, uint8 Axis, uint8 Width = 1, uint8 Height = 1, uint32 JoinStationId = UINT32_MAX, bool bAdjacent = false, bool bQuoteOnly = false);
+	bool RequestRemoveRoadWaypoint(int32 StartX, int32 StartY, int32 EndX, int32 EndY, bool bQuoteOnly = false);
+	bool RequestRenameStation(uint32 StationId, const FString& Name);
+	bool RequestRenameDepot(uint32 DepotId, const FString& Name);
+	bool RequestCloneOrder(uint32 DestVehicleId, uint32 SourceVehicleId, uint8 CloneMode);
+	bool RequestForceTrainProceed(uint32 VehicleId);
+	bool RequestTurnRoadVehicle(uint32 VehicleId);
+	bool RequestOpenCloseAirport(uint32 StationId);
+	bool RequestMassStartStop(int32 DepotX, int32 DepotY, bool bStart, bool bVehicleListWindow, uint8 VehicleType);
+	bool RequestDepotMassSell(int32 DepotX, int32 DepotY, uint8 VehicleType);
+	bool RequestBuildObjectArea(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint16 ObjectType, uint8 View = 0, bool bDiagonal = false, bool bQuoteOnly = false);
 
 	/** Copy a completed response into OutSnapshot. Returns false until it is ready. */
 	bool TryConsume(FTtdOpenTTDRegionSnapshot& OutSnapshot);

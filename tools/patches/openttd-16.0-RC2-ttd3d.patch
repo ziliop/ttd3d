@@ -1718,10 +1718,10 @@ index 2a2af7cd54f5b219e6de842fbda38df2e52a9b61..8de9eb1c93fd65a7ab228a6f57761564
  #endif /* STATION_GUI_H */
 diff --git a/src/ttd3d_bridge.cpp b/src/ttd3d_bridge.cpp
 new file mode 100644
-index 0000000..3552eb8
+index 0000000..21ee421
 --- /dev/null
 +++ b/src/ttd3d_bridge.cpp
-@@ -0,0 +1,7896 @@
+@@ -0,0 +1,8427 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -1794,6 +1794,9 @@ index 0000000..3552eb8
 +#include "road.h"
 +#include "road_func.h"
 +#include "roadveh.h"
++#include "roadveh_cmd.h"
++#include "depot_base.h"
++#include "depot_cmd.h"
 +#include "station_map.h"
 +#include "station_cmd.h"
 +#include "station_gui.h"
@@ -7907,6 +7910,482 @@ index 0000000..3552eb8
 +	OnCommandComplete(Commands::ChangeServiceInterval, result, INVALID_TILE);
 +}
 +
++void PublishQuoteOnlyResponse(int32_t sequence, const CommandCost &estimate) noexcept
++{
++	shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
++	shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
++	if (estimate.Failed()) {
++		shared_state->command_error = estimate.GetErrorMessage().base();
++		shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
++	}
++	SetCommandErrorText(estimate);
++	PublishCommandResponse(sequence);
++}
++
++void ProcessRemoveRoadStopCommand(int32_t sequence) noexcept
++{
++	const int32_t x = shared_state->request_x;
++	const int32_t y = shared_state->request_y;
++	const uint32_t width = shared_state->request_width == 0 ? 1u : shared_state->request_width;
++	const uint32_t height = shared_state->request_height == 0 ? 1u : shared_state->request_height;
++	const uint32_t packed = shared_state->request_argument;
++	const RoadStopType stop_type = (packed & 1u) != 0 ? RoadStopType::Truck : RoadStopType::Bus;
++	const bool remove_road = (packed & Ttd3dBridge::REQUEST_FLAG_REMOVE_ROAD) != 0;
++	const bool quote_only = (packed & Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY) != 0;
++	shared_state->command_result = 0;
++	shared_state->command_cost = 0;
++	shared_state->command_error = INVALID_STRING_ID.base();
++	shared_state->command_extra_error = INVALID_STRING_ID.base();
++	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
++	if (_networking && _network_dedicated) {
++		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
++		PublishCommandResponse(sequence);
++		return;
++	}
++	if (Map::SizeX() == 0 || Map::SizeY() == 0 || x < 0 || y < 0 ||
++		width > UINT8_MAX || height > UINT8_MAX ||
++		static_cast<uint64_t>(x) + width > Map::SizeX() ||
++		static_cast<uint64_t>(y) + height > Map::SizeY()) {
++		PublishCommandResponse(sequence);
++		return;
++	}
++	const TileIndex tile = TileXY(static_cast<uint32_t>(x), static_cast<uint32_t>(y));
++	const CommandCost estimate = Command<Commands::RemoveRoadStop>::Do(
++		DoCommandFlag::QueryCost, tile, static_cast<uint8_t>(width), static_cast<uint8_t>(height), stop_type, remove_road);
++	if (quote_only) {
++		PublishQuoteOnlyResponse(sequence, estimate);
++		return;
++	}
++	PostNativeCommand(sequence, estimate, [&](auto callback) {
++		return Command<Commands::RemoveRoadStop>::Post(
++			callback, tile, static_cast<uint8_t>(width), static_cast<uint8_t>(height), stop_type, remove_road);
++	});
++}
++
++void ProcessBuildBuoyCommand(int32_t sequence) noexcept
++{
++	const int32_t x = shared_state->request_x;
++	const int32_t y = shared_state->request_y;
++	const bool quote_only = (shared_state->request_argument & Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY) != 0;
++	shared_state->command_result = 0;
++	shared_state->command_cost = 0;
++	shared_state->command_error = INVALID_STRING_ID.base();
++	shared_state->command_extra_error = INVALID_STRING_ID.base();
++	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
++	if (_networking && _network_dedicated) {
++		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
++		PublishCommandResponse(sequence);
++		return;
++	}
++	if (Map::SizeX() == 0 || Map::SizeY() == 0 || x < 0 || y < 0 ||
++		static_cast<uint32_t>(x) >= Map::SizeX() || static_cast<uint32_t>(y) >= Map::SizeY()) {
++		PublishCommandResponse(sequence);
++		return;
++	}
++	const TileIndex tile = TileXY(static_cast<uint32_t>(x), static_cast<uint32_t>(y));
++	const CommandCost estimate = Command<Commands::BuildBuoy>::Do(DoCommandFlag::QueryCost, tile);
++	if (quote_only) {
++		PublishQuoteOnlyResponse(sequence, estimate);
++		return;
++	}
++	PostNativeCommand(sequence, estimate, [&](auto callback) {
++		return Command<Commands::BuildBuoy>::Post(callback, tile);
++	});
++}
++
++void ProcessBuildRoadWaypointCommand(int32_t sequence) noexcept
++{
++	const int32_t x = shared_state->request_x;
++	const int32_t y = shared_state->request_y;
++	const uint32_t width = shared_state->request_width == 0 ? 1u : shared_state->request_width;
++	const uint32_t height = shared_state->request_height == 0 ? 1u : shared_state->request_height;
++	const uint32_t packed = shared_state->request_argument;
++	const uint32_t axis_value = packed & 0xFFu;
++	const bool adjacent = (packed & Ttd3dBridge::REQUEST_FLAG_JOIN_ADJACENT) != 0;
++	const bool quote_only = (packed & Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY) != 0;
++	const uint32_t requested_station_id = shared_state->request_station_id;
++	shared_state->command_result = 0;
++	shared_state->command_cost = 0;
++	shared_state->command_error = INVALID_STRING_ID.base();
++	shared_state->command_extra_error = INVALID_STRING_ID.base();
++	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
++	if (_networking && _network_dedicated) {
++		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
++		PublishCommandResponse(sequence);
++		return;
++	}
++	if (Map::SizeX() == 0 || Map::SizeY() == 0 || x < 0 || y < 0 || axis_value >= 2 ||
++		width > UINT8_MAX || height > UINT8_MAX ||
++		static_cast<uint64_t>(x) + width > Map::SizeX() ||
++		static_cast<uint64_t>(y) + height > Map::SizeY()) {
++		PublishCommandResponse(sequence);
++		return;
++	}
++	const TileIndex tile = TileXY(static_cast<uint32_t>(x), static_cast<uint32_t>(y));
++	const Axis axis = axis_value == 0 ? Axis::X : Axis::Y;
++	const StationID join_id = requested_station_id == Ttd3dBridge::RAIL_STATION_JOIN_CREATE_NEW
++		? NEW_STATION
++		: (requested_station_id < UINT16_MAX ? StationID{static_cast<uint16_t>(requested_station_id)} : StationID::Invalid());
++	const CommandCost estimate = Command<Commands::BuildRoadWaypoint>::Do(
++		DoCommandFlag::QueryCost, tile, axis, static_cast<uint8_t>(width), static_cast<uint8_t>(height),
++		ROADSTOP_CLASS_WAYP, 0, join_id, adjacent);
++	if (quote_only) {
++		PublishQuoteOnlyResponse(sequence, estimate);
++		return;
++	}
++	PostNativeCommand(sequence, estimate, [&](auto callback) {
++		return Command<Commands::BuildRoadWaypoint>::Post(
++			callback, tile, axis, static_cast<uint8_t>(width), static_cast<uint8_t>(height),
++			ROADSTOP_CLASS_WAYP, 0, join_id, adjacent);
++	});
++}
++
++void ProcessRemoveRoadWaypointCommand(int32_t sequence) noexcept
++{
++	const int32_t start_x = shared_state->request_x;
++	const int32_t start_y = shared_state->request_y;
++	const int32_t end_x = static_cast<int32_t>(shared_state->request_width);
++	const int32_t end_y = static_cast<int32_t>(shared_state->request_height);
++	const bool quote_only = (shared_state->request_argument & Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY) != 0;
++	shared_state->command_result = 0;
++	shared_state->command_cost = 0;
++	shared_state->command_error = INVALID_STRING_ID.base();
++	shared_state->command_extra_error = INVALID_STRING_ID.base();
++	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
++	if (_networking && _network_dedicated) {
++		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
++		PublishCommandResponse(sequence);
++		return;
++	}
++	if (Map::SizeX() == 0 || Map::SizeY() == 0 || start_x < 0 || start_y < 0 || end_x < 0 || end_y < 0 ||
++		static_cast<uint32_t>(start_x) >= Map::SizeX() || static_cast<uint32_t>(start_y) >= Map::SizeY() ||
++		static_cast<uint32_t>(end_x) >= Map::SizeX() || static_cast<uint32_t>(end_y) >= Map::SizeY()) {
++		PublishCommandResponse(sequence);
++		return;
++	}
++	const TileIndex start = TileXY(static_cast<uint32_t>(start_x), static_cast<uint32_t>(start_y));
++	const TileIndex end = TileXY(static_cast<uint32_t>(end_x), static_cast<uint32_t>(end_y));
++	const CommandCost estimate = Command<Commands::RemoveFromRoadWaypoint>::Do(DoCommandFlag::QueryCost, start, end);
++	if (quote_only) {
++		PublishQuoteOnlyResponse(sequence, estimate);
++		return;
++	}
++	PostNativeCommand(sequence, estimate, [&](auto callback) {
++		return Command<Commands::RemoveFromRoadWaypoint>::Post(callback, start, end);
++	});
++}
++
++void ProcessRenameStationCommand(int32_t sequence) noexcept
++{
++	const int32_t station_value = shared_state->request_x;
++	const char *name_end = static_cast<const char *>(std::memchr(
++		shared_state->request_filename, '\0', sizeof(shared_state->request_filename)));
++	shared_state->command_result = 0;
++	shared_state->command_cost = 0;
++	shared_state->command_error = INVALID_STRING_ID.base();
++	shared_state->command_extra_error = INVALID_STRING_ID.base();
++	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
++	if (_networking && _network_dedicated) {
++		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
++		PublishCommandResponse(sequence);
++		return;
++	}
++	if (station_value < 0 || station_value > UINT16_MAX || name_end == nullptr) {
++		PublishCommandResponse(sequence);
++		return;
++	}
++	const size_t name_length = static_cast<size_t>(name_end - shared_state->request_filename);
++	if (name_length >= Ttd3dBridge::MAX_ENTITY_NAME_BYTES) {
++		PublishCommandResponse(sequence);
++		return;
++	}
++	const StationID station_id{static_cast<uint16_t>(station_value)};
++	if (Station::GetIfValid(station_id) == nullptr) {
++		PublishCommandResponse(sequence);
++		return;
++	}
++	const std::string name(shared_state->request_filename, name_length);
++	const CommandCost estimate = Command<Commands::RenameStation>::Do(DoCommandFlag::QueryCost, station_id, name);
++	PostNativeCommand(sequence, estimate, [&](auto callback) {
++		return Command<Commands::RenameStation>::Post(callback, station_id, name);
++	});
++}
++
++void ProcessRenameDepotCommand(int32_t sequence) noexcept
++{
++	const int32_t depot_value = shared_state->request_x;
++	const char *name_end = static_cast<const char *>(std::memchr(
++		shared_state->request_filename, '\0', sizeof(shared_state->request_filename)));
++	shared_state->command_result = 0;
++	shared_state->command_cost = 0;
++	shared_state->command_error = INVALID_STRING_ID.base();
++	shared_state->command_extra_error = INVALID_STRING_ID.base();
++	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
++	if (_networking && _network_dedicated) {
++		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
++		PublishCommandResponse(sequence);
++		return;
++	}
++	if (depot_value < 0 || depot_value > UINT16_MAX || name_end == nullptr) {
++		PublishCommandResponse(sequence);
++		return;
++	}
++	const size_t name_length = static_cast<size_t>(name_end - shared_state->request_filename);
++	if (name_length >= Ttd3dBridge::MAX_ENTITY_NAME_BYTES) {
++		PublishCommandResponse(sequence);
++		return;
++	}
++	const DepotID depot_id{static_cast<uint16_t>(depot_value)};
++	if (Depot::GetIfValid(depot_id) == nullptr) {
++		PublishCommandResponse(sequence);
++		return;
++	}
++	const std::string name(shared_state->request_filename, name_length);
++	const CommandCost estimate = Command<Commands::RenameDepot>::Do(DoCommandFlag::QueryCost, depot_id, name);
++	PostNativeCommand(sequence, estimate, [&](auto callback) {
++		return Command<Commands::RenameDepot>::Post(callback, depot_id, name);
++	});
++}
++
++void ProcessCloneOrderCommand(int32_t sequence) noexcept
++{
++	const int32_t dst_value = shared_state->request_x;
++	const uint32_t packed = shared_state->request_argument;
++	const uint16_t src_value = static_cast<uint16_t>(packed & 0xFFFFu);
++	const uint32_t raw_mode = (packed >> 16) & 0xFFu;
++	shared_state->command_result = 0;
++	shared_state->command_cost = 0;
++	shared_state->command_error = INVALID_STRING_ID.base();
++	shared_state->command_extra_error = INVALID_STRING_ID.base();
++	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
++	if (_networking && _network_dedicated) {
++		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
++		PublishCommandResponse(sequence);
++		return;
++	}
++	if (dst_value < 0 || dst_value > UINT16_MAX || raw_mode > static_cast<uint32_t>(CO_UNSHARE)) {
++		PublishCommandResponse(sequence);
++		return;
++	}
++	Vehicle *dst = Vehicle::GetIfValid(VehicleID{static_cast<uint16_t>(dst_value)});
++	if (dst == nullptr || !dst->IsPrimaryVehicle()) {
++		PublishCommandResponse(sequence);
++		return;
++	}
++	const CloneOptions action = static_cast<CloneOptions>(raw_mode);
++	const VehicleID src_id = action == CO_UNSHARE ? VehicleID::Invalid() : VehicleID{src_value};
++	const CommandCost estimate = Command<Commands::CloneOrder>::Do(DoCommandFlag::QueryCost, action, dst->index, src_id);
++	PostNativeCommand(sequence, estimate, [&](auto callback) {
++		return Command<Commands::CloneOrder>::Post(callback, dst->tile, action, dst->index, src_id);
++	});
++}
++
++void ProcessForceTrainProceedCommand(int32_t sequence) noexcept
++{
++	const int32_t vehicle_value = shared_state->request_x;
++	shared_state->command_result = 0;
++	shared_state->command_cost = 0;
++	shared_state->command_error = INVALID_STRING_ID.base();
++	shared_state->command_extra_error = INVALID_STRING_ID.base();
++	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
++	if (_networking && _network_dedicated) {
++		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
++		PublishCommandResponse(sequence);
++		return;
++	}
++	if (vehicle_value >= 0 && vehicle_value <= UINT16_MAX) {
++		Vehicle *vehicle = Vehicle::GetIfValid(VehicleID{static_cast<uint16_t>(vehicle_value)});
++		if (vehicle != nullptr && vehicle->IsPrimaryVehicle() && vehicle->type == VehicleType::Train) {
++			const CommandCost estimate = Command<Commands::ForceTrainProceed>::Do(DoCommandFlag::QueryCost, vehicle->index);
++			PostNativeCommand(sequence, estimate, [&](auto callback) {
++				return Command<Commands::ForceTrainProceed>::Post(callback, vehicle->tile, vehicle->index);
++			});
++			return;
++		}
++	}
++	PublishCommandResponse(sequence);
++}
++
++void ProcessTurnRoadVehicleCommand(int32_t sequence) noexcept
++{
++	const int32_t vehicle_value = shared_state->request_x;
++	shared_state->command_result = 0;
++	shared_state->command_cost = 0;
++	shared_state->command_error = INVALID_STRING_ID.base();
++	shared_state->command_extra_error = INVALID_STRING_ID.base();
++	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
++	if (_networking && _network_dedicated) {
++		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
++		PublishCommandResponse(sequence);
++		return;
++	}
++	if (vehicle_value >= 0 && vehicle_value <= UINT16_MAX) {
++		Vehicle *vehicle = Vehicle::GetIfValid(VehicleID{static_cast<uint16_t>(vehicle_value)});
++		if (vehicle != nullptr && vehicle->IsPrimaryVehicle() && vehicle->type == VehicleType::Road) {
++			const CommandCost estimate = Command<Commands::TurnRoadVehicle>::Do(DoCommandFlag::QueryCost, vehicle->index);
++			PostNativeCommand(sequence, estimate, [&](auto callback) {
++				return Command<Commands::TurnRoadVehicle>::Post(callback, vehicle->tile, vehicle->index);
++			});
++			return;
++		}
++	}
++	PublishCommandResponse(sequence);
++}
++
++void ProcessOpenCloseAirportCommand(int32_t sequence) noexcept
++{
++	const int32_t station_value = shared_state->request_x;
++	shared_state->command_result = 0;
++	shared_state->command_cost = 0;
++	shared_state->command_error = INVALID_STRING_ID.base();
++	shared_state->command_extra_error = INVALID_STRING_ID.base();
++	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
++	if (_networking && _network_dedicated) {
++		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
++		PublishCommandResponse(sequence);
++		return;
++	}
++	if (station_value >= 0 && station_value <= UINT16_MAX) {
++		const StationID station_id{static_cast<uint16_t>(station_value)};
++		if (Station::GetIfValid(station_id) != nullptr) {
++			const CommandCost estimate = Command<Commands::OpenCloseAirport>::Do(DoCommandFlag::QueryCost, station_id);
++			PostNativeCommand(sequence, estimate, [&](auto callback) {
++				return Command<Commands::OpenCloseAirport>::Post(callback, station_id);
++			});
++			return;
++		}
++	}
++	PublishCommandResponse(sequence);
++}
++
++void ProcessMassStartStopCommand(int32_t sequence) noexcept
++{
++	const int32_t x = shared_state->request_x;
++	const int32_t y = shared_state->request_y;
++	const uint32_t packed = shared_state->request_argument;
++	const bool do_start = (packed & 1u) != 0;
++	const bool vehicle_list_window = (packed & 2u) != 0;
++	const uint32_t raw_vtype = (packed >> 8) & 0xFFu;
++	shared_state->command_result = 0;
++	shared_state->command_cost = 0;
++	shared_state->command_error = INVALID_STRING_ID.base();
++	shared_state->command_extra_error = INVALID_STRING_ID.base();
++	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
++	if (_networking && _network_dedicated) {
++		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
++		PublishCommandResponse(sequence);
++		return;
++	}
++	if (Map::SizeX() == 0 || Map::SizeY() == 0 || raw_vtype >= 4u) {
++		PublishCommandResponse(sequence);
++		return;
++	}
++	TileIndex tile = TileIndex{0};
++	if (!vehicle_list_window) {
++		if (x < 0 || y < 0 || static_cast<uint32_t>(x) >= Map::SizeX() || static_cast<uint32_t>(y) >= Map::SizeY()) {
++			PublishCommandResponse(sequence);
++			return;
++		}
++		tile = TileXY(static_cast<uint32_t>(x), static_cast<uint32_t>(y));
++	}
++	const VehicleType vtype = static_cast<VehicleType>(raw_vtype);
++	const VehicleListIdentifier vli(
++		vehicle_list_window ? VehicleListType::Company : VehicleListType::Depot, vtype, _current_company);
++	const CommandCost estimate = Command<Commands::MassStartStop>::Do(
++		DoCommandFlag::QueryCost, tile, do_start, vehicle_list_window, vli);
++	PostNativeCommand(sequence, estimate, [&](auto callback) {
++		return Command<Commands::MassStartStop>::Post(callback, tile, do_start, vehicle_list_window, vli);
++	});
++}
++
++void ProcessDepotMassSellCommand(int32_t sequence) noexcept
++{
++	const int32_t x = shared_state->request_x;
++	const int32_t y = shared_state->request_y;
++	const uint32_t raw_vtype = shared_state->request_argument & 0xFFu;
++	shared_state->command_result = 0;
++	shared_state->command_cost = 0;
++	shared_state->command_error = INVALID_STRING_ID.base();
++	shared_state->command_extra_error = INVALID_STRING_ID.base();
++	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
++	if (_networking && _network_dedicated) {
++		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
++		PublishCommandResponse(sequence);
++		return;
++	}
++	if (Map::SizeX() == 0 || Map::SizeY() == 0 || raw_vtype >= 4u || x < 0 || y < 0 ||
++		static_cast<uint32_t>(x) >= Map::SizeX() || static_cast<uint32_t>(y) >= Map::SizeY()) {
++		PublishCommandResponse(sequence);
++		return;
++	}
++	const TileIndex tile = TileXY(static_cast<uint32_t>(x), static_cast<uint32_t>(y));
++	const VehicleType vtype = static_cast<VehicleType>(raw_vtype);
++	const CommandCost estimate = Command<Commands::DepotMassSell>::Do(DoCommandFlag::QueryCost, tile, vtype);
++	PostNativeCommand(sequence, estimate, [&](auto callback) {
++		return Command<Commands::DepotMassSell>::Post(callback, tile, vtype);
++	});
++}
++
++void ProcessBuildObjectAreaCommand(int32_t sequence) noexcept
++{
++	const int32_t start_x = shared_state->request_x;
++	const int32_t start_y = shared_state->request_y;
++	const int32_t end_x = static_cast<int32_t>(shared_state->request_width);
++	const int32_t end_y = static_cast<int32_t>(shared_state->request_height);
++	const uint32_t packed = shared_state->request_argument;
++	const ObjectType type = static_cast<ObjectType>(packed & 0xFFFFu);
++	const uint8_t view = static_cast<uint8_t>((packed >> 20) & 0x0Fu);
++	const bool diagonal = (packed & Ttd3dBridge::REQUEST_FLAG_DIAGONAL) != 0;
++	const bool quote_only = (packed & Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY) != 0;
++	shared_state->command_result = 0;
++	shared_state->command_cost = 0;
++	shared_state->command_error = INVALID_STRING_ID.base();
++	shared_state->command_extra_error = INVALID_STRING_ID.base();
++	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
++	if (_networking && _network_dedicated) {
++		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
++		PublishCommandResponse(sequence);
++		return;
++	}
++	if ((_game_mode != GameMode::Normal && _game_mode != GameMode::Editor) ||
++		Map::SizeX() == 0 || Map::SizeY() == 0 || start_x < 0 || start_y < 0 || end_x < 0 || end_y < 0 ||
++		static_cast<uint32_t>(start_x) >= Map::SizeX() || static_cast<uint32_t>(start_y) >= Map::SizeY() ||
++		static_cast<uint32_t>(end_x) >= Map::SizeX() || static_cast<uint32_t>(end_y) >= Map::SizeY() ||
++		type >= ObjectSpec::Count()) {
++		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
++		PublishCommandResponse(sequence);
++		return;
++	}
++	const ObjectSpec *spec = ObjectSpec::Get(type);
++	if (spec == nullptr || !spec->IsEnabled() || !spec->IsEverAvailable() || view >= spec->views) {
++		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
++		PublishCommandResponse(sequence);
++		return;
++	}
++	const TileIndex start_tile = TileXY(static_cast<uint32_t>(start_x), static_cast<uint32_t>(start_y));
++	const TileIndex end_tile = TileXY(static_cast<uint32_t>(end_x), static_cast<uint32_t>(end_y));
++	if (start_tile == end_tile) {
++		const CommandCost estimate = Command<Commands::BuildObject>::Do(DoCommandFlag::QueryCost, start_tile, type, view);
++		if (quote_only) {
++			PublishQuoteOnlyResponse(sequence, estimate);
++			return;
++		}
++		PostNativeCommand(sequence, estimate, [&](auto callback) {
++			return Command<Commands::BuildObject>::Post(callback, start_tile, type, view);
++		});
++		return;
++	}
++	const CommandCost estimate = Command<Commands::BuildObjectArea>::Do(
++		DoCommandFlag::QueryCost, end_tile, start_tile, type, view, diagonal);
++	if (quote_only) {
++		PublishQuoteOnlyResponse(sequence, estimate);
++		return;
++	}
++	PostNativeCommand(sequence, estimate, [&](auto callback) {
++		return Command<Commands::BuildObjectArea>::Post(callback, end_tile, start_tile, type, view, diagonal);
++	});
++}
++
 +void OnLoadComplete(bool loaded, std::string_view error, std::string_view extra)
 +{
 +	if (shared_state == nullptr || active_load_sequence == 0) return;
@@ -8123,6 +8602,58 @@ index 0000000..3552eb8
 +	}
 +	if (kind == Ttd3dBridge::RequestKind::ChangeServiceInterval) {
 +		ProcessChangeServiceInterval(request_sequence);
++		return;
++	}
++	if (kind == Ttd3dBridge::RequestKind::RemoveRoadStop) {
++		ProcessRemoveRoadStopCommand(request_sequence);
++		return;
++	}
++	if (kind == Ttd3dBridge::RequestKind::BuildBuoy) {
++		ProcessBuildBuoyCommand(request_sequence);
++		return;
++	}
++	if (kind == Ttd3dBridge::RequestKind::BuildRoadWaypoint) {
++		ProcessBuildRoadWaypointCommand(request_sequence);
++		return;
++	}
++	if (kind == Ttd3dBridge::RequestKind::RemoveRoadWaypoint) {
++		ProcessRemoveRoadWaypointCommand(request_sequence);
++		return;
++	}
++	if (kind == Ttd3dBridge::RequestKind::RenameStation) {
++		ProcessRenameStationCommand(request_sequence);
++		return;
++	}
++	if (kind == Ttd3dBridge::RequestKind::RenameDepot) {
++		ProcessRenameDepotCommand(request_sequence);
++		return;
++	}
++	if (kind == Ttd3dBridge::RequestKind::CloneOrder) {
++		ProcessCloneOrderCommand(request_sequence);
++		return;
++	}
++	if (kind == Ttd3dBridge::RequestKind::ForceTrainProceed) {
++		ProcessForceTrainProceedCommand(request_sequence);
++		return;
++	}
++	if (kind == Ttd3dBridge::RequestKind::TurnRoadVehicle) {
++		ProcessTurnRoadVehicleCommand(request_sequence);
++		return;
++	}
++	if (kind == Ttd3dBridge::RequestKind::OpenCloseAirport) {
++		ProcessOpenCloseAirportCommand(request_sequence);
++		return;
++	}
++	if (kind == Ttd3dBridge::RequestKind::MassStartStop) {
++		ProcessMassStartStopCommand(request_sequence);
++		return;
++	}
++	if (kind == Ttd3dBridge::RequestKind::DepotMassSell) {
++		ProcessDepotMassSellCommand(request_sequence);
++		return;
++	}
++	if (kind == Ttd3dBridge::RequestKind::BuildObjectArea) {
++		ProcessBuildObjectAreaCommand(request_sequence);
 +		return;
 +	}
 +	if (kind == Ttd3dBridge::RequestKind::QueryWaypointDetail) {
@@ -9708,10 +10239,10 @@ index 0000000000000000000000000000000000000000..88efe28992bec3200db8b90bd6e42d94
 +#endif // TTD3D_BRIDGE_H
 diff --git a/src/ttd3d_bridge_protocol.h b/src/ttd3d_bridge_protocol.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..8e647b691eae8de640f1b87b3af13c9f24f5e27a
+index 0000000..f471cc3
 --- /dev/null
 +++ b/src/ttd3d_bridge_protocol.h
-@@ -0,0 +1,1592 @@
+@@ -0,0 +1,1609 @@
 +/*
 + * TTD3D/OpenTTD local snapshot protocol.
 + * This header is included by both the OpenTTD process and the Unreal client.
@@ -9737,15 +10268,19 @@ index 0000000000000000000000000000000000000000..8e647b691eae8de640f1b87b3af13c9f
 +static_assert(!IsCurrentMultiplayerAttempt(1, 2));
 +static_assert(!IsCurrentMultiplayerAttempt(0, 0));
 +
-+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v168.VehicleService";
-+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v168.VehicleService.RequestMutex";
-+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v168.VehicleService.ServerMutex";
++inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v169.CommandParity1";
++inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v169.CommandParity1.RequestMutex";
++inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v169.CommandParity1.ServerMutex";
 +inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-+inline constexpr uint32_t VERSION = 168;
++inline constexpr uint32_t VERSION = 169;
 +/** request_argument bit used by native build requests that should only quote QueryCost. */
 +inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
-+/** BuildRailStation: ctrl/distant-join placement permits selected adjacent join semantics. */
++/** BuildRailStation / BuildRoadWaypoint: ctrl/distant-join placement permits selected adjacent join semantics. */
 +inline constexpr uint32_t REQUEST_FLAG_JOIN_ADJACENT = 1u << 17;
++/** RemoveRoadStop: also remove underlying road on tile when set. */
++inline constexpr uint32_t REQUEST_FLAG_REMOVE_ROAD = 1u << 18;
++/** BuildObjectArea: use diagonal area drag when set. */
++inline constexpr uint32_t REQUEST_FLAG_DIAGONAL = 1u << 19;
 +/** Explicit picker choice: create a new station, with Ctrl/adjacent semantics. */
 +inline constexpr uint32_t RAIL_STATION_JOIN_CREATE_NEW = UINT32_MAX - 1u;
 +inline constexpr uint32_t REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1u << 31;
@@ -10042,6 +10577,19 @@ index 0000000000000000000000000000000000000000..8e647b691eae8de640f1b87b3af13c9f
 +	QueryBridgeCandidates = 142,
 +	QueryVehicleService = 143,
 +	ChangeServiceInterval = 144,
++	RemoveRoadStop = 145,
++	BuildBuoy = 146,
++	BuildRoadWaypoint = 147,
++	RemoveRoadWaypoint = 148,
++	RenameStation = 149,
++	RenameDepot = 150,
++	CloneOrder = 151,
++	ForceTrainProceed = 152,
++	TurnRoadVehicle = 153,
++	OpenCloseAirport = 154,
++	MassStartStop = 155,
++	DepotMassSell = 156,
++	BuildObjectArea = 157,
 +};
 +
 +enum class TownCatchmentHighlight : uint8_t {

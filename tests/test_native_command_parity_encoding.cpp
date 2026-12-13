@@ -8,6 +8,27 @@ using namespace ttd3d::presentation;
 TEST_CASE("Phase A quote flag matches bridge protocol bit", "[parity][encoding]") {
     STATIC_REQUIRE(kNativeQuoteOnlyFlag == Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY);
     STATIC_REQUIRE(kNativeJoinAdjacentFlag == Ttd3dBridge::REQUEST_FLAG_JOIN_ADJACENT);
+    STATIC_REQUIRE(kNativeRemoveRoadFlag == Ttd3dBridge::REQUEST_FLAG_REMOVE_ROAD);
+    STATIC_REQUIRE(kNativeDiagonalFlag == Ttd3dBridge::REQUEST_FLAG_DIAGONAL);
+}
+
+TEST_CASE("Protocol 169 preserves SharedState layout and registers RequestKind 145..157", "[parity][protocol169]") {
+    using namespace Ttd3dBridge;
+    STATIC_REQUIRE(VERSION == 169);
+    STATIC_REQUIRE(sizeof(SharedState) == 29304224);
+    STATIC_REQUIRE(static_cast<uint32_t>(RequestKind::RemoveRoadStop) == 145);
+    STATIC_REQUIRE(static_cast<uint32_t>(RequestKind::BuildBuoy) == 146);
+    STATIC_REQUIRE(static_cast<uint32_t>(RequestKind::BuildRoadWaypoint) == 147);
+    STATIC_REQUIRE(static_cast<uint32_t>(RequestKind::RemoveRoadWaypoint) == 148);
+    STATIC_REQUIRE(static_cast<uint32_t>(RequestKind::RenameStation) == 149);
+    STATIC_REQUIRE(static_cast<uint32_t>(RequestKind::RenameDepot) == 150);
+    STATIC_REQUIRE(static_cast<uint32_t>(RequestKind::CloneOrder) == 151);
+    STATIC_REQUIRE(static_cast<uint32_t>(RequestKind::ForceTrainProceed) == 152);
+    STATIC_REQUIRE(static_cast<uint32_t>(RequestKind::TurnRoadVehicle) == 153);
+    STATIC_REQUIRE(static_cast<uint32_t>(RequestKind::OpenCloseAirport) == 154);
+    STATIC_REQUIRE(static_cast<uint32_t>(RequestKind::MassStartStop) == 155);
+    STATIC_REQUIRE(static_cast<uint32_t>(RequestKind::DepotMassSell) == 156);
+    STATIC_REQUIRE(static_cast<uint32_t>(RequestKind::BuildObjectArea) == 157);
 }
 
 TEST_CASE("Rail build/remove and long-rail packing preserves quote flag and validates bounds", "[parity][encoding]") {
