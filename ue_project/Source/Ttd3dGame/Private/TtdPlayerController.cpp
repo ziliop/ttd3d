@@ -57,25 +57,34 @@ public:
         const auto Native = Owner ? Owner->GetNativeWindow() : nullptr;
         if (Native && Native->GetOSWindowHandle() == Handle)
         {
-            FEdge& Edge = Message == WM_LBUTTONUP ? Release : Press;
-            Edge = {GFrameCounter, (Flags & MK_SHIFT) != 0};
+            // Double-click is a press-type event. Queue each accepted
+            // viewport click so a later plain press cannot overwrite a
+            // shifted one. Bound the queue; drop the oldest if full.
+            FEdge Edge{GFrameCounter, (Flags & MK_SHIFT) != 0};
+            TArray<FEdge>& Queue = Message == WM_LBUTTONUP ? Releases : Presses;
+            if (Queue.Num() >= 4) Queue.RemoveAt(0);
+            Queue.Add(Edge);
         }
         return false;
     }
 
     bool ConsumeShift(bool bRelease)
     {
-        FEdge& Edge = bRelease ? Release : Press;
-        const bool bShift = Edge.bShift && GFrameCounter - Edge.Frame <= 1;
-        Edge = {};
-        return bShift;
+        TArray<FEdge>& Queue = bRelease ? Releases : Presses;
+        if (Queue.Num() == 0) return false;
+        const FEdge Edge = Queue[0];
+        Queue.RemoveAt(0);
+        // Expire edges older than one frame so a stale UI click cannot
+        // authorize a later viewport placement.
+        return Edge.bShift && GFrameCounter - Edge.Frame <= 1;
     }
 
-    void Clear() { Press = {}; Release = {}; }
+    void Clear() { Presses.Reset(); Releases.Reset(); }
 
 private:
     struct FEdge { uint64 Frame = 0; bool bShift = false; };
-    FEdge Press, Release;
+    TArray<FEdge> Presses;
+    TArray<FEdge> Releases;
     TWeakPtr<FWindowsApplication> App;
     TWeakPtr<SWindow> Window;
 };
