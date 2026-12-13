@@ -14,6 +14,7 @@
 #include "presentation_3d/TrainViewController.hpp"
 #include "sim_core/SimulationEngine.hpp"
 #include "TtdOpenTTDClient.h"
+#include "TtdNativePauseFeedback.h"
 #include "TtdNativeFastForwardTabHold.h"
 #include "TtdNativeFastForwardRequestState.h"
 #include "TtdNativeFastForwardReleaseFence.h"
@@ -984,6 +985,7 @@ private:
     TSet<FIntPoint> OccupiedTownBuildingTiles;
     TSet<FIntPoint> BusStopTiles;
     TSet<FIntPoint> TruckStopTiles;
+    FTtdNativePauseFeedback NativeSubmissionToast;
     FString LastToastMessage = TEXT("Welcome to TTD3D! Right-drag to pan, Wheel to zoom, A=AutoRail, Q/W/E=Land.");
     uint32 PendingNewGameSessionEpoch = 0;
     uint32 PendingNewGamePreviousMapGeneration = 0;
