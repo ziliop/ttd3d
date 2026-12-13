@@ -969,7 +969,6 @@ private:
     float NativeVehicleInterpolationElapsed = 0.0f;
     float NativeVehicleInterpolationDuration = 1.0f;
     TMap<uint32, FNativeVehiclePresentation> NativeVehiclePresentations;
-    bool bNextNativeSnapshotIsFleet = false;
     bool bHasNativeFleetSnapshot = false;
     ttd3d::presentation::NativeRegionPacing NativeRegionPacing;
     uint32 NativeFleetSnapshotSerial = 0;
