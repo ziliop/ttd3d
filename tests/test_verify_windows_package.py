@@ -16,7 +16,14 @@ def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _make_pkg(root: Path, files: dict[str, bytes], protocol: int = 168, extra_artifacts=None, bom=False):
+def _make_pkg(
+    root: Path,
+    files: dict[str, bytes],
+    protocol: int = 168,
+    extra_artifacts=None,
+    bom=False,
+    configuration: str | None = None,
+):
     artifacts = []
     for rel, content in files.items():
         p = root / rel
@@ -26,6 +33,8 @@ def _make_pkg(root: Path, files: dict[str, bytes], protocol: int = 168, extra_ar
     if extra_artifacts:
         artifacts.extend(extra_artifacts)
     manifest = {"nativeProtocol": protocol, "artifacts": artifacts}
+    if configuration is not None:
+        manifest["configuration"] = configuration
     raw = json.dumps(manifest).encode("utf-8")
     if bom:
         raw = b"\xef\xbb\xbf" + raw
@@ -204,6 +213,28 @@ class VerifyTests(unittest.TestCase):
             (package / "TTD3D-package-manifest.json").write_text(json.dumps(manifest))
             errs = v.verify(package)
             self.assertTrue(any("symlink" in e or "escapes" in e or "resolution failed" in e for e in errs))
+
+    def test_shipping_manifest_requires_iostore_and_pak_containers(self):
+        shipping_files = {
+            **REQUIRED_FILES,
+            "Ttd3dGame/Content/Paks/global.ucas": b"g-ucas",
+            "Ttd3dGame/Content/Paks/global.utoc": b"g-utoc",
+            "Ttd3dGame/Content/Paks/Ttd3dGame-Windows.pak": b"main-pak",
+            "Ttd3dGame/Content/Paks/Ttd3dGame-Windows.ucas": b"main-ucas",
+            "Ttd3dGame/Content/Paks/Ttd3dGame-Windows.utoc": b"main-utoc",
+        }
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _make_pkg(root, shipping_files, configuration="Shipping")
+            self.assertEqual(v.verify(root, expected_protocol=168), [])
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            incomplete = dict(shipping_files)
+            del incomplete["Ttd3dGame/Content/Paks/global.utoc"]
+            _make_pkg(root, incomplete, configuration="Shipping")
+            errs = v.verify(root, expected_protocol=168)
+            self.assertTrue(any("global.utoc" in e for e in errs))
 
 
 if __name__ == "__main__":

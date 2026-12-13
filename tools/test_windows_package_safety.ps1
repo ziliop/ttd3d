@@ -580,6 +580,354 @@ Invoke-Test "Manifest: rejects missing required artifacts and escaping or rooted
     }
 }
 
+Invoke-Test "Shipping: approves exact launcher hash and rejects missing or unapproved launchers" {
+    Assert-Equal "F912E83910D485F627C590535FB174A445D94B529D64A55D180C2A6BC96FA96D" (Get-ApprovedFixedLauncherSha256) "approved fixed launcher SHA-256 constant"
+
+    $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("ttd3d-pkg-launcher-test-" + [Guid]::NewGuid().ToString("N"))
+    $goodLauncher = Join-Path $tempRoot "good-launcher.exe"
+    $badLauncher = Join-Path $tempRoot "bad-launcher.exe"
+    $missingLauncher = Join-Path $tempRoot "missing-launcher.exe"
+    $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+    try {
+        New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
+        [System.IO.File]::WriteAllText($goodLauncher, "synthetic-approved-fixed-launcher", $utf8NoBom)
+        [System.IO.File]::WriteAllText($badLauncher, "synthetic-unapproved-launcher", $utf8NoBom)
+        $goodHash = Get-FileSha256Hex -Path $goodLauncher
+
+        $approved = Assert-ApprovedFixedLauncher -FixedLauncherPath $goodLauncher -ExpectedSha256 $goodHash
+        Assert-Equal (Get-CanonicalWindowsPath -Path $goodLauncher) $approved.Path "approved launcher canonical path"
+        Assert-Equal $goodHash $approved.Sha256 "approved launcher hash"
+
+        Assert-Throws -Action {
+            Assert-ApprovedFixedLauncher -FixedLauncherPath ""
+        } -ExpectedPattern "requires an explicit -FixedLauncherPath" -Message "must reject empty fixed launcher path"
+
+        Assert-Throws -Action {
+            Assert-ApprovedFixedLauncher -FixedLauncherPath $missingLauncher
+        } -ExpectedPattern "not found" -Message "must reject missing fixed launcher"
+
+        Assert-Throws -Action {
+            Assert-ApprovedFixedLauncher -FixedLauncherPath $badLauncher -ExpectedSha256 $goodHash
+        } -ExpectedPattern "Unapproved fixed launcher" -Message "must reject unapproved fixed launcher hash"
+
+        Assert-Throws -Action {
+            Assert-ApprovedFixedLauncher -FixedLauncherPath $goodLauncher
+        } -ExpectedPattern "Unapproved fixed launcher" -Message "synthetic file must not match production approved hash"
+    } finally {
+        Remove-ExplicitFixturePaths `
+            -TempRoot $tempRoot `
+            -Files @($goodLauncher, $badLauncher)
+    }
+}
+
+Invoke-Test "Shipping: preserves Development defaults and builds expected Shipping UAT arguments and required files" {
+    $devRequired = Get-WindowsPackageRequiredFiles
+    Assert-Equal 4 $devRequired.Count "Development required file count"
+    Assert-True ($devRequired -contains "Ttd3dGame.exe") "Development requires root launcher"
+    Assert-True ($devRequired -contains "Ttd3dGame\Binaries\Win64\Ttd3dGame.exe") "Development requires Win64 game exe"
+    Assert-True ($devRequired -contains "Ttd3dGame\Content\Paks\Ttd3dGame-Windows.pak") "Development requires pak"
+    Assert-True ($devRequired -contains "OpenTTD\openttd.exe") "Development requires openttd helper"
+
+    $shipRequired = Get-WindowsPackageRequiredFiles -Configuration Shipping
+    Assert-Equal 8 $shipRequired.Count "Shipping required file count"
+    foreach ($expected in @(
+        "Ttd3dGame.exe",
+        "Ttd3dGame\Binaries\Win64\Ttd3dGame.exe",
+        "OpenTTD\openttd.exe",
+        "Ttd3dGame\Content\Paks\global.ucas",
+        "Ttd3dGame\Content\Paks\global.utoc",
+        "Ttd3dGame\Content\Paks\Ttd3dGame-Windows.pak",
+        "Ttd3dGame\Content\Paks\Ttd3dGame-Windows.ucas",
+        "Ttd3dGame\Content\Paks\Ttd3dGame-Windows.utoc"
+    )) {
+        Assert-True ($shipRequired -contains $expected) "Shipping requires $expected"
+    }
+
+    $devUat = Get-WindowsPackageUatArguments `
+        -ProjectPath "C:\Fake\ue_project\Ttd3dGame.uproject" `
+        -ArchiveDirectory "C:\Fake\build\windows-package\stage-1" `
+        -UnrealEditorPath "D:\Program Files\Epic Games\UE_5.6\Engine\Binaries\Win64\UnrealEditor.exe"
+    Assert-True ($devUat -contains "-clientconfig=Development") "Development UAT clientconfig"
+    Assert-True ($devUat -contains "-noBuild") "Development UAT keeps -noBuild"
+    Assert-True (-not ($devUat -contains "-iostore")) "Development UAT omits -iostore"
+    Assert-True (-not ($devUat -contains "-build")) "Development UAT omits -build"
+
+    $shipUat = Get-WindowsPackageUatArguments `
+        -ProjectPath "C:\Fake\ue_project\Ttd3dGame.uproject" `
+        -ArchiveDirectory "C:\Fake\build\windows-package\stage-1" `
+        -UnrealEditorPath "D:\Program Files\Epic Games\UE_5.6\Engine\Binaries\Win64\UnrealEditor.exe" `
+        -Configuration Shipping
+    foreach ($flag in @(
+        "BuildCookRun",
+        "-project=C:\Fake\ue_project\Ttd3dGame.uproject",
+        "-noP4",
+        "-platform=Win64",
+        "-clientconfig=Shipping",
+        "-build",
+        "-cook",
+        "-stage",
+        "-pak",
+        "-iostore",
+        "-archive",
+        "-archivedirectory=C:\Fake\build\windows-package\stage-1",
+        "-unrealexe=D:\Program Files\Epic Games\UE_5.6\Engine\Binaries\Win64\UnrealEditor.exe",
+        "-utf8output",
+        "-unattended"
+    )) {
+        Assert-True ($shipUat -contains $flag) "Shipping UAT includes $flag"
+    }
+    Assert-True (-not ($shipUat -contains "-noBuild")) "Shipping UAT omits -noBuild"
+}
+
+Invoke-Test "Shipping: normalizes fresh private archive, verifies before/after hashes, and generates Shipping manifest" {
+    $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("ttd3d-pkg-ship-ok-" + [Guid]::NewGuid().ToString("N"))
+    $archiveBase = Join-Path $tempRoot "build\windows-package"
+    $launcherDir = Join-Path $tempRoot "approved"
+    $fixedLauncher = Join-Path $launcherDir "Ttd3dGame.exe"
+    $stage = $null
+    $createdDirs = [System.Collections.Generic.List[string]]::new()
+    $createdFiles = [System.Collections.Generic.List[string]]::new()
+    $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+    try {
+        New-Item -ItemType Directory -Path $launcherDir -Force | Out-Null
+        $createdDirs.Add($launcherDir)
+        $createdDirs.Add((Join-Path $tempRoot "build"))
+        $createdDirs.Add($archiveBase)
+
+        [System.IO.File]::WriteAllText($fixedLauncher, "synthetic-verified-fixed-launcher-bytes", $utf8NoBom)
+        $createdFiles.Add($fixedLauncher)
+        $fixedHash = Get-FileSha256Hex -Path $fixedLauncher
+
+        $stage = New-WindowsPackageArchiveStage -ArchiveBaseRoot $archiveBase
+        $createdDirs.Add($stage.StageRoot)
+        $archiveDir = $stage.Archive
+        $binDir = Join-Path $archiveDir "Ttd3dGame\Binaries\Win64"
+        $paksDir = Join-Path $archiveDir "Ttd3dGame\Content\Paks"
+        $openTtdDir = $stage.NativePackage
+        foreach ($dir in @(
+            $archiveDir,
+            (Join-Path $archiveDir "Ttd3dGame"),
+            (Join-Path $archiveDir "Ttd3dGame\Binaries"),
+            $binDir,
+            (Join-Path $archiveDir "Ttd3dGame\Content"),
+            $paksDir,
+            $openTtdDir
+        )) {
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            $createdDirs.Add($dir)
+        }
+
+        $uatLauncherPath = Join-Path $archiveDir "Ttd3dGame.exe"
+        $shippingExePath = Join-Path $binDir "Ttd3dGame-Win64-Shipping.exe"
+        $normalizedExePath = Join-Path $binDir "Ttd3dGame.exe"
+        $helperDllPath = Join-Path $binDir "D3D12Core.dll"
+        $openTtdExePath = Join-Path $openTtdDir "openttd.exe"
+        $containerFiles = [ordered]@{
+            "Ttd3dGame\Content\Paks\global.ucas"            = "synthetic-global-ucas"
+            "Ttd3dGame\Content\Paks\global.utoc"            = "synthetic-global-utoc"
+            "Ttd3dGame\Content\Paks\Ttd3dGame-Windows.pak"  = "synthetic-main-pak"
+            "Ttd3dGame\Content\Paks\Ttd3dGame-Windows.ucas" = "synthetic-main-ucas"
+            "Ttd3dGame\Content\Paks\Ttd3dGame-Windows.utoc" = "synthetic-main-utoc"
+        }
+
+        [System.IO.File]::WriteAllText($uatLauncherPath, "synthetic-uat-root-launcher", $utf8NoBom)
+        [System.IO.File]::WriteAllText($shippingExePath, "synthetic-shipping-game-exe", $utf8NoBom)
+        [System.IO.File]::WriteAllText($helperDllPath, "synthetic-dll", $utf8NoBom)
+        [System.IO.File]::WriteAllText($openTtdExePath, "synthetic-openttd-exe", $utf8NoBom)
+        $createdFiles.Add($uatLauncherPath)
+        $createdFiles.Add($shippingExePath)
+        $createdFiles.Add($normalizedExePath)
+        $createdFiles.Add($helperDllPath)
+        $createdFiles.Add($openTtdExePath)
+        foreach ($entry in $containerFiles.GetEnumerator()) {
+            $fullPath = Join-Path $archiveDir $entry.Key
+            [System.IO.File]::WriteAllText($fullPath, $entry.Value, $utf8NoBom)
+            $createdFiles.Add($fullPath)
+        }
+
+        $uatHashBefore = Get-FileSha256Hex -Path $uatLauncherPath
+        $shipHashBefore = Get-FileSha256Hex -Path $shippingExePath
+
+        $result = Normalize-ShippingWindowsPackageArchive `
+            -ArchiveBaseRoot $stage.ArchiveBaseRoot `
+            -StageRoot $stage.StageRoot `
+            -ArchiveRoot $stage.Archive `
+            -FixedLauncherPath $fixedLauncher `
+            -ExpectedFixedLauncherSha256 $fixedHash
+
+        Assert-True (-not (Test-Path -LiteralPath $shippingExePath)) "Shipping-suffixed exe must be renamed away"
+        Assert-True (Test-Path -LiteralPath $normalizedExePath -PathType Leaf) "normalized Win64 Ttd3dGame.exe must exist"
+        Assert-Equal $shipHashBefore $result.ShippingGameExeSha256Before "before shipping exe hash"
+        Assert-Equal $shipHashBefore $result.NormalizedGameExeSha256After "after normalized exe hash must match"
+        Assert-Equal $shipHashBefore (Get-FileSha256Hex -Path $normalizedExePath) "disk normalized exe hash"
+        Assert-Equal $uatHashBefore $result.UatRootLauncherSha256Before "before UAT launcher hash"
+        Assert-Equal $fixedHash $result.RootLauncherSha256After "after root launcher hash must match fixed launcher"
+        Assert-Equal $fixedHash (Get-FileSha256Hex -Path $uatLauncherPath) "disk root launcher hash"
+        Assert-Equal $fixedHash (Get-FileSha256Hex -Path $fixedLauncher) "fixed launcher source must remain unchanged"
+        Assert-Equal 5 $result.ContainerHashes.Count "all 5 Shipping containers verified"
+
+        $manifestResult = Write-WindowsPackageManifest `
+            -ArchiveRoot $archiveDir `
+            -SourceCommit "0123456789abcdef0123456789abcdef01234567" `
+            -NativeProtocol 168 `
+            -Configuration "Shipping" `
+            -RequiredFiles (Get-WindowsPackageRequiredFiles -Configuration Shipping)
+        $createdFiles.Add($manifestResult.ManifestPath)
+
+        Assert-Equal "Shipping" $manifestResult.Manifest.configuration "manifest configuration must be Shipping"
+        $manifestByPath = @{}
+        foreach ($artifact in $manifestResult.Manifest.artifacts) {
+            $manifestByPath[$artifact.path] = $artifact.sha256
+        }
+        Assert-Equal $fixedHash $manifestByPath["Ttd3dGame.exe"] "manifest records fixed launcher hash"
+        Assert-Equal $shipHashBefore $manifestByPath["Ttd3dGame/Binaries/Win64/Ttd3dGame.exe"] "manifest records normalized Shipping exe hash"
+        Assert-True ($manifestByPath.ContainsKey("Ttd3dGame/Content/Paks/global.ucas")) "manifest includes global.ucas"
+        Assert-True ($manifestByPath.ContainsKey("Ttd3dGame/Content/Paks/global.utoc")) "manifest includes global.utoc"
+        Assert-True ($manifestByPath.ContainsKey("Ttd3dGame/Content/Paks/Ttd3dGame-Windows.pak")) "manifest includes main pak"
+        Assert-True ($manifestByPath.ContainsKey("Ttd3dGame/Content/Paks/Ttd3dGame-Windows.ucas")) "manifest includes main ucas"
+        Assert-True ($manifestByPath.ContainsKey("Ttd3dGame/Content/Paks/Ttd3dGame-Windows.utoc")) "manifest includes main utoc"
+    } finally {
+        Remove-ExplicitFixturePaths `
+            -TempRoot $tempRoot `
+            -Files @($createdFiles) `
+            -Directories @($createdDirs)
+    }
+}
+
+Invoke-Test "Shipping: refuses non-private archives, ambiguous layouts, missing containers, and unapproved launchers without mutation" {
+    $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("ttd3d-pkg-ship-err-" + [Guid]::NewGuid().ToString("N"))
+    $archiveBase = Join-Path $tempRoot "build\windows-package"
+    $legacyStage = Join-Path $archiveBase "legacy"
+    $legacyArchive = Join-Path $legacyStage "Windows"
+    $launcherDir = Join-Path $tempRoot "approved"
+    $fixedLauncher = Join-Path $launcherDir "Ttd3dGame.exe"
+    $stage = $null
+    $createdDirs = [System.Collections.Generic.List[string]]::new()
+    $createdFiles = [System.Collections.Generic.List[string]]::new()
+    $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+    try {
+        foreach ($dir in @((Join-Path $tempRoot "build"), $archiveBase, $legacyStage, $legacyArchive, $launcherDir)) {
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            $createdDirs.Add($dir)
+        }
+        [System.IO.File]::WriteAllText($fixedLauncher, "synthetic-approved-launcher", $utf8NoBom)
+        $createdFiles.Add($fixedLauncher)
+        $fixedHash = Get-FileSha256Hex -Path $fixedLauncher
+
+        Assert-Throws -Action {
+            Normalize-ShippingWindowsPackageArchive `
+                -ArchiveBaseRoot $archiveBase `
+                -StageRoot $legacyStage `
+                -ArchiveRoot $legacyArchive `
+                -FixedLauncherPath $fixedLauncher `
+                -ExpectedFixedLauncherSha256 $fixedHash
+        } -ExpectedPattern "fresh private staging directory" -Message "must refuse non-stage-* directory"
+
+        $stage = New-WindowsPackageArchiveStage -ArchiveBaseRoot $archiveBase
+        $createdDirs.Add($stage.StageRoot)
+        $archiveDir = $stage.Archive
+        $binDir = Join-Path $archiveDir "Ttd3dGame\Binaries\Win64"
+        $paksDir = Join-Path $archiveDir "Ttd3dGame\Content\Paks"
+        foreach ($dir in @(
+            $archiveDir,
+            (Join-Path $archiveDir "Ttd3dGame"),
+            (Join-Path $archiveDir "Ttd3dGame\Binaries"),
+            $binDir,
+            (Join-Path $archiveDir "Ttd3dGame\Content"),
+            $paksDir
+        )) {
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            $createdDirs.Add($dir)
+        }
+
+        $rootLauncher = Join-Path $archiveDir "Ttd3dGame.exe"
+        $shippingExe = Join-Path $binDir "Ttd3dGame-Win64-Shipping.exe"
+        $ambiguousWin64Exe = Join-Path $binDir "Ttd3dGame.exe"
+        $ambiguousRootExe = Join-Path $archiveDir "Ttd3dGame-Win64-Shipping.exe"
+        $globalUcas = Join-Path $paksDir "global.ucas"
+        $globalUtoc = Join-Path $paksDir "global.utoc"
+        $mainPak = Join-Path $paksDir "Ttd3dGame-Windows.pak"
+        $mainUcas = Join-Path $paksDir "Ttd3dGame-Windows.ucas"
+        $mainUtoc = Join-Path $paksDir "Ttd3dGame-Windows.utoc"
+
+        [System.IO.File]::WriteAllText($rootLauncher, "uat-root-launcher", $utf8NoBom)
+        [System.IO.File]::WriteAllText($shippingExe, "shipping-exe-bytes", $utf8NoBom)
+        [System.IO.File]::WriteAllText($globalUcas, "g-ucas", $utf8NoBom)
+        [System.IO.File]::WriteAllText($mainPak, "m-pak", $utf8NoBom)
+        [System.IO.File]::WriteAllText($mainUcas, "m-ucas", $utf8NoBom)
+        [System.IO.File]::WriteAllText($mainUtoc, "m-utoc", $utf8NoBom)
+        foreach ($f in @($rootLauncher, $shippingExe, $ambiguousWin64Exe, $ambiguousRootExe, $globalUcas, $globalUtoc, $mainPak, $mainUcas, $mainUtoc)) {
+            $createdFiles.Add($f)
+        }
+        $uatRootHash = Get-FileSha256Hex -Path $rootLauncher
+
+        # Missing global.utoc must fail before any rename or launcher overwrite.
+        Assert-Throws -Action {
+            Normalize-ShippingWindowsPackageArchive `
+                -ArchiveBaseRoot $stage.ArchiveBaseRoot `
+                -StageRoot $stage.StageRoot `
+                -ArchiveRoot $stage.Archive `
+                -FixedLauncherPath $fixedLauncher `
+                -ExpectedFixedLauncherSha256 $fixedHash
+        } -ExpectedPattern "global\.utoc" -Message "must reject missing global.utoc"
+        Assert-True (Test-Path -LiteralPath $shippingExe -PathType Leaf) "missing container must not rename Shipping exe"
+        Assert-Equal $uatRootHash (Get-FileSha256Hex -Path $rootLauncher) "missing container must not overwrite root launcher"
+
+        [System.IO.File]::WriteAllText($globalUtoc, "g-utoc", $utf8NoBom)
+
+        # Ambiguous Win64 layout (both Shipping exe and Ttd3dGame.exe present) must fail without mutation.
+        [System.IO.File]::WriteAllText($ambiguousWin64Exe, "existing-exe", $utf8NoBom)
+        Assert-Throws -Action {
+            Normalize-ShippingWindowsPackageArchive `
+                -ArchiveBaseRoot $stage.ArchiveBaseRoot `
+                -StageRoot $stage.StageRoot `
+                -ArchiveRoot $stage.Archive `
+                -FixedLauncherPath $fixedLauncher `
+                -ExpectedFixedLauncherSha256 $fixedHash
+        } -ExpectedPattern "ambiguous Shipping executable layout" -Message "must reject ambiguous Win64 layout"
+        [System.IO.File]::Delete($ambiguousWin64Exe)
+
+        # Ambiguous root layout (extra Ttd3dGame-Win64-Shipping.exe at root) must fail without mutation.
+        [System.IO.File]::WriteAllText($ambiguousRootExe, "extra-root-exe", $utf8NoBom)
+        Assert-Throws -Action {
+            Normalize-ShippingWindowsPackageArchive `
+                -ArchiveBaseRoot $stage.ArchiveBaseRoot `
+                -StageRoot $stage.StageRoot `
+                -ArchiveRoot $stage.Archive `
+                -FixedLauncherPath $fixedLauncher `
+                -ExpectedFixedLauncherSha256 $fixedHash
+        } -ExpectedPattern "ambiguous Shipping root launcher layout" -Message "must reject ambiguous root launcher layout"
+        [System.IO.File]::Delete($ambiguousRootExe)
+
+        # Unapproved launcher hash must fail before any mutation.
+        Assert-Throws -Action {
+            Normalize-ShippingWindowsPackageArchive `
+                -ArchiveBaseRoot $stage.ArchiveBaseRoot `
+                -StageRoot $stage.StageRoot `
+                -ArchiveRoot $stage.Archive `
+                -FixedLauncherPath $fixedLauncher `
+                -ExpectedFixedLauncherSha256 ("0" * 64)
+        } -ExpectedPattern "Unapproved fixed launcher" -Message "must reject unapproved launcher during normalization"
+        Assert-True (Test-Path -LiteralPath $shippingExe -PathType Leaf) "unapproved launcher must not rename Shipping exe"
+        Assert-Equal $uatRootHash (Get-FileSha256Hex -Path $rootLauncher) "unapproved launcher must not overwrite root launcher"
+
+        # Fixed launcher inside the staged archive must be rejected.
+        Assert-Throws -Action {
+            Normalize-ShippingWindowsPackageArchive `
+                -ArchiveBaseRoot $stage.ArchiveBaseRoot `
+                -StageRoot $stage.StageRoot `
+                -ArchiveRoot $stage.Archive `
+                -FixedLauncherPath $rootLauncher `
+                -ExpectedFixedLauncherSha256 $uatRootHash
+        } -ExpectedPattern "cannot reside inside the staged archive" -Message "must reject fixed launcher inside staged archive"
+    } finally {
+        Remove-ExplicitFixturePaths `
+            -TempRoot $tempRoot `
+            -Files @($createdFiles) `
+            -Directories @($createdDirs)
+    }
+}
+
 Invoke-Test "Static integrity: scripts parse cleanly and retain all required protections" {
     foreach ($scriptFile in @($helpersPath, $packageScriptPath, $publishScriptPath, $PSCommandPath)) {
         $tokens = $null
@@ -588,7 +936,20 @@ Invoke-Test "Static integrity: scripts parse cleanly and retain all required pro
         Assert-Equal 0 $errors.Count "parse errors in $scriptFile"
     }
 
+    $helpersText = Get-Content -LiteralPath $helpersPath -Raw
+    Assert-True ($helpersText -match 'F912E83910D485F627C590535FB174A445D94B529D64A55D180C2A6BC96FA96D') "helpers must pin approved fixed launcher SHA-256"
+
     $packageText = Get-Content -LiteralPath $packageScriptPath -Raw
+    Assert-True ($packageText -match 'ValidateSet\("Development",\s*"Shipping"\)') "package_windows.ps1 must support opt-in Shipping configuration"
+    Assert-True ($packageText -match '\[string\]\$Configuration\s*=\s*"Development"') "package_windows.ps1 must default to Development"
+    Assert-True ($packageText -match '\[string\]\$FixedLauncherPath') "package_windows.ps1 must accept explicit -FixedLauncherPath"
+    Assert-True ($packageText -match 'Assert-ApprovedFixedLauncher') "package_windows.ps1 must validate fixed launcher before build"
+    Assert-True ($packageText.IndexOf('Assert-ApprovedFixedLauncher') -lt $packageText.IndexOf('& $nativeBuild')) "fixed launcher check must run before OpenTTD build"
+    Assert-True ($packageText.IndexOf('Assert-ApprovedFixedLauncher') -lt $packageText.IndexOf('& $buildTarget')) "fixed launcher check must run before Unreal build"
+    Assert-True ($packageText -match 'Ttd3dGame\s+Win64\s+\$Configuration') "package_windows.ps1 must build Ttd3dGame for selected Configuration"
+    Assert-True ($packageText -match 'Ttd3dGameEditor\s+Win64\s+Development') "package_windows.ps1 must build Ttd3dGameEditor Development"
+    Assert-True ($packageText -match 'Get-WindowsPackageUatArguments') "package_windows.ps1 must build UAT args via helper"
+    Assert-True ($packageText -match 'Normalize-ShippingWindowsPackageArchive') "package_windows.ps1 must normalize Shipping archive in fresh private stage"
     Assert-True ($packageText -match 'New-WindowsPackageArchiveStage') "package_windows.ps1 must allocate unique stage"
     Assert-True ($packageText -match 'build\\windows-package') "package_windows.ps1 must stage under build\windows-package"
     Assert-True ($packageText -notmatch 'Remove-Item|Directory\]::Delete') "package_windows.ps1 must never delete existing archives"
