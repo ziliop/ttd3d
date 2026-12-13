@@ -16,12 +16,40 @@ from typing import Any, Callable
 
 FIXED_OPENTTD_EXE = pathlib.Path(r"D:\Projects\ttd3d\dist\Windows\OpenTTD\openttd.exe")
 
-# Protocol 168 constants mirrored from src/ttd3d_bridge_protocol.h (no import-time side effects).
-MAPPING_NAME = r"Local\TTD3D.OpenTTD.16.0-RC2.v168.VehicleService"
-REQUEST_MUTEX_NAME = r"Local\TTD3D.OpenTTD.16.0-RC2.v168.VehicleService.RequestMutex"
-SERVER_MUTEX_NAME = r"Local\TTD3D.OpenTTD.16.0-RC2.v168.VehicleService.ServerMutex"
+# Protocol constants read dynamically from src/ttd3d_bridge_protocol.h (no import-time side effects).
+_DEFAULT_MAPPING_NAME = r"Local\TTD3D.OpenTTD.16.0-RC2.v168.VehicleService"
+_DEFAULT_REQUEST_MUTEX_NAME = r"Local\TTD3D.OpenTTD.16.0-RC2.v168.VehicleService.RequestMutex"
+_DEFAULT_SERVER_MUTEX_NAME = r"Local\TTD3D.OpenTTD.16.0-RC2.v168.VehicleService.ServerMutex"
 EXPECTED_MAGIC = 0x33445454  # "TTD3"
-EXPECTED_VERSION = 168
+_DEFAULT_VERSION = 168
+
+
+def _load_protocol_constants() -> tuple[str, str, str, int]:
+    header = pathlib.Path(__file__).resolve().parents[1] / "src" / "ttd3d_bridge_protocol.h"
+    if not header.is_file():
+        return (
+            _DEFAULT_MAPPING_NAME,
+            _DEFAULT_REQUEST_MUTEX_NAME,
+            _DEFAULT_SERVER_MUTEX_NAME,
+            _DEFAULT_VERSION,
+        )
+    text = header.read_text(encoding="utf-8")
+
+    def _str(name: str, default: str) -> str:
+        m = re.search(rf'\b{name}\[\]\s*=\s*"([^"]+)"', text)
+        return m.group(1).replace("\\\\", "\\") if m else default
+
+    m_ver = re.search(r"\bVERSION\s*=\s*(\d+)\s*;", text)
+    version = int(m_ver.group(1)) if m_ver else _DEFAULT_VERSION
+    return (
+        _str("SHARED_MEMORY_NAME", _DEFAULT_MAPPING_NAME),
+        _str("REQUEST_MUTEX_NAME", _DEFAULT_REQUEST_MUTEX_NAME),
+        _str("SERVER_MUTEX_NAME", _DEFAULT_SERVER_MUTEX_NAME),
+        version,
+    )
+
+
+MAPPING_NAME, REQUEST_MUTEX_NAME, SERVER_MUTEX_NAME, EXPECTED_VERSION = _load_protocol_constants()
 
 FILE_MAP_READ = 0x0004
 FILE_MAP_ALL_ACCESS = 0xF001F
@@ -541,10 +569,54 @@ def _observe_two_station_service(
     return delta
 
 
+def find_town_road_corridor(
+    tiles: Any,
+    count: int,
+    *,
+    default_origin: tuple[int, int] = (91, 107),
+) -> tuple[int, int]:
+    """Find a flat clear 11x3 corridor whose bus/tram stop columns border town houses (CA_BUS=3)."""
+    by_xy = {(int(tiles[i].x), int(tiles[i].y)): tiles[i] for i in range(count)}
+    houses = [xy for xy, t in by_xy.items() if int(t.tile_type) == 3]
+    if not houses:
+        return default_origin
+
+    best: tuple[int, int, int] | None = None
+    for (x, y), t0 in by_xy.items():
+        if int(t0.tile_type) != 0 or int(t0.slope) != 0:
+            continue
+        h0 = int(t0.corner_north_height)
+        ok = True
+        for dy in (-1, 0, 1):
+            for dx in range(11):
+                t = by_xy.get((x + dx, y + dy))
+                if (
+                    t is None
+                    or int(t.tile_type) != 0
+                    or int(t.slope) != 0
+                    or int(t.corner_north_height) != h0
+                ):
+                    ok = False
+                    break
+            if not ok:
+                break
+        if not ok:
+            continue
+        h_a = sum(1 for hx, hy in houses if abs(hx - (x + 4)) <= 3 and abs(hy - (y - 1)) <= 3)
+        h_b = sum(1 for hx, hy in houses if abs(hx - (x + 10)) <= 3 and abs(hy - y) <= 3)
+        h_ta = sum(1 for hx, hy in houses if abs(hx - (x + 4)) <= 3 and abs(hy - (y + 1)) <= 3)
+        h_tb = sum(1 for hx, hy in houses if abs(hx - (x + 10)) <= 3 and abs(hy - (y + 1)) <= 3)
+        score = min(h_a, h_b) * 100 + min(h_ta, h_tb) * 10 + h_a + h_b
+        if score > 0 and (best is None or score > best[0]):
+            best = (score, x, y)
+    return (best[1], best[2]) if best is not None else default_origin
+
+
 def execute_multimodal_loop(
     client: BridgeClient,
     *,
     private_save: pathlib.Path,
+    include_tram: bool = True,
     quickload_timeout_s: float = 10.0,
     service_timeout_s: float = 60.0,
     exit_timeout_s: float = 10.0,
@@ -571,14 +643,16 @@ def execute_multimodal_loop(
         )
     log(f"PASS: IncreaseLoan loan {loan0}->{int(state.company_loan)}, cash {cash0}->{int(state.company_money)}")
 
-    # Seed 13129393, 128x128 temperate: (91..101, 107) borders passenger-producing houses.
-    ox, oy = 91, 107
+    ox, oy = find_town_road_corridor(state.tiles, int(state.tile_count))
 
-    # 2. Road bus corridor: depot=(ox,oy) -> road=(ox+1..ox+9,oy) -> BusStop A & BusStop B
-    client.command(REQ_BUILD_SINGLE_ROAD, "BuildRoadLine", arg=0, x=ox + 1, y=oy, w=ox + 9, h=oy)
+    # 2. Road bus corridor: depot=(ox,oy) -> road=(ox+1..ox+10,oy) -> BusStop A & BusStop B
+    # Extending the road to (ox+10,oy) gives (ox+9,oy) ROAD_SW and (ox+10,oy) ROAD_NE for BusStop B;
+    # the 1-tile build on (ox+1,oy) adds ROAD_NE to connect to the depot at (ox,oy);
+    # the 2-tile spur (ox+4,oy-1)..(ox+4,oy) gives (ox+4,oy) ROAD_NW and (ox+4,oy-1) ROAD_SE for BusStop A.
+    client.command(REQ_BUILD_SINGLE_ROAD, "BuildRoadLine", arg=0, x=ox + 1, y=oy, w=ox + 10, h=oy)
+    client.command(REQ_BUILD_SINGLE_ROAD, "BuildRoadDepotLink", arg=0, x=ox + 1, y=oy, w=ox + 1, h=oy)
     client.command(REQ_BUILD_ROAD_DEPOT, "BuildRoadDepot", arg=2, x=ox, y=oy)
-    # Spur at (ox+4, oy) on Y-axis + bay bus stop at (ox+4, oy-1) facing SE (direction 1 -> +Y).
-    client.command(REQ_BUILD_SINGLE_ROAD, "BuildBusStopSpur", arg=1, x=ox + 4, y=oy, w=ox + 4, h=oy)
+    client.command(REQ_BUILD_SINGLE_ROAD, "BuildBusStopSpur", arg=1, x=ox + 4, y=oy - 1, w=ox + 4, h=oy)
     bus_stop_a_xy = (ox + 4, oy - 1)
     bus_stop_b_xy = (ox + 10, oy)
     client.command(
@@ -619,16 +693,19 @@ def execute_multimodal_loop(
 
     # 3. Discover tram road type & engines via FleetSnapshot
     client.request(REQ_FLEET_SNAPSHOT, expected_status=STATUS_FLEET_READY)
-    tram_rt = next(
-        (
-            int(rt.type)
-            for rt in state.road_types[: state.road_type_count]
-            if (int(rt.flags) & 0x06) == 0x06  # available + tram
-        ),
-        None,
-    )
-    if tram_rt is None:
-        raise BridgeResponseError("No available tram road type published in FleetSnapshot")
+    tram_rt = None
+    tram_engine = None
+    if include_tram:
+        tram_rt = next(
+            (
+                int(rt.type)
+                for rt in state.road_types[: state.road_type_count]
+                if (int(rt.flags) & 0x06) == 0x06  # available + tram
+            ),
+            None,
+        )
+        if tram_rt is None:
+            raise BridgeResponseError("No available tram road type published in FleetSnapshot")
 
     bus_engine = next(
         (
@@ -644,19 +721,20 @@ def execute_multimodal_loop(
     if bus_engine is None:
         raise BridgeResponseError("No buildable passenger road bus engine available")
 
-    tram_engine = next(
-        (
-            e
-            for e in state.engines[: state.engine_count]
-            if int(e.vehicle_type) == 1
-            and int(e.cargo_type) == 0
-            and int(e.capacity) > 0
-            and int(e.reserved[1]) == tram_rt
-        ),
-        None,
-    )
-    if tram_engine is None:
-        raise BridgeResponseError(f"No buildable passenger tram engine for road_type={tram_rt}")
+    if include_tram:
+        tram_engine = next(
+            (
+                e
+                for e in state.engines[: state.engine_count]
+                if int(e.vehicle_type) == 1
+                and int(e.cargo_type) == 0
+                and int(e.capacity) > 0
+                and int(e.reserved[1]) == tram_rt
+            ),
+            None,
+        )
+        if tram_engine is None:
+            raise BridgeResponseError(f"No buildable passenger tram engine for road_type={tram_rt}")
 
     # 4. Buy road bus, refit roundtrip, insert two-station orders
     client.command(REQ_BUY_ROAD_VEHICLE, "BuyRoadBus", arg=int(bus_engine.id), x=ox, y=oy)
@@ -678,59 +756,62 @@ def execute_multimodal_loop(
     log(f"PASS: Road bus {bus_id} refitted 0->{alt_cargo}->0 and ordered {bus_stops}")
 
     # 5. Tram corridor on parallel row (oy + 1): tram depot + tram line + 2 drive-through stops
+    tram_id: int | None = None
+    tram_stops: tuple[int, int] | None = None
     tram_y = oy + 1
     tram_stop_a_xy = (ox + 4, tram_y)
     tram_stop_b_xy = (ox + 10, tram_y)
-    client.command(
-        REQ_BUILD_SINGLE_ROAD,
-        "BuildTramLine",
-        arg=(tram_rt << 8) | 0,
-        x=ox + 1,
-        y=tram_y,
-        w=ox + 10,
-        h=tram_y,
-    )
-    client.command(
-        REQ_BUILD_ROAD_DEPOT,
-        "BuildTramDepot",
-        arg=(tram_rt << 8) | 2,
-        x=ox,
-        y=tram_y,
-    )
-    client.command(
-        REQ_BUILD_ROAD_STOP,
-        "BuildTramStopA",
-        arg=(tram_rt << 8) | ROAD_STOP_DRIVE_THROUGH_BIT | (0 << 1) | 0,
-        x=tram_stop_a_xy[0],
-        y=tram_stop_a_xy[1],
-    )
-    client.command(
-        REQ_BUILD_ROAD_STOP,
-        "BuildTramStopB",
-        arg=(tram_rt << 8) | ROAD_STOP_DRIVE_THROUGH_BIT | (0 << 1) | 0,
-        x=tram_stop_b_xy[0],
-        y=tram_stop_b_xy[1],
-    )
-    client.request(REQ_LIST_ENTITIES, expected_status=STATUS_ENTITY_DIRECTORY_READY, arg=8192)
-    tram_stops = (passenger_station_at(tram_stop_a_xy), passenger_station_at(tram_stop_b_xy))
-    if tram_stops[0] == tram_stops[1]:
-        raise BridgeResponseError("Two distinct tram station IDs required")
+    if include_tram:
+        client.command(
+            REQ_BUILD_SINGLE_ROAD,
+            "BuildTramLine",
+            arg=(tram_rt << 8) | 0,
+            x=ox + 1,
+            y=tram_y,
+            w=ox + 10,
+            h=tram_y,
+        )
+        client.command(
+            REQ_BUILD_ROAD_DEPOT,
+            "BuildTramDepot",
+            arg=(tram_rt << 8) | 2,
+            x=ox,
+            y=tram_y,
+        )
+        client.command(
+            REQ_BUILD_ROAD_STOP,
+            "BuildTramStopA",
+            arg=(tram_rt << 8) | ROAD_STOP_DRIVE_THROUGH_BIT | (0 << 1) | 0,
+            x=tram_stop_a_xy[0],
+            y=tram_stop_a_xy[1],
+        )
+        client.command(
+            REQ_BUILD_ROAD_STOP,
+            "BuildTramStopB",
+            arg=(tram_rt << 8) | ROAD_STOP_DRIVE_THROUGH_BIT | (0 << 1) | 0,
+            x=tram_stop_b_xy[0],
+            y=tram_stop_b_xy[1],
+        )
+        client.request(REQ_LIST_ENTITIES, expected_status=STATUS_ENTITY_DIRECTORY_READY, arg=8192)
+        tram_stops = (passenger_station_at(tram_stop_a_xy), passenger_station_at(tram_stop_b_xy))
+        if tram_stops[0] == tram_stops[1]:
+            raise BridgeResponseError("Two distinct tram station IDs required")
 
-    client.command(REQ_BUY_ROAD_VEHICLE, "BuyTram", arg=int(tram_engine.id), x=ox, y=tram_y)
-    client.request(REQ_FLEET_SNAPSHOT, expected_status=STATUS_FLEET_READY)
-    trams = [
-        v
-        for v in state.vehicles[: state.vehicle_count]
-        if int(v.vehicle_type) == 1 and int(v.engine_id) == int(tram_engine.id)
-    ]
-    if not trams:
-        raise BridgeResponseError("BuyTram succeeded but FleetSnapshot reported zero trams")
-    tram_id = int(trams[-1].id)
-    for idx, stop_id in enumerate(tram_stops):
-        client.command(REQ_INSERT_STATION_ORDER, "InsertTramOrder", arg=idx, x=tram_id, y=stop_id)
-    client.request(REQ_FLEET_SNAPSHOT, expected_status=STATUS_FLEET_READY)
-    check_station_orders(state, tram_id, tram_stops)
-    log(f"PASS: Tram {tram_id} (road_type={tram_rt}) built & ordered {tram_stops}")
+        client.command(REQ_BUY_ROAD_VEHICLE, "BuyTram", arg=int(tram_engine.id), x=ox, y=tram_y)
+        client.request(REQ_FLEET_SNAPSHOT, expected_status=STATUS_FLEET_READY)
+        trams = [
+            v
+            for v in state.vehicles[: state.vehicle_count]
+            if int(v.vehicle_type) == 1 and int(v.engine_id) == int(tram_engine.id)
+        ]
+        if not trams:
+            raise BridgeResponseError("BuyTram succeeded but FleetSnapshot reported zero trams")
+        tram_id = int(trams[-1].id)
+        for idx, stop_id in enumerate(tram_stops):
+            client.command(REQ_INSERT_STATION_ORDER, "InsertTramOrder", arg=idx, x=tram_id, y=stop_id)
+        client.request(REQ_FLEET_SNAPSHOT, expected_status=STATUS_FLEET_READY)
+        check_station_orders(state, tram_id, tram_stops)
+        log(f"PASS: Tram {tram_id} (road_type={tram_rt}) built & ordered {tram_stops}")
 
     # 6. QuickSave -> remove road tile -> QuickLoad -> verify road & both vehicles persist
     if private_save.exists():
@@ -777,12 +858,13 @@ def execute_multimodal_loop(
         raise BridgeResponseError(f"QuickLoad did not restore road_bits at ({ox + 1}, {oy})")
     client.request(REQ_FLEET_SNAPSHOT, expected_status=STATUS_FLEET_READY)
     present_ids = {int(v.id) for v in state.vehicles[: state.vehicle_count]}
-    if bus_id not in present_ids or tram_id not in present_ids:
+    if bus_id not in present_ids or (tram_id is not None and tram_id not in present_ids):
         raise BridgeResponseError(
             f"QuickLoad lost road/tram vehicles: bus={bus_id}, tram={tram_id}, present={present_ids}"
         )
     check_station_orders(state, bus_id, bus_stops)
-    check_station_orders(state, tram_id, tram_stops)
+    if tram_id is not None and tram_stops is not None:
+        check_station_orders(state, tram_id, tram_stops)
     log(
         f"PASS: QuickSave/QuickLoad restored road tile ({ox + 1},{oy}), bus={bus_id}, tram={tram_id} "
         f"across map_generation {saved_gen}->{int(state.map_generation)}"
@@ -801,18 +883,19 @@ def execute_multimodal_loop(
         sleep=sleep,
         log=log,
     )
-    _observe_two_station_service(
-        client,
-        vehicle_id=tram_id,
-        stops=tram_stops,
-        stop_tiles=(tram_stop_a_xy, tram_stop_b_xy),
-        revenue_category=EXPENSE_ROAD_REVENUE,
-        label="Tram",
-        service_timeout_s=service_timeout_s,
-        clock=clock,
-        sleep=sleep,
-        log=log,
-    )
+    if tram_id is not None and tram_stops is not None:
+        _observe_two_station_service(
+            client,
+            vehicle_id=tram_id,
+            stops=tram_stops,
+            stop_tiles=(tram_stop_a_xy, tram_stop_b_xy),
+            revenue_category=EXPENSE_ROAD_REVENUE,
+            label="Tram",
+            service_timeout_s=service_timeout_s,
+            clock=clock,
+            sleep=sleep,
+            log=log,
+        )
 
     client.confirmed_quit_and_wait(exit_timeout_s=exit_timeout_s)
     log("PASS: Gate 3 road & tram multi-modal loop completed and exited cleanly")
@@ -823,12 +906,13 @@ def _build_multimodal_grf() -> bytes:
     grf_info = b"\x08\x08T3MMTTD3D multimodal fixture\0Metadata-only tram and bus refit\0"
     # 1. Unlock ELRL tramway introduction date = 0
     tram_intro = b"\x00\x13\x02\x01\x00\x08ELRL\x17" + struct.pack("<I", 0)
-    # 2. Enable Passengers|Mail refit (0x05) on stock Temperate Bus (Feature 0x01, ID 0)
-    bus_refit = b"\x00\x01\x01\x01\x00\x16" + struct.pack("<I", 0x00000005)
-    # 3. Convert unused Toyland slot 4 into a Temperate Passenger Tram (misc_flags=0x01)
+    # 2. Enable Passengers|Mail refit (0x05) + infinite model life on stock Temperate Bus (Feature 0x01, ID 0)
+    bus_refit = b"\x00\x01\x02\x01\x00\x04\xff\x16" + struct.pack("<I", 0x00000005)
+    # 3. Convert unused Toyland slot 4 into a Temperate Passenger Tram (misc_flags=0x01, infinite model life)
     tram_veh = (
-        b"\x00\x01\x06\x01\x04"
+        b"\x00\x01\x07\x01\x04"
         + b"\x00\x00\x00"  # prop 0x00 intro date = 1920
+        + b"\x04\xff"  # prop 0x04 model_life = never expires
         + b"\x06\x0f"  # prop 0x06 climates = all 4
         + b"\x0f\x28"  # prop 0x0F capacity = 40
         + b"\x10\x00"  # prop 0x10 cargo = Passengers (0)
@@ -868,6 +952,7 @@ def _load_shared_state_type() -> type:
 def run_live_multimodal_loop(
     exe_arg: str | pathlib.Path,
     *,
+    include_tram: bool = True,
     expected_exe: pathlib.Path = FIXED_OPENTTD_EXE,
     require_exe_exists: bool = True,
     kernel32: Any | None = None,
@@ -979,7 +1064,12 @@ def run_live_multimodal_loop(
                 sleep=sleep,
             )
             execute_multimodal_loop(
-                client, private_save=private_save, clock=clock, sleep=sleep, log=log
+                client,
+                private_save=private_save,
+                include_tram=include_tram,
+                clock=clock,
+                sleep=sleep,
+                log=log,
             )
             return 0
         finally:
@@ -1001,12 +1091,16 @@ def run_live_multimodal_loop(
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = sys.argv[1:] if argv is None else argv
+    args = list(sys.argv[1:] if argv is None else argv)
+    include_tram = True
+    if "--road-only" in args:
+        args.remove("--road-only")
+        include_tram = False
     if len(args) != 1:
-        print("Usage: test_multimodal_transport_loop.py <openttd_exe>", file=sys.stderr)
+        print("Usage: test_multimodal_transport_loop.py [--road-only] <openttd_exe>", file=sys.stderr)
         return 2
     try:
-        return run_live_multimodal_loop(args[0])
+        return run_live_multimodal_loop(args[0], include_tram=include_tram)
     except ProtocolOwnershipError as exc:
         print(f"REFUSED: {exc}", file=sys.stderr)
         return 3
