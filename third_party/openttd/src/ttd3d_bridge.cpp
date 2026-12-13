@@ -158,6 +158,8 @@ extern void TTD3DSetScenarioEditorRandomLand(bool random_land);
 #include <windows.h>
 #include <cctype>
 
+extern std::string _config_file;
+
 namespace TTD3DBridge {
 namespace {
 
@@ -1202,30 +1204,79 @@ bool RejectPausedLoanCommand(int32_t sequence, Commands command) noexcept
 	return true;
 }
 
+/** Test-only namespace. An invalid or misconfigured instance must never join production. */
+struct BridgeInstance {
+	std::string suffix;
+	std::string quick_save;
+	bool valid = false;
+
+	BridgeInstance()
+	{
+		char token[33]{};
+		SetLastError(ERROR_SUCCESS);
+		const DWORD length = GetEnvironmentVariableA("TTD3D_BRIDGE_INSTANCE", token, sizeof(token));
+		if (length == 0 && GetLastError() == ERROR_ENVVAR_NOT_FOUND) {
+			this->valid = true;
+			return;
+		}
+		if (length != 32 || std::string_view(token).find_first_not_of("0123456789abcdef") != std::string_view::npos) return;
+		/* Only an absolute, token-specific -c file can opt into private IPC.
+		 * A drive-qualified name cannot resolve beneath another save search path. */
+		if (_personal_dir.size() < 4 || _personal_dir[1] != ':' || _personal_dir[2] != PATHSEPCHAR ||
+				_personal_dir.back() != PATHSEPCHAR || _config_file != _personal_dir + "ttd3d-" + token + ".cfg" ||
+				!FileExists(_config_file)) return;
+		this->suffix = std::string(".Test.") + token;
+		this->quick_save = _personal_dir + "save" PATHSEP + std::string(QUICK_SAVE_NAME);
+		this->valid = true;
+	}
+};
+
+const BridgeInstance &GetBridgeInstance()
+{
+	static const BridgeInstance instance;
+	return instance;
+}
+
 bool EnsureMapping() noexcept
 {
 	if (shared_state != nullptr) return true;
+	const auto &instance = GetBridgeInstance();
+	if (!instance.valid) return false;
 	if (server_mutex_handle == nullptr) {
-		HANDLE candidate = CreateMutexA(nullptr, FALSE, Ttd3dBridge::SERVER_MUTEX_NAME);
+		const auto server_name = Ttd3dBridge::SERVER_MUTEX_NAME + instance.suffix;
+		HANDLE candidate = CreateMutexA(nullptr, FALSE, server_name.c_str());
 		if (candidate == nullptr) return false;
 		if (GetLastError() == ERROR_ALREADY_EXISTS) { CloseHandle(candidate); return false; }
 		server_mutex_handle = candidate;
 	}
 	if (request_mutex_handle == nullptr) {
-		request_mutex_handle = CreateMutexA(nullptr, FALSE, Ttd3dBridge::REQUEST_MUTEX_NAME);
+		const auto request_name = Ttd3dBridge::REQUEST_MUTEX_NAME + instance.suffix;
+		request_mutex_handle = CreateMutexA(nullptr, FALSE, request_name.c_str());
 		if (request_mutex_handle == nullptr) return false;
+		if (!instance.suffix.empty() && GetLastError() == ERROR_ALREADY_EXISTS) {
+			CloseHandle(request_mutex_handle);
+			request_mutex_handle = nullptr;
+			return false;
+		}
 	}
 	const DWORD lock_result = WaitForSingleObject(request_mutex_handle, 0);
 	if (lock_result != WAIT_OBJECT_0 && lock_result != WAIT_ABANDONED) return false;
 
+	const auto mapping_name = Ttd3dBridge::SHARED_MEMORY_NAME + instance.suffix;
 	mapping_handle = CreateFileMappingA(
 		INVALID_HANDLE_VALUE,
 		nullptr,
 		PAGE_READWRITE,
 		0,
 		static_cast<DWORD>(sizeof(Ttd3dBridge::SharedState)),
-		Ttd3dBridge::SHARED_MEMORY_NAME);
+		mapping_name.c_str());
 	if (mapping_handle == nullptr) { ReleaseMutex(request_mutex_handle); return false; }
+	if (!instance.suffix.empty() && GetLastError() == ERROR_ALREADY_EXISTS) {
+		CloseHandle(mapping_handle);
+		mapping_handle = nullptr;
+		ReleaseMutex(request_mutex_handle);
+		return false;
+	}
 
 	shared_state = static_cast<Ttd3dBridge::SharedState *>(MapViewOfFile(
 		mapping_handle,
@@ -7087,7 +7138,9 @@ void ProcessRequest() noexcept
 		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
 		if (_networking) {
 			shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
-		} else if (SaveOrLoad(QUICK_SAVE_NAME, SaveLoadOperation::Save, DetailedFileType::GameFile, Subdirectory::Save, false) == SaveLoadResult::Ok) {
+		} else if (SaveOrLoad(GetBridgeInstance().suffix.empty() ? QUICK_SAVE_NAME : std::string_view(GetBridgeInstance().quick_save),
+				SaveLoadOperation::Save, DetailedFileType::GameFile,
+				GetBridgeInstance().suffix.empty() ? Subdirectory::Save : Subdirectory::None, false) == SaveLoadResult::Ok) {
 			shared_state->command_result = 1;
 			shared_state->command_error = INVALID_STRING_ID.base();
 		}
@@ -7100,6 +7153,16 @@ void ProcessRequest() noexcept
 		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
 		if (_networking) {
 			shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+		} else if (const auto &instance = GetBridgeInstance(); !instance.suffix.empty()) {
+			/* Never use the last browsed directory for an isolated quick load. */
+			if (FileExists(instance.quick_save)) {
+				_file_to_saveload.SetMode(FIOS_TYPE_FILE, SaveLoadOperation::Load);
+				_file_to_saveload.name = instance.quick_save;
+				_switch_mode = SwitchMode::LoadGame;
+				shared_state->command_result = 1;
+				shared_state->command_error = INVALID_STRING_ID.base();
+				active_load_sequence = request_sequence;
+			}
 		} else {
 			FileList savegames;
 			savegames.BuildFileList(AbstractFileType::Savegame, SaveLoadOperation::Load, false);
