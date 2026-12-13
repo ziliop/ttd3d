@@ -33,48 +33,48 @@ native_id,native_name,command_role,native_source_reference,direct_bridge_referen
 31,BuildShipDepot,LandscapeConstruction,third_party/openttd/src/water_cmd.h:20,yes,BuildShipDepot,ATtdPlayerController ship-depot tool -> ATtdGameWorldActor::RequestNativeShipDepot -> FTtdOpenTTDClient::RequestBuildShipDepot; limitation: axis/quote-only not exhaustively traced,158,unverified,primary chain traced; edge variants unverified
 32,BuildBuoy,LandscapeConstruction,third_party/openttd/src/waypoint_cmd.h:30,no,unverified,unverified,158,unverified,BuildBuoy: no Unreal symbol found; path missing
 33,PlantTree,LandscapeConstruction,third_party/openttd/src/tree_cmd.h:19,yes,PlantTreeArea,ATtdPlayerController plant-trees tool -> ATtdGameWorldActor::PlantTreeAtTile -> FTtdOpenTTDClient plant request (RequestKind::PlantTreeArea); limitation: area vs single and type not exhaustively traced,147,unverified,primary chain traced; edge variants unverified
-34,BuildVehicle,VehicleConstruction,third_party/openttd/src/vehicle_cmd.h:32,yes,unverified,unverified,160,unverified,request kind not traced; UE entry point not traced
-35,SellVehicle,VehicleConstruction,third_party/openttd/src/vehicle_cmd.h:33,yes,unverified,unverified,161,unverified,request kind not traced; UE entry point not traced
-36,RefitVehicle,VehicleConstruction,third_party/openttd/src/vehicle_cmd.h:34,yes,unverified,unverified,164,unverified,request kind not traced; UE entry point not traced
-37,SendVehicleToDepot,VehicleManagement,third_party/openttd/src/vehicle_cmd.h:35,yes,unverified,unverified,161,unverified,request kind not traced; UE entry point not traced
-38,SetVehicleVisibility,CompanySetting,third_party/openttd/src/engine_cmd.h:24,no,unverified,unverified,163,unverified,request kind not traced; UE entry point not traced
-39,MoveRailVehicle,VehicleConstruction,third_party/openttd/src/train_cmd.h:25,yes,unverified,unverified,162,unverified,request kind not traced; UE entry point not traced
-40,ForceTrainProceed,VehicleManagement,third_party/openttd/src/train_cmd.h:26,no,unverified,unverified,163,unverified,request kind not traced; UE entry point not traced
-41,ReverseTrainDirection,VehicleManagement,third_party/openttd/src/train_cmd.h:27,yes,unverified,unverified,163,unverified,request kind not traced; UE entry point not traced
-42,ClearOrderBackup,ServerSetting,third_party/openttd/src/order_cmd.h:33,no,unverified,unverified,168,unverified,request kind not traced; UE entry point not traced
-43,ModifyOrder,RouteManagement,third_party/openttd/src/order_cmd.h:26,yes,unverified,unverified,167,unverified,request kind not traced; UE entry point not traced
-44,SkipToOrder,RouteManagement,third_party/openttd/src/order_cmd.h:27,yes,unverified,unverified,167,unverified,request kind not traced; UE entry point not traced
-45,DeleteOrder,RouteManagement,third_party/openttd/src/order_cmd.h:28,yes,unverified,unverified,167,unverified,request kind not traced; UE entry point not traced
-46,InsertOrder,RouteManagement,third_party/openttd/src/order_cmd.h:29,yes,unverified,unverified,167,unverified,request kind not traced; UE entry point not traced
-47,ChangeServiceInterval,VehicleManagement,third_party/openttd/src/vehicle_cmd.h:36,yes,unverified,unverified,108,unverified,request kind not traced; UE entry point not traced
-48,BuildIndustry,LandscapeConstruction,third_party/openttd/src/industry_cmd.h:24,yes,unverified,unverified,173,unverified,request kind not traced; UE entry point not traced
-49,IndustrySetFlags,OtherManagement,third_party/openttd/src/industry_cmd.h:25,no,unverified,unverified,173,unverified,request kind not traced; UE entry point not traced
-50,IndustrySetExclusivity,OtherManagement,third_party/openttd/src/industry_cmd.h:26,no,unverified,unverified,173,unverified,request kind not traced; UE entry point not traced
-51,IndustrySetText,OtherManagement,third_party/openttd/src/industry_cmd.h:27,no,unverified,unverified,173,unverified,request kind not traced; UE entry point not traced
-52,IndustrySetProduction,OtherManagement,third_party/openttd/src/industry_cmd.h:28,no,unverified,unverified,173,unverified,request kind not traced; UE entry point not traced
-53,SetCompanyManagerFace,CompanySetting,third_party/openttd/src/company_cmd.h:33,no,unverified,unverified,174,unverified,request kind not traced; UE entry point not traced
-54,SetCompanyColour,CompanySetting,third_party/openttd/src/company_cmd.h:34,no,unverified,unverified,174,unverified,request kind not traced; UE entry point not traced
-55,IncreaseLoan,MoneyManagement,third_party/openttd/src/misc_cmd.h:33,yes,unverified,unverified,175,unverified,request kind not traced; UE entry point not traced
-56,DecreaseLoan,MoneyManagement,third_party/openttd/src/misc_cmd.h:34,yes,unverified,unverified,175,unverified,request kind not traced; UE entry point not traced
-57,SetCompanyMaxLoan,MoneyManagement,third_party/openttd/src/misc_cmd.h:35,no,unverified,unverified,175,unverified,request kind not traced; UE entry point not traced
-58,WantEnginePreview,VehicleManagement,third_party/openttd/src/engine_cmd.h:21,no,unverified,unverified,160,unverified,request kind not traced; UE entry point not traced
-59,EngineControl,VehicleManagement,third_party/openttd/src/engine_cmd.h:22,no,unverified,unverified,160,unverified,request kind not traced; UE entry point not traced
-60,RenameVehicle,OtherManagement,third_party/openttd/src/vehicle_cmd.h:37,yes,unverified,unverified,163,unverified,request kind not traced; UE entry point not traced
-61,RenameEngine,OtherManagement,third_party/openttd/src/engine_cmd.h:23,no,unverified,unverified,160,unverified,request kind not traced; UE entry point not traced
-62,RenameCompany,CompanySetting,third_party/openttd/src/company_cmd.h:31,yes,unverified,unverified,174,unverified,request kind not traced; UE entry point not traced
-63,RenamePresident,CompanySetting,third_party/openttd/src/company_cmd.h:32,yes,unverified,unverified,174,unverified,request kind not traced; UE entry point not traced
-64,RenameStation,OtherManagement,third_party/openttd/src/station_cmd.h:45,no,unverified,unverified,170,unverified,request kind not traced; UE entry point not traced
-65,MoveStationName,OtherManagement,third_party/openttd/src/station_cmd.h:46,no,unverified,unverified,170,unverified,request kind not traced; UE entry point not traced
-66,RenameDepot,OtherManagement,third_party/openttd/src/depot_cmd.h:19,no,unverified,unverified,170,unverified,request kind not traced; UE entry point not traced
-67,PlaceSign,OtherManagement,third_party/openttd/src/signs_cmd.h:21,yes,unverified,unverified,202,unverified,request kind not traced; UE entry point not traced
-68,RenameSign,OtherManagement,third_party/openttd/src/signs_cmd.h:22,yes,unverified,unverified,202,unverified,request kind not traced; UE entry point not traced
-69,MoveSign,OtherManagement,third_party/openttd/src/signs_cmd.h:23,no,unverified,unverified,202,unverified,request kind not traced; UE entry point not traced
-70,TurnRoadVehicle,VehicleManagement,third_party/openttd/src/roadveh_cmd.h:25,no,unverified,unverified,163,unverified,request kind not traced; UE entry point not traced
-71,Pause,ServerSetting,third_party/openttd/src/misc_cmd.h:36,yes,unverified,unverified,198,unverified,request kind not traced; UE entry point not traced
-72,BuyCompany,MoneyManagement,third_party/openttd/src/economy_cmd.h:18,no,unverified,unverified,176,unverified,request kind not traced; UE entry point not traced
-73,FoundTown,LandscapeConstruction,third_party/openttd/src/town_cmd.h:33,yes,unverified,unverified,188,unverified,request kind not traced; UE entry point not traced
-74,RenameTown,OtherManagement,third_party/openttd/src/town_cmd.h:34,yes,unverified,unverified,188,unverified,request kind not traced; UE entry point not traced
-75,TownAction,LandscapeConstruction,third_party/openttd/src/town_cmd.h:35,yes,unverified,unverified,172,unverified,request kind not traced; UE entry point not traced
+34,BuildVehicle,VehicleConstruction,third_party/openttd/src/vehicle_cmd.h:32,yes,BuyTrain; BuyRoadVehicle; BuyShip; BuyAircraft,ATtdPlayerController::HandleLeftPressed -> ATtdGameWorldActor::RequestNativeBuyTrain/RequestNativeBuyRoadVehicle/RequestNativeBuyShip/RequestNativeBuyAircraft -> FTtdOpenTTDClient::RequestBuyTrain/RequestBuyRoadVehicle/RequestBuyShip/RequestBuyAircraft,160,unverified,four vehicle-type buy kinds proven; other purchase variants not exhaustively traced
+35,SellVehicle,VehicleConstruction,third_party/openttd/src/vehicle_cmd.h:33,yes,SellTrainVehicle; SellRoadVehicle; SellShip; SellAircraft,STtdHudWidget sell buttons -> ATtdGameWorldActor::RequestNativeSellTrainPart/RequestNativeSellRoadVehicle/RequestNativeSellShip/RequestNativeSellAircraft -> FTtdOpenTTDClient::RequestSellTrainVehicle/RequestSellRoadVehicle/RequestSellShip/RequestSellAircraft,161,unverified,four vehicle-type sell kinds proven; depot-only gating not fully audited
+36,RefitVehicle,VehicleConstruction,third_party/openttd/src/vehicle_cmd.h:34,yes,RefitVehicle,STtdHudWidget refit picker -> ATtdGameWorldActor::RequestNativeRefitVehicle -> FTtdOpenTTDClient::RequestRefitVehicle,164,unverified,primary refit path proven; subtype edge cases unverified
+37,SendVehicleToDepot,VehicleManagement,third_party/openttd/src/vehicle_cmd.h:35,yes,SendTrainToDepot,STtdHudWidget depot buttons -> ATtdGameWorldActor::RequestNativeSendTrainToDepot -> FTtdOpenTTDClient::RequestSendTrainToDepot,161,unverified,train and ship depot sends proven; road/aircraft depot send not separately confirmed
+38,SetVehicleVisibility,CompanySetting,third_party/openttd/src/engine_cmd.h:24,no,missing,missing,163,unverified,no RequestKind or Unreal entry point found
+39,MoveRailVehicle,VehicleConstruction,third_party/openttd/src/train_cmd.h:25,yes,MoveRailVehicle,ATtdGameWorldActor::RequestNativeMoveTrainPart -> FTtdOpenTTDClient::RequestMoveRailVehicle,162,unverified,primary move path proven; chain/detach flag variants not exhaustively traced
+40,ForceTrainProceed,VehicleManagement,third_party/openttd/src/train_cmd.h:26,no,missing,missing,163,unverified,no RequestKind or Unreal entry point found
+41,ReverseTrainDirection,VehicleManagement,third_party/openttd/src/train_cmd.h:27,yes,ReverseTrain,STtdHudWidget reverse button -> ATtdGameWorldActor::RequestNativeTrainReverse -> FTtdOpenTTDClient::RequestReverseTrain,163,unverified,primary reverse path proven
+42,ClearOrderBackup,ServerSetting,third_party/openttd/src/order_cmd.h:33,no,missing,missing,168,unverified,no RequestKind or Unreal entry point found
+43,ModifyOrder,RouteManagement,third_party/openttd/src/order_cmd.h:26,yes,ModifyVehicleOrder,ATtdGameWorldActor::RequestNativeModifyVehicleOrder -> FTtdOpenTTDClient::RequestModifyVehicleOrder,167,unverified,primary modify path proven; flag variants not exhaustively traced
+44,SkipToOrder,RouteManagement,third_party/openttd/src/order_cmd.h:27,yes,SkipToVehicleOrder,ATtdGameWorldActor::RequestNativeSkipToVehicleOrder -> FTtdOpenTTDClient::RequestSkipToVehicleOrder,167,unverified,primary skip path proven
+45,DeleteOrder,RouteManagement,third_party/openttd/src/order_cmd.h:28,yes,DeleteVehicleOrder,STtdHudWidget delete-order button -> ATtdGameWorldActor::RequestNativeDeleteVehicleOrder -> FTtdOpenTTDClient::RequestDeleteVehicleOrder,167,unverified,primary delete path proven
+46,InsertOrder,RouteManagement,third_party/openttd/src/order_cmd.h:29,yes,InsertStationOrder,ATtdPlayerController order placement -> ATtdGameWorldActor::RequestNativeStationOrder -> FTtdOpenTTDClient::RequestInsertStationOrder,167,unverified,station insert proven; conditional and nearest-depot inserts are separate kinds
+47,ChangeServiceInterval,VehicleManagement,third_party/openttd/src/vehicle_cmd.h:36,yes,ChangeServiceInterval,STtdHudWidget service controls -> ATtdGameWorldActor::RequestNativeVehicleServiceChange -> FTtdOpenTTDClient::RequestVehicleService,108,unverified,write path proven; read-only QueryVehicleService is a separate kind
+48,BuildIndustry,LandscapeConstruction,third_party/openttd/src/industry_cmd.h:24,yes,BuildEditorIndustry,ATtdPlayerController::HandleLeftPressed -> ATtdGameWorldActor::RequestNativeEditorIndustry -> FTtdOpenTTDClient::RequestBuildEditorIndustry,173,unverified,scenario-editor industry build proven; normal-game industry build not confirmed
+49,IndustrySetFlags,OtherManagement,third_party/openttd/src/industry_cmd.h:25,no,missing,missing,173,unverified,no RequestKind or Unreal entry point found
+50,IndustrySetExclusivity,OtherManagement,third_party/openttd/src/industry_cmd.h:26,no,missing,missing,173,unverified,no RequestKind or Unreal entry point found
+51,IndustrySetText,OtherManagement,third_party/openttd/src/industry_cmd.h:27,no,missing,missing,173,unverified,no RequestKind or Unreal entry point found
+52,IndustrySetProduction,OtherManagement,third_party/openttd/src/industry_cmd.h:28,no,missing,missing,173,unverified,no RequestKind or Unreal entry point found
+53,SetCompanyManagerFace,CompanySetting,third_party/openttd/src/company_cmd.h:33,no,missing,missing,174,unverified,no RequestKind or Unreal entry point found
+54,SetCompanyColour,CompanySetting,third_party/openttd/src/company_cmd.h:34,no,missing,missing,174,unverified,no RequestKind or Unreal entry point found
+55,IncreaseLoan,MoneyManagement,third_party/openttd/src/misc_cmd.h:33,yes,IncreaseLoan,STtdHudWidget borrow button -> ATtdGameWorldActor::RequestNativeLoan -> FTtdOpenTTDClient::RequestLoan,175,unverified,borrow path proven; maximum-loan flag not separately audited
+56,DecreaseLoan,MoneyManagement,third_party/openttd/src/misc_cmd.h:34,yes,DecreaseLoan,STtdHudWidget repay button -> ATtdGameWorldActor::RequestNativeLoan -> FTtdOpenTTDClient::RequestLoan,175,unverified,repay path proven; maximum-loan flag not separately audited
+57,SetCompanyMaxLoan,MoneyManagement,third_party/openttd/src/misc_cmd.h:35,no,missing,missing,175,unverified,no RequestKind or Unreal entry point found
+58,WantEnginePreview,VehicleManagement,third_party/openttd/src/engine_cmd.h:21,no,missing,missing,160,unverified,no RequestKind or Unreal entry point found
+59,EngineControl,VehicleManagement,third_party/openttd/src/engine_cmd.h:22,no,missing,missing,160,unverified,no RequestKind or Unreal entry point found
+60,RenameVehicle,OtherManagement,third_party/openttd/src/vehicle_cmd.h:37,yes,RenameVehicle,STtdHudWidget rename buttons -> ATtdGameWorldActor::RequestNativeRenameVehicle -> FTtdOpenTTDClient::RequestRenameVehicle,163,unverified,primary rename path proven
+61,RenameEngine,OtherManagement,third_party/openttd/src/engine_cmd.h:23,no,missing,missing,160,unverified,no RequestKind or Unreal entry point found
+62,RenameCompany,CompanySetting,third_party/openttd/src/company_cmd.h:31,yes,RenameCompany,ATtdGameWorldActor::RequestNativeRenameCompany -> FTtdOpenTTDClient::RequestRenameCompany,174,unverified,primary rename path proven; HUD caller not separately confirmed in this slice
+63,RenamePresident,CompanySetting,third_party/openttd/src/company_cmd.h:32,yes,RenamePresident,ATtdGameWorldActor::RequestNativeRenamePresident -> FTtdOpenTTDClient::RequestRenamePresident,174,unverified,primary rename path proven; HUD caller not separately confirmed in this slice
+64,RenameStation,OtherManagement,third_party/openttd/src/station_cmd.h:45,no,missing,missing,170,unverified,no RequestKind or Unreal entry point found
+65,MoveStationName,OtherManagement,third_party/openttd/src/station_cmd.h:46,no,missing,missing,170,unverified,no RequestKind or Unreal entry point found
+66,RenameDepot,OtherManagement,third_party/openttd/src/depot_cmd.h:19,no,missing,missing,170,unverified,no RequestKind or Unreal entry point found
+67,PlaceSign,OtherManagement,third_party/openttd/src/signs_cmd.h:21,yes,PlaceMapSign,TtdNativeMapSignActions.cpp -> FTtdOpenTTDClient::RequestPlaceMapSign,202,unverified,place path proven; colour/revision edge cases unverified
+68,RenameSign,OtherManagement,third_party/openttd/src/signs_cmd.h:22,yes,RenameMapSign,TtdNativeMapSignActions.cpp -> FTtdOpenTTDClient::RequestRenameMapSign,202,unverified,rename path proven
+69,MoveSign,OtherManagement,third_party/openttd/src/signs_cmd.h:23,no,missing,missing,202,unverified,no RequestKind or Unreal entry point found
+70,TurnRoadVehicle,VehicleManagement,third_party/openttd/src/roadveh_cmd.h:25,no,missing,missing,163,unverified,no RequestKind or Unreal entry point found
+71,Pause,ServerSetting,third_party/openttd/src/misc_cmd.h:36,yes,SetPaused,ATtdPlayerController pause hotkey / STtdHudWidget -> ATtdGameWorldActor::RequestNativePause -> FTtdOpenTTDClient::RequestPause,198,unverified,pause toggle proven
+72,BuyCompany,MoneyManagement,third_party/openttd/src/economy_cmd.h:18,no,missing,missing,176,unverified,no RequestKind or Unreal entry point found
+73,FoundTown,LandscapeConstruction,third_party/openttd/src/town_cmd.h:33,yes,FoundTown,ATtdPlayerController::HandleLeftPressed -> ATtdGameWorldActor::RequestNativeTown -> FTtdOpenTTDClient::RequestFoundTown,188,unverified,scenario-editor found-town proven
+74,RenameTown,OtherManagement,third_party/openttd/src/town_cmd.h:34,yes,RenameTown,STtdHudWidget town rename -> ATtdGameWorldActor::RequestNativeTownRename -> FTtdOpenTTDClient::RequestRenameTown,188,unverified,primary rename path proven
+75,TownAction,LandscapeConstruction,third_party/openttd/src/town_cmd.h:35,yes,DoTownAction,STtdHudWidget town action -> ATtdGameWorldActor::RequestNativeTownAction -> FTtdOpenTTDClient::RequestDoTownAction,172,unverified,primary town-action path proven; quote-only variant not separately audited
 76,TownCargoGoal,OtherManagement,third_party/openttd/src/town_cmd.h:36,no,unverified,unverified,172,unverified,request kind not traced; UE entry point not traced
 77,TownGrowthRate,OtherManagement,third_party/openttd/src/town_cmd.h:37,no,unverified,unverified,172,unverified,request kind not traced; UE entry point not traced
 78,TownRating,OtherManagement,third_party/openttd/src/town_cmd.h:38,no,unverified,unverified,172,unverified,request kind not traced; UE entry point not traced
