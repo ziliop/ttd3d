@@ -60,7 +60,7 @@ public:
             // Double-click is a press-type event. Queue each accepted
             // viewport click so a later plain press cannot overwrite a
             // shifted one. Bound the queue; drop the oldest if full.
-            FEdge Edge{GFrameCounter, (Flags & MK_SHIFT) != 0};
+            FEdge Edge{GFrameCounter, (Flags & MK_SHIFT) != 0, false};
             TArray<FEdge>& Queue = Message == WM_LBUTTONUP ? Releases : Presses;
             if (Queue.Num() >= 4) Queue.RemoveAt(0);
             Queue.Add(Edge);
@@ -68,11 +68,18 @@ public:
         return false;
     }
 
+    void MarkLastAsHud(bool bRelease)
+    {
+        TArray<FEdge>& Queue = bRelease ? Releases : Presses;
+        if (Queue.Num()) Queue.Last().bHud = true;
+    }
+
     bool ConsumeShift(bool bRelease)
     {
         TArray<FEdge>& Queue = bRelease ? Releases : Presses;
-        // Discard expired HUD edges before selecting this viewport event.
-        while (Queue.Num() && GFrameCounter - Queue[0].Frame > 1) Queue.RemoveAt(0);
+        // Discard expired edges, then skip same-frame HUD edges so they
+        // cannot authorize a viewport placement quote.
+        while (Queue.Num() && (GFrameCounter - Queue[0].Frame > 1 || Queue[0].bHud)) Queue.RemoveAt(0);
         if (Queue.Num() == 0) return false;
         const FEdge Edge = Queue[0];
         Queue.RemoveAt(0);
@@ -82,7 +89,7 @@ public:
     void Clear() { Presses.Reset(); Releases.Reset(); }
 
 private:
-    struct FEdge { uint64 Frame = 0; bool bShift = false; };
+    struct FEdge { uint64 Frame = 0; bool bShift = false; bool bHud = false; };
     TArray<FEdge> Presses;
     TArray<FEdge> Releases;
     TWeakPtr<FWindowsApplication> App;
@@ -2778,7 +2785,13 @@ void ATtdPlayerController::HandleLeftPressed()
 {
     const bool bPressShift = NativeMouseUpModifierCapture.ConsumePressShift(
         IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift));
-    if (bShowGameMenu) return;
+    if (bShowGameMenu)
+    {
+#if PLATFORM_WINDOWS
+        if (PlacementPointerState) PlacementPointerState->MarkLastAsHud(false);
+#endif
+        return;
+    }
     ATtdGameWorldActor* WorldActor = GetWorldActor();
     if (!WorldActor) return;
     if (WorldActor->IsNativeOpenTTDViewActive() && ToolMode == ETtdToolMode::Inspect)
