@@ -1917,7 +1917,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             }
             else if (CommandResult.Kind == Ttd3dBridge::RequestKind::SetPaused)
             {
-                if (LastToastMessage == TEXT("Pausing OpenTTD...") || LastToastMessage == TEXT("Resuming OpenTTD..."))
+                if (NativeSubmissionToast.Matches(CommandResult.Sequence, NativeOpenTTDClient->GetConnectedServerEpoch()))
                     SetToast(FString());
             }
             else if (CommandResult.Kind == Ttd3dBridge::RequestKind::StartHostedNewGame)
@@ -3411,6 +3411,7 @@ bool ATtdGameWorldActor::SubmitOrQueueNativeAction(TFunction<bool()>&& Submit,
                 NativeOpenTTDClient->GetConnectedServerEpoch(), bFastForwardRequestedState);
         }
         SetToast(TEXT("Request submitted to OpenTTD; waiting for its authoritative result."));
+        NativeSubmissionToast = {NativeOpenTTDClient->GetOutstandingSequence(), NativeOpenTTDClient->GetConnectedServerEpoch()};
         return true;
     }
     if (NativeOpenTTDClient->HasOutstandingRequest())
@@ -3461,6 +3462,7 @@ bool ATtdGameWorldActor::DispatchPendingNativeAction(float DeltaTime)
         PendingNativeActions.RemoveAt(0, 1, EAllowShrinking::No);
         NativeRequestIntervalSeconds = 0.0f;
         SetToast(TEXT("Queued request submitted to OpenTTD; waiting for its authoritative result."));
+        NativeSubmissionToast = {NativeOpenTTDClient->GetOutstandingSequence(), NativeOpenTTDClient->GetConnectedServerEpoch()};
         return true;
     }
     if (NativeOpenTTDClient->HasOutstandingRequest()) return true;
@@ -9618,6 +9620,7 @@ UStaticMesh* ATtdGameWorldActor::GetPreviewMeshForTool(uint8 ToolModeIndex) cons
 void ATtdGameWorldActor::SetToast(const FString& Msg)
 {
     bNativeGenerationToastPending = false;
+    NativeSubmissionToast = {};
     LastToastMessage = Msg;
     bLastToastIsNativeConnectionStatus = false;
     bLastToastIsNativeError = false;
@@ -9626,6 +9629,7 @@ void ATtdGameWorldActor::SetToast(const FString& Msg)
 void ATtdGameWorldActor::SetNativeErrorToast(const FString& Msg)
 {
     bNativeGenerationToastPending = false;
+    NativeSubmissionToast = {};
     LastToastMessage = Msg;
     bLastToastIsNativeConnectionStatus = false;
     bLastToastIsNativeError = !Msg.IsEmpty();
@@ -9634,6 +9638,7 @@ void ATtdGameWorldActor::SetNativeErrorToast(const FString& Msg)
 void ATtdGameWorldActor::SetNativeConnectionToast(const FString& Msg)
 {
     bNativeGenerationToastPending = false;
+    NativeSubmissionToast = {};
     LastToastMessage = Msg;
     bLastToastIsNativeConnectionStatus = true;
     bLastToastIsNativeError = false;
