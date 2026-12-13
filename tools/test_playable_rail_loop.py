@@ -676,8 +676,20 @@ def execute_rail_loop(
         raise BridgeResponseError(
             f"QuickLoad did not restore rail_track_bits at ({ox + 1}, {oy})"
         )
+    post_joined_tile = next(
+        (
+            state.tiles[i]
+            for i in range(int(state.tile_count))
+            if int(state.tiles[i].x) == ox + 4 and int(state.tiles[i].y) == join_y
+        ),
+        None,
+    )
+    if post_joined_tile is None or int(post_joined_tile.entity_id) != stops[0]:
+        raise BridgeResponseError(
+            f"Post-QuickLoad joined station tile ({ox + 4}, {join_y}) lost station {stops[0]}"
+        )
     log(
-        f"PASS: QuickSave/QuickLoad restored rail tile ({ox + 1},{oy}) "
+        f"PASS: QuickSave/QuickLoad restored rail tile ({ox + 1},{oy}) and joined station ({ox + 4},{join_y}) "
         f"across map_generation {saved_gen}->{int(state.map_generation)}"
     )
 
@@ -702,18 +714,6 @@ def execute_rail_loop(
     if post_load_detail is None or int(post_load_detail.cargo_capacity_by_type[0]) != expected_passengers:
         raise BridgeResponseError(
             f"Post-QuickLoad train {train_id} lost exact passenger capacity {expected_passengers}"
-        )
-    post_joined_tile = next(
-        (
-            state.tiles[i]
-            for i in range(int(state.tile_count))
-            if int(state.tiles[i].x) == ox + 4 and int(state.tiles[i].y) == join_y
-        ),
-        None,
-    )
-    if post_joined_tile is None or int(post_joined_tile.entity_id) != stops[0]:
-        raise BridgeResponseError(
-            f"Post-QuickLoad joined station tile ({ox + 4}, {join_y}) lost station {stops[0]}"
         )
     # Keep the train in the depot during the track-removal check.
     client.command(REQ_START_STOP_VEHICLE, "StartStopVehicle", arg=0, x=train_id, y=0)
