@@ -5,6 +5,7 @@
 #include "HAL/PlatformProcess.h"
 
 #include "presentation_3d/PresentationTypes.hpp"
+#include "presentation_3d/NativeRegionPacing.hpp"
 #include "presentation_3d/FileLoadCheckPolicy.hpp"
 #include "presentation_3d/ProceduralModels.hpp"
 #include "presentation_3d/StationPropRenderer.hpp"
@@ -970,6 +971,7 @@ private:
     TMap<uint32, FNativeVehiclePresentation> NativeVehiclePresentations;
     bool bNextNativeSnapshotIsFleet = false;
     bool bHasNativeFleetSnapshot = false;
+    ttd3d::presentation::NativeRegionPacing NativeRegionPacing;
     uint32 NativeFleetSnapshotSerial = 0;
     uint32 NativeRegionSnapshotSerial = 0;
     int32 PendingNativeFileListType = -1;
