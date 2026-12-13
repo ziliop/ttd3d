@@ -567,3 +567,284 @@ function Get-WindowsPackagePublishRequiredFiles {
 
     return @($result)
 }
+
+function Get-ApprovedFixedLauncherSha256 {
+    [CmdletBinding()]
+    param()
+
+    return "F912E83910D485F627C590535FB174A445D94B529D64A55D180C2A6BC96FA96D"
+}
+
+function Get-WindowsPackageRequiredFiles {
+    [CmdletBinding()]
+    param(
+        [ValidateSet("Development", "Shipping")]
+        [string]$Configuration = "Development"
+    )
+
+    $files = @(
+        "Ttd3dGame.exe",
+        "Ttd3dGame\Binaries\Win64\Ttd3dGame.exe",
+        "Ttd3dGame\Content\Paks\Ttd3dGame-Windows.pak",
+        "OpenTTD\openttd.exe"
+    )
+    if ($Configuration -eq "Shipping") {
+        $files += @(
+            "Ttd3dGame\Content\Paks\global.ucas",
+            "Ttd3dGame\Content\Paks\global.utoc",
+            "Ttd3dGame\Content\Paks\Ttd3dGame-Windows.ucas",
+            "Ttd3dGame\Content\Paks\Ttd3dGame-Windows.utoc"
+        )
+    }
+    return $files
+}
+
+function Get-WindowsPackageUatArguments {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$ProjectPath,
+        [Parameter(Mandatory)][string]$ArchiveDirectory,
+        [Parameter(Mandatory)][string]$UnrealEditorPath,
+        [ValidateSet("Development", "Shipping")]
+        [string]$Configuration = "Development"
+    )
+
+    if ($Configuration -eq "Shipping") {
+        return @(
+            "BuildCookRun",
+            "-project=$ProjectPath",
+            "-noP4",
+            "-platform=Win64",
+            "-clientconfig=Shipping",
+            "-build",
+            "-cook",
+            "-stage",
+            "-pak",
+            "-iostore",
+            "-archive",
+            "-archivedirectory=$ArchiveDirectory",
+            "-unrealexe=$UnrealEditorPath",
+            "-utf8output",
+            "-unattended"
+        )
+    }
+
+    return @(
+        "BuildCookRun",
+        "-project=$ProjectPath",
+        "-noP4",
+        "-platform=Win64",
+        "-clientconfig=Development",
+        "-noBuild",
+        "-cook",
+        "-stage",
+        "-pak",
+        "-archive",
+        "-archivedirectory=$ArchiveDirectory",
+        "-unrealexe=$UnrealEditorPath",
+        "-utf8output",
+        "-unattended"
+    )
+}
+
+function Assert-ApprovedFixedLauncher {
+    [CmdletBinding()]
+    param(
+        [AllowNull()][string]$FixedLauncherPath,
+        [string]$ExpectedSha256 = (Get-ApprovedFixedLauncherSha256)
+    )
+
+    if ([string]::IsNullOrWhiteSpace($ExpectedSha256)) {
+        throw "Expected fixed launcher SHA-256 cannot be empty."
+    }
+    $normalizedExpected = $ExpectedSha256.Trim().ToUpperInvariant()
+    if ($normalizedExpected -notmatch '^[0-9A-F]{64}$') {
+        throw "Invalid expected fixed launcher SHA-256: '$ExpectedSha256'."
+    }
+    if ([string]::IsNullOrWhiteSpace($FixedLauncherPath)) {
+        throw "Shipping packaging requires an explicit -FixedLauncherPath pointing at the approved fixed launcher (SHA-256 $normalizedExpected)."
+    }
+
+    $canonicalPath = Get-CanonicalWindowsPath -Path $FixedLauncherPath
+    if (-not (Test-Path -LiteralPath $canonicalPath -PathType Leaf)) {
+        throw "Approved fixed launcher not found at $canonicalPath."
+    }
+    $item = Get-Item -LiteralPath $canonicalPath -Force
+    if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+        throw "Approved fixed launcher cannot be a reparse point: $canonicalPath"
+    }
+
+    $actualHash = Get-FileSha256Hex -Path $canonicalPath
+    if (-not [string]::Equals($actualHash, $normalizedExpected, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Unapproved fixed launcher at ${canonicalPath}: expected SHA-256 $normalizedExpected, got $actualHash."
+    }
+
+    return [PSCustomObject]@{
+        Path   = $canonicalPath
+        Sha256 = $actualHash
+    }
+}
+
+function Assert-RegularDirectoryPath {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$Label
+    )
+
+    $canonical = Get-CanonicalWindowsPath -Path $Path
+    if (-not (Test-Path -LiteralPath $canonical -PathType Container)) {
+        throw "Expected a regular $Label directory at $canonical."
+    }
+    $item = Get-Item -LiteralPath $canonical -Force
+    if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+        throw "$Label directory cannot be a reparse point: $canonical"
+    }
+    return $canonical
+}
+
+function Normalize-ShippingWindowsPackageArchive {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$ArchiveBaseRoot,
+        [Parameter(Mandatory)][string]$StageRoot,
+        [Parameter(Mandatory)][string]$ArchiveRoot,
+        [Parameter(Mandatory)][string]$FixedLauncherPath,
+        [string]$ExpectedFixedLauncherSha256 = (Get-ApprovedFixedLauncherSha256)
+    )
+
+    $canonicalBase = Assert-RegularDirectoryPath -Path $ArchiveBaseRoot -Label "Windows package archive base"
+    $canonicalStage = Assert-RegularDirectoryPath -Path $StageRoot -Label "Windows package staging"
+    $canonicalArchive = Assert-RegularDirectoryPath -Path $ArchiveRoot -Label "Windows package archive"
+
+    $stageParent = Split-Path -Parent $canonicalStage
+    $stageLeaf = Split-Path -Leaf $canonicalStage
+    if (-not (Test-PathUnderDirectory -CandidatePath $canonicalStage -DirectoryPath $canonicalBase) -or
+        -not [string]::Equals($stageParent, $canonicalBase, [System.StringComparison]::OrdinalIgnoreCase) -or
+        -not $stageLeaf.StartsWith("stage-", [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Refusing to normalize Shipping archive outside a fresh private staging directory: $canonicalStage"
+    }
+
+    $expectedArchive = Join-Path $canonicalStage "Windows"
+    if (-not [string]::Equals($canonicalArchive, $expectedArchive, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Refusing to normalize Shipping archive at unexpected path ${canonicalArchive} (expected $expectedArchive)."
+    }
+
+    $approvedLauncher = Assert-ApprovedFixedLauncher `
+        -FixedLauncherPath $FixedLauncherPath `
+        -ExpectedSha256 $ExpectedFixedLauncherSha256
+    if (Test-PathUnderDirectory -CandidatePath $approvedLauncher.Path -DirectoryPath $canonicalArchive) {
+        throw "Fixed launcher source cannot reside inside the staged archive: $($approvedLauncher.Path)"
+    }
+
+    $gameDir = Assert-RegularDirectoryPath -Path (Join-Path $canonicalArchive "Ttd3dGame") -Label "Shipping game"
+    $binariesDir = Assert-RegularDirectoryPath -Path (Join-Path $gameDir "Binaries") -Label "Shipping binaries"
+    $win64Dir = Assert-RegularDirectoryPath -Path (Join-Path $binariesDir "Win64") -Label "Shipping Win64 binaries"
+    $contentDir = Assert-RegularDirectoryPath -Path (Join-Path $gameDir "Content") -Label "Shipping content"
+    $paksDir = Assert-RegularDirectoryPath -Path (Join-Path $contentDir "Paks") -Label "Shipping Paks"
+
+    $rootExes = @([System.IO.DirectoryInfo]::new($canonicalArchive).GetFiles("Ttd3dGame*.exe"))
+    if ($rootExes.Count -eq 0) {
+        throw "Shipping archive is missing the UAT root launcher at $(Join-Path $canonicalArchive 'Ttd3dGame.exe')."
+    }
+    if ($rootExes.Count -ne 1 -or -not [string]::Equals($rootExes[0].Name, "Ttd3dGame.exe", [System.StringComparison]::OrdinalIgnoreCase)) {
+        $foundNames = ($rootExes | ForEach-Object { $_.Name } | Sort-Object) -join ", "
+        throw "Refusing to normalize ambiguous Shipping root launcher layout under ${canonicalArchive}: found [$foundNames]."
+    }
+    if ($rootExes[0].Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+        throw "Shipping archive root launcher cannot be a reparse point: $($rootExes[0].FullName)"
+    }
+    $rootLauncherPath = $rootExes[0].FullName
+
+    $binExes = @([System.IO.DirectoryInfo]::new($win64Dir).GetFiles("Ttd3dGame*.exe"))
+    if ($binExes.Count -eq 0) {
+        throw "Shipping archive is missing Ttd3dGame\Binaries\Win64\Ttd3dGame-Win64-Shipping.exe under $canonicalArchive."
+    }
+    if ($binExes.Count -ne 1 -or -not [string]::Equals($binExes[0].Name, "Ttd3dGame-Win64-Shipping.exe", [System.StringComparison]::OrdinalIgnoreCase)) {
+        $foundNames = ($binExes | ForEach-Object { $_.Name } | Sort-Object) -join ", "
+        throw "Refusing to normalize ambiguous Shipping executable layout in ${win64Dir}: found [$foundNames]."
+    }
+    if ($binExes[0].Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+        throw "Shipping game executable cannot be a reparse point: $($binExes[0].FullName)"
+    }
+    $shippingExePath = $binExes[0].FullName
+    $normalizedGameExePath = Join-Path $win64Dir "Ttd3dGame.exe"
+    if (Test-Path -LiteralPath $normalizedGameExePath) {
+        throw "Refusing to normalize ambiguous Shipping layout: $normalizedGameExePath already exists."
+    }
+
+    $requiredContainers = @(
+        "Ttd3dGame\Content\Paks\global.ucas",
+        "Ttd3dGame\Content\Paks\global.utoc",
+        "Ttd3dGame\Content\Paks\Ttd3dGame-Windows.pak",
+        "Ttd3dGame\Content\Paks\Ttd3dGame-Windows.ucas",
+        "Ttd3dGame\Content\Paks\Ttd3dGame-Windows.utoc"
+    )
+    $containerHashesBefore = [ordered]@{}
+    foreach ($relContainer in $requiredContainers) {
+        $containerPath = Join-Path $canonicalArchive $relContainer
+        if (-not (Test-Path -LiteralPath $containerPath -PathType Leaf)) {
+            throw "Required Shipping cooked container is missing: $containerPath"
+        }
+        $containerItem = Get-Item -LiteralPath $containerPath -Force
+        if ($containerItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+            throw "Required Shipping cooked container cannot be a reparse point: $containerPath"
+        }
+        $containerHashesBefore[$relContainer] = Get-FileSha256Hex -Path $containerPath
+    }
+
+    $uatRootLauncherHashBefore = Get-FileSha256Hex -Path $rootLauncherPath
+    $shippingExeHashBefore = Get-FileSha256Hex -Path $shippingExePath
+
+    [System.IO.File]::Move($shippingExePath, $normalizedGameExePath)
+    [System.IO.File]::Copy($approvedLauncher.Path, $rootLauncherPath, $true)
+
+    if (Test-Path -LiteralPath $shippingExePath) {
+        throw "Shipping normalization failed: original executable still exists at $shippingExePath."
+    }
+    if (-not (Test-Path -LiteralPath $normalizedGameExePath -PathType Leaf)) {
+        throw "Shipping normalization failed: normalized executable missing at $normalizedGameExePath."
+    }
+    $normalizedGameExeHashAfter = Get-FileSha256Hex -Path $normalizedGameExePath
+    if (-not [string]::Equals($normalizedGameExeHashAfter, $shippingExeHashBefore, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Shipping normalization hash mismatch for ${normalizedGameExePath}: expected $shippingExeHashBefore, got $normalizedGameExeHashAfter."
+    }
+
+    $postBinExes = @([System.IO.DirectoryInfo]::new($win64Dir).GetFiles("Ttd3dGame*.exe"))
+    if ($postBinExes.Count -ne 1 -or -not [string]::Equals($postBinExes[0].Name, "Ttd3dGame.exe", [System.StringComparison]::OrdinalIgnoreCase)) {
+        $foundNames = ($postBinExes | ForEach-Object { $_.Name } | Sort-Object) -join ", "
+        throw "Shipping normalization post-check failed in ${win64Dir}: found [$foundNames]."
+    }
+
+    $rootLauncherHashAfter = Get-FileSha256Hex -Path $rootLauncherPath
+    if (-not [string]::Equals($rootLauncherHashAfter, $approvedLauncher.Sha256, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Shipping normalization hash mismatch for root launcher ${rootLauncherPath}: expected $($approvedLauncher.Sha256), got $rootLauncherHashAfter."
+    }
+
+    $fixedLauncherHashAfter = Get-FileSha256Hex -Path $approvedLauncher.Path
+    if (-not [string]::Equals($fixedLauncherHashAfter, $approvedLauncher.Sha256, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Approved fixed launcher source changed during normalization: $($approvedLauncher.Path)"
+    }
+
+    $containerHashesAfter = [ordered]@{}
+    foreach ($relContainer in $requiredContainers) {
+        $containerPath = Join-Path $canonicalArchive $relContainer
+        $afterHash = Get-FileSha256Hex -Path $containerPath
+        if (-not [string]::Equals($afterHash, $containerHashesBefore[$relContainer], [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw "Shipping cooked container hash changed during normalization for ${relContainer}: expected $($containerHashesBefore[$relContainer]), got $afterHash."
+        }
+        $containerHashesAfter[$relContainer] = $afterHash
+    }
+
+    return [PSCustomObject]@{
+        ArchiveRoot                  = $canonicalArchive
+        NormalizedGameExePath        = $normalizedGameExePath
+        RootLauncherPath             = $rootLauncherPath
+        FixedLauncherSourcePath      = $approvedLauncher.Path
+        UatRootLauncherSha256Before  = $uatRootLauncherHashBefore
+        RootLauncherSha256After      = $rootLauncherHashAfter
+        ShippingGameExeSha256Before  = $shippingExeHashBefore
+        NormalizedGameExeSha256After = $normalizedGameExeHashAfter
+        ContainerHashes              = $containerHashesAfter
+    }
+}
