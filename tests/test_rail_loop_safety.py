@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -52,6 +53,8 @@ class FakeEntity:
     id: int
     tile_x: int
     tile_y: int
+    kind: int = 1
+    cargo_acceptance_mask: int = 1
 
 
 @dataclass
@@ -65,6 +68,11 @@ class FakeOrder:
 @dataclass
 class FakeVehicle:
     id: int
+    role_flags: int = 0
+    owner: int = 0
+    cargo_type: int = 0
+    cargo_capacity: int = 40
+    consist_head_id: int = 0
     vehicle_type: int = 0
     x: int = 0
     y: int = 0
@@ -137,7 +145,7 @@ class FakeSharedState:
         self.company_loan = 100_000
 
         self.tiles: list[FakeTile] = [
-            FakeTile(x=x, y=y) for y in range(10, 20) for x in range(10, 25)
+            FakeTile(x=x, y=y) for y in range(105, 110) for x in range(90, 105)
         ]
         self.tile_count = len(self.tiles)
         self.entities: list[FakeEntity] = []
@@ -146,6 +154,12 @@ class FakeSharedState:
         self.vehicle_order_count = 0
         self.vehicle_orders_truncated = 0
         self.vehicles: list[FakeVehicle] = []
+        self.local_company = 0
+        self.engines = [SimpleNamespace(id=27, vehicle_type=0, flags=1, cargo_type=0, capacity=40)]
+        self.engine_count = 1
+        self.finance_years = [SimpleNamespace(category_amounts=[0] * 13)]
+        self.finance_year_count = 1
+        self.ticket_income = 5
         self.vehicle_count = 0
 
         self.saved_tiles_rail: dict[tuple[int, int], int] = {}
@@ -211,20 +225,26 @@ class FakeSharedState:
             self.command_result = 0
             self.command_error = 500
         elif kind == rl.REQ_BUY_TRAIN:
-            self.vehicles.append(FakeVehicle(id=101, vehicle_type=0))
+            self.vehicles.append(FakeVehicle(id=102, role_flags=8) if self.request_argument == 27 else FakeVehicle(id=101))
             self.vehicle_count = len(self.vehicles)
             self.status = rl.STATUS_COMMAND_COMPLETE
             self.command_result = 1
             self.command_error = 0
+        elif kind == 33:
+            self.vehicles[1].consist_head_id = self.request_y
+            self.status = rl.STATUS_COMMAND_COMPLETE
+            self.command_result = 1
         elif kind == rl.REQ_FLEET_SNAPSHOT:
             if rl.REQ_START_STOP_VEHICLE in self.requests_seen:
-                platform = self.entities[self.visits]
+                platform = self.entities[self.visits % 2]
                 self.vehicles[0].x = 16 * platform.tile_x
                 self.vehicles[0].y = 16 * platform.tile_y
                 self.vehicles[0].current_order_type = 3
                 self.vehicle_details = self.vehicles
                 self.vehicle_detail_count = 1
                 self.visits += 1
+                if self.visits == 2:
+                    self.finance_years[0].category_amounts[7] = -self.ticket_income
             self.status = rl.STATUS_FLEET_READY
             self.command_result = 1
             self.command_error = 0
@@ -536,6 +556,19 @@ class RailLoopSafetyTests(unittest.TestCase):
         with self.assertRaises(rl.BridgeResponseError) as ctx5:
             rl.execute_rail_loop(client5, private_save=state5.save_path, sleep=lambda _s: None, log=lambda _m: None)
         self.assertIn("did not restore rail_track_bits", str(ctx5.exception))
+
+    def test_platform_visits_without_revenue_fail(self):
+        with tempfile.TemporaryDirectory() as td:
+            save = pathlib.Path(td) / "save" / "ttd3d_quick.sav"
+            state = FakeSharedState(save_path=save)
+            state.ticket_income = 0
+            client = rl.BridgeClient(state, FakeKernel32(), 55, FakeProc(), expected_epoch=1)
+            ticks = iter(range(12))
+            with self.assertRaisesRegex(rl.BridgeResponseError, "No native train revenue"):
+                rl.execute_rail_loop(client, private_save=save, service_timeout_s=5,
+                                     clock=lambda: next(ticks), sleep=lambda _: None, log=lambda _: None)
+            self.assertGreaterEqual(state.visits, 2)
+            self.assertEqual(state.request_argument, 0)
 
     def test_pass_through_does_not_count_as_loading(self) -> None:
         def drive_past(st, seq):

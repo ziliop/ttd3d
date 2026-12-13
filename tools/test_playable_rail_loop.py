@@ -227,33 +227,6 @@ def validate_bridge_header(
     return epoch
 
 
-def find_flat_clear_origin(tiles: Any, count: int, width: int = 8, height: int = 3) -> tuple[int, int]:
-    """Find a flat clear rectangular patch in the 128x128 snapshot region."""
-    if count <= 0:
-        raise BridgeResponseError(f"Region snapshot returned no tiles (tile_count={count})")
-    by_xy = {(tiles[i].x, tiles[i].y): tiles[i] for i in range(count)}
-    for y in range(10, 110):
-        for x in range(10, 110):
-            ok = True
-            h0 = None
-            for dy in range(height):
-                for dx in range(width):
-                    tile = by_xy.get((x + dx, y + dy))
-                    if tile is None or tile.tile_type != 0 or tile.slope != 0:
-                        ok = False
-                        break
-                    if h0 is None:
-                        h0 = tile.corner_north_height
-                    elif tile.corner_north_height != h0:
-                        ok = False
-                        break
-                if not ok:
-                    break
-            if ok:
-                return x, y
-    raise RailLoopError(f"Could not find a {width}x{height} flat clear patch in region")
-
-
 class BridgeClient:
     """Validated request/response client over a verified shared-memory bridge."""
 
@@ -462,8 +435,8 @@ def execute_rail_loop(
         f"cash {cash0}->{int(state.company_money)}"
     )
 
-    # 2. Find flat clear patch & build depot, track, signal, station
-    ox, oy = find_flat_clear_origin(state.tiles, int(state.tile_count), width=12, height=1)
+    # Seed 13129393, 128x128 temperate. Both platforms border passenger-producing houses.
+    ox, oy = 91, 107
     client.command(REQ_BUILD_RAIL_LINE, "BuildRailLine", arg=0, x=ox + 1, y=oy, w=ox + 3, h=oy)
     # DiagDirection::SW (2) exits toward increasing X, onto our track.
     client.command(REQ_BUILD_RAIL_DEPOT, "BuildRailDepot", arg=2, x=ox, y=oy)
@@ -486,9 +459,9 @@ def execute_rail_loop(
 
     def station_at(x: int) -> int:
         matches = [int(e.id) for e in state.entities[:state.entity_count]
-                   if (int(e.tile_x), int(e.tile_y)) == (x, oy)]
+                   if e.kind == 1 and e.cargo_acceptance_mask & 1 and (int(e.tile_x), int(e.tile_y)) == (x, oy)]
         if len(matches) != 1:
-            raise BridgeResponseError(f"Expected one station at ({x}, {oy}), found {matches}")
+            raise BridgeResponseError(f"Expected one passenger-accepting station at ({x}, {oy}), found {matches}")
         return matches[0]
 
     stops = (station_at(ox + 4), station_at(ox + 10))
@@ -525,6 +498,20 @@ def execute_rail_loop(
     if not trains:
         raise BridgeResponseError("BuyTrain succeeded but FleetSnapshot reported zero trains")
     train_id = int(trains[-1].id)
+    coach = next((e for e in state.engines[:state.engine_count]
+                  if e.vehicle_type == 0 and e.flags & 1 and e.cargo_type == 0 and e.capacity), None)
+    if coach is None:
+        raise BridgeResponseError("No passenger coach available")
+    client.command(REQ_BUY_TRAIN, "Passenger coach", arg=coach.id, x=ox, y=oy)
+    client.request(REQ_FLEET_SNAPSHOT, expected_status=STATUS_FLEET_READY)
+    wagon = next((v for v in state.vehicles[:state.vehicle_count]
+                  if v.vehicle_type == 0 and v.role_flags & 8 and v.owner == state.local_company
+                  and v.cargo_type == 0 and v.cargo_capacity), None)
+    if wagon is None:
+        raise BridgeResponseError("No free passenger coach")
+    wagon_id = int(wagon.id)
+    client.command(33, "Attach coach", arg=1, x=wagon_id, y=train_id)
+    log(f"PASS: attached coach {wagon_id} train={train_id}")
     for index, destination in enumerate(stops):
         client.command(REQ_INSERT_STATION_ORDER, "InsertStationOrder", arg=index, x=train_id, y=destination)
     client.request(REQ_FLEET_SNAPSHOT, expected_status=STATUS_FLEET_READY)
@@ -584,17 +571,27 @@ def execute_rail_loop(
                for i in range(int(state.vehicle_count))):
         raise BridgeResponseError("Purchased train absent after QuickLoad")
     check_station_orders(state, train_id, stops)
+    if not any(v.id == wagon_id and v.consist_head_id == train_id and v.cargo_type == 0 and v.cargo_capacity
+               for v in state.vehicles[:state.vehicle_count]):
+        raise BridgeResponseError("Passenger coach missing from restored train")
     # Keep the train in the depot during the track-removal check.
     client.command(REQ_START_STOP_VEHICLE, "StartStopVehicle", arg=0, x=train_id, y=0)
     log(f"PASS: Restored train {train_id} with orders {stops}, then started it")
     # OpenTTD positions use 16 units per tile. Loading on the two platforms
     # proves actual stops rather than a train merely passing a station tile.
+    def revenue() -> int:
+        # ExpensesType::TrainRevenue is negative in yearly_expenses.
+        if not 1 <= state.finance_year_count <= 3 or not state.company_valid:
+            raise BridgeResponseError("Missing native finance history")
+        return -sum(year.category_amounts[7] for year in state.finance_years[:state.finance_year_count])
     start = clock()
+    initial = revenue()
+    log(f"Initial revenue {initial}")
     visits = []
     previous = None
     client.command(REQ_FAST_FORWARD, "EnableFastForward", arg=1)
     try:
-        while len(visits) < 2 and clock() - start < service_timeout_s:
+        while (len(visits) < 2 or revenue() <= initial) and clock() - start < service_timeout_s:
             client.request(REQ_FLEET_SNAPSHOT, expected_status=STATUS_FLEET_READY)
             train = next((v for v in state.vehicles[:state.vehicle_count] if v.id == train_id), None)
             detail = next((d for d in state.vehicle_details[:state.vehicle_detail_count] if d.id == train_id), None)
@@ -605,15 +602,18 @@ def execute_rail_loop(
                 log(f"Train {train_id}: tile={position[:2]} order_type={position[2]}")
                 previous = position
             platform = ox + (4 if not visits else 10)
-            if position[1] == oy and platform <= position[0] <= platform + 1 and position[2] == 3:
+            if len(visits) < 2 and position[1] == oy and platform <= position[0] <= platform + 1 and position[2] == 3:
                 visits.append(stops[len(visits)])
             sleep(0.01)
     finally:
         client.command(REQ_FAST_FORWARD, "DisableFastForward", arg=0)
+    if len(visits) == 2 and revenue() <= initial:
+        raise BridgeResponseError("No native train revenue earned")
     if tuple(visits) != stops:
         raise BridgeResponseError(f"Expected loading at {stops}, saw {visits}. Last state {previous}")
     log(f"PASS: Train {train_id} entered native loading state at both stations {visits}")
 
+    log(f"PASS: Native train revenue increased by {revenue() - initial}")
     client.confirmed_quit_and_wait(exit_timeout_s=exit_timeout_s)
     log("PASS: Rail command smoke completed and exited cleanly")
 
@@ -669,6 +669,8 @@ def run_live_rail_loop(
         cfg = tmp_path / f"ttd3d-{token}.cfg"
         private_save = tmp_path / "save" / "ttd3d_quick.sav"
         cfg.write_text(
+            "[difficulty]\nnumber_towns = 3\nterrain_type = 0\nquantity_sea_lakes = 0\n"
+            "[game_creation]\nmap_x = 7\nmap_y = 7\n"
             "[graphicsset]\nname = OpenGFX2 Classic\nshortname = 6f676678\n"
             "\n[misc]\nsoundsset = NoSound\nmusicset = NoMusic\n"
             "\n[gui]\nautosave = off\nautosave_on_exit = false\n",
