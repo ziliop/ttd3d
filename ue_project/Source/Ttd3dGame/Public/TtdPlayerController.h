@@ -289,6 +289,7 @@ private:
     ttd3d::presentation::NativeHotkeyContext BuildNativeHotkeyContext(const ATtdGameWorldActor* WorldActor) const;
     ttd3d::presentation::NativeHotkeyInputFence NativeHotkeyFence;
     FTtdNativeMouseUpModifierCapture NativeMouseUpModifierCapture;
+    TSharedPtr<class FTtdPlacementPointerState> PlacementPointerState;
     bool bNativeOpenTTDViewportMode = false;
     bool bNativeFastForwardTabHoldActive = false;
     float NativeFastForwardTabRetrySeconds = 0.0f;

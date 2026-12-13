@@ -30,6 +30,57 @@
 #include "Widgets/SWindow.h"
 #include "Widgets/Text/STextBlock.h"
 
+#if PLATFORM_WINDOWS
+#include "Windows/WindowsApplication.h"
+
+// Windows includes Shift in each pointer message. Preserve that bit even
+// when a rapid key release has already reached the platform key-state poll.
+// Observe only the game window and never consume or inject input.
+class FTtdPlacementPointerState final : public IWindowsMessageHandler
+{
+public:
+    FTtdPlacementPointerState(const TSharedPtr<FWindowsApplication>& InApp, const TSharedPtr<SWindow>& InWindow)
+        : App(InApp), Window(InWindow)
+    {
+        InApp->AddMessageHandler(*this);
+    }
+    ~FTtdPlacementPointerState()
+    {
+        if (const auto Pinned = App.Pin()) Pinned->RemoveMessageHandler(*this);
+    }
+
+    bool ProcessMessage(HWND Handle, uint32 Message, WPARAM Flags, LPARAM, int32&) override
+    {
+        if (Message != WM_LBUTTONDOWN && Message != WM_LBUTTONDBLCLK && Message != WM_LBUTTONUP)
+            return false;
+        const auto Owner = Window.Pin();
+        const auto Native = Owner ? Owner->GetNativeWindow() : nullptr;
+        if (Native && Native->GetOSWindowHandle() == Handle)
+        {
+            FEdge& Edge = Message == WM_LBUTTONUP ? Release : Press;
+            Edge = {GFrameCounter, (Flags & MK_SHIFT) != 0};
+        }
+        return false;
+    }
+
+    bool ConsumeShift(bool bRelease)
+    {
+        FEdge& Edge = bRelease ? Release : Press;
+        const bool bShift = Edge.bShift && GFrameCounter - Edge.Frame <= 1;
+        Edge = {};
+        return bShift;
+    }
+
+    void Clear() { Press = {}; Release = {}; }
+
+private:
+    struct FEdge { uint64 Frame = 0; bool bShift = false; };
+    FEdge Press, Release;
+    TWeakPtr<FWindowsApplication> App;
+    TWeakPtr<SWindow> Window;
+};
+#endif
+
 #include <cstring>
 
 namespace
@@ -64,6 +115,18 @@ ATtdPlayerController::ATtdPlayerController()
 void ATtdPlayerController::BeginPlay()
 {
     Super::BeginPlay();
+#if PLATFORM_WINDOWS
+    if (IsLocalController() && FSlateApplication::IsInitialized() && GetWorld() && GetWorld()->GetGameViewport())
+    {
+        const auto Window = GetWorld()->GetGameViewport()->GetWindow();
+        const auto App = FSlateApplication::Get().GetPlatformApplication();
+        if (Window && App && !IsRunningCommandlet())
+        {
+            PlacementPointerState = MakeShared<FTtdPlacementPointerState>(
+                StaticCastSharedPtr<FWindowsApplication>(App), Window);
+        }
+    }
+#endif
 
     bShowMouseCursor = true;
     if (UWorld* World = GetWorld())
@@ -202,6 +265,7 @@ void ATtdPlayerController::BeginPlay()
 
 void ATtdPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+    PlacementPointerState.Reset();
     NativeHotkeyFence.Reset();
     if (GEngine && GEngine->GameViewport && HudWidget.IsValid())
     {
@@ -2267,6 +2331,9 @@ void ATtdPlayerController::FlushPressedKeys()
 {
     Super::FlushPressedKeys();
     NativeMouseUpModifierCapture = {};
+#if PLATFORM_WINDOWS
+    if (PlacementPointerState) PlacementPointerState->Clear();
+#endif
     bDraggingTool = false;
 }
 
@@ -2290,8 +2357,12 @@ bool ATtdPlayerController::InputKey(const FInputKeyEventArgs& Params)
         const bool bHasSlate = FSlateApplication::IsInitialized();
         const FModifierKeysState Modifiers = bHasSlate
             ? FSlateApplication::Get().GetModifierKeys() : FModifierKeysState();
-        const bool bShift = Modifiers.IsShiftDown() || (Params.Viewport &&
+        bool bShift = Modifiers.IsShiftDown() || (Params.Viewport &&
             (Params.Viewport->KeyState(EKeys::LeftShift) || Params.Viewport->KeyState(EKeys::RightShift)));
+#if PLATFORM_WINDOWS
+        if (PlacementPointerState && (Params.Event == IE_Pressed || Params.Event == IE_DoubleClick || Params.Event == IE_Released))
+            bShift |= PlacementPointerState->ConsumeShift(Params.Event == IE_Released);
+#endif
         if (Params.Event == IE_Pressed)
         {
             NativeMouseUpModifierCapture.OnLeftMouseButtonPressed(bShift);
