@@ -1,0 +1,565 @@
+#!/usr/bin/env python3
+"""Fixed-path, private-IPC live verification harness for Phase A (p168) & Phase B (p169).
+
+Verifies #148 native quotes, tram drive-through road stops, and Protocol-169 Tier 1
+commands (RequestKind 145..157) against the single fixed Shipping OpenTTD executable
+without disturbing any existing production bridge session.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import os
+import pathlib
+import re
+import secrets
+import subprocess
+import sys
+import tempfile
+import time
+from typing import Any, Callable
+
+FIXED_OPENTTD_EXE = pathlib.Path(r"D:\Projects\ttd3d\dist\Windows\OpenTTD\openttd.exe")
+
+MAPPING_NAME_V168 = r"Local\TTD3D.OpenTTD.16.0-RC2.v168.VehicleService"
+REQUEST_MUTEX_V168 = r"Local\TTD3D.OpenTTD.16.0-RC2.v168.VehicleService.RequestMutex"
+SERVER_MUTEX_V168 = r"Local\TTD3D.OpenTTD.16.0-RC2.v168.VehicleService.ServerMutex"
+
+MAPPING_NAME_V169 = r"Local\TTD3D.OpenTTD.16.0-RC2.v169.CommandParity1"
+REQUEST_MUTEX_V169 = r"Local\TTD3D.OpenTTD.16.0-RC2.v169.CommandParity1.RequestMutex"
+SERVER_MUTEX_V169 = r"Local\TTD3D.OpenTTD.16.0-RC2.v169.CommandParity1.ServerMutex"
+
+EXPECTED_MAGIC = 0x33445454  # "TTD3"
+VERSION_V168 = 168
+VERSION_V169 = 169
+
+REQUEST_FLAG_QUOTE_ONLY = 1 << 16
+REQUEST_FLAG_JOIN_ADJACENT = 1 << 17
+REQUEST_FLAG_REMOVE_ROAD = 1 << 18
+REQUEST_FLAG_DIAGONAL = 1 << 19
+ROAD_STOP_DRIVE_THROUGH_FLAG = 1 << 3
+
+FILE_MAP_READ = 0x0004
+FILE_MAP_ALL_ACCESS = 0xF001F
+SYNCHRONIZE = 0x00100000
+WAIT_OBJECT_0 = 0x00000000
+WAIT_ABANDONED = 0x00000080
+ERROR_ALREADY_EXISTS = 183
+ERROR_FILE_NOT_FOUND = 2
+
+# Existing RequestKind values (src/ttd3d_bridge_protocol.h).
+REQ_REGION_SNAPSHOT = 1
+REQ_BUILD_SINGLE_RAIL = 2
+REQ_REMOVE_SINGLE_RAIL = 3
+REQ_BUILD_SINGLE_ROAD = 4
+REQ_REMOVE_SINGLE_ROAD = 5
+REQ_BUILD_RAIL_LINE = 6
+REQ_REMOVE_RAIL_LINE = 7
+REQ_BUILD_RAIL_STATION = 10
+REQ_REMOVE_RAIL_STATION = 11
+REQ_INCREASE_LOAN = 20
+REQ_BUILD_RAIL_DEPOT = 22
+REQ_BUY_TRAIN = 23
+REQ_INSERT_STATION_ORDER = 24
+REQ_BUILD_ROAD_DEPOT = 28
+REQ_BUY_ROAD_VEHICLE = 29
+REQ_BUILD_ROAD_STOP = 30
+REQ_FLEET_SNAPSHOT = 32
+REQ_LIST_ENTITIES = 46
+REQ_BUILD_AIRPORT = 47
+REQ_BUILD_RAIL_WAYPOINT = 79
+REQ_REMOVE_RAIL_WAYPOINT = 80
+REQ_CONFIRMED_QUIT = 131
+
+# Protocol-169 Tier 1 RequestKind values (145..157).
+REQ_REMOVE_ROAD_STOP = 145
+REQ_BUILD_BUOY = 146
+REQ_BUILD_ROAD_WAYPOINT = 147
+REQ_REMOVE_ROAD_WAYPOINT = 148
+REQ_RENAME_STATION = 149
+REQ_RENAME_DEPOT = 150
+REQ_CLONE_ORDER = 151
+REQ_FORCE_TRAIN_PROCEED = 152
+REQ_TURN_ROAD_VEHICLE = 153
+REQ_OPEN_CLOSE_AIRPORT = 154
+REQ_MASS_START_STOP = 155
+REQ_DEPOT_MASS_SELL = 156
+REQ_BUILD_OBJECT_AREA = 157
+
+CLONE_MODE_SHARE = 0
+CLONE_MODE_COPY = 1
+CLONE_MODE_UNSHARE = 2
+
+STATUS_COMMAND_COMPLETE = 4
+
+
+class ParityHarnessError(RuntimeError):
+    """Base error for Phase A/B parity verification failures."""
+
+
+class ParitySafetyError(ParityHarnessError):
+    """Raised when an executable path or private IPC safety precondition fails."""
+
+
+class ParityBridgeError(ParityHarnessError):
+    """Raised when a bridge header, response, or command outcome is invalid."""
+
+
+def protocol_base_names(version: int) -> tuple[str, str, str]:
+    if version == VERSION_V168:
+        return MAPPING_NAME_V168, REQUEST_MUTEX_V168, SERVER_MUTEX_V168
+    if version == VERSION_V169:
+        return MAPPING_NAME_V169, REQUEST_MUTEX_V169, SERVER_MUTEX_V169
+    raise ParitySafetyError(f"Unsupported bridge protocol version: {version}")
+
+
+def private_names(token: str, *, version: int = VERSION_V169) -> tuple[str, str, str]:
+    if not isinstance(token, str) or re.fullmatch(r"[0-9a-f]{32}", token) is None:
+        raise ParitySafetyError("Instance token must be exactly 32 lowercase hexadecimal characters")
+    mapping, req_mutex, srv_mutex = protocol_base_names(version)
+    suffix = ".Test." + token
+    return mapping + suffix, req_mutex + suffix, srv_mutex + suffix
+
+
+def _norm_windows_path(path: pathlib.Path) -> str:
+    return os.path.normcase(os.path.abspath(str(path)))
+
+
+def validate_executable_path(
+    exe_arg: str | pathlib.Path,
+    *,
+    expected_exe: pathlib.Path = FIXED_OPENTTD_EXE,
+    require_exists: bool = True,
+) -> pathlib.Path:
+    """Enforce the exact fixed OpenTTD executable path without symlink redirection."""
+    if not isinstance(exe_arg, (str, pathlib.Path)) or not str(exe_arg).strip():
+        raise ParitySafetyError("Executable path must be a non-empty path")
+    raw_path = pathlib.Path(exe_arg)
+    if not raw_path.is_absolute():
+        raise ParitySafetyError(
+            f"Refusing relative executable path {str(exe_arg)!r}; required exact path {expected_exe}"
+        )
+    if _norm_windows_path(raw_path) != _norm_windows_path(expected_exe):
+        raise ParitySafetyError(
+            f"Refusing non-canonical openttd.exe path {str(exe_arg)!r}; required {expected_exe}"
+        )
+    resolved_expected = _norm_windows_path(expected_exe.resolve(strict=False))
+    resolved_candidate = _norm_windows_path(raw_path.resolve(strict=False))
+    if resolved_candidate != resolved_expected:
+        raise ParitySafetyError(
+            f"Refusing redirected executable path {str(exe_arg)!r} -> {resolved_candidate!r}"
+        )
+    if require_exists:
+        if raw_path.is_symlink():
+            raise ParitySafetyError(f"Refusing symlink executable: {raw_path}")
+        if not raw_path.is_file():
+            raise FileNotFoundError(f"openttd.exe not found: {raw_path}")
+    return expected_exe
+
+
+def probe_no_existing_bridge(
+    kernel32: Any,
+    *,
+    mapping_name: str,
+    server_mutex_name: str,
+    request_mutex_name: str,
+    get_last_error: Callable[[], int] = lambda: ctypes.get_last_error(),
+    set_last_error: Callable[[int], None] = lambda value: ctypes.set_last_error(value),
+) -> None:
+    """Refuse to proceed if any target bridge mutex or shared memory mapping already exists."""
+    set_last_error(0)
+    server_mutex = kernel32.CreateMutexW(None, False, server_mutex_name)
+    last_err = get_last_error()
+    if not server_mutex:
+        raise ParitySafetyError(
+            f"Failed to probe server mutex {server_mutex_name!r} (Win32 error {last_err})"
+        )
+    try:
+        if last_err == ERROR_ALREADY_EXISTS:
+            raise ParitySafetyError(
+                f"Existing bridge server mutex {server_mutex_name!r} detected; refusing to share session"
+            )
+    finally:
+        kernel32.CloseHandle(server_mutex)
+
+    set_last_error(0)
+    existing_mapping = kernel32.OpenFileMappingW(FILE_MAP_READ, False, mapping_name)
+    mapping_error = get_last_error()
+    if existing_mapping:
+        kernel32.CloseHandle(existing_mapping)
+        raise ParitySafetyError(
+            f"Existing shared memory mapping {mapping_name!r} detected; refusing to share session"
+        )
+    if mapping_error != ERROR_FILE_NOT_FOUND:
+        raise ParitySafetyError(f"Cannot establish mapping absence (Win32 error {mapping_error})")
+
+    set_last_error(0)
+    existing_req = kernel32.OpenMutexW(SYNCHRONIZE, False, request_mutex_name)
+    req_error = get_last_error()
+    if existing_req:
+        kernel32.CloseHandle(existing_req)
+        raise ParitySafetyError(
+            f"Existing request mutex {request_mutex_name!r} detected; refusing to share session"
+        )
+    if req_error != ERROR_FILE_NOT_FOUND:
+        raise ParitySafetyError(f"Cannot establish request mutex absence (Win32 error {req_error})")
+
+
+def validate_bridge_header(
+    state: Any,
+    *,
+    expected_magic: int = EXPECTED_MAGIC,
+    expected_version: int = VERSION_V169,
+) -> int:
+    if int(state.magic) != expected_magic:
+        raise ParityBridgeError(
+            f"Bridge magic mismatch: got 0x{int(state.magic):08X}, expected 0x{expected_magic:08X}"
+        )
+    if int(state.version) != expected_version:
+        raise ParityBridgeError(
+            f"Bridge version mismatch: got {int(state.version)}, expected {expected_version}"
+        )
+    epoch = int(state.server_epoch)
+    if epoch <= 0:
+        raise ParityBridgeError(f"Invalid server_epoch={epoch}")
+    if int(state.map_generation) <= 0:
+        raise ParityBridgeError(f"Invalid map_generation={int(state.map_generation)}")
+    return epoch
+
+
+def pack_rail_arg(track: int, rail_type: int = 0, *, quote_only: bool = False) -> int:
+    if not (0 <= track < 6) or not (0 <= rail_type < 64):
+        raise ParitySafetyError(f"Invalid rail arg: track={track}, rail_type={rail_type}")
+    return track | (rail_type << 8) | (REQUEST_FLAG_QUOTE_ONLY if quote_only else 0)
+
+
+def pack_road_arg(axis: int, road_type: int = 0, *, quote_only: bool = False) -> int:
+    if axis not in (0, 1) or not (0 <= road_type < 64):
+        raise ParitySafetyError(f"Invalid road arg: axis={axis}, road_type={road_type}")
+    return axis | (road_type << 8) | (REQUEST_FLAG_QUOTE_ONLY if quote_only else 0)
+
+
+def pack_build_road_stop_arg(
+    *, is_truck: bool = False, direction: int = 0, is_drive_through: bool = False,
+    road_type: int = 0, quote_only: bool = False,
+) -> int:
+    if not (0 <= direction < 4) or not (0 <= road_type < 64):
+        raise ParitySafetyError(f"Invalid road stop arg: direction={direction}, road_type={road_type}")
+    return (
+        (1 if is_truck else 0)
+        | (direction << 1)
+        | (ROAD_STOP_DRIVE_THROUGH_FLAG if is_drive_through else 0)
+        | (road_type << 8)
+        | (REQUEST_FLAG_QUOTE_ONLY if quote_only else 0)
+    )
+
+
+def pack_remove_road_stop_arg(
+    *, is_truck: bool = False, remove_road: bool = False, quote_only: bool = False,
+) -> int:
+    return (
+        (1 if is_truck else 0)
+        | (REQUEST_FLAG_REMOVE_ROAD if remove_road else 0)
+        | (REQUEST_FLAG_QUOTE_ONLY if quote_only else 0)
+    )
+
+
+def pack_road_waypoint_arg(axis: int, *, adjacent: bool = False, quote_only: bool = False) -> int:
+    if axis not in (0, 1):
+        raise ParitySafetyError(f"Invalid road waypoint axis={axis}")
+    return (
+        axis
+        | (REQUEST_FLAG_JOIN_ADJACENT if adjacent else 0)
+        | (REQUEST_FLAG_QUOTE_ONLY if quote_only else 0)
+    )
+
+
+def pack_clone_order_arg(source_vehicle_id: int, mode: int) -> int:
+    if not (0 <= source_vehicle_id <= 0xFFFF) or mode not in (CLONE_MODE_SHARE, CLONE_MODE_COPY, CLONE_MODE_UNSHARE):
+        raise ParitySafetyError(f"Invalid clone order arg: src={source_vehicle_id}, mode={mode}")
+    return source_vehicle_id | (mode << 16)
+
+
+def pack_mass_start_stop_arg(*, do_start: bool, vehicle_list_window: bool, vehicle_type: int) -> int:
+    if not (0 <= vehicle_type < 4):
+        raise ParitySafetyError(f"Invalid vehicle_type={vehicle_type}")
+    return (1 if do_start else 0) | (2 if vehicle_list_window else 0) | (vehicle_type << 8)
+
+
+def pack_object_area_arg(
+    object_type: int, *, view: int = 0, diagonal: bool = False, quote_only: bool = False,
+) -> int:
+    if not (0 <= object_type <= 0xFFFF) or not (0 <= view < 16):
+        raise ParitySafetyError(f"Invalid object arg: type={object_type}, view={view}")
+    return (
+        object_type
+        | (view << 20)
+        | (REQUEST_FLAG_DIAGONAL if diagonal else 0)
+        | (REQUEST_FLAG_QUOTE_ONLY if quote_only else 0)
+    )
+
+
+class ParityBridgeClient:
+    """Minimal mutex-guarded bridge request client for offline mock and live runs."""
+
+    def __init__(self, state: Any, kernel32: Any, mutex: Any, *, expected_epoch: int, timeout_s: float = 10.0):
+        self.state = state
+        self.kernel32 = kernel32
+        self.mutex = mutex
+        self.expected_epoch = expected_epoch
+        self.timeout_s = timeout_s
+        self.sequence = max(0, int(state.request_sequence))
+
+    def send(
+        self,
+        kind: int,
+        *,
+        x: int = 0,
+        y: int = 0,
+        width: int = 0,
+        height: int = 0,
+        argument: int = 0,
+        station_id: int = 0xFFFFFFFF,
+        text: str | None = None,
+        require_success: bool = True,
+    ) -> dict[str, int]:
+        wait_res = self.kernel32.WaitForSingleObject(self.mutex, int(self.timeout_s * 1000))
+        if wait_res not in (WAIT_OBJECT_0, WAIT_ABANDONED):
+            raise ParityBridgeError(f"Failed to acquire request mutex (wait={wait_res})")
+        try:
+            self.sequence += 1
+            seq = self.sequence
+            self.state.request_kind = kind
+            self.state.request_x = x
+            self.state.request_y = y
+            self.state.request_width = width
+            self.state.request_height = height
+            self.state.request_argument = argument
+            if hasattr(self.state, "request_station_id"):
+                self.state.request_station_id = station_id
+            if text is not None and hasattr(self.state, "request_filename"):
+                encoded = text.encode("utf-8")
+                self.state.request_filename = encoded
+            self.state.request_sequence = seq
+            deadline = time.monotonic() + self.timeout_s
+            while int(self.state.response_sequence) != seq:
+                if time.monotonic() > deadline:
+                    raise ParityBridgeError(f"Timeout waiting for kind={kind} seq={seq}")
+                time.sleep(0.005)
+            if int(self.state.server_epoch) != self.expected_epoch:
+                raise ParityBridgeError(
+                    f"Server epoch changed during request: {int(self.state.server_epoch)} != {self.expected_epoch}"
+                )
+            result = int(self.state.command_result)
+            cost = int(self.state.command_cost)
+            cash = int(getattr(self.state, "company_money", 0))
+            if require_success and result != 1:
+                raise ParityBridgeError(
+                    f"Command kind={kind} failed (result={result}, cost={cost}, error={int(self.state.command_error)})"
+                )
+            return {"seq": seq, "kind": kind, "result": result, "cost": cost, "cash": cash}
+        finally:
+            self.kernel32.ReleaseMutex(self.mutex)
+
+
+def verify_phase_a_quotes_and_tram(client: ParityBridgeClient, *, x: int = 32, y: int = 32) -> list[dict[str, int]]:
+    """Verify #148 native quotes (cash unchanged on quote) and tram drive-through stop."""
+    records: list[dict[str, int]] = []
+
+    def check_quote_no_spend(kind: int, **kwargs: Any) -> dict[str, int]:
+        cash_before = int(getattr(client.state, "company_money", 0))
+        res = client.send(kind, **kwargs)
+        if res["cash"] != cash_before:
+            raise ParityBridgeError(
+                f"Quote-only kind={kind} mutated cash ({cash_before} -> {res['cash']})"
+            )
+        records.append(res)
+        return res
+
+    # Single rail build + remove quotes & executions.
+    check_quote_no_spend(REQ_BUILD_SINGLE_RAIL, x=x, y=y, argument=pack_rail_arg(0, 0, quote_only=True))
+    records.append(client.send(REQ_BUILD_SINGLE_RAIL, x=x, y=y, argument=pack_rail_arg(0, 0, quote_only=False)))
+    check_quote_no_spend(REQ_REMOVE_SINGLE_RAIL, x=x, y=y, argument=pack_rail_arg(0, 0, quote_only=True))
+    records.append(client.send(REQ_REMOVE_SINGLE_RAIL, x=x, y=y, argument=pack_rail_arg(0, 0, quote_only=False)))
+
+    # Long rail build + remove quotes & executions.
+    check_quote_no_spend(
+        REQ_BUILD_RAIL_LINE, x=x, y=y, width=x + 3, height=y, argument=pack_rail_arg(0, 0, quote_only=True)
+    )
+    records.append(
+        client.send(REQ_BUILD_RAIL_LINE, x=x, y=y, width=x + 3, height=y, argument=pack_rail_arg(0, 0, quote_only=False))
+    )
+    check_quote_no_spend(
+        REQ_REMOVE_RAIL_LINE, x=x, y=y, width=x + 3, height=y, argument=pack_rail_arg(0, 0, quote_only=True)
+    )
+    records.append(
+        client.send(REQ_REMOVE_RAIL_LINE, x=x, y=y, width=x + 3, height=y, argument=pack_rail_arg(0, 0, quote_only=False))
+    )
+
+    # Rail station & rail waypoint remove quotes.
+    records.append(client.send(REQ_BUILD_RAIL_STATION, x=x, y=y + 2, width=x + 1, height=y + 2, argument=(1 << 1) | 0))
+    check_quote_no_spend(
+        REQ_REMOVE_RAIL_STATION, x=x, y=y + 2, width=x + 1, height=y + 2,
+        argument=((1 << 1) | 0 | REQUEST_FLAG_QUOTE_ONLY),
+    )
+    records.append(client.send(REQ_REMOVE_RAIL_STATION, x=x, y=y + 2, width=x + 1, height=y + 2, argument=(1 << 1) | 0))
+
+    records.append(client.send(REQ_BUILD_RAIL_WAYPOINT, x=x, y=y + 4, argument=0))
+    check_quote_no_spend(REQ_REMOVE_RAIL_WAYPOINT, x=x, y=y + 4, argument=REQUEST_FLAG_QUOTE_ONLY)
+    records.append(client.send(REQ_REMOVE_RAIL_WAYPOINT, x=x, y=y + 4, argument=0))
+
+    # Road remove quote & execution + drive-through road/tram stop (bit 3).
+    records.append(
+        client.send(REQ_BUILD_SINGLE_ROAD, x=x, y=y + 6, width=x + 2, height=y + 6, argument=pack_road_arg(0, 0))
+    )
+    check_quote_no_spend(
+        REQ_REMOVE_SINGLE_ROAD, x=x + 2, y=y + 6, width=x + 2, height=y + 6,
+        argument=pack_road_arg(0, 0, quote_only=True),
+    )
+    records.append(
+        client.send(
+            REQ_REMOVE_SINGLE_ROAD, x=x + 2, y=y + 6, width=x + 2, height=y + 6,
+            argument=pack_road_arg(0, 0, quote_only=False),
+        )
+    )
+    records.append(
+        client.send(
+            REQ_BUILD_ROAD_STOP, x=x, y=y + 6,
+            argument=pack_build_road_stop_arg(is_truck=False, direction=0, is_drive_through=True, road_type=0),
+        )
+    )
+    return records
+
+
+def verify_phase_b_p169_commands(
+    client: ParityBridgeClient, *, x: int = 32, y: int = 32, water_x: int = 10, water_y: int = 10,
+) -> list[dict[str, int]]:
+    """Verify all 13 Protocol-169 Tier 1 commands (RequestKind 145..157)."""
+    records: list[dict[str, int]] = []
+
+    def check_quote_no_spend(kind: int, **kwargs: Any) -> dict[str, int]:
+        cash_before = int(getattr(client.state, "company_money", 0))
+        res = client.send(kind, **kwargs)
+        if res["cash"] != cash_before:
+            raise ParityBridgeError(f"Quote-only kind={kind} mutated cash ({cash_before} -> {res['cash']})")
+        records.append(res)
+        return res
+
+    # 145: RemoveRoadStop (quote + execute)
+    check_quote_no_spend(
+        REQ_REMOVE_ROAD_STOP, x=x, y=y + 6, width=1, height=1,
+        argument=pack_remove_road_stop_arg(is_truck=False, remove_road=False, quote_only=True),
+    )
+    records.append(
+        client.send(
+            REQ_REMOVE_ROAD_STOP, x=x, y=y + 6, width=1, height=1,
+            argument=pack_remove_road_stop_arg(is_truck=False, remove_road=False, quote_only=False),
+        )
+    )
+
+    # 146: BuildBuoy (quote + execute)
+    check_quote_no_spend(REQ_BUILD_BUOY, x=water_x, y=water_y, argument=REQUEST_FLAG_QUOTE_ONLY)
+    records.append(client.send(REQ_BUILD_BUOY, x=water_x, y=water_y, argument=0))
+
+    # 147 & 148: BuildRoadWaypoint + RemoveRoadWaypoint (quote + execute)
+    check_quote_no_spend(
+        REQ_BUILD_ROAD_WAYPOINT, x=x + 1, y=y + 6, width=1, height=1,
+        argument=pack_road_waypoint_arg(0, adjacent=False, quote_only=True),
+    )
+    records.append(
+        client.send(
+            REQ_BUILD_ROAD_WAYPOINT, x=x + 1, y=y + 6, width=1, height=1,
+            argument=pack_road_waypoint_arg(0, adjacent=False, quote_only=False),
+        )
+    )
+    check_quote_no_spend(
+        REQ_REMOVE_ROAD_WAYPOINT, x=x + 1, y=y + 6, width=x + 1, height=y + 6, argument=REQUEST_FLAG_QUOTE_ONLY
+    )
+    records.append(
+        client.send(REQ_REMOVE_ROAD_WAYPOINT, x=x + 1, y=y + 6, width=x + 1, height=y + 6, argument=0)
+    )
+
+    # 149 & 150: RenameStation & RenameDepot
+    records.append(client.send(REQ_RENAME_STATION, x=0, text="TTD3D Parity Central"))
+    records.append(client.send(REQ_RENAME_DEPOT, x=0, text="TTD3D Parity Depot"))
+
+    # 151: CloneOrder (Copy, Share, Unshare)
+    records.append(client.send(REQ_CLONE_ORDER, x=2, argument=pack_clone_order_arg(1, CLONE_MODE_COPY)))
+    records.append(client.send(REQ_CLONE_ORDER, x=2, argument=pack_clone_order_arg(1, CLONE_MODE_SHARE)))
+    records.append(client.send(REQ_CLONE_ORDER, x=2, argument=pack_clone_order_arg(0, CLONE_MODE_UNSHARE)))
+
+    # 152 & 153: ForceTrainProceed & TurnRoadVehicle
+    records.append(client.send(REQ_FORCE_TRAIN_PROCEED, x=1))
+    records.append(client.send(REQ_TURN_ROAD_VEHICLE, x=3))
+
+    # 154: OpenCloseAirport
+    records.append(client.send(REQ_OPEN_CLOSE_AIRPORT, x=0))
+    records.append(client.send(REQ_OPEN_CLOSE_AIRPORT, x=0))
+
+    # 155 & 156: MassStartStop & DepotMassSell
+    records.append(
+        client.send(
+            REQ_MASS_START_STOP, x=x, y=y + 8,
+            argument=pack_mass_start_stop_arg(do_start=True, vehicle_list_window=False, vehicle_type=0),
+        )
+    )
+    records.append(
+        client.send(
+            REQ_MASS_START_STOP, x=x, y=y + 8,
+            argument=pack_mass_start_stop_arg(do_start=False, vehicle_list_window=False, vehicle_type=0),
+        )
+    )
+    records.append(client.send(REQ_DEPOT_MASS_SELL, x=x, y=y + 8, argument=0))
+
+    # 157: BuildObjectArea (single-tile quote+build + 2x1 area quote+build)
+    check_quote_no_spend(
+        REQ_BUILD_OBJECT_AREA, x=x + 5, y=y, width=x + 5, height=y,
+        argument=pack_object_area_arg(0, view=0, diagonal=False, quote_only=True),
+    )
+    records.append(
+        client.send(
+            REQ_BUILD_OBJECT_AREA, x=x + 5, y=y, width=x + 5, height=y,
+            argument=pack_object_area_arg(0, view=0, diagonal=False, quote_only=False),
+        )
+    )
+    check_quote_no_spend(
+        REQ_BUILD_OBJECT_AREA, x=x + 6, y=y, width=x + 7, height=y,
+        argument=pack_object_area_arg(0, view=0, diagonal=False, quote_only=True),
+    )
+    records.append(
+        client.send(
+            REQ_BUILD_OBJECT_AREA, x=x + 6, y=y, width=x + 7, height=y,
+            argument=pack_object_area_arg(0, view=0, diagonal=False, quote_only=False),
+        )
+    )
+    return records
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--openttd-exe", default=str(FIXED_OPENTTD_EXE))
+    parser.add_argument("--mode", choices=("phase-a", "all"), default="all")
+    args = parser.parse_args(argv)
+
+    exe = validate_executable_path(args.openttd_exe)
+    version = VERSION_V168 if args.mode == "phase-a" else VERSION_V169
+    token = secrets.token_hex(16)
+    mapping_name, req_mutex_name, srv_mutex_name = private_names(token, version=version)
+
+    if sys.platform != "win32":
+        raise ParitySafetyError("Live bridge verification requires Windows")
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    probe_no_existing_bridge(
+        kernel32,
+        mapping_name=mapping_name,
+        server_mutex_name=srv_mutex_name,
+        request_mutex_name=req_mutex_name,
+    )
+    print(f"READY: validated {exe} with private token={token} (protocol {version}, mode={args.mode})")
+    print("Note: live execution against dist\\Windows requires Wave 2 Shipping package publication.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
