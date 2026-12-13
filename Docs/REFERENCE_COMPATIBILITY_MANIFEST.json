@@ -1,0 +1,75 @@
+{
+  "schema_version": 1,
+  "issue": 136,
+  "candidate_base_commit": "abd6df660073e72b4acee77fb67cfffefc22b2cf",
+  "classic_reference": {
+    "version_label": "16.0-RC2",
+    "pinned_source_commit": "f6c54ba09e4c1d17eaad5fbbc0242beb0773915e",
+    "platform": "Win64",
+    "installed_executable_sha256": "68d4259f8f84471b7c6687bb1bd75bcaea48b3c5f7108fa63552f48ef2a383d0"
+  },
+  "vendored_bridge": {
+    "bridge_protocol_version": 168,
+    "primary_protocol_header": "src/ttd3d_bridge_protocol.h",
+    "vendor_protocol_header": "third_party/openttd/src/ttd3d_bridge_protocol.h",
+    "savegame_max_version": 368,
+    "savegame_max_enum": "DoubleEndedShips",
+    "savegame_min_version": 0,
+    "saveload_header": "third_party/openttd/src/saveload/saveload.h",
+    "language": "en_GB (default OpenTTD English)"
+  },
+  "toolchain": {
+    "unreal_engine_version": "5.6",
+    "unreal_project": "ue_project/Ttd3dGame.uproject",
+    "cmake_generator": "NMake Makefiles",
+    "cmake_build_type": "Release",
+    "cmake_flags": [
+      "-DTTD3D_BUILD_TESTS=ON"
+    ],
+    "validated_cmake_version": "4.4.4",
+    "validated_msvc_compiler_version": "19.50.35721.0"
+  },
+  "fixtures": [
+    {
+      "name": "openttd16rc2_empty_scenario",
+      "path": "tools/fixtures/openttd16rc2_empty.scn",
+      "size_bytes": 820722,
+      "sha256": "3e7b67bf8929d36dbf336006287231daac1ac5417fadd3bb8be26743c4fa99ee",
+      "purpose": "Empty OpenTTD 16.0-RC2 scenario fixture for load/generation baseline"
+    }
+  ],
+  "base_sets": {
+    "smoke_requested_graphics_name": "OpenGFX2 Classic",
+    "smoke_requested_graphics_shortname": "6f676678",
+    "smoke_requested_sound": "NoSound",
+    "smoke_requested_music": "NoMusic",
+    "installed_core_files": {
+      "no_music.obm": {
+        "size_bytes": 4192,
+        "sha256": "2fb279770813855eeda17610f06a1626c088f7a47f2f1ad2a61fbd7ee124b3f7"
+      },
+      "no_sound.obs": {
+        "size_bytes": 3784,
+        "sha256": "4d7f28ebed18b62eca65678eedc03cde484d70e4fb14607948c0f2445d370ad6"
+      },
+      "openttd.grf": {
+        "size_bytes": 676074,
+        "sha256": "b96cdc70ccabe75479aecb30b46d593c6189b7cbe04cd52fa726963c54c13b96"
+      },
+      "opntitle.dat": {
+        "size_bytes": 156412,
+        "sha256": "970cffbc340c93401427555fefe7d9265491d53bfb7543ca0168e14413589ef4"
+      },
+      "orig_extra.grf": {
+        "size_bytes": 445288,
+        "sha256": "0017cf6f5c8cbbf724c03f4af7c222c21022b156c584b62da5b5154d12d12b14"
+      }
+    },
+    "note": "Do not redistribute copyrighted or third-party base-set assets in git. OpenGFX2 Classic (6f676678) is resolved from local user data at runtime."
+  },
+  "pending_with_issue_138": [
+    "Seeded gameplay fixture (deterministic date, company, seed, camera target)",
+    "Effective runtime OpenGFX2 Classic hash capture during bridged run",
+    "Synchronized classic vs Unreal comparison run"
+  ]
+}
