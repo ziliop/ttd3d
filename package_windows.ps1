@@ -68,7 +68,7 @@ $nativePackage = $archiveStage.NativePackage
 
 $uatArgs = Get-WindowsPackageUatArguments `
     -ProjectPath $project `
-    -ArchiveDirectory $archiveRoot `
+    -ArchiveDirectory $archive `
     -UnrealEditorPath $unrealEditor `
     -Configuration $Configuration
 & $runUat @uatArgs
