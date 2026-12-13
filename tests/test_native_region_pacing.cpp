@@ -135,3 +135,99 @@ TEST_CASE("Stationary views fill the clipped neighborhood once then alternate fo
         }
     }
 }
+
+TEST_CASE("Post-fleet overview refill requests only missing regions and respects fleet pacing",
+          "[presentation][native_region_pacing]") {
+    for (int x : {0, 3, 7}) {
+        for (int y : {0, 2, 3}) {
+            NativeRegionPacing pacing;
+            pacing.FleetSubmitted();
+            bool loaded[8][4]{};
+            const auto cached = [&](int col, int row) { return loaded[col][row]; };
+            const int count = (1 + (x > 0) + (x + 1 < 8)) *
+                              (1 + (y > 0) + (y + 1 < 4));
+            int regions = 0;
+            int since_fleet = 0;
+            while (regions < count) {
+                const auto next = pacing.Next(x, y, 8, 4, cached);
+                REQUIRE(next.refill);
+                if (next.fleet) {
+                    REQUIRE(since_fleet == 2);
+                    pacing.FleetSubmitted();
+                    since_fleet = 0;
+                } else {
+                    REQUIRE(since_fleet < 2);
+                    REQUIRE((next.x >= 0 && next.x < 8 && next.y >= 0 && next.y < 4));
+                    REQUIRE((next.x >= x - 1 && next.x <= x + 1 &&
+                             next.y >= y - 1 && next.y <= y + 1));
+                    REQUIRE_FALSE(cached(next.x, next.y));
+                    if (regions == 0) {
+                        CHECK(next.x == x);
+                        CHECK(next.y == y);
+                    }
+                    loaded[next.x][next.y] = true;
+                    pacing.RegionSubmitted();
+                    ++regions;
+                    ++since_fleet;
+                }
+            }
+            auto next = pacing.Next(x, y, 8, 4, cached);
+            CHECK_FALSE(next.refill);
+            REQUIRE(next.fleet);
+            CHECK_FALSE(next.refill);
+            pacing.FleetSubmitted();
+            next = pacing.Next(x, y, 8, 4, cached);
+            REQUIRE_FALSE(next.fleet);
+            CHECK_FALSE(next.refill);
+            CHECK(next.x == x);
+            CHECK(next.y == y);
+            pacing.RegionSubmitted();
+            next = pacing.Next(x, y, 8, 4, cached);
+            CHECK(next.fleet);
+            CHECK_FALSE(next.refill);
+        }
+    }
+}
+
+TEST_CASE("A late camera jump reports refill even when a fleet is due",
+          "[presentation][native_region_pacing]") {
+    NativeRegionPacing pacing;
+    pacing.FleetSubmitted();
+    bool loaded[8][4]{};
+    const auto cached = [&](int col, int row) { return loaded[col][row]; };
+    for (int i = 0; i < 2; ++i) {
+        const auto next = pacing.Next(1, 1, 8, 4, cached);
+        REQUIRE_FALSE(next.fleet);
+        loaded[next.x][next.y] = true;
+        pacing.RegionSubmitted();
+    }
+    const auto due = pacing.Next(6, 2, 8, 4, cached);
+    REQUIRE(due.fleet);
+    CHECK(due.refill);
+    pacing.FleetSubmitted();
+    const auto focus = pacing.Next(6, 2, 8, 4, cached);
+    REQUIRE_FALSE(focus.fleet);
+    CHECK(focus.refill);
+    CHECK(focus.x == 6);
+    CHECK(focus.y == 2);
+}
+
+TEST_CASE("Refill interval remains fast after fleet submission only for an active complete overview",
+          "[presentation][native_region_pacing]") {
+    NativeRegionPacing pacing;
+    for (bool submitted : {false, true}) {
+        if (submitted) pacing.FleetSubmitted();
+        for (bool active : {false, true}) {
+            for (bool overview : {false, true}) {
+                for (bool fleet_ready : {false, true}) {
+                    for (bool refill : {false, true}) {
+                        const bool fast = active && overview &&
+                                          (refill || (!fleet_ready && !submitted));
+                        CHECK(pacing.IntervalSeconds(active, overview, fleet_ready, refill) ==
+                              (fast ? 0.10f : 1.0f));
+                    }
+                }
+            }
+        }
+    }
+}

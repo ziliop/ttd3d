@@ -2815,11 +2815,39 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         }
     }
 
+    if (NativeOpenTTDClient->HasOutstandingRequest() || NativeRequestIntervalSeconds < 0.10f) return;
+
+    int32 CameraTileX = 0;
+    int32 CameraTileY = 0;
+    if (const ATtdPlayerController* PC = Cast<ATtdPlayerController>(GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr))
+    {
+        if (const APawn* Pawn = PC->GetPawn())
+        {
+            const float TileSize = TrainController.Config().tile_size_cm;
+            CameraTileX = FMath::Max(0, FMath::FloorToInt(Pawn->GetActorLocation().X / TileSize));
+            CameraTileY = FMath::Max(0, FMath::FloorToInt(Pawn->GetActorLocation().Y / TileSize));
+        }
+    }
+
+    const uint32 Width = FMath::Min(Ttd3dBridge::MAX_REGION_SIDE, NativeMapWidth);
+    const uint32 Height = FMath::Min(Ttd3dBridge::MAX_REGION_SIDE, NativeMapHeight);
+    int32 RegionX = (CameraTileX / static_cast<int32>(Ttd3dBridge::MAX_REGION_SIDE)) * Ttd3dBridge::MAX_REGION_SIDE;
+    int32 RegionY = (CameraTileY / static_cast<int32>(Ttd3dBridge::MAX_REGION_SIDE)) * Ttd3dBridge::MAX_REGION_SIDE;
+    RegionX = FMath::Clamp(RegionX, 0, static_cast<int32>(NativeMapWidth - Width));
+    RegionY = FMath::Clamp(RegionY, 0, static_cast<int32>(NativeMapHeight - Height));
+    const int32 FocusX = RegionX / static_cast<int32>(Ttd3dBridge::MAX_REGION_SIDE);
+    const int32 FocusY = RegionY / static_cast<int32>(Ttd3dBridge::MAX_REGION_SIDE);
+
+    const int32 Side = static_cast<int32>(Ttd3dBridge::MAX_REGION_SIDE);
+    const auto Next = NativeRegionPacing.Next(FocusX, FocusY,
+        FMath::DivideAndRoundUp(static_cast<int32>(NativeMapWidth), Side),
+        FMath::DivideAndRoundUp(static_cast<int32>(NativeMapHeight), Side),
+        [this](int32 X, int32 Y) { return NativeChunkCache.Contains(FIntPoint(X, Y)); });
     const float PollInterval = NativeRegionPacing.IntervalSeconds(
         bNativeOpenTTDViewActive && !IsNativeMainMenu(),
         NativeOpenTTDSnapshot.MapOverview.Num() == Ttd3dBridge::MAP_OVERVIEW_CELLS,
-        bHasNativeFleetSnapshot);
-    if (NativeRequestIntervalSeconds < PollInterval || NativeOpenTTDClient->HasOutstandingRequest()) return;
+        bHasNativeFleetSnapshot, Next.refill);
+    if (NativeRequestIntervalSeconds < PollInterval) return;
 
     if (PendingNativeFileListType >= 0)
     {
@@ -2897,32 +2925,8 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         }
     }
 
-    int32 CameraTileX = 0;
-    int32 CameraTileY = 0;
-    if (const ATtdPlayerController* PC = Cast<ATtdPlayerController>(GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr))
-    {
-        if (const APawn* Pawn = PC->GetPawn())
-        {
-            const float TileSize = TrainController.Config().tile_size_cm;
-            CameraTileX = FMath::Max(0, FMath::FloorToInt(Pawn->GetActorLocation().X / TileSize));
-            CameraTileY = FMath::Max(0, FMath::FloorToInt(Pawn->GetActorLocation().Y / TileSize));
-        }
-    }
-
-    const uint32 Width = FMath::Min(Ttd3dBridge::MAX_REGION_SIDE, NativeMapWidth);
-    const uint32 Height = FMath::Min(Ttd3dBridge::MAX_REGION_SIDE, NativeMapHeight);
-    int32 RegionX = (CameraTileX / static_cast<int32>(Ttd3dBridge::MAX_REGION_SIDE)) * Ttd3dBridge::MAX_REGION_SIDE;
-    int32 RegionY = (CameraTileY / static_cast<int32>(Ttd3dBridge::MAX_REGION_SIDE)) * Ttd3dBridge::MAX_REGION_SIDE;
-    RegionX = FMath::Clamp(RegionX, 0, static_cast<int32>(NativeMapWidth - Width));
-    RegionY = FMath::Clamp(RegionY, 0, static_cast<int32>(NativeMapHeight - Height));
-    NativeFocusChunkX = RegionX / static_cast<int32>(Ttd3dBridge::MAX_REGION_SIDE);
-    NativeFocusChunkY = RegionY / static_cast<int32>(Ttd3dBridge::MAX_REGION_SIDE);
-
-    const int32 Side = static_cast<int32>(Ttd3dBridge::MAX_REGION_SIDE);
-    const auto Next = NativeRegionPacing.Next(NativeFocusChunkX, NativeFocusChunkY,
-        FMath::DivideAndRoundUp(static_cast<int32>(NativeMapWidth), Side),
-        FMath::DivideAndRoundUp(static_cast<int32>(NativeMapHeight), Side),
-        [this](int32 X, int32 Y) { return NativeChunkCache.Contains(FIntPoint(X, Y)); });
+    NativeFocusChunkX = FocusX;
+    NativeFocusChunkY = FocusY;
     if (Next.fleet)
     {
         if (NativeOpenTTDClient->RequestFleetSnapshot())
