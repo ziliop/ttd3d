@@ -87,6 +87,7 @@ public:
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
     virtual void PlayerTick(float DeltaTime) override;
     using APlayerController::InputKey;
+    virtual void FlushPressedKeys() override;
     virtual bool InputKey(const FInputKeyEventArgs& Params) override;
     bool HandleNativeTransparencyKey(const FKey& Key, const FModifierKeysState& Modifiers, bool bIsRepeat);
     void MarkNativeEscapeConsumedBySlate();
