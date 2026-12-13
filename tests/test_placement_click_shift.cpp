@@ -38,3 +38,15 @@ TEST_CASE("queue is bounded and clear drops UI leftovers", "[placement][shift]")
     q.Clear();
     CHECK_FALSE(q.Consume(false, 20));
 }
+
+TEST_CASE("expired UI edges cannot hide the current viewport Shift", "[placement][shift]")
+{
+    PlacementClickShift q;
+    for (bool release : {false, true}) {
+        q.Push(release, 10, false);
+        q.Push(release, 11, true);
+        q.Push(release, 15, true);
+        CHECK(q.Consume(release, 15));
+        CHECK_FALSE(q.Consume(release, 15));
+    }
+}

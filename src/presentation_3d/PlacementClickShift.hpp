@@ -23,10 +23,11 @@ struct PlacementClickShift {
     bool Consume(bool is_release, uint64_t now)
     {
         auto& q = is_release ? releases : presses;
+        while (!q.empty() && now - q.front().frame > 1) q.pop_front();
         if (q.empty()) return false;
         const auto edge = q.front();
         q.pop_front();
-        return edge.shift && now - edge.frame <= 1;
+        return edge.shift;
     }
 
     void Clear() { presses.clear(); releases.clear(); }

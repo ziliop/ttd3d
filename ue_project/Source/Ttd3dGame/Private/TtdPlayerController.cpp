@@ -71,12 +71,12 @@ public:
     bool ConsumeShift(bool bRelease)
     {
         TArray<FEdge>& Queue = bRelease ? Releases : Presses;
+        // Discard expired HUD edges before selecting this viewport event.
+        while (Queue.Num() && GFrameCounter - Queue[0].Frame > 1) Queue.RemoveAt(0);
         if (Queue.Num() == 0) return false;
         const FEdge Edge = Queue[0];
         Queue.RemoveAt(0);
-        // Expire edges older than one frame so a stale UI click cannot
-        // authorize a later viewport placement.
-        return Edge.bShift && GFrameCounter - Edge.Frame <= 1;
+        return Edge.bShift;
     }
 
     void Clear() { Presses.Reset(); Releases.Reset(); }
