@@ -77,6 +77,10 @@ def main(argv: list[str] | None = None) -> int:
         )
         out = (tmp_path / "stdout.log").open("wb")
         err = (tmp_path / "stderr.log").open("wb")
+        preexisting = kernel32.OpenFileMappingW(FILE_MAP_ALL_ACCESS, False, bs.MAPPING_NAME)
+        if preexisting:
+            kernel32.CloseHandle(preexisting)
+            raise RuntimeError("refusing to launch: shared mapping already exists")
         proc = subprocess.Popen(
             [str(exe), "-d", "3", "-x", "-c", str(cfg), "-g", "-G", "13129393"],
             cwd=str(exe.parent),
@@ -94,9 +98,15 @@ def main(argv: list[str] | None = None) -> int:
                 if not mapping:
                     mapping = None
                     time.sleep(0.1)
-            assert mapping is not None
+            if mapping is None:
+                raise RuntimeError("shared mapping did not appear")
+            # Explicit check: assert is stripped under python -O.
             mutex = kernel32.CreateMutexW(None, False, bs.REQUEST_MUTEX_NAME)
+            if not mutex:
+                raise RuntimeError("could not open request mutex")
             view = kernel32.MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, 0)
+            if not view:
+                raise RuntimeError("could not map shared state")
             state = ctypes.cast(view, ctypes.POINTER(bs.SharedState)).contents
 
             hdr_end = time.monotonic() + 5.0
@@ -108,7 +118,11 @@ def main(argv: list[str] | None = None) -> int:
 
             def req(kind: int, arg: int = 0, x: int = 0, y: int = 0, w: int = 0, h: int = 0):
                 nonlocal seq
-                assert kernel32.WaitForSingleObject(mutex, 2000) in (0, 0x80)
+                # Explicit: assert is stripped under python -O, which would
+                # drop the mutex wait and allow concurrent writes.
+                wait = kernel32.WaitForSingleObject(mutex, 2000)
+                if wait not in (0, 0x80):
+                    raise RuntimeError(f"request mutex wait failed: {wait}")
                 try:
                     seq += 1
                     state.request_kind = kind
@@ -122,7 +136,8 @@ def main(argv: list[str] | None = None) -> int:
                     end = time.monotonic() + 10.0
                     while state.response_sequence != seq and time.monotonic() < end:
                         time.sleep(0.005)
-                    assert state.response_sequence == seq
+                    if state.response_sequence != seq:
+                        raise RuntimeError(f"no reply for kind {kind} seq {seq}")
                     return state.command_result, state.command_error
                 finally:
                     kernel32.ReleaseMutex(mutex)
@@ -199,7 +214,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"PASS: QuickSave/QuickLoad preserved ship={ship_id} & aircraft={plane_id} (gen {gen_before}->{state.map_generation})")
 
             req(131, 0)
-            assert proc.wait(timeout=10) == 0
+            code = proc.wait(timeout=10)
+            if code != 0:
+                raise RuntimeError(f"OpenTTD did not exit cleanly: {code}")
             return 0
         finally:
             if view:
