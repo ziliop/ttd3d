@@ -75,46 +75,46 @@ native_id,native_name,command_role,native_source_reference,direct_bridge_referen
 73,FoundTown,LandscapeConstruction,third_party/openttd/src/town_cmd.h:33,yes,FoundTown,ATtdPlayerController::HandleLeftPressed -> ATtdGameWorldActor::RequestNativeTown -> FTtdOpenTTDClient::RequestFoundTown,188,unverified,scenario-editor found-town proven
 74,RenameTown,OtherManagement,third_party/openttd/src/town_cmd.h:34,yes,RenameTown,STtdHudWidget town rename -> ATtdGameWorldActor::RequestNativeTownRename -> FTtdOpenTTDClient::RequestRenameTown,188,unverified,primary rename path proven
 75,TownAction,LandscapeConstruction,third_party/openttd/src/town_cmd.h:35,yes,DoTownAction,STtdHudWidget town action -> ATtdGameWorldActor::RequestNativeTownAction -> FTtdOpenTTDClient::RequestDoTownAction,172,unverified,primary town-action path proven; quote-only variant not separately audited
-76,TownCargoGoal,OtherManagement,third_party/openttd/src/town_cmd.h:36,no,unverified,unverified,172,unverified,request kind not traced; UE entry point not traced
-77,TownGrowthRate,OtherManagement,third_party/openttd/src/town_cmd.h:37,no,unverified,unverified,172,unverified,request kind not traced; UE entry point not traced
-78,TownRating,OtherManagement,third_party/openttd/src/town_cmd.h:38,no,unverified,unverified,172,unverified,request kind not traced; UE entry point not traced
-79,TownSetText,OtherManagement,third_party/openttd/src/town_cmd.h:39,no,unverified,unverified,172,unverified,request kind not traced; UE entry point not traced
-80,ExpandTown,LandscapeConstruction,third_party/openttd/src/town_cmd.h:40,yes,unverified,unverified,188,unverified,request kind not traced; UE entry point not traced
-81,DeleteTown,LandscapeConstruction,third_party/openttd/src/town_cmd.h:41,yes,unverified,unverified,188,unverified,request kind not traced; UE entry point not traced
-82,PlaceHouse,OtherManagement,third_party/openttd/src/town_cmd.h:42,no,unverified,unverified,188,unverified,request kind not traced; UE entry point not traced
-83,PlaceHouseArea,OtherManagement,third_party/openttd/src/town_cmd.h:43,no,unverified,unverified,188,unverified,request kind not traced; UE entry point not traced
-84,OrderRefit,RouteManagement,third_party/openttd/src/order_cmd.h:30,yes,unverified,unverified,164,unverified,request kind not traced; UE entry point not traced
-85,CloneOrder,RouteManagement,third_party/openttd/src/order_cmd.h:31,no,unverified,unverified,168,unverified,request kind not traced; UE entry point not traced
-86,ClearArea,LandscapeConstruction,third_party/openttd/src/landscape_cmd.h:19,yes,unverified,unverified,146,unverified,request kind not traced; UE entry point not traced
-87,MoneyCheat,Cheat,third_party/openttd/src/misc_cmd.h:31,no,unverified,unverified,196,unverified,request kind not traced; UE entry point not traced
-88,ChangeBankBalance,MoneyManagement,third_party/openttd/src/misc_cmd.h:32,no,unverified,unverified,196,unverified,request kind not traced; UE entry point not traced
-89,BuildCanal,LandscapeConstruction,third_party/openttd/src/water_cmd.h:21,yes,unverified,unverified,157,unverified,request kind not traced; UE entry point not traced
-90,CreateSubsidy,OtherManagement,third_party/openttd/src/subsidy_cmd.h:20,no,unverified,unverified,178,unverified,request kind not traced; UE entry point not traced
-91,CompanyControl,ServerSetting,third_party/openttd/src/company_cmd.h:28,yes,unverified,unverified,176,unverified,request kind not traced; UE entry point not traced
-92,CompanyAllowListControl,ServerSetting,third_party/openttd/src/company_cmd.h:29,no,unverified,unverified,205,unverified,request kind not traced; UE entry point not traced
-93,CreateCustomNewsItem,OtherManagement,third_party/openttd/src/news_cmd.h:19,no,unverified,unverified,179,unverified,request kind not traced; UE entry point not traced
-94,CreateGoal,OtherManagement,third_party/openttd/src/goal_cmd.h:25,no,unverified,unverified,180,unverified,request kind not traced; UE entry point not traced
-95,RemoveGoal,OtherManagement,third_party/openttd/src/goal_cmd.h:26,no,unverified,unverified,180,unverified,request kind not traced; UE entry point not traced
-96,SetGoalDestination,OtherManagement,third_party/openttd/src/goal_cmd.h:27,no,unverified,unverified,180,unverified,request kind not traced; UE entry point not traced
-97,SetGoalText,OtherManagement,third_party/openttd/src/goal_cmd.h:28,no,unverified,unverified,180,unverified,request kind not traced; UE entry point not traced
-98,SetGoalProgress,OtherManagement,third_party/openttd/src/goal_cmd.h:29,no,unverified,unverified,180,unverified,request kind not traced; UE entry point not traced
-99,SetGoalCompleted,OtherManagement,third_party/openttd/src/goal_cmd.h:30,no,unverified,unverified,180,unverified,request kind not traced; UE entry point not traced
-100,GoalQuestion,OtherManagement,third_party/openttd/src/goal_cmd.h:31,no,unverified,unverified,180,unverified,request kind not traced; UE entry point not traced
-101,GoalQuestionAnswer,OtherManagement,third_party/openttd/src/goal_cmd.h:32,no,unverified,unverified,180,unverified,request kind not traced; UE entry point not traced
-102,CreateStoryPage,OtherManagement,third_party/openttd/src/story_cmd.h:28,no,unverified,unverified,180,unverified,request kind not traced; UE entry point not traced
-103,CreateStoryPageElement,OtherManagement,third_party/openttd/src/story_cmd.h:29,no,unverified,unverified,180,unverified,request kind not traced; UE entry point not traced
-104,UpdateStoryPageElement,OtherManagement,third_party/openttd/src/story_cmd.h:30,no,unverified,unverified,180,unverified,request kind not traced; UE entry point not traced
-105,SetStoryPageTitle,OtherManagement,third_party/openttd/src/story_cmd.h:31,no,unverified,unverified,180,unverified,request kind not traced; UE entry point not traced
-106,SetStoryPageDate,OtherManagement,third_party/openttd/src/story_cmd.h:32,no,unverified,unverified,180,unverified,request kind not traced; UE entry point not traced
-107,ShowStoryPage,OtherManagement,third_party/openttd/src/story_cmd.h:33,no,unverified,unverified,180,unverified,request kind not traced; UE entry point not traced
-108,RemoveStoryPage,OtherManagement,third_party/openttd/src/story_cmd.h:34,no,unverified,unverified,180,unverified,request kind not traced; UE entry point not traced
-109,RemoveStoryPageElement,OtherManagement,third_party/openttd/src/story_cmd.h:35,no,unverified,unverified,180,unverified,request kind not traced; UE entry point not traced
-110,ScrollViewport,OtherManagement,third_party/openttd/src/viewport_cmd.h:18,no,unverified,unverified,200,unverified,request kind not traced; UE entry point not traced
-111,StoryPageButton,OtherManagement,third_party/openttd/src/story_cmd.h:36,no,unverified,unverified,180,unverified,request kind not traced; UE entry point not traced
-112,LevelLand,LandscapeConstruction,third_party/openttd/src/terraform_cmd.h:21,yes,unverified,unverified,146,unverified,request kind not traced; UE entry point not traced
-113,BuildLock,LandscapeConstruction,third_party/openttd/src/water_cmd.h:22,yes,unverified,unverified,157,unverified,request kind not traced; UE entry point not traced
-114,BuildSignalLong,LandscapeConstruction,third_party/openttd/src/rail_cmd.h:38,yes,unverified,unverified,152,unverified,request kind not traced; UE entry point not traced
-115,RemoveSignalLong,LandscapeConstruction,third_party/openttd/src/rail_cmd.h:39,yes,unverified,unverified,152,unverified,request kind not traced; UE entry point not traced
+76,TownCargoGoal,OtherManagement,third_party/openttd/src/town_cmd.h:36,no,missing,missing,172,unverified,no RequestKind or Unreal entry point found
+77,TownGrowthRate,OtherManagement,third_party/openttd/src/town_cmd.h:37,no,missing,missing,172,unverified,no RequestKind or Unreal entry point found
+78,TownRating,OtherManagement,third_party/openttd/src/town_cmd.h:38,no,missing,missing,172,unverified,no RequestKind or Unreal entry point found
+79,TownSetText,OtherManagement,third_party/openttd/src/town_cmd.h:39,no,missing,missing,172,unverified,no RequestKind or Unreal entry point found
+80,ExpandTown,LandscapeConstruction,third_party/openttd/src/town_cmd.h:40,yes,ExpandTown,STtdHudWidget town expand -> ATtdGameWorldActor::RequestNativeTownExpansion -> FTtdOpenTTDClient::RequestExpandTown,188,unverified,scenario-editor expand path proven; mode variants not exhaustively audited
+81,DeleteTown,LandscapeConstruction,third_party/openttd/src/town_cmd.h:41,yes,DeleteTown,STtdHudWidget town delete -> ATtdGameWorldActor::RequestNativeTownDeletion -> FTtdOpenTTDClient::RequestDeleteTown,188,unverified,scenario-editor delete path proven
+82,PlaceHouse,OtherManagement,third_party/openttd/src/town_cmd.h:42,no,missing,missing,188,unverified,no RequestKind or Unreal entry point found
+83,PlaceHouseArea,OtherManagement,third_party/openttd/src/town_cmd.h:43,no,missing,missing,188,unverified,no RequestKind or Unreal entry point found
+84,OrderRefit,RouteManagement,third_party/openttd/src/order_cmd.h:30,yes,SetVehicleOrderRefit,STtdHudWidget order refit -> ATtdGameWorldActor::RequestNativeSetVehicleOrderRefit -> FTtdOpenTTDClient::RequestSetVehicleOrderRefit,164,unverified,primary order-refit path proven; special cargo codes not exhaustively audited
+85,CloneOrder,RouteManagement,third_party/openttd/src/order_cmd.h:31,no,missing,missing,168,unverified,no RequestKind or Unreal entry point found
+86,ClearArea,LandscapeConstruction,third_party/openttd/src/landscape_cmd.h:19,yes,ClearArea,ATtdPlayerController demolish -> ATtdGameWorldActor::DemolishAtTile/DemolishArea -> FTtdOpenTTDClient::RequestClearArea,146,unverified,single-tile and area clear proven; diagonal flag not separately audited
+87,MoneyCheat,Cheat,third_party/openttd/src/misc_cmd.h:31,no,missing,missing,196,unverified,no RequestKind or Unreal entry point found
+88,ChangeBankBalance,MoneyManagement,third_party/openttd/src/misc_cmd.h:32,no,missing,missing,196,unverified,no RequestKind or Unreal entry point found
+89,BuildCanal,LandscapeConstruction,third_party/openttd/src/water_cmd.h:21,yes,BuildCanalLine,ATtdPlayerController canal drag -> ATtdGameWorldActor::BuildNativeWaterLine -> FTtdOpenTTDClient::RequestBuildWaterLine,157,unverified,canal/sea/river share one request kind; water-kind selection not exhaustively audited
+90,CreateSubsidy,OtherManagement,third_party/openttd/src/subsidy_cmd.h:20,no,missing,missing,178,unverified,no RequestKind or Unreal entry point found
+91,CompanyControl,ServerSetting,third_party/openttd/src/company_cmd.h:28,yes,missing,missing,176,unverified,"inventory marks bridge_direct_reference yes, but no CompanyControl RequestKind or Unreal entry point found"
+92,CompanyAllowListControl,ServerSetting,third_party/openttd/src/company_cmd.h:29,no,missing,missing,205,unverified,no RequestKind or Unreal entry point found
+93,CreateCustomNewsItem,OtherManagement,third_party/openttd/src/news_cmd.h:19,no,missing,missing,179,unverified,no RequestKind or Unreal entry point found
+94,CreateGoal,OtherManagement,third_party/openttd/src/goal_cmd.h:25,no,missing,missing,180,unverified,no RequestKind or Unreal entry point found
+95,RemoveGoal,OtherManagement,third_party/openttd/src/goal_cmd.h:26,no,missing,missing,180,unverified,no RequestKind or Unreal entry point found
+96,SetGoalDestination,OtherManagement,third_party/openttd/src/goal_cmd.h:27,no,missing,missing,180,unverified,no RequestKind or Unreal entry point found
+97,SetGoalText,OtherManagement,third_party/openttd/src/goal_cmd.h:28,no,missing,missing,180,unverified,no RequestKind or Unreal entry point found
+98,SetGoalProgress,OtherManagement,third_party/openttd/src/goal_cmd.h:29,no,missing,missing,180,unverified,no RequestKind or Unreal entry point found
+99,SetGoalCompleted,OtherManagement,third_party/openttd/src/goal_cmd.h:30,no,missing,missing,180,unverified,no RequestKind or Unreal entry point found
+100,GoalQuestion,OtherManagement,third_party/openttd/src/goal_cmd.h:31,no,missing,missing,180,unverified,no RequestKind or Unreal entry point found
+101,GoalQuestionAnswer,OtherManagement,third_party/openttd/src/goal_cmd.h:32,no,missing,missing,180,unverified,no RequestKind or Unreal entry point found
+102,CreateStoryPage,OtherManagement,third_party/openttd/src/story_cmd.h:28,no,missing,missing,180,unverified,no RequestKind or Unreal entry point found
+103,CreateStoryPageElement,OtherManagement,third_party/openttd/src/story_cmd.h:29,no,missing,missing,180,unverified,no RequestKind or Unreal entry point found
+104,UpdateStoryPageElement,OtherManagement,third_party/openttd/src/story_cmd.h:30,no,missing,missing,180,unverified,no RequestKind or Unreal entry point found
+105,SetStoryPageTitle,OtherManagement,third_party/openttd/src/story_cmd.h:31,no,missing,missing,180,unverified,no RequestKind or Unreal entry point found
+106,SetStoryPageDate,OtherManagement,third_party/openttd/src/story_cmd.h:32,no,missing,missing,180,unverified,no RequestKind or Unreal entry point found
+107,ShowStoryPage,OtherManagement,third_party/openttd/src/story_cmd.h:33,no,missing,missing,180,unverified,no RequestKind or Unreal entry point found
+108,RemoveStoryPage,OtherManagement,third_party/openttd/src/story_cmd.h:34,no,missing,missing,180,unverified,no RequestKind or Unreal entry point found
+109,RemoveStoryPageElement,OtherManagement,third_party/openttd/src/story_cmd.h:35,no,missing,missing,180,unverified,no RequestKind or Unreal entry point found
+110,ScrollViewport,OtherManagement,third_party/openttd/src/viewport_cmd.h:18,no,missing,missing,200,unverified,no RequestKind or Unreal entry point found
+111,StoryPageButton,OtherManagement,third_party/openttd/src/story_cmd.h:36,no,missing,missing,180,unverified,no RequestKind or Unreal entry point found
+112,LevelLand,LandscapeConstruction,third_party/openttd/src/terraform_cmd.h:21,yes,LevelLand,ATtdGameWorldActor landscape path -> ATtdGameWorldActor::RequestNativeLevelLand -> FTtdOpenTTDClient::RequestLevelLand,146,unverified,primary level path proven; diagonal flag not separately audited
+113,BuildLock,LandscapeConstruction,third_party/openttd/src/water_cmd.h:22,yes,BuildLock,ATtdPlayerController lock click -> ATtdGameWorldActor::BuildNativeLock -> FTtdOpenTTDClient::RequestBuildLock,157,unverified,primary lock path proven; quote-only variant not separately audited
+114,BuildSignalLong,LandscapeConstruction,third_party/openttd/src/rail_cmd.h:38,yes,BuildSignalLine,ATtdPlayerController signal drag -> ATtdGameWorldActor::RequestNativeSignalLine -> FTtdOpenTTDClient::RequestSignalLine,152,unverified,build path proven; autofill and quote-only variants not exhaustively audited
+115,RemoveSignalLong,LandscapeConstruction,third_party/openttd/src/rail_cmd.h:39,yes,RemoveSignalLine,ATtdPlayerController signal drag (remove mode) -> ATtdGameWorldActor::RequestNativeSignalLine -> FTtdOpenTTDClient::RequestSignalLine,152,unverified,remove path proven; autofill variant not exhaustively audited
 116,GiveMoney,MoneyManagement,third_party/openttd/src/company_cmd.h:30,no,unverified,unverified,176,unverified,request kind not traced; UE entry point not traced
 117,ChangeSetting,ServerSetting,third_party/openttd/src/settings_cmd.h:18,no,unverified,unverified,190,unverified,request kind not traced; UE entry point not traced
 118,ChangeCompanySetting,CompanySetting,third_party/openttd/src/settings_cmd.h:19,no,unverified,unverified,190,unverified,request kind not traced; UE entry point not traced
