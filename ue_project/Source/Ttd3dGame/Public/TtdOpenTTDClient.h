@@ -345,17 +345,17 @@ public:
 
 	/** Ask the authoritative OpenTTD process to build one rail track through its native command system. */
 	bool RequestBuildSingleRail(int32 X, int32 Y, uint8 Track, uint8 RailType = 0, bool bQuoteOnly = false);
-	bool RequestRemoveSingleRail(int32 X, int32 Y, uint8 Track);
-	bool RequestRailLine(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 Track, bool bRemove, uint8 RailType = 0);
+	bool RequestRemoveSingleRail(int32 X, int32 Y, uint8 Track, bool bQuoteOnly = false);
+	bool RequestRailLine(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 Track, bool bRemove, uint8 RailType = 0, bool bQuoteOnly = false);
 	bool RequestSignal(int32 X, int32 Y, uint8 Track, uint8 SignalType, uint8 SignalVariant, bool bRemove, bool bQuoteOnly = false);
 	bool RequestSignalLine(int32 StartX, int32 StartY, int32 EndX, int32 EndY,
 		uint8 Track, uint8 SignalType, uint8 SignalVariant, bool bAutofill, bool bRemove, bool bQuoteOnly = false);
 	bool RequestRailStation(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 Axis, uint8 TrackCount, bool bRemove, uint8 RailType = 0, bool bQuoteOnly = false, uint32 JoinStationId = UINT32_MAX, bool bAdjacent = false, uint32 ExpectedMapGeneration = 0);
 	bool RequestBuildRailWaypoint(int32 X, int32 Y, uint8 Axis, uint8 TrackCount = 1, bool bQuoteOnly = false);
 	bool RequestQueryRailWaypointCost(int32 X, int32 Y, uint8 Axis, uint8 TrackCount = 1);
-	bool RequestRemoveRailWaypoint(int32 X, int32 Y, uint8 Axis = 0, uint8 TrackCount = 1);
+	bool RequestRemoveRailWaypoint(int32 X, int32 Y, uint8 Axis = 0, uint8 TrackCount = 1, bool bQuoteOnly = false);
 	bool RequestBuildSingleRoad(int32 X, int32 Y, uint8 Axis, uint8 RoadType = 0);
-	bool RequestRemoveSingleRoad(int32 X, int32 Y, uint8 Axis);
+	bool RequestRemoveSingleRoad(int32 X, int32 Y, uint8 Axis, uint8 RoadType = 0, bool bQuoteOnly = false);
 	bool RequestRoadLine(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 Axis, bool bRemove, uint8 RoadType = 0, bool bQuoteOnly = false);
 	bool RequestConvertRailArea(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 RailType, bool bDiagonal);
 	bool RequestConvertRoadArea(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 RoadType, bool bDiagonal);
@@ -459,6 +459,19 @@ public:
 	bool RequestSetAutoReplace(uint16 GroupId, uint16 FromEngine, uint16 ToEngine, bool bWhenOld);
 	bool RequestSetVehicleGroupFlag(uint16 GroupId, uint8 Flag, bool bValue, bool bRecursive = false);
 	bool RequestSetVehicleGroupParent(uint16 GroupId, uint16 ParentGroupId);
+	bool RequestRemoveRoadStop(int32 X, int32 Y, uint8 Width, uint8 Height, bool bTruckStop, bool bRemoveRoad = false, bool bQuoteOnly = false);
+	bool RequestBuildBuoy(int32 X, int32 Y, bool bQuoteOnly = false);
+	bool RequestBuildRoadWaypoint(int32 X, int32 Y, uint8 Axis, uint8 Width = 1, uint8 Height = 1, uint32 JoinStationId = UINT32_MAX, bool bAdjacent = false, bool bQuoteOnly = false);
+	bool RequestRemoveRoadWaypoint(int32 StartX, int32 StartY, int32 EndX, int32 EndY, bool bQuoteOnly = false);
+	bool RequestRenameStation(uint32 StationId, const FString& Name);
+	bool RequestRenameDepot(uint32 DepotId, const FString& Name);
+	bool RequestCloneOrder(uint32 DestVehicleId, uint32 SourceVehicleId, uint8 CloneMode);
+	bool RequestForceTrainProceed(uint32 VehicleId);
+	bool RequestTurnRoadVehicle(uint32 VehicleId);
+	bool RequestOpenCloseAirport(uint32 StationId);
+	bool RequestMassStartStop(int32 DepotX, int32 DepotY, bool bStart, bool bVehicleListWindow, uint8 VehicleType);
+	bool RequestDepotMassSell(int32 DepotX, int32 DepotY, uint8 VehicleType);
+	bool RequestBuildObjectArea(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint16 ObjectType, uint8 View = 0, bool bDiagonal = false, bool bQuoteOnly = false);
 
 	/** Copy a completed response into OutSnapshot. Returns false until it is ready. */
 	bool TryConsume(FTtdOpenTTDRegionSnapshot& OutSnapshot);
@@ -507,7 +520,7 @@ private:
 	void ReleaseRequestMutex();
 	int32 AllocateSequence();
 	bool RequestRailTrack(int32 X, int32 Y, uint8 Track, Ttd3dBridge::RequestKind Kind, uint8 RailType = 0, bool bQuoteOnly = false);
-	bool RequestRail(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 Track, bool bRemove, uint8 RailType = 0);
+	bool RequestRail(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 Track, bool bRemove, uint8 RailType = 0, bool bQuoteOnly = false);
 	bool RequestRoad(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 Axis, bool bRemove, uint8 RoadType = 0, bool bQuoteOnly = false);
 	bool RequestTransportConversion(Ttd3dBridge::RequestKind Kind, int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 Type, bool bDiagonal);
 	bool RequestSimpleCommand(Ttd3dBridge::RequestKind Kind, uint32 Argument = 0);

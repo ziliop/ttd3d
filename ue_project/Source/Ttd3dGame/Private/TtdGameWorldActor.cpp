@@ -3268,7 +3268,7 @@ bool ATtdGameWorldActor::RequestNativeRail(ttd3d::sim::TileCoord Tile, uint8 Tra
     }
     RailType = GetNativeRailTypeForBuild(RailType);
     const bool bSubmitted = PendingNativeActions.IsEmpty() && (bRemoveMode
-        ? NativeOpenTTDClient->RequestRemoveSingleRail(Tile.x, Tile.y, Track)
+        ? NativeOpenTTDClient->RequestRemoveSingleRail(Tile.x, Tile.y, Track, bQuoteOnly)
         : NativeOpenTTDClient->RequestBuildSingleRail(Tile.x, Tile.y, Track, RailType, bQuoteOnly));
     if (!bSubmitted)
     {
@@ -3276,7 +3276,7 @@ bool ATtdGameWorldActor::RequestNativeRail(ttd3d::sim::TileCoord Tile, uint8 Tra
                 [this, Tile, Track, bRemoveMode, RailType, bQuoteOnly]()
                 {
                     return NativeOpenTTDClient && (bRemoveMode
-                        ? NativeOpenTTDClient->RequestRemoveSingleRail(Tile.x, Tile.y, Track)
+                        ? NativeOpenTTDClient->RequestRemoveSingleRail(Tile.x, Tile.y, Track, bQuoteOnly)
                         : NativeOpenTTDClient->RequestBuildSingleRail(Tile.x, Tile.y, Track, RailType, bQuoteOnly));
                 },
                 bQuoteOnly ? TEXT("Sent native rail quote request.") : bRemoveMode ? TEXT("Sent native rail removal request.") : TEXT("Sent native rail construction request."))) return true;
@@ -4627,18 +4627,21 @@ bool ATtdGameWorldActor::RequestNativeSetVehicleOrderRefit(uint32 VehicleId, uin
         TEXT("Sent native order refit request."), TEXT("OpenTTD is busy or rejected the order refit request."));
 }
 
-bool ATtdGameWorldActor::RequestNativeRailLine(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 Track, bool bRemoveMode, uint8 RailType)
+bool ATtdGameWorldActor::RequestNativeRailLine(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint8 Track, bool bRemoveMode, uint8 RailType, bool bQuoteOnly)
 {
     if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient) return false;
     RailType = GetNativeRailTypeForBuild(RailType);
-    if (!PendingNativeActions.IsEmpty() || !NativeOpenTTDClient->RequestRailLine(Start.x, Start.y, End.x, End.y, Track, bRemoveMode, RailType))
+    const TCHAR* ToastText = bQuoteOnly
+        ? (bRemoveMode ? TEXT("Sent native rail removal quote request.") : TEXT("Sent native rail construction quote request."))
+        : (bRemoveMode ? TEXT("Sent native rail removal drag request.") : TEXT("Sent native rail construction drag request."));
+    if (!PendingNativeActions.IsEmpty() || !NativeOpenTTDClient->RequestRailLine(Start.x, Start.y, End.x, End.y, Track, bRemoveMode, RailType, bQuoteOnly))
     {
-        if (QueueNativeAction([this, Start, End, Track, bRemoveMode, RailType]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestRailLine(Start.x, Start.y, End.x, End.y, Track, bRemoveMode, RailType); },
-                bRemoveMode ? TEXT("Sent native rail removal drag request.") : TEXT("Sent native rail construction drag request."))) return true;
+        if (QueueNativeAction([this, Start, End, Track, bRemoveMode, RailType, bQuoteOnly]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestRailLine(Start.x, Start.y, End.x, End.y, Track, bRemoveMode, RailType, bQuoteOnly); },
+                ToastText)) return true;
         SetToast(TEXT("OpenTTD is processing another request; try the rail drag again shortly."));
         return false;
     }
-    SetToast(bRemoveMode ? TEXT("Sent native rail removal drag request.") : TEXT("Sent native rail construction drag request."));
+    SetToast(ToastText);
     return true;
 }
 
@@ -4837,11 +4840,11 @@ uint32 ATtdGameWorldActor::GetNativeOpenTTDServerEpoch() const
 
 bool ATtdGameWorldActor::RequestNativeRailWaypoint(ttd3d::sim::TileCoord Tile, uint8 Axis, uint8 TrackCount, bool bRemoveMode, bool bQuoteOnly)
 {
-    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || Axis > 1 || TrackCount == 0 || TrackCount > 64 || (bRemoveMode && bQuoteOnly)) return false;
+    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || Axis > 1 || TrackCount == 0 || TrackCount > 64) return false;
     auto Submit = [this, Tile, Axis, TrackCount, bRemoveMode, bQuoteOnly]()
     {
         return NativeOpenTTDClient && (bRemoveMode
-            ? NativeOpenTTDClient->RequestRemoveRailWaypoint(Tile.x, Tile.y, Axis, TrackCount)
+            ? NativeOpenTTDClient->RequestRemoveRailWaypoint(Tile.x, Tile.y, Axis, TrackCount, bQuoteOnly)
             : NativeOpenTTDClient->RequestBuildRailWaypoint(Tile.x, Tile.y, Axis, TrackCount, bQuoteOnly));
     };
     const TCHAR* Action = bRemoveMode ? TEXT("removal") : (bQuoteOnly ? TEXT("cost quote") : TEXT("construction"));
@@ -4996,6 +4999,110 @@ bool ATtdGameWorldActor::BuildNativeLock(ttd3d::sim::TileCoord Tile, bool bQuote
     return SubmitOrQueueNativeAction([this, Tile, bQuoteOnly]() {
         return NativeOpenTTDClient && NativeOpenTTDClient->RequestBuildLock(Tile.x, Tile.y, bQuoteOnly);
     }, bQuoteOnly ? TEXT("OpenTTD lock construction quote requested") : TEXT("OpenTTD lock construction requested"), TEXT("OpenTTD is busy or rejected the lock site."));
+}
+
+bool ATtdGameWorldActor::RequestNativeRemoveRoadStop(ttd3d::sim::TileCoord Tile, uint8 Width, uint8 Height, bool bTruckStop, bool bRemoveRoad, bool bQuoteOnly)
+{
+    if (!bNativeOpenTTDViewActive) return false;
+    return SubmitOrQueueNativeAction([this, Tile, Width, Height, bTruckStop, bRemoveRoad, bQuoteOnly]() {
+        return NativeOpenTTDClient && NativeOpenTTDClient->RequestRemoveRoadStop(Tile.x, Tile.y, Width, Height, bTruckStop, bRemoveRoad, bQuoteOnly);
+    }, bQuoteOnly ? TEXT("OpenTTD road stop removal quote requested") : TEXT("OpenTTD road stop removal requested"), TEXT("OpenTTD is busy or rejected the road stop removal."));
+}
+
+bool ATtdGameWorldActor::RequestNativeBuildBuoy(ttd3d::sim::TileCoord Tile, bool bQuoteOnly)
+{
+    if (!bNativeOpenTTDViewActive) return false;
+    return SubmitOrQueueNativeAction([this, Tile, bQuoteOnly]() {
+        return NativeOpenTTDClient && NativeOpenTTDClient->RequestBuildBuoy(Tile.x, Tile.y, bQuoteOnly);
+    }, bQuoteOnly ? TEXT("OpenTTD buoy quote requested") : TEXT("OpenTTD buoy construction requested"), TEXT("OpenTTD is busy or rejected the buoy site."));
+}
+
+bool ATtdGameWorldActor::RequestNativeBuildRoadWaypoint(ttd3d::sim::TileCoord Tile, uint8 Axis, uint8 Width, uint8 Height, uint32 JoinStationId, bool bAdjacent, bool bQuoteOnly)
+{
+    if (!bNativeOpenTTDViewActive) return false;
+    return SubmitOrQueueNativeAction([this, Tile, Axis, Width, Height, JoinStationId, bAdjacent, bQuoteOnly]() {
+        return NativeOpenTTDClient && NativeOpenTTDClient->RequestBuildRoadWaypoint(Tile.x, Tile.y, Axis, Width, Height, JoinStationId, bAdjacent, bQuoteOnly);
+    }, bQuoteOnly ? TEXT("OpenTTD road waypoint quote requested") : TEXT("OpenTTD road waypoint construction requested"), TEXT("OpenTTD is busy or rejected the road waypoint."));
+}
+
+bool ATtdGameWorldActor::RequestNativeRemoveRoadWaypoint(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, bool bQuoteOnly)
+{
+    if (!bNativeOpenTTDViewActive) return false;
+    return SubmitOrQueueNativeAction([this, Start, End, bQuoteOnly]() {
+        return NativeOpenTTDClient && NativeOpenTTDClient->RequestRemoveRoadWaypoint(Start.x, Start.y, End.x, End.y, bQuoteOnly);
+    }, bQuoteOnly ? TEXT("OpenTTD road waypoint removal quote requested") : TEXT("OpenTTD road waypoint removal requested"), TEXT("OpenTTD is busy or rejected the road waypoint removal."));
+}
+
+bool ATtdGameWorldActor::RequestNativeRenameStation(uint32 StationId, const FString& Name)
+{
+    if (!bNativeOpenTTDViewActive) return false;
+    return SubmitOrQueueNativeAction([this, StationId, Name]() {
+        return NativeOpenTTDClient && NativeOpenTTDClient->RequestRenameStation(StationId, Name);
+    }, TEXT("OpenTTD station rename requested"), TEXT("OpenTTD is busy or rejected the station rename."));
+}
+
+bool ATtdGameWorldActor::RequestNativeRenameDepot(uint32 DepotId, const FString& Name)
+{
+    if (!bNativeOpenTTDViewActive) return false;
+    return SubmitOrQueueNativeAction([this, DepotId, Name]() {
+        return NativeOpenTTDClient && NativeOpenTTDClient->RequestRenameDepot(DepotId, Name);
+    }, TEXT("OpenTTD depot rename requested"), TEXT("OpenTTD is busy or rejected the depot rename."));
+}
+
+bool ATtdGameWorldActor::RequestNativeCloneOrder(uint32 DestVehicleId, uint32 SourceVehicleId, uint8 CloneMode)
+{
+    if (!bNativeOpenTTDViewActive) return false;
+    return SubmitOrQueueNativeAction([this, DestVehicleId, SourceVehicleId, CloneMode]() {
+        return NativeOpenTTDClient && NativeOpenTTDClient->RequestCloneOrder(DestVehicleId, SourceVehicleId, CloneMode);
+    }, TEXT("OpenTTD order clone requested"), TEXT("OpenTTD is busy or rejected the order clone."));
+}
+
+bool ATtdGameWorldActor::RequestNativeForceTrainProceed(uint32 VehicleId)
+{
+    if (!bNativeOpenTTDViewActive) return false;
+    return SubmitOrQueueNativeAction([this, VehicleId]() {
+        return NativeOpenTTDClient && NativeOpenTTDClient->RequestForceTrainProceed(VehicleId);
+    }, TEXT("OpenTTD force train proceed requested"), TEXT("OpenTTD is busy or rejected the force proceed request."));
+}
+
+bool ATtdGameWorldActor::RequestNativeTurnRoadVehicle(uint32 VehicleId)
+{
+    if (!bNativeOpenTTDViewActive) return false;
+    return SubmitOrQueueNativeAction([this, VehicleId]() {
+        return NativeOpenTTDClient && NativeOpenTTDClient->RequestTurnRoadVehicle(VehicleId);
+    }, TEXT("OpenTTD road vehicle turnaround requested"), TEXT("OpenTTD is busy or rejected the turnaround request."));
+}
+
+bool ATtdGameWorldActor::RequestNativeOpenCloseAirport(uint32 StationId)
+{
+    if (!bNativeOpenTTDViewActive) return false;
+    return SubmitOrQueueNativeAction([this, StationId]() {
+        return NativeOpenTTDClient && NativeOpenTTDClient->RequestOpenCloseAirport(StationId);
+    }, TEXT("OpenTTD airport open/close requested"), TEXT("OpenTTD is busy or rejected the airport toggle."));
+}
+
+bool ATtdGameWorldActor::RequestNativeMassStartStop(ttd3d::sim::TileCoord DepotTile, bool bStart, bool bVehicleListWindow, uint8 VehicleType)
+{
+    if (!bNativeOpenTTDViewActive) return false;
+    return SubmitOrQueueNativeAction([this, DepotTile, bStart, bVehicleListWindow, VehicleType]() {
+        return NativeOpenTTDClient && NativeOpenTTDClient->RequestMassStartStop(DepotTile.x, DepotTile.y, bStart, bVehicleListWindow, VehicleType);
+    }, bStart ? TEXT("OpenTTD mass start requested") : TEXT("OpenTTD mass stop requested"), TEXT("OpenTTD is busy or rejected the mass start/stop request."));
+}
+
+bool ATtdGameWorldActor::RequestNativeDepotMassSell(ttd3d::sim::TileCoord DepotTile, uint8 VehicleType)
+{
+    if (!bNativeOpenTTDViewActive) return false;
+    return SubmitOrQueueNativeAction([this, DepotTile, VehicleType]() {
+        return NativeOpenTTDClient && NativeOpenTTDClient->RequestDepotMassSell(DepotTile.x, DepotTile.y, VehicleType);
+    }, TEXT("OpenTTD depot mass sell requested"), TEXT("OpenTTD is busy or rejected the depot mass sell request."));
+}
+
+bool ATtdGameWorldActor::RequestNativeBuildObjectArea(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, uint16 ObjectType, uint8 View, bool bDiagonal, bool bQuoteOnly)
+{
+    if (!bNativeOpenTTDViewActive) return false;
+    return SubmitOrQueueNativeAction([this, Start, End, ObjectType, View, bDiagonal, bQuoteOnly]() {
+        return NativeOpenTTDClient && NativeOpenTTDClient->RequestBuildObjectArea(Start.x, Start.y, End.x, End.y, ObjectType, View, bDiagonal, bQuoteOnly);
+    }, bQuoteOnly ? TEXT("OpenTTD object placement quote requested") : TEXT("OpenTTD object placement requested"), TEXT("OpenTTD is busy or rejected the object placement."));
 }
 
 bool ATtdGameWorldActor::RequestNativeLoan(bool bBorrow, bool bMaximum)

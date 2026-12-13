@@ -3125,11 +3125,6 @@ void ATtdPlayerController::HandleLeftPressed()
         }
         if (NativeTrack != 0xFF)
         {
-            if (bRemoveMode && bPressShift)
-            {
-                WorldActor->SetToast(TEXT("Rail removal estimates are unavailable. No track changed."));
-                return;
-            }
             WorldActor->RequestNativeRail(HoveredTile, NativeTrack, bRemoveMode, SelectedNativeRailType, bPressShift);
         }
         else
@@ -3418,14 +3413,7 @@ void ATtdPlayerController::HandleLeftReleased()
             else if (Dx < 0 && Dy < 0) NativeTrack = 2; // Track::Upper
             else if (Dx > 0 && Dy < 0) NativeTrack = 4; // Track::Left
             else NativeTrack = 5; // Track::Right
-            // Protocol 168 always posts valid long rail commands. Never
-            // turn a requested estimate into a purchase or demolition.
-            if (DragModifiers.bShift)
-            {
-                WorldActor->SetToast(TEXT("Rail line estimates are unavailable. No track changed."));
-                return;
-            }
-            WorldActor->RequestNativeRailLine(DragStartTile, HoveredTile, NativeTrack, bRemoveMode, SelectedNativeRailType);
+            WorldActor->RequestNativeRailLine(DragStartTile, HoveredTile, NativeTrack, bRemoveMode, SelectedNativeRailType, DragModifiers.bShift);
         }
         else
         {
@@ -3456,7 +3444,7 @@ void ATtdPlayerController::HandleLeftReleased()
         const int32 MaxY = FMath::Max(DragStartTile.y, HoveredTile.y);
         const uint8 TrackCount = static_cast<uint8>(Axis == 0 ? Dy + 1 : Dx + 1);
         const bool bControlDown = DragModifiers.bControl;
-        const bool bQuoteOnly = !bRemoveMode && DragModifiers.bShift;
+        const bool bQuoteOnly = DragModifiers.bShift;
         if (bControlDown && !bRemoveMode)
         {
             if (!BeginNativeRailStationJoinPicker(WorldActor, {MinX, MinY, 0}, {MaxX, MaxY, 0},
@@ -3476,7 +3464,7 @@ void ATtdPlayerController::HandleLeftReleased()
             ttd3d::sim::TileCoord RoadEnd = HoveredTile;
             if (NativeRoadAxis == 0) RoadEnd.y = DragStartTile.y;
             else RoadEnd.x = DragStartTile.x;
-            const bool bQuoteOnly = !bRemoveMode && DragModifiers.bShift;
+            const bool bQuoteOnly = DragModifiers.bShift;
             WorldActor->RequestNativeRoad(DragStartTile, RoadEnd, NativeRoadAxis, bRemoveMode, SelectedNativeRoadType, bQuoteOnly);
         }
         else
