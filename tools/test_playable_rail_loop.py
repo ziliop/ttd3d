@@ -7,6 +7,7 @@ import os
 import pathlib
 import re
 import secrets
+import struct
 import subprocess
 import sys
 import tempfile
@@ -46,14 +47,21 @@ REQ_BUY_TRAIN = 23
 REQ_INSERT_STATION_ORDER = 24
 REQ_START_STOP_VEHICLE = 25
 REQ_FLEET_SNAPSHOT = 32
+REQ_REFIT_VEHICLE = 44
+REQ_LIST_REFIT_OPTIONS = 45
 REQ_LIST_ENTITIES = 46
 REQ_CONFIRMED_QUIT = 131
+REQ_QUERY_RAIL_STATION_JOIN_CANDIDATES = 135
+
+REQUEST_FLAG_JOIN_ADJACENT = 1 << 17
 
 # Bridge Status values (src/ttd3d_bridge_protocol.h).
 STATUS_READY = 1
 STATUS_COMMAND_COMPLETE = 4
 STATUS_FLEET_READY = 6
+STATUS_REFIT_OPTIONS_READY = 8
 STATUS_ENTITY_DIRECTORY_READY = 9
+STATUS_RAIL_STATION_JOIN_CANDIDATES_READY = 23
 
 
 class RailLoopError(RuntimeError):
@@ -469,6 +477,55 @@ def execute_rail_loop(
         raise BridgeResponseError("Two separate station IDs required")
     log(f"PASS: Depot=({ox},{oy}), signal=({ox + 2},{oy}), stations={stops}")
 
+    # 2b. Joined-station expansion check on first station (adjacent platform)
+    join_y = None
+    for candidate_y in (oy - 1, oy + 1):
+        res, _, _ = client.request(
+            REQ_QUERY_RAIL_STATION_JOIN_CANDIDATES,
+            expected_status=STATUS_RAIL_STATION_JOIN_CANDIDATES_READY,
+            arg=2 | REQUEST_FLAG_JOIN_ADJACENT,
+            x=ox + 4,
+            y=candidate_y,
+            w=ox + 5,
+            h=candidate_y,
+        )
+        candidate_ids = [
+            int(state.entities[i].id)
+            for i in range(int(state.entity_count))
+            if int(state.entities[i].kind) == 1
+        ]
+        if res == 1 and stops[0] in candidate_ids:
+            join_y = candidate_y
+            break
+    if join_y is None:
+        raise BridgeResponseError(
+            f"QueryRailStationJoinCandidates did not return station {stops[0]} adjacent to ({ox + 4}, {oy})"
+        )
+    client.command(
+        REQ_BUILD_RAIL_STATION,
+        "JoinExpandRailStation",
+        arg=2 | REQUEST_FLAG_JOIN_ADJACENT,
+        x=ox + 4,
+        y=join_y,
+        w=ox + 5,
+        h=join_y,
+        station_id=stops[0],
+    )
+    client.request(REQ_REGION_SNAPSHOT, expected_status=STATUS_READY, w=128, h=128)
+    joined_tile = next(
+        (
+            state.tiles[i]
+            for i in range(int(state.tile_count))
+            if int(state.tiles[i].x) == ox + 4 and int(state.tiles[i].y) == join_y
+        ),
+        None,
+    )
+    if joined_tile is None or int(joined_tile.entity_id) != stops[0]:
+        raise BridgeResponseError(
+            f"Joined station expansion at ({ox + 4}, {join_y}) did not attach to station {stops[0]}"
+        )
+    log(f"PASS: Joined-station expansion attached ({ox + 4},{join_y})..({ox + 5},{join_y}) to station {stops[0]}")
+
     # 3. Rejected build preserves cash
     client.request(REQ_REGION_SNAPSHOT, expected_status=STATUS_READY, w=128, h=128)
     cash_before_fail = int(state.company_money)
@@ -510,8 +567,67 @@ def execute_rail_loop(
     if wagon is None:
         raise BridgeResponseError("No free passenger coach")
     wagon_id = int(wagon.id)
+    expected_passengers = int(coach.capacity)
+    if expected_passengers <= 0 or int(wagon.cargo_capacity) != expected_passengers:
+        raise BridgeResponseError(
+            f"Passenger coach capacity mismatch: wagon={int(wagon.cargo_capacity)}, engine={expected_passengers}"
+        )
     client.command(33, "Attach coach", arg=1, x=wagon_id, y=train_id)
-    log(f"PASS: attached coach {wagon_id} train={train_id}")
+    client.request(REQ_FLEET_SNAPSHOT, expected_status=STATUS_FLEET_READY)
+    detail = next((d for d in state.vehicle_details[:state.vehicle_detail_count] if int(d.id) == train_id), None)
+    if detail is None or int(detail.cargo_capacity_by_type[0]) != expected_passengers:
+        actual_cap = None if detail is None else int(detail.cargo_capacity_by_type[0])
+        raise BridgeResponseError(
+            f"Train {train_id} exact passenger capacity {actual_cap}, expected {expected_passengers}"
+        )
+    log(f"PASS: attached coach {wagon_id} train={train_id} exact_passengers={expected_passengers}")
+
+    # 4b. Native refit check (Passengers -> alternate cargo -> Passengers)
+    client.request(REQ_LIST_REFIT_OPTIONS, expected_status=STATUS_REFIT_OPTIONS_READY, x=train_id)
+    if int(state.refit_options_vehicle_id) != train_id or int(state.refit_option_count) < 2:
+        raise BridgeResponseError(
+            f"ListRefitOptions for train {train_id} returned count={int(state.refit_option_count)}"
+        )
+    alt_refit = next(
+        (
+            state.refit_options[i]
+            for i in range(int(state.refit_option_count))
+            if int(state.refit_options[i].cargo_type) != 0 and int(state.refit_options[i].capacity) > 0
+        ),
+        None,
+    )
+    if alt_refit is None:
+        raise BridgeResponseError(f"Train {train_id} has no non-passenger refit option")
+    alt_cargo = int(alt_refit.cargo_type)
+    alt_subtype = int(alt_refit.subtype)
+    client.command(REQ_REFIT_VEHICLE, "RefitTrainAlt", arg=alt_subtype, x=train_id, y=alt_cargo)
+    client.request(REQ_FLEET_SNAPSHOT, expected_status=STATUS_FLEET_READY)
+    refitted_wagon = next((v for v in state.vehicles[:state.vehicle_count] if int(v.id) == wagon_id), None)
+    refitted_detail = next((d for d in state.vehicle_details[:state.vehicle_detail_count] if int(d.id) == train_id), None)
+    if (
+        refitted_wagon is None
+        or int(refitted_wagon.cargo_type) != alt_cargo
+        or refitted_detail is None
+        or int(refitted_detail.cargo_capacity_by_type[0]) != 0
+        or int(refitted_detail.cargo_capacity_by_type[alt_cargo]) <= 0
+    ):
+        raise BridgeResponseError(
+            f"RefitTrainAlt to cargo {alt_cargo} did not update consist cargo/capacity"
+        )
+    client.command(REQ_REFIT_VEHICLE, "RefitTrainPassengers", arg=0, x=train_id, y=0)
+    client.request(REQ_FLEET_SNAPSHOT, expected_status=STATUS_FLEET_READY)
+    restored_wagon = next((v for v in state.vehicles[:state.vehicle_count] if int(v.id) == wagon_id), None)
+    restored_detail = next((d for d in state.vehicle_details[:state.vehicle_detail_count] if int(d.id) == train_id), None)
+    if (
+        restored_wagon is None
+        or int(restored_wagon.cargo_type) != 0
+        or restored_detail is None
+        or int(restored_detail.cargo_capacity_by_type[0]) != expected_passengers
+    ):
+        raise BridgeResponseError(
+            f"RefitTrainPassengers did not restore exact passenger capacity {expected_passengers}"
+        )
+    log(f"PASS: Train {train_id} refitted 0->{alt_cargo}->0 with exact_passengers={expected_passengers}")
     for index, destination in enumerate(stops):
         client.command(REQ_INSERT_STATION_ORDER, "InsertStationOrder", arg=index, x=train_id, y=destination)
     client.request(REQ_FLEET_SNAPSHOT, expected_status=STATUS_FLEET_READY)
@@ -571,9 +687,34 @@ def execute_rail_loop(
                for i in range(int(state.vehicle_count))):
         raise BridgeResponseError("Purchased train absent after QuickLoad")
     check_station_orders(state, train_id, stops)
-    if not any(v.id == wagon_id and v.consist_head_id == train_id and v.cargo_type == 0 and v.cargo_capacity
-               for v in state.vehicles[:state.vehicle_count]):
-        raise BridgeResponseError("Passenger coach missing from restored train")
+    if not any(
+        v.id == wagon_id
+        and v.consist_head_id == train_id
+        and v.cargo_type == 0
+        and int(v.cargo_capacity) == expected_passengers
+        for v in state.vehicles[:state.vehicle_count]
+    ):
+        raise BridgeResponseError("Passenger coach missing or capacity drifted from restored train")
+    post_load_detail = next(
+        (d for d in state.vehicle_details[:state.vehicle_detail_count] if int(d.id) == train_id),
+        None,
+    )
+    if post_load_detail is None or int(post_load_detail.cargo_capacity_by_type[0]) != expected_passengers:
+        raise BridgeResponseError(
+            f"Post-QuickLoad train {train_id} lost exact passenger capacity {expected_passengers}"
+        )
+    post_joined_tile = next(
+        (
+            state.tiles[i]
+            for i in range(int(state.tile_count))
+            if int(state.tiles[i].x) == ox + 4 and int(state.tiles[i].y) == join_y
+        ),
+        None,
+    )
+    if post_joined_tile is None or int(post_joined_tile.entity_id) != stops[0]:
+        raise BridgeResponseError(
+            f"Post-QuickLoad joined station tile ({ox + 4}, {join_y}) lost station {stops[0]}"
+        )
     # Keep the train in the depot during the track-removal check.
     client.command(REQ_START_STOP_VEHICLE, "StartStopVehicle", arg=0, x=train_id, y=0)
     log(f"PASS: Restored train {train_id} with orders {stops}, then started it")
@@ -634,6 +775,18 @@ def _load_shared_state_type() -> type:
             sys.path.remove(tools_dir)
 
 
+def _build_rail_refit_grf() -> bytes:
+    """Metadata-only GRF v8 enabling passenger/mail refit on stock coach ID 27 (no custom graphics)."""
+    grf_info = b"\x08\x08T3RRTTD3D rail refit fixture\0Metadata-only passenger coach refit\0"
+    # Action 0, Feature 0x00 (Train), 1 prop, 1 engine, ID 27 (0x1B), prop 0x1D refit_mask = 0x05 (Pass|Mail)
+    coach_refit = b"\x00\x00\x01\x01\x1b\x1d" + struct.pack("<I", 0x00000005)
+    data = struct.pack("<IBI", 4, 0xFF, 2)
+    for payload in (grf_info, coach_refit):
+        data += struct.pack("<IB", len(payload), 0xFF) + payload
+    data += struct.pack("<I", 0)
+    return b"\0\0GRF\x82\r\n\x1a\n" + struct.pack("<IB", len(data) + 1, 0) + data + struct.pack("<I", 0)
+
+
 def run_live_rail_loop(
     exe_arg: str | pathlib.Path,
     *,
@@ -668,12 +821,16 @@ def run_live_rail_loop(
         tmp_path = pathlib.Path(tmp).resolve()
         cfg = tmp_path / f"ttd3d-{token}.cfg"
         private_save = tmp_path / "save" / "ttd3d_quick.sav"
+        refit_grf = tmp_path / "newgrf" / "ttd3d_rail_refit.grf"
+        refit_grf.parent.mkdir(parents=True, exist_ok=True)
+        refit_grf.write_bytes(_build_rail_refit_grf())
         cfg.write_text(
             "[difficulty]\nnumber_towns = 3\nterrain_type = 0\nquantity_sea_lakes = 0\n"
             "[game_creation]\nmap_x = 7\nmap_y = 7\n"
             "[graphicsset]\nname = OpenGFX2 Classic\nshortname = 6f676678\n"
             "\n[misc]\nsoundsset = NoSound\nmusicset = NoMusic\n"
-            "\n[gui]\nautosave = off\nautosave_on_exit = false\n",
+            "\n[gui]\nautosave = off\nautosave_on_exit = false\n"
+            f"\n[newgrf]\n{refit_grf.name} =\n",
             encoding="utf-8",
         )
         stdout = (tmp_path / "stdout.log").open("wb")

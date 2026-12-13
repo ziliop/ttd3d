@@ -46,6 +46,7 @@ class FakeTile:
     slope: int = 0
     corner_north_height: int = 2
     rail_track_bits: int = 0
+    entity_id: int = 0
 
 
 @dataclass
@@ -77,6 +78,7 @@ class FakeVehicle:
     x: int = 0
     y: int = 0
     current_order_type: int = 0
+    cargo_capacity_by_type: list[int] = field(default_factory=lambda: [40] + [0] * 63)
 
 
 class FakeProc:
@@ -154,15 +156,24 @@ class FakeSharedState:
         self.vehicle_order_count = 0
         self.vehicle_orders_truncated = 0
         self.vehicles: list[FakeVehicle] = []
+        self.vehicle_details: list[FakeVehicle] = []
+        self.vehicle_detail_count = 0
         self.local_company = 0
         self.engines = [SimpleNamespace(id=27, vehicle_type=0, flags=1, cargo_type=0, capacity=40)]
         self.engine_count = 1
+        self.refit_options_vehicle_id = 0xFFFFFFFF
+        self.refit_options = [
+            SimpleNamespace(cargo_type=0, subtype=0, capacity=40),
+            SimpleNamespace(cargo_type=2, subtype=0, capacity=30),
+        ]
+        self.refit_option_count = 2
         self.finance_years = [SimpleNamespace(category_amounts=[0] * 13)]
         self.finance_year_count = 1
         self.ticket_income = 5
         self.vehicle_count = 0
 
         self.saved_tiles_rail: dict[tuple[int, int], int] = {}
+        self.saved_tiles_entity: dict[tuple[int, int], int] = {}
         self.requests_seen: list[int] = []
 
     @property
@@ -210,8 +221,38 @@ class FakeSharedState:
             self.command_result = 1
             self.command_error = 0
         elif kind == rl.REQ_BUILD_RAIL_STATION:
-            self.entities.append(FakeEntity(id=77 + len(self.entities), tile_x=int(self.request_x), tile_y=int(self.request_y)))
-            self.entity_count = len(self.entities)
+            if int(self.request_station_id) != 0xFFFFFFFF:
+                joined_id = int(self.request_station_id)
+                for tx in range(int(self.request_x), int(self.request_width) + 1):
+                    tile = self._tile_at(tx, int(self.request_y))
+                    if tile is not None:
+                        tile.entity_id = joined_id
+            else:
+                new_id = 77 + len(self.entities)
+                self.entities.append(FakeEntity(id=new_id, tile_x=int(self.request_x), tile_y=int(self.request_y)))
+                self.entity_count = len(self.entities)
+                for tx in range(int(self.request_x), int(self.request_width) + 1):
+                    tile = self._tile_at(tx, int(self.request_y))
+                    if tile is not None:
+                        tile.entity_id = new_id
+            self.status = rl.STATUS_COMMAND_COMPLETE
+            self.command_result = 1
+            self.command_error = 0
+        elif kind == rl.REQ_QUERY_RAIL_STATION_JOIN_CANDIDATES:
+            self.status = rl.STATUS_RAIL_STATION_JOIN_CANDIDATES_READY
+            self.command_result = 1
+            self.command_error = 0
+        elif kind == rl.REQ_LIST_REFIT_OPTIONS:
+            self.refit_options_vehicle_id = int(self.request_x)
+            self.status = rl.STATUS_REFIT_OPTIONS_READY
+            self.command_result = 1
+            self.command_error = 0
+        elif kind == rl.REQ_REFIT_VEHICLE:
+            target_cargo = int(self.request_y)
+            if len(self.vehicles) >= 2:
+                self.vehicles[1].cargo_type = target_cargo
+                self.vehicles[0].cargo_capacity_by_type = [0] * 64
+                self.vehicles[0].cargo_capacity_by_type[target_cargo] = 40 if target_cargo == 0 else 30
             self.status = rl.STATUS_COMMAND_COMPLETE
             self.command_result = 1
             self.command_error = 0
@@ -227,11 +268,15 @@ class FakeSharedState:
         elif kind == rl.REQ_BUY_TRAIN:
             self.vehicles.append(FakeVehicle(id=102, role_flags=8) if self.request_argument == 27 else FakeVehicle(id=101))
             self.vehicle_count = len(self.vehicles)
+            self.vehicle_details = self.vehicles
+            self.vehicle_detail_count = len(self.vehicles)
             self.status = rl.STATUS_COMMAND_COMPLETE
             self.command_result = 1
             self.command_error = 0
         elif kind == 33:
             self.vehicles[1].consist_head_id = self.request_y
+            self.vehicles[0].cargo_capacity_by_type = [0] * 64
+            self.vehicles[0].cargo_capacity_by_type[0] = self.vehicles[1].cargo_capacity
             self.status = rl.STATUS_COMMAND_COMPLETE
             self.command_result = 1
         elif kind == rl.REQ_FLEET_SNAPSHOT:
@@ -241,7 +286,7 @@ class FakeSharedState:
                 self.vehicles[0].y = 16 * platform.tile_y
                 self.vehicles[0].current_order_type = 3
                 self.vehicle_details = self.vehicles
-                self.vehicle_detail_count = 1
+                self.vehicle_detail_count = len(self.vehicles)
                 self.visits += 1
                 if self.visits == 2:
                     self.finance_years[0].category_amounts[7] = -self.ticket_income
@@ -262,6 +307,7 @@ class FakeSharedState:
                 self.save_path.parent.mkdir(parents=True, exist_ok=True)
                 self.save_path.write_bytes(b"private fixture")
             self.saved_tiles_rail = {(t.x, t.y): t.rail_track_bits for t in self.tiles}
+            self.saved_tiles_entity = {(t.x, t.y): t.entity_id for t in self.tiles}
             self.status = rl.STATUS_COMMAND_COMPLETE
             self.command_result = 1
             self.command_error = 0
@@ -275,6 +321,7 @@ class FakeSharedState:
         elif kind == rl.REQ_QUICK_LOAD:
             for t in self.tiles:
                 t.rail_track_bits = self.saved_tiles_rail.get((t.x, t.y), 0)
+                t.entity_id = self.saved_tiles_entity.get((t.x, t.y), 0)
             self.map_generation += 1
             self.status = rl.STATUS_COMMAND_COMPLETE
             self.command_result = 1
@@ -739,6 +786,53 @@ print("OPT_OK")
         )
         self.assertEqual(proc.returncode, 0, f"python -B -O check failed: {proc.stderr}")
         self.assertIn("OPT_OK", proc.stdout)
+
+    def test_joined_station_expansion_failure_raises(self) -> None:
+        def no_join_tile(st: FakeSharedState, seq: int) -> bool:
+            if st.request_kind == rl.REQ_BUILD_RAIL_STATION and int(st.request_station_id) != 0xFFFFFFFF:
+                st.status = rl.STATUS_COMMAND_COMPLETE
+                st.command_result = 1
+                st.command_error = 0
+                st.response_sequence = seq
+                return True
+            return False
+
+        state = FakeSharedState(on_request=no_join_tile)
+        client = rl.BridgeClient(state, FakeKernel32(), 55, FakeProc(), expected_epoch=1, sleep=lambda _s: None)
+        with self.assertRaisesRegex(rl.BridgeResponseError, "Joined station expansion"):
+            rl.execute_rail_loop(client, private_save=pathlib.Path("unused"), sleep=lambda _s: None, log=lambda _m: None)
+
+    def test_exact_passenger_count_mismatch_raises(self) -> None:
+        def wrong_capacity(st: FakeSharedState, seq: int) -> bool:
+            if st.request_kind == 33:
+                st.vehicles[1].consist_head_id = st.request_y
+                st.vehicles[0].cargo_capacity_by_type = [0] * 64
+                st.vehicles[0].cargo_capacity_by_type[0] = 39  # off by 1
+                st.status = rl.STATUS_COMMAND_COMPLETE
+                st.command_result = 1
+                st.response_sequence = seq
+                return True
+            return False
+
+        state = FakeSharedState(on_request=wrong_capacity)
+        client = rl.BridgeClient(state, FakeKernel32(), 55, FakeProc(), expected_epoch=1, sleep=lambda _s: None)
+        with self.assertRaisesRegex(rl.BridgeResponseError, "exact passenger capacity"):
+            rl.execute_rail_loop(client, private_save=pathlib.Path("unused"), sleep=lambda _s: None, log=lambda _m: None)
+
+    def test_refit_noop_raises(self) -> None:
+        def noop_refit(st: FakeSharedState, seq: int) -> bool:
+            if st.request_kind == rl.REQ_REFIT_VEHICLE:
+                st.status = rl.STATUS_COMMAND_COMPLETE
+                st.command_result = 1
+                st.command_error = 0
+                st.response_sequence = seq
+                return True
+            return False
+
+        state = FakeSharedState(on_request=noop_refit)
+        client = rl.BridgeClient(state, FakeKernel32(), 55, FakeProc(), expected_epoch=1, sleep=lambda _s: None)
+        with self.assertRaisesRegex(rl.BridgeResponseError, "RefitTrainAlt"):
+            rl.execute_rail_loop(client, private_save=pathlib.Path("unused"), sleep=lambda _s: None, log=lambda _m: None)
 
 
 if __name__ == "__main__":
