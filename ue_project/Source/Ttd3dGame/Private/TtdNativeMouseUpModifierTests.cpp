@@ -106,6 +106,17 @@ bool FTtdNativePlacementShiftAtMouseDownTest::RunTest(const FString& Parameters)
     Modifiers = Capture.Consume(false, false);
     TestFalse(TEXT("Double-click press Shift does not leak into release"), Modifiers.bShift);
 
+    Capture.OnLeftMouseButtonDoubleClick(true);
+    Capture.OnLeftMouseButtonPressed(false);
+    TestTrue(TEXT("Fallback press for the same double-click retains Shift"), Capture.ConsumePressShift(false));
+    Capture.OnLeftMouseButtonPressed(false);
+    TestFalse(TEXT("Consumed double-click cannot modify a later press"), Capture.ConsumePressShift(true));
+
+    Capture.OnLeftMouseButtonDoubleClick(true);
+    Capture.OnLeftMouseButtonReleased(true, false, false);
+    Capture.OnLeftMouseButtonPressed(false);
+    TestFalse(TEXT("Release separates a double-click from a fresh plain press"), Capture.ConsumePressShift(true));
+
     Capture.SetModifierKey(EModifierKey::RightShift, true);
     Capture.OnLeftMouseButtonDoubleClick();
     Capture.SetModifierKey(EModifierKey::RightShift, false);
