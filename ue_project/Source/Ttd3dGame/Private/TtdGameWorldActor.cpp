@@ -1882,6 +1882,8 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 ResetNativeTownIndustryDetailCache();
                 NativeTileHash = UINT32_MAX;
                 bHasNativeFleetSnapshot = false;
+                NativeRegionPacing.Reset();
+                bNextNativeSnapshotIsFleet = false;
                 NativeOpenTTDSnapshot.Vehicles.Reset();
                 NativeOpenTTDSnapshot.TrainFleetVehicles.Reset();
                 NativeOpenTTDSnapshot.RoadFleetVehicles.Reset();
@@ -1928,6 +1930,8 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 NativeChunkCache.Reset();
                 NativeOpenTTDSnapshot = FTtdOpenTTDRegionSnapshot{};
                 bHasNativeFleetSnapshot = false;
+                NativeRegionPacing.Reset();
+                bNextNativeSnapshotIsFleet = false;
                 bNativeInitialOverviewRequested = false;
                 bNativeOverviewReframePending = false;
                 bNativeInitialOverviewAttemptLogged = false;
@@ -2030,6 +2034,8 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 ResetNativeTownIndustryDetailCache();
                 NativeTileHash = UINT32_MAX;
                 bHasNativeFleetSnapshot = false;
+                NativeRegionPacing.Reset();
+                bNextNativeSnapshotIsFleet = false;
                 NativeOpenTTDSnapshot.Vehicles.Reset();
                 NativeOpenTTDSnapshot.TrainFleetVehicles.Reset();
                 NativeOpenTTDSnapshot.RoadFleetVehicles.Reset();
@@ -2289,6 +2295,8 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             ResetNativeTownIndustryDetailCache();
             NativeTileHash = UINT32_MAX;
             bHasNativeFleetSnapshot = false;
+            NativeRegionPacing.Reset();
+            bNextNativeSnapshotIsFleet = false;
             NativeOpenTTDSnapshot = FTtdOpenTTDRegionSnapshot{};
             SyncNativeOpenTTDVehicles();
             bPendingNativeMapReframe = true;
@@ -2811,7 +2819,11 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         }
     }
 
-    if (NativeRequestIntervalSeconds < 1.0f) return;
+    const float PollInterval = NativeRegionPacing.IntervalSeconds(
+        bNativeOpenTTDViewActive && !IsNativeMainMenu(),
+        NativeOpenTTDSnapshot.MapOverview.Num() == Ttd3dBridge::MAP_OVERVIEW_CELLS,
+        bHasNativeFleetSnapshot);
+    if (NativeRequestIntervalSeconds < PollInterval || NativeOpenTTDClient->HasOutstandingRequest()) return;
 
     if (PendingNativeFileListType >= 0)
     {
@@ -2921,7 +2933,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         const int32 MaxChunkX = FMath::DivideAndRoundUp(static_cast<int32>(NativeMapWidth), static_cast<int32>(Ttd3dBridge::MAX_REGION_SIDE)) - 1;
         const int32 MaxChunkY = FMath::DivideAndRoundUp(static_cast<int32>(NativeMapHeight), static_cast<int32>(Ttd3dBridge::MAX_REGION_SIDE)) - 1;
         bool bRequestedNeighbor = false;
-        for (int32 ChunkY = FMath::Max(0, FocusChunkY - 1); ChunkY <= FMath::Min(MaxChunkY, FocusChunkY + 1) && !bRequestedNeighbor; ++ChunkY)
+        for (int32 ChunkY = FMath::Max(0, FocusChunkY - 1); ChunkY <= FMath::Min(MaxChunkY, FocusChunkY + 1) && !bRequestedNeighbor && !NativeRegionPacing.FleetDue(); ++ChunkY)
         {
             for (int32 ChunkX = FMath::Max(0, FocusChunkX - 1); ChunkX <= FMath::Min(MaxChunkX, FocusChunkX + 1); ++ChunkX)
             {
@@ -2939,6 +2951,7 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
 
         if (NativeOpenTTDClient->RequestFleetSnapshot())
         {
+            NativeRegionPacing.FleetSubmitted();
             bNextNativeSnapshotIsFleet = false;
             NativeRequestIntervalSeconds = 0.0f;
         }
@@ -3010,6 +3023,7 @@ bool ATtdGameWorldActor::RequestNativeOpenTTDRegion(int32 X, int32 Y, uint32 Wid
 {
     if (!NativeOpenTTDClient || !NativeOpenTTDClient->IsConnected()) return false;
     if (!NativeOpenTTDClient->RequestRegion(X, Y, Width, Height, NativeTownCatchmentTownId)) return false;
+    NativeRegionPacing.RegionSubmitted();
     NativeRegionX = X;
     NativeRegionY = Y;
     NativeRegionWidth = Width;
@@ -3546,6 +3560,7 @@ void ATtdGameWorldActor::InvalidateNativeOpenTTDSession(const FString& Reason)
     NativeFocusChunkY = 0;
     NativeTileHash = UINT32_MAX;
     bHasNativeFleetSnapshot = false;
+    NativeRegionPacing.Reset();
     // Native mode remains selected even while its bridge is reconnecting. This
     // keeps input routed away from the frozen custom simulator and presents an
     // empty/recovering native world until a fresh authoritative snapshot arrives.
