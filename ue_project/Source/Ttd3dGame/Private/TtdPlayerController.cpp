@@ -6,6 +6,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
+#include "UnrealClient.h"
 #include "Engine/StaticMesh.h"
 #include "EngineUtils.h"
 #include "Framework/Application/SlateApplication.h"
@@ -28,6 +29,66 @@
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SWindow.h"
 #include "Widgets/Text/STextBlock.h"
+
+#if PLATFORM_WINDOWS
+#include "Windows/WindowsApplication.h"
+
+// Windows includes Shift in each pointer message. Preserve that bit even
+// when a rapid key release has already reached the platform key-state poll.
+// Observe only the game window and never consume or inject input.
+class FTtdPlacementPointerState final : public IWindowsMessageHandler
+{
+public:
+    FTtdPlacementPointerState(const TSharedPtr<FWindowsApplication>& InApp, const TSharedPtr<SWindow>& InWindow)
+        : App(InApp), Window(InWindow)
+    {
+        InApp->AddMessageHandler(*this);
+    }
+    ~FTtdPlacementPointerState()
+    {
+        if (const auto Pinned = App.Pin()) Pinned->RemoveMessageHandler(*this);
+    }
+
+    bool ProcessMessage(HWND Handle, uint32 Message, WPARAM Flags, LPARAM, int32&) override
+    {
+        if (Message != WM_LBUTTONDOWN && Message != WM_LBUTTONDBLCLK && Message != WM_LBUTTONUP)
+            return false;
+        const auto Owner = Window.Pin();
+        const auto Native = Owner ? Owner->GetNativeWindow() : nullptr;
+        if (Native && Native->GetOSWindowHandle() == Handle)
+        {
+            // Double-click is a press-type event. Queue each accepted
+            // viewport click so a later plain press cannot overwrite a
+            // shifted one. Bound the queue; drop the oldest if full.
+            FEdge Edge{GFrameCounter, (Flags & MK_SHIFT) != 0};
+            TArray<FEdge>& Queue = Message == WM_LBUTTONUP ? Releases : Presses;
+            if (Queue.Num() >= 4) Queue.RemoveAt(0);
+            Queue.Add(Edge);
+        }
+        return false;
+    }
+
+    bool ConsumeShift(bool bRelease)
+    {
+        TArray<FEdge>& Queue = bRelease ? Releases : Presses;
+        // Discard expired HUD edges before selecting this viewport event.
+        while (Queue.Num() && GFrameCounter - Queue[0].Frame > 1) Queue.RemoveAt(0);
+        if (Queue.Num() == 0) return false;
+        const FEdge Edge = Queue[0];
+        Queue.RemoveAt(0);
+        return Edge.bShift;
+    }
+
+    void Clear() { Presses.Reset(); Releases.Reset(); }
+
+private:
+    struct FEdge { uint64 Frame = 0; bool bShift = false; };
+    TArray<FEdge> Presses;
+    TArray<FEdge> Releases;
+    TWeakPtr<FWindowsApplication> App;
+    TWeakPtr<SWindow> Window;
+};
+#endif
 
 #include <cstring>
 
@@ -63,6 +124,18 @@ ATtdPlayerController::ATtdPlayerController()
 void ATtdPlayerController::BeginPlay()
 {
     Super::BeginPlay();
+#if PLATFORM_WINDOWS
+    if (IsLocalController() && FSlateApplication::IsInitialized() && GetWorld() && GetWorld()->GetGameViewport())
+    {
+        const auto Window = GetWorld()->GetGameViewport()->GetWindow();
+        const auto App = FSlateApplication::Get().GetPlatformApplication();
+        if (Window && App && !IsRunningCommandlet())
+        {
+            PlacementPointerState = MakeShared<FTtdPlacementPointerState>(
+                StaticCastSharedPtr<FWindowsApplication>(App), Window);
+        }
+    }
+#endif
 
     bShowMouseCursor = true;
     if (UWorld* World = GetWorld())
@@ -201,6 +274,7 @@ void ATtdPlayerController::BeginPlay()
 
 void ATtdPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+    PlacementPointerState.Reset();
     NativeHotkeyFence.Reset();
     if (GEngine && GEngine->GameViewport && HudWidget.IsValid())
     {
@@ -2262,6 +2336,16 @@ void ATtdPlayerController::UpdateHoverTile()
     }
 }
 
+void ATtdPlayerController::FlushPressedKeys()
+{
+    Super::FlushPressedKeys();
+    NativeMouseUpModifierCapture = {};
+#if PLATFORM_WINDOWS
+    if (PlacementPointerState) PlacementPointerState->Clear();
+#endif
+    bDraggingTool = false;
+}
+
 bool ATtdPlayerController::InputKey(const FInputKeyEventArgs& Params)
 {
     using EModifierKey = FTtdNativeMouseUpModifierCapture::EModifierKey;
@@ -2277,21 +2361,31 @@ bool ATtdPlayerController::InputKey(const FInputKeyEventArgs& Params)
 
     if (Params.Key == EKeys::LeftMouseButton)
     {
+        // FSceneViewport snapshots the pointer event before dispatch. Live
+        // platform state may already reflect the following key release.
+        const bool bHasSlate = FSlateApplication::IsInitialized();
+        const FModifierKeysState Modifiers = bHasSlate
+            ? FSlateApplication::Get().GetModifierKeys() : FModifierKeysState();
+        bool bShift = Modifiers.IsShiftDown() || (Params.Viewport &&
+            (Params.Viewport->KeyState(EKeys::LeftShift) || Params.Viewport->KeyState(EKeys::RightShift)));
+#if PLATFORM_WINDOWS
+        if (PlacementPointerState && (Params.Event == IE_Pressed || Params.Event == IE_DoubleClick || Params.Event == IE_Released))
+            bShift |= PlacementPointerState->ConsumeShift(Params.Event == IE_Released);
+#endif
         if (Params.Event == IE_Pressed)
         {
-            NativeMouseUpModifierCapture.OnLeftMouseButtonPressed();
+            NativeMouseUpModifierCapture.OnLeftMouseButtonPressed(bShift);
         }
         else if (Params.Event == IE_DoubleClick)
         {
-            NativeMouseUpModifierCapture.OnLeftMouseButtonDoubleClick();
+            NativeMouseUpModifierCapture.OnLeftMouseButtonDoubleClick(bShift);
         }
         else if (Params.Event == IE_Released)
         {
-            const bool bHasSlateModifierSource = FSlateApplication::IsInitialized();
-            const FModifierKeysState Modifiers = bHasSlateModifierSource
-                ? FSlateApplication::Get().GetModifierKeys() : FModifierKeysState();
+            const bool bControl = bHasSlate ? Modifiers.IsControlDown()
+                : (IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl));
             NativeMouseUpModifierCapture.OnLeftMouseButtonReleased(
-                bHasSlateModifierSource, Modifiers.IsControlDown(), Modifiers.IsShiftDown());
+                bHasSlate || bShift, bControl, bShift);
         }
     }
 
@@ -2682,6 +2776,8 @@ void ATtdPlayerController::HandleOpenTtdHotkeys()
 
 void ATtdPlayerController::HandleLeftPressed()
 {
+    const bool bPressShift = NativeMouseUpModifierCapture.ConsumePressShift(
+        IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift));
     if (bShowGameMenu) return;
     ATtdGameWorldActor* WorldActor = GetWorldActor();
     if (!WorldActor) return;
@@ -2750,7 +2846,7 @@ void ATtdPlayerController::HandleLeftPressed()
         }
         if (ToolMode == ETtdToolMode::TunnelRail || ToolMode == ETtdToolMode::TunnelRoad)
         {
-            WorldActor->RequestNativeTunnel(HoveredTile, ToolMode == ETtdToolMode::TunnelRoad, SelectedNativeRailType, SelectedNativeRoadType, IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift));
+            WorldActor->RequestNativeTunnel(HoveredTile, ToolMode == ETtdToolMode::TunnelRoad, SelectedNativeRailType, SelectedNativeRoadType, bPressShift);
             return;
         }
         if (ToolMode == ETtdToolMode::BuildHQ)
@@ -2942,7 +3038,7 @@ void ATtdPlayerController::HandleLeftPressed()
                 case ttd3d::sim::Direction::N: DepotDirection = 3; break; // NW
                 default: break;
             }
-            WorldActor->RequestNativeRailDepot(HoveredTile, DepotDirection, SelectedNativeRailType, IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift));
+            WorldActor->RequestNativeRailDepot(HoveredTile, DepotDirection, SelectedNativeRailType, bPressShift);
             return;
         }
         if (ToolMode == ETtdToolMode::BuyTrain)
@@ -2957,15 +3053,15 @@ void ATtdPlayerController::HandleLeftPressed()
                 ? static_cast<uint32>(SelectedNativeRoadEngineId) : UINT32_MAX);
             return;
         }
-        if (ToolMode == ETtdToolMode::Dock) { WorldActor->RequestNativeDock(HoveredTile, IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift)); return; }
-        if (ToolMode == ETtdToolMode::ShipDepot) { WorldActor->RequestNativeShipDepot(HoveredTile, 0, IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift)); return; }
+        if (ToolMode == ETtdToolMode::Dock) { WorldActor->RequestNativeDock(HoveredTile, bPressShift); return; }
+        if (ToolMode == ETtdToolMode::ShipDepot) { WorldActor->RequestNativeShipDepot(HoveredTile, 0, bPressShift); return; }
         if (ToolMode == ETtdToolMode::BuyShip)
         {
             WorldActor->RequestNativeBuyShip(HoveredTile, SelectedNativeShipEngineId >= 0
                 ? static_cast<uint32>(SelectedNativeShipEngineId) : UINT32_MAX);
             return;
         }
-        if (ToolMode == ETtdToolMode::BuildAirport) { WorldActor->RequestNativeAirport(HoveredTile, SelectedNativeAirportType, SelectedNativeAirportLayout, IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift)); return; }
+        if (ToolMode == ETtdToolMode::BuildAirport) { WorldActor->RequestNativeAirport(HoveredTile, SelectedNativeAirportType, SelectedNativeAirportLayout, bPressShift); return; }
         if (ToolMode == ETtdToolMode::BuyAircraft)
         {
             WorldActor->RequestNativeBuyAircraft(HoveredTile, SelectedNativeAircraftEngineId >= 0
@@ -2998,7 +3094,7 @@ void ATtdPlayerController::HandleLeftPressed()
                 case ttd3d::sim::Direction::N: StopDirection = 3; break;
                 default: break;
             }
-            WorldActor->RequestNativeRoadStop(HoveredTile, ToolMode == ETtdToolMode::TruckStop, StopDirection, SelectedNativeRoadType, IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift));
+            WorldActor->RequestNativeRoadStop(HoveredTile, ToolMode == ETtdToolMode::TruckStop, StopDirection, SelectedNativeRoadType, bPressShift);
             return;
         }
 
@@ -3029,8 +3125,12 @@ void ATtdPlayerController::HandleLeftPressed()
         }
         if (NativeTrack != 0xFF)
         {
-            const bool bQuoteOnly = !bRemoveMode && (IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift));
-            WorldActor->RequestNativeRail(HoveredTile, NativeTrack, bRemoveMode, SelectedNativeRailType, bQuoteOnly);
+            if (bRemoveMode && bPressShift)
+            {
+                WorldActor->SetToast(TEXT("Rail removal estimates are unavailable. No track changed."));
+                return;
+            }
+            WorldActor->RequestNativeRail(HoveredTile, NativeTrack, bRemoveMode, SelectedNativeRailType, bPressShift);
         }
         else
         {
@@ -3167,7 +3267,7 @@ void ATtdPlayerController::HandleLeftPressed()
                     case ttd3d::sim::Direction::N: DepotDirection = 3; break;
                     default: break;
                 }
-                WorldActor->RequestNativeRoadDepot(HoveredTile, DepotDirection, SelectedNativeRoadType, IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift));
+                WorldActor->RequestNativeRoadDepot(HoveredTile, DepotDirection, SelectedNativeRoadType, bPressShift);
             }
             else WorldActor->BuildRoadDepotAtTile(HoveredTile, PlacementFacing);
             break;
@@ -3178,17 +3278,17 @@ void ATtdPlayerController::HandleLeftPressed()
             WorldActor->BuildTruckStopAtTile(HoveredTile);
             break;
         case ETtdToolMode::Dock:
-            WorldActor->RequestNativeDock(HoveredTile, IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift));
+            WorldActor->RequestNativeDock(HoveredTile, bPressShift);
             break;
         case ETtdToolMode::BuildLock:
             if (WorldActor->IsNativeOpenTTDViewActive())
             {
-                const bool bQuoteOnly = IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift);
+                const bool bQuoteOnly = bPressShift;
                 WorldActor->BuildNativeLock(HoveredTile, bQuoteOnly);
             }
             break;
         case ETtdToolMode::ShipDepot:
-            WorldActor->RequestNativeShipDepot(HoveredTile, 0, IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift));
+            WorldActor->RequestNativeShipDepot(HoveredTile, 0, bPressShift);
             break;
         case ETtdToolMode::BuyShip:
             WorldActor->RequestNativeBuyShip(HoveredTile, SelectedNativeShipEngineId >= 0
@@ -3196,7 +3296,7 @@ void ATtdPlayerController::HandleLeftPressed()
             break;
         case ETtdToolMode::BuildAirport:
             WorldActor->RequestNativeAirport(HoveredTile, SelectedNativeAirportType, SelectedNativeAirportLayout,
-                IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift));
+                bPressShift);
             break;
         case ETtdToolMode::BuyAircraft:
             WorldActor->RequestNativeBuyAircraft(HoveredTile, SelectedNativeAircraftEngineId >= 0
@@ -3224,8 +3324,7 @@ void ATtdPlayerController::HandleLeftReleased()
 
     if (ToolMode == ETtdToolMode::Signal && WorldActor->IsNativeOpenTTDViewActive())
     {
-        const bool bQuoteOnly = !bRemoveMode &&
-            (IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift));
+        const bool bQuoteOnly = !bRemoveMode && DragModifiers.bShift;
         if (HoveredTile.x == DragStartTile.x && HoveredTile.y == DragStartTile.y)
         {
             WorldActor->RequestNativeSignal(DragStartTile, NativeSignalType, NativeSignalVariant, bRemoveMode, bQuoteOnly);
@@ -3295,7 +3394,7 @@ void ATtdPlayerController::HandleLeftReleased()
             WorldActor->SetToast(TEXT("Select between 1 and 64 parallel tracks."));
             return;
         }
-        const bool bQuoteOnly = !bRemoveMode && (IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift));
+        const bool bQuoteOnly = !bRemoveMode && DragModifiers.bShift;
         WorldActor->RequestNativeRailWaypoint(Start, Axis, static_cast<uint8>(Count), bRemoveMode, bQuoteOnly);
     }
     else if ((ToolMode == ETtdToolMode::ConvertRail || ToolMode == ETtdToolMode::ConvertRoad) && WorldActor->IsNativeOpenTTDViewActive())
@@ -3319,6 +3418,13 @@ void ATtdPlayerController::HandleLeftReleased()
             else if (Dx < 0 && Dy < 0) NativeTrack = 2; // Track::Upper
             else if (Dx > 0 && Dy < 0) NativeTrack = 4; // Track::Left
             else NativeTrack = 5; // Track::Right
+            // Protocol 168 always posts valid long rail commands. Never
+            // turn a requested estimate into a purchase or demolition.
+            if (DragModifiers.bShift)
+            {
+                WorldActor->SetToast(TEXT("Rail line estimates are unavailable. No track changed."));
+                return;
+            }
             WorldActor->RequestNativeRailLine(DragStartTile, HoveredTile, NativeTrack, bRemoveMode, SelectedNativeRailType);
         }
         else
@@ -3370,7 +3476,7 @@ void ATtdPlayerController::HandleLeftReleased()
             ttd3d::sim::TileCoord RoadEnd = HoveredTile;
             if (NativeRoadAxis == 0) RoadEnd.y = DragStartTile.y;
             else RoadEnd.x = DragStartTile.x;
-            const bool bQuoteOnly = !bRemoveMode && (IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift));
+            const bool bQuoteOnly = !bRemoveMode && DragModifiers.bShift;
             WorldActor->RequestNativeRoad(DragStartTile, RoadEnd, NativeRoadAxis, bRemoveMode, SelectedNativeRoadType, bQuoteOnly);
         }
         else
@@ -3386,20 +3492,20 @@ void ATtdPlayerController::HandleLeftReleased()
     else if (ToolMode == ETtdToolMode::BuyLand && WorldActor->IsNativeOpenTTDViewActive())
     {
         const bool bDiagonal = IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl);
-        const bool bQuoteOnly = IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift);
+        const bool bQuoteOnly = DragModifiers.bShift;
         WorldActor->BuyLandArea(DragStartTile, HoveredTile, bDiagonal, bQuoteOnly);
     }
     else if (ToolMode == ETtdToolMode::PlantTrees && WorldActor->IsNativeOpenTTDViewActive())
     {
         const bool bDiagonal = IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl);
-        const bool bQuoteOnly = IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift);
+        const bool bQuoteOnly = DragModifiers.bShift;
         WorldActor->PlantNativeTreeArea(DragStartTile, HoveredTile, GetNativeTreeTypeForPlant(), bDiagonal, bQuoteOnly);
     }
     else if ((ToolMode == ETtdToolMode::BuildCanal || ToolMode == ETtdToolMode::BuildSea || ToolMode == ETtdToolMode::BuildRiver) && WorldActor->IsNativeOpenTTDViewActive())
     {
         const bool bControlDown = IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl);
         const bool bEditor = WorldActor->GetNativeOpenTTDSnapshot().NativeGameMode == 2;
-        const bool bQuoteOnly = IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift);
+        const bool bQuoteOnly = DragModifiers.bShift;
         const uint8 WaterKind = ToolMode == ETtdToolMode::BuildSea ||
             (ToolMode == ETtdToolMode::BuildCanal && bEditor && bControlDown) ? 1 :
             ToolMode == ETtdToolMode::BuildRiver ? 2 : 0;
