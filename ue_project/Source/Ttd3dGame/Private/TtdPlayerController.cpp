@@ -6,6 +6,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
+#include "UnrealClient.h"
 #include "Engine/StaticMesh.h"
 #include "EngineUtils.h"
 #include "Framework/Application/SlateApplication.h"
@@ -2284,23 +2285,27 @@ bool ATtdPlayerController::InputKey(const FInputKeyEventArgs& Params)
 
     if (Params.Key == EKeys::LeftMouseButton)
     {
+        // FSceneViewport snapshots the pointer event before dispatch. Live
+        // platform state may already reflect the following key release.
+        const bool bHasSlate = FSlateApplication::IsInitialized();
+        const FModifierKeysState Modifiers = bHasSlate
+            ? FSlateApplication::Get().GetModifierKeys() : FModifierKeysState();
+        const bool bShift = Modifiers.IsShiftDown() || (Params.Viewport &&
+            (Params.Viewport->KeyState(EKeys::LeftShift) || Params.Viewport->KeyState(EKeys::RightShift)));
         if (Params.Event == IE_Pressed)
         {
-            NativeMouseUpModifierCapture.OnLeftMouseButtonPressed(
-                FSlateApplication::IsInitialized() && FSlateApplication::Get().GetModifierKeys().IsShiftDown());
+            NativeMouseUpModifierCapture.OnLeftMouseButtonPressed(bShift);
         }
         else if (Params.Event == IE_DoubleClick)
         {
-            NativeMouseUpModifierCapture.OnLeftMouseButtonDoubleClick(
-                FSlateApplication::IsInitialized() && FSlateApplication::Get().GetModifierKeys().IsShiftDown());
+            NativeMouseUpModifierCapture.OnLeftMouseButtonDoubleClick(bShift);
         }
         else if (Params.Event == IE_Released)
         {
-            const bool bHasSlateModifierSource = FSlateApplication::IsInitialized();
-            const FModifierKeysState Modifiers = bHasSlateModifierSource
-                ? FSlateApplication::Get().GetModifierKeys() : FModifierKeysState();
+            const bool bControl = bHasSlate ? Modifiers.IsControlDown()
+                : (IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl));
             NativeMouseUpModifierCapture.OnLeftMouseButtonReleased(
-                bHasSlateModifierSource, Modifiers.IsControlDown(), Modifiers.IsShiftDown());
+                bHasSlate || bShift, bControl, bShift);
         }
     }
 
