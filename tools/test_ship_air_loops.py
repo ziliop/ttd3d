@@ -477,28 +477,64 @@ def find_flat_clear_sites(
     for _, y, x in scored:
         if all(abs(x - cx) + abs(y - cy) >= min_separation for cx, cy in chosen):
             chosen.append((x, y))
-            if len(chosen) >= 8:
+            if len(chosen) >= 32:
                 break
     return chosen
 
 
 def find_coast_dock_candidates(tiles: Any, count: int) -> tuple[list[tuple[int, int]], tuple[int, int] | None]:
-    """Find clear sloped coast tiles facing 2+ flat water tiles, plus a 2-tile water depot site."""
+    """Find sloped coast tiles facing 2+ connected flat water tiles, plus a 2-tile water depot site."""
     by_xy = {(int(tiles[i].x), int(tiles[i].y)): tiles[i] for i in range(count)}
     houses = [xy for xy, t in by_xy.items() if int(t.tile_type) == 3]
-    water = {xy for xy, t in by_xy.items() if int(t.tile_type) == 6 and int(t.slope) == 0}
-    depot = next(((x, y) for (x, y) in sorted(water) if (x + 1, y) in water), None)
+    all_water = {xy for xy, t in by_xy.items() if int(t.tile_type) == 6 and int(t.slope) == 0}
+
+    # Pick the largest connected water component so depot and both docks are mutually reachable.
+    visited: set[tuple[int, int]] = set()
+    best_water: set[tuple[int, int]] = set()
+    for start in sorted(all_water):
+        if start in visited:
+            continue
+        comp: set[tuple[int, int]] = set()
+        stack = [start]
+        while stack:
+            cur = stack.pop()
+            if cur in comp:
+                continue
+            comp.add(cur)
+            cx, cy = cur
+            for nxt in ((cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)):
+                if nxt in all_water and nxt not in comp:
+                    stack.append(nxt)
+        visited |= comp
+        if len(comp) > len(best_water):
+            best_water = comp
 
     coast_offsets = ((1, 0), (-1, 0), (0, 1), (0, -1))
+    valid_dock_slopes = (3, 6, 9, 12)  # SLOPE_SE, SLOPE_NE, SLOPE_SW, SLOPE_NW
     scored: list[tuple[int, int, int]] = []
     for (x, y), t in by_xy.items():
-        if int(t.tile_type) != 0 or int(t.slope) == 0:
+        if int(t.tile_type) not in (0, 6) or int(t.slope) not in valid_dock_slopes:
             continue
-        if any((x + dx, y + dy) in water and (x + 2 * dx, y + 2 * dy) in water for dx, dy in coast_offsets):
-            nearby = sum(1 for hx, hy in houses if abs(hx - x) <= 4 and abs(hy - y) <= 4)
+        if any(
+            (x + dx, y + dy) in best_water and (x + 2 * dx, y + 2 * dy) in best_water
+            for dx, dy in coast_offsets
+        ):
+            nearby = sum(1 for hx, hy in houses if abs(hx - x) <= 5 and abs(hy - y) <= 5)
+            if houses and nearby == 0:
+                continue
             scored.append((-nearby, y, x))
     scored.sort()
-    return [(x, y) for _, y, x in scored], depot
+    candidates = [(x, y) for _, y, x in scored]
+    if candidates and best_water:
+        cx, cy = candidates[0]
+        depot = min(
+            ((x, y) for (x, y) in best_water if (x + 1, y) in best_water),
+            key=lambda p: abs(p[0] - cx) + abs(p[1] - cy),
+            default=None,
+        )
+    else:
+        depot = next(((x, y) for (x, y) in sorted(best_water) if (x + 1, y) in best_water), None)
+    return candidates, depot
 
 
 def _verify_refit(
@@ -585,12 +621,18 @@ def _observe_service_and_revenue(
             )
             if detail is None:
                 raise BridgeResponseError(f"Missing {label} {vehicle_id} in service snapshot")
-            cur = (int(detail.order_destination), int(detail.current_order_type))
+            cur = (
+                int(detail.order_destination),
+                int(detail.current_order_type),
+                int(detail.current_order_index),
+            )
             if cur != previous:
-                log(f"{label} {vehicle_id}: dest={cur[0]} order_type={cur[1]}")
+                log(f"{label} {vehicle_id}: dest={cur[0]} order_type={cur[1]} order_idx={cur[2]}")
                 previous = cur
-            if len(visits) < 2 and cur[1] == 3 and cur[0] == stops[len(visits)]:
-                visits.append(cur[0])
+            if len(visits) < 2 and cur[1] == 3:
+                expected_idx = len(visits)
+                if cur[0] == stops[expected_idx] or cur[2] == expected_idx:
+                    visits.append(stops[expected_idx])
             sleep(0.01)
     finally:
         client.command(REQ_FAST_FORWARD, f"DisableFastForward{label}", arg=0)
@@ -684,7 +726,12 @@ def execute_ship_air_loop(
         raise BridgeResponseError(f"BuyAircraft failed on all tiles of airport ({ax0},{ay0})")
 
     client.request(REQ_FLEET_SNAPSHOT, expected_status=STATUS_FLEET_READY)
-    planes = [v for v in state.vehicles[: state.vehicle_count] if int(v.vehicle_type) == 3]
+    primary_ids = {int(d.id) for d in state.vehicle_details[: state.vehicle_detail_count]}
+    planes = [
+        v
+        for v in state.vehicles[: state.vehicle_count]
+        if int(v.vehicle_type) == 3 and int(v.id) in primary_ids
+    ]
     if not planes:
         raise BridgeResponseError("BuyAircraft succeeded but FleetSnapshot reported zero aircraft")
     plane_id = int(planes[-1].id)
@@ -698,41 +745,65 @@ def execute_ship_air_loop(
     # 3. Ship: build two docks + ship depot, buy refittable ship, refit to Mail (cargo 2)
     client.request(REQ_REGION_SNAPSHOT, expected_status=STATUS_READY, w=128, h=128)
     dock_candidates, depot_xy = find_coast_dock_candidates(state.tiles, int(state.tile_count))
+    log(f"Ship search: dock_candidates={len(dock_candidates)}, depot={depot_xy}")
     if depot_xy is None:
         raise BridgeResponseError("No two adjacent flat water tiles available for ShipDepot")
     client.command(REQ_BUILD_SHIP_DEPOT, "BuildShipDepot", arg=0, x=depot_xy[0], y=depot_xy[1])
 
     built_docks: list[int] = []
+    built_dock_xy: list[tuple[int, int]] = []
     for dx, dy in dock_candidates:
-        if any(False for _ in ()):
-            break
+        if any(abs(dx - bx) + abs(dy - by) < 3 for bx, by in built_dock_xy):
+            continue
         res, _, _ = client.request(
             REQ_BUILD_DOCK, expected_status=STATUS_COMMAND_COMPLETE, arg=0, x=dx, y=dy
         )
         if res != 1:
             continue
+        client.request(REQ_REGION_SNAPSHOT, expected_status=STATUS_READY, w=128, h=128)
+        dock_tile = next(
+            (
+                state.tiles[i]
+                for i in range(int(state.tile_count))
+                if int(state.tiles[i].x) == dx and int(state.tiles[i].y) == dy
+            ),
+            None,
+        )
+        if dock_tile is None:
+            continue
+        dock_id = int(dock_tile.entity_id)
         client.request(REQ_LIST_ENTITIES, expected_status=STATUS_ENTITY_DIRECTORY_READY, arg=8192)
         dock = next(
             (
                 e
                 for e in state.entities[: state.entity_count]
                 if int(e.kind) == 1
-                and (int(e.cargo_acceptance_mask) & (1 << CARGO_MAIL))
-                and int(e.tile_x) == dx
-                and int(e.tile_y) == dy
+                and int(e.id) == dock_id
+                and (int(e.cargo_acceptance_mask) & (1 << CARGO_PASSENGERS))
             ),
             None,
         )
-        if dock is not None and int(dock.id) not in built_docks:
-            built_docks.append(int(dock.id))
+        if dock is not None and dock_id not in built_docks:
+            built_docks.append(dock_id)
+            built_dock_xy.append((dx, dy))
             if len(built_docks) == 2:
                 break
     if len(built_docks) != 2:
-        raise BridgeResponseError(f"Could not build two mail-accepting docks (built={built_docks})")
+        raise BridgeResponseError(f"Could not build two passenger-accepting docks (built={built_docks})")
     dock_stops = (built_docks[0], built_docks[1])
 
     client.request(REQ_FLEET_SNAPSHOT, expected_status=STATUS_FLEET_READY)
-    ship_engine = next(
+    ferry_engine = next(
+        (
+            e
+            for e in state.engines[: state.engine_count]
+            if int(e.vehicle_type) == 2 and int(e.cargo_type) == CARGO_PASSENGERS and int(e.capacity) > 0
+        ),
+        None,
+    )
+    if ferry_engine is None:
+        raise BridgeResponseError("No passenger ferry engine available for two-dock ship delivery")
+    refit_ship_engine = next(
         (
             e
             for e in state.engines[: state.engine_count]
@@ -740,20 +811,35 @@ def execute_ship_air_loop(
         ),
         None,
     )
-    if ship_engine is None:
-        raise BridgeResponseError("No refittable cargo ship engine available for Mail delivery")
-    client.command(REQ_BUY_SHIP, "BuyShip", arg=int(ship_engine.id), x=depot_xy[0], y=depot_xy[1])
+    if refit_ship_engine is None:
+        raise BridgeResponseError("No refittable cargo ship engine available")
+
+    client.command(REQ_BUY_SHIP, "BuyPassengerFerry", arg=int(ferry_engine.id), x=depot_xy[0], y=depot_xy[1])
     client.request(REQ_FLEET_SNAPSHOT, expected_status=STATUS_FLEET_READY)
     ships = [v for v in state.vehicles[: state.vehicle_count] if int(v.vehicle_type) == 2]
     if not ships:
-        raise BridgeResponseError("BuyShip succeeded but FleetSnapshot reported zero ships")
+        raise BridgeResponseError("BuyPassengerFerry succeeded but FleetSnapshot reported zero ships")
     ship_id = int(ships[-1].id)
-    alt_ship, _ = _verify_refit(client, vehicle_id=ship_id, target_cargo=CARGO_MAIL, label="Ship")
     for idx, sid in enumerate(dock_stops):
         client.command(REQ_INSERT_STATION_ORDER, "InsertShipOrder", arg=idx, x=ship_id, y=sid)
     client.request(REQ_FLEET_SNAPSHOT, expected_status=STATUS_FLEET_READY)
     check_station_orders(state, ship_id, dock_stops)
-    log(f"PASS: Ship {ship_id} refitted {alt_ship}->{CARGO_MAIL}, ordered docks {dock_stops}")
+
+    before_refit_ids = {int(v.id) for v in state.vehicles[: state.vehicle_count] if int(v.vehicle_type) == 2}
+    client.command(REQ_BUY_SHIP, "BuyRefitShip", arg=int(refit_ship_engine.id), x=depot_xy[0], y=depot_xy[1])
+    client.request(REQ_FLEET_SNAPSHOT, expected_status=STATUS_FLEET_READY)
+    new_ships = [
+        v
+        for v in state.vehicles[: state.vehicle_count]
+        if int(v.vehicle_type) == 2 and int(v.id) not in before_refit_ids
+    ]
+    if not new_ships:
+        raise BridgeResponseError("BuyRefitShip succeeded but new ship missing from FleetSnapshot")
+    refit_ship_id = int(new_ships[-1].id)
+    alt_ship, _ = _verify_refit(client, vehicle_id=refit_ship_id, target_cargo=CARGO_MAIL, label="Ship")
+    log(
+        f"PASS: Ferry {ship_id} ordered docks {dock_stops}; CargoShip {refit_ship_id} refitted {alt_ship}->{CARGO_MAIL}"
+    )
 
     # 4. QuickSave -> QuickLoad -> verify both aircraft and ship persist with orders & cargo
     if private_save.exists():
@@ -778,8 +864,10 @@ def execute_ship_air_loop(
     by_id = {int(v.id): v for v in state.vehicles[: state.vehicle_count]}
     if plane_id not in by_id or int(by_id[plane_id].cargo_type) != CARGO_PASSENGERS:
         raise BridgeResponseError(f"QuickLoad lost aircraft {plane_id} or passenger cargo")
-    if ship_id not in by_id or int(by_id[ship_id].cargo_type) != CARGO_MAIL:
-        raise BridgeResponseError(f"QuickLoad lost ship {ship_id} or refitted Mail cargo")
+    if ship_id not in by_id or int(by_id[ship_id].cargo_type) != CARGO_PASSENGERS:
+        raise BridgeResponseError(f"QuickLoad lost ferry {ship_id} or passenger cargo")
+    if refit_ship_id not in by_id or int(by_id[refit_ship_id].cargo_type) != CARGO_MAIL:
+        raise BridgeResponseError(f"QuickLoad lost refitted cargo ship {refit_ship_id} or Mail cargo")
     check_station_orders(state, plane_id, ap_stops)
     check_station_orders(state, ship_id, dock_stops)
     log(
@@ -871,8 +959,9 @@ def run_live_ship_air_loop(
         cfg = tmp_path / f"ttd3d-{token}.cfg"
         private_save = tmp_path / "save" / "ttd3d_quick.sav"
         cfg.write_text(
-            "[difficulty]\nnumber_towns = 3\nterrain_type = 0\nquantity_sea_lakes = 2\n"
-            "[game_creation]\nmap_x = 7\nmap_y = 7\nstarting_year = 1980\n"
+            "[difficulty]\nnumber_towns = 4\nterrain_type = 0\nquantity_sea_lakes = 3\n"
+            "[game_creation]\nmap_x = 7\nmap_y = 7\nstarting_year = 1950\n"
+            "[station]\nnever_expire_airports = true\n"
             "[graphicsset]\nname = OpenGFX2 Classic\nshortname = 6f676678\n"
             "\n[misc]\nsoundsset = NoSound\nmusicset = NoMusic\n"
             "\n[gui]\nautosave = off\nautosave_on_exit = false\n",

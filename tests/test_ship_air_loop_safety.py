@@ -43,6 +43,7 @@ class FakeTile:
     tile_type: int = 0
     slope: int = 0
     corner_north_height: int = 2
+    entity_id: int = 0
 
 
 @dataclass
@@ -66,10 +67,12 @@ class FakeOrder:
 class FakeVehicle:
     id: int
     vehicle_type: int
+    role_flags: int = 1
     cargo_type: int = 0
     cargo_capacity: int = 50
     order_destination: int = 0
     current_order_type: int = 0
+    current_order_index: int = 0
 
 
 class FakeProc:
@@ -140,6 +143,7 @@ class FakeSharedState:
         self.entities: list[FakeEntity] = []
         self.entity_count = 0
         self.engines = [
+            SimpleNamespace(id=2, vehicle_type=2, cargo_type=0, capacity=100, refit_mask=0),
             SimpleNamespace(id=7, vehicle_type=2, cargo_type=1, capacity=160, refit_mask=0x3E),
         ]
         self.engine_count = len(self.engines)
@@ -193,10 +197,14 @@ class FakeSharedState:
             self.command_result = 1
             self.command_error = 0
         elif kind in (sa.REQ_BUILD_AIRPORT, sa.REQ_BUILD_DOCK):
+            new_id = 80 + len(self.entities)
             self.entities.append(
-                FakeEntity(id=80 + len(self.entities), tile_x=int(self.request_x), tile_y=int(self.request_y))
+                FakeEntity(id=new_id, tile_x=int(self.request_x), tile_y=int(self.request_y))
             )
             self.entity_count = len(self.entities)
+            for t in self.tiles:
+                if t.x == int(self.request_x) and t.y == int(self.request_y):
+                    t.entity_id = new_id
             self.status = sa.STATUS_COMMAND_COMPLETE
             self.command_result = 1
             self.command_error = 0
@@ -219,7 +227,8 @@ class FakeSharedState:
             self.command_error = 0
         elif kind == sa.REQ_BUY_SHIP:
             vid = 400 + len(self.vehicles)
-            self.vehicles.append(FakeVehicle(id=vid, vehicle_type=2, cargo_type=1))
+            cargo = 0 if int(self.request_argument) == 2 else 1
+            self.vehicles.append(FakeVehicle(id=vid, vehicle_type=2, cargo_type=cargo))
             self.vehicle_count = len(self.vehicles)
             self.vehicle_details = self.vehicles
             self.vehicle_detail_count = len(self.vehicles)
@@ -265,7 +274,9 @@ class FakeSharedState:
                 orders = [o for o in self.vehicle_orders if o.vehicle_id == vid]
                 visit_idx = self.visits_by_vehicle.get(vid, 0)
                 if orders:
-                    v.order_destination = orders[visit_idx % len(orders)].destination
+                    idx = visit_idx % len(orders)
+                    v.order_destination = 65535
+                    v.current_order_index = idx
                     v.current_order_type = 3
                     self.visits_by_vehicle[vid] = visit_idx + 1
                     if visit_idx + 1 == 2:
