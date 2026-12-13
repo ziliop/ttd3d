@@ -1883,7 +1883,6 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 NativeTileHash = UINT32_MAX;
                 bHasNativeFleetSnapshot = false;
                 NativeRegionPacing.Reset();
-                bNextNativeSnapshotIsFleet = false;
                 NativeOpenTTDSnapshot.Vehicles.Reset();
                 NativeOpenTTDSnapshot.TrainFleetVehicles.Reset();
                 NativeOpenTTDSnapshot.RoadFleetVehicles.Reset();
@@ -1931,7 +1930,6 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 NativeOpenTTDSnapshot = FTtdOpenTTDRegionSnapshot{};
                 bHasNativeFleetSnapshot = false;
                 NativeRegionPacing.Reset();
-                bNextNativeSnapshotIsFleet = false;
                 bNativeInitialOverviewRequested = false;
                 bNativeOverviewReframePending = false;
                 bNativeInitialOverviewAttemptLogged = false;
@@ -2035,7 +2033,6 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 NativeTileHash = UINT32_MAX;
                 bHasNativeFleetSnapshot = false;
                 NativeRegionPacing.Reset();
-                bNextNativeSnapshotIsFleet = false;
                 NativeOpenTTDSnapshot.Vehicles.Reset();
                 NativeOpenTTDSnapshot.TrainFleetVehicles.Reset();
                 NativeOpenTTDSnapshot.RoadFleetVehicles.Reset();
@@ -2296,7 +2293,6 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             NativeTileHash = UINT32_MAX;
             bHasNativeFleetSnapshot = false;
             NativeRegionPacing.Reset();
-            bNextNativeSnapshotIsFleet = false;
             NativeOpenTTDSnapshot = FTtdOpenTTDRegionSnapshot{};
             SyncNativeOpenTTDVehicles();
             bPendingNativeMapReframe = true;
@@ -2922,43 +2918,26 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
     NativeFocusChunkX = RegionX / static_cast<int32>(Ttd3dBridge::MAX_REGION_SIDE);
     NativeFocusChunkY = RegionY / static_cast<int32>(Ttd3dBridge::MAX_REGION_SIDE);
 
-    if (bNextNativeSnapshotIsFleet)
+    const int32 Side = static_cast<int32>(Ttd3dBridge::MAX_REGION_SIDE);
+    const auto Next = NativeRegionPacing.Next(NativeFocusChunkX, NativeFocusChunkY,
+        FMath::DivideAndRoundUp(static_cast<int32>(NativeMapWidth), Side),
+        FMath::DivideAndRoundUp(static_cast<int32>(NativeMapHeight), Side),
+        [this](int32 X, int32 Y) { return NativeChunkCache.Contains(FIntPoint(X, Y)); });
+    if (Next.fleet)
     {
-        // Stream every in-bounds chunk around the camera before spending the
-        // alternating request on fleet data. This gives the renderer a complete
-        // local world neighborhood on first arrival and preserves structures
-        // whose endpoints cross a region boundary.
-        const int32 FocusChunkX = RegionX / static_cast<int32>(Ttd3dBridge::MAX_REGION_SIDE);
-        const int32 FocusChunkY = RegionY / static_cast<int32>(Ttd3dBridge::MAX_REGION_SIDE);
-        const int32 MaxChunkX = FMath::DivideAndRoundUp(static_cast<int32>(NativeMapWidth), static_cast<int32>(Ttd3dBridge::MAX_REGION_SIDE)) - 1;
-        const int32 MaxChunkY = FMath::DivideAndRoundUp(static_cast<int32>(NativeMapHeight), static_cast<int32>(Ttd3dBridge::MAX_REGION_SIDE)) - 1;
-        bool bRequestedNeighbor = false;
-        for (int32 ChunkY = FMath::Max(0, FocusChunkY - 1); ChunkY <= FMath::Min(MaxChunkY, FocusChunkY + 1) && !bRequestedNeighbor && !NativeRegionPacing.FleetDue(); ++ChunkY)
-        {
-            for (int32 ChunkX = FMath::Max(0, FocusChunkX - 1); ChunkX <= FMath::Min(MaxChunkX, FocusChunkX + 1); ++ChunkX)
-            {
-                const FIntPoint ChunkKey(ChunkX, ChunkY);
-                if (NativeChunkCache.Contains(ChunkKey)) continue;
-                const int32 ChunkOriginX = ChunkX * static_cast<int32>(Ttd3dBridge::MAX_REGION_SIDE);
-                const int32 ChunkOriginY = ChunkY * static_cast<int32>(Ttd3dBridge::MAX_REGION_SIDE);
-                const uint32 ChunkWidth = FMath::Min(Ttd3dBridge::MAX_REGION_SIDE, NativeMapWidth - static_cast<uint32>(ChunkOriginX));
-                const uint32 ChunkHeight = FMath::Min(Ttd3dBridge::MAX_REGION_SIDE, NativeMapHeight - static_cast<uint32>(ChunkOriginY));
-                bRequestedNeighbor = RequestNativeOpenTTDRegion(ChunkOriginX, ChunkOriginY, ChunkWidth, ChunkHeight);
-                if (bRequestedNeighbor) break;
-            }
-        }
-        if (bRequestedNeighbor) return;
-
         if (NativeOpenTTDClient->RequestFleetSnapshot())
         {
             NativeRegionPacing.FleetSubmitted();
-            bNextNativeSnapshotIsFleet = false;
             NativeRequestIntervalSeconds = 0.0f;
         }
         return;
     }
 
-    if (RequestNativeOpenTTDRegion(RegionX, RegionY, Width, Height)) bNextNativeSnapshotIsFleet = true;
+    const int32 OriginX = Next.x * Side;
+    const int32 OriginY = Next.y * Side;
+    RequestNativeOpenTTDRegion(OriginX, OriginY,
+        FMath::Min(Width, NativeMapWidth - static_cast<uint32>(OriginX)),
+        FMath::Min(Height, NativeMapHeight - static_cast<uint32>(OriginY)));
 }
 
 bool ATtdGameWorldActor::TryLaunchNativeOpenTTD()
@@ -3028,7 +3007,6 @@ bool ATtdGameWorldActor::RequestNativeOpenTTDRegion(int32 X, int32 Y, uint32 Wid
     NativeRegionY = Y;
     NativeRegionWidth = Width;
     NativeRegionHeight = Height;
-    bNextNativeSnapshotIsFleet = true;
     NativeRequestIntervalSeconds = 0.0f;
     return true;
 }
@@ -3571,7 +3549,6 @@ void ATtdGameWorldActor::InvalidateNativeOpenTTDSession(const FString& Reason)
     bNativeInitialOverviewAttemptLogged = false;
     NativeMapRetrySeconds = 0.0f;
     NativeRequestIntervalSeconds = 0.0f;
-    bNextNativeSnapshotIsFleet = false;
     RebuildNativeOpenTTDWorld();
     if (ATtdPlayerController* PC = Cast<ATtdPlayerController>(GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr))
     {
@@ -4394,7 +4371,6 @@ void ATtdGameWorldActor::SetNativeTownCatchment(uint32 TownId, bool bVisible)
     for (Ttd3dBridge::TileRecord& Tile : NativeOpenTTDSnapshot.Tiles)
         Tile.town_catchment = static_cast<uint8>(Ttd3dBridge::TownCatchmentHighlight::None);
     NativeTileHash = UINT32_MAX;
-    bNextNativeSnapshotIsFleet = true;
     NativeRequestIntervalSeconds = 1.0f;
     RebuildNativeOpenTTDWorld();
 }
