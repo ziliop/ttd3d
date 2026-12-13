@@ -202,6 +202,13 @@ class TestParityP169Safety(unittest.TestCase):
         for name, value in expected_kinds.items():
             self.assertRegex(header, rf"\b{re.escape(name)}\s*=\s*{value}\b")
 
+    def test_bridge_smoke_script_aligned_to_protocol_169(self):
+        smoke_text = (REPO_ROOT / "tools" / "ttd3d_bridge_smoke.py").read_text(encoding="utf-8")
+        self.assertIn('MAPPING_NAME = "Local\\\\TTD3D.OpenTTD.16.0-RC2.v169.CommandParity1"', smoke_text)
+        self.assertIn('REQUEST_MUTEX_NAME = "Local\\\\TTD3D.OpenTTD.16.0-RC2.v169.CommandParity1.RequestMutex"', smoke_text)
+        self.assertIn('SERVER_MUTEX_NAME = "Local\\\\TTD3D.OpenTTD.16.0-RC2.v169.CommandParity1.ServerMutex"', smoke_text)
+        self.assertRegex(smoke_text, r"EXPECTED_VERSION\s*=\s*169\b")
+
     def test_mock_phase_a_and_phase_b_end_to_end(self):
         state = FakeSharedState(version=169)
         k = FakeKernel32()
