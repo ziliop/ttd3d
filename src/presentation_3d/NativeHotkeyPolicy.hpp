@@ -37,6 +37,8 @@ enum class NativeHotkeyKey : std::uint8_t {
     Four,
     Five,
     Six,
+    Seven,
+    Eight,
     Nine,
     A,
     B,
@@ -136,6 +138,8 @@ enum class NativeHotkeyAction : std::uint8_t {
     SelectRailNW,
     SelectRailLeft,
     SelectRailRight,
+    SelectDepot,
+    SelectWaypoint,
     SelectStation,
     SelectAutoRail,
     SelectOrCycleSignal,
@@ -300,6 +304,10 @@ private:
             return NativeHotkeyAction::SelectRailLeft;
         case NativeHotkeyKey::Six:
             return NativeHotkeyAction::SelectRailRight;
+        case NativeHotkeyKey::Seven:
+            return NativeHotkeyAction::SelectDepot;
+        case NativeHotkeyKey::Eight:
+            return NativeHotkeyAction::SelectWaypoint;
         case NativeHotkeyKey::Nine:
             return NativeHotkeyAction::SelectStation;
         case NativeHotkeyKey::A:

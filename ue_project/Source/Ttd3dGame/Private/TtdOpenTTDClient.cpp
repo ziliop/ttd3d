@@ -1101,10 +1101,11 @@ bool FTtdOpenTTDClient::RequestSellAircraft(uint32 VehicleId)
 		VehicleId <= INT32_MAX ? static_cast<int32>(VehicleId) : -1, 0, 0);
 }
 
-bool FTtdOpenTTDClient::RequestBuildRoadStop(int32 X, int32 Y, bool bTruckStop, uint8 Direction, uint8 RoadType, bool bQuoteOnly)
+bool FTtdOpenTTDClient::RequestBuildRoadStop(int32 X, int32 Y, bool bTruckStop, uint8 Direction, uint8 RoadType, bool bQuoteOnly, bool bDriveThrough)
 {
 	if (Direction >= 4 || RoadType >= Ttd3dBridge::MAX_ROAD_TYPE_RECORDS) return false;
-	const uint32 Packed = (static_cast<uint32>(RoadType) << 8) | (static_cast<uint32>(Direction) << 1) | (bTruckStop ? 1u : 0u) | (bQuoteOnly ? Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY : 0u);
+	const uint32 Packed = (static_cast<uint32>(RoadType) << 8) | (static_cast<uint32>(Direction) << 1) |
+		(bTruckStop ? 1u : 0u) | (bDriveThrough ? (1u << 3) : 0u) | (bQuoteOnly ? Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY : 0u);
 	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::BuildRoadStop, X, Y, Packed);
 }
 

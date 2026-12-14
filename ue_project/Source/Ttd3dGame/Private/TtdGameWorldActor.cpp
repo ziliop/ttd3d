@@ -1611,6 +1611,18 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             if (bMatchedRequest && bMatchingNormalCorrection && CommandResult.bSucceeded)
                 NativeFastForwardReleaseFence.AcknowledgeNormalSpeed();
         }
+        if (CommandResult.Kind == Ttd3dBridge::RequestKind::InsertStationOrder)
+        {
+            if (!PendingStationOrderRequestIds.IsEmpty())
+            {
+                const uint64 CompletedReqId = PendingStationOrderRequestIds[0];
+                PendingStationOrderRequestIds.RemoveAt(0);
+                if (OnNativeStationOrderComplete)
+                {
+                    OnNativeStationOrderComplete(CompletedReqId, CommandResult.bSucceeded);
+                }
+            }
+        }
         if (CommandResult.Kind == Ttd3dBridge::RequestKind::ChangeServiceInterval)
         {
             if (NativeVehicleService.CompleteChange(CommandResult.ServiceTarget, CommandResult.Sequence))
@@ -2077,9 +2089,33 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             {
                 SetToast(FString::Printf(TEXT("Rail construction estimate: %lld (no rail built)"), CommandResult.Cost));
             }
+            else if (CommandResult.Kind == Ttd3dBridge::RequestKind::RemoveSingleRail && CommandResult.bQuoteOnly)
+            {
+                SetToast(FString::Printf(TEXT("Rail removal estimate: %lld (no rail removed)"), CommandResult.Cost));
+            }
+            else if (CommandResult.Kind == Ttd3dBridge::RequestKind::BuildRailLine && CommandResult.bQuoteOnly)
+            {
+                SetToast(FString::Printf(TEXT("Rail line estimate: %lld (no rail built)"), CommandResult.Cost));
+            }
+            else if (CommandResult.Kind == Ttd3dBridge::RequestKind::RemoveRailLine && CommandResult.bQuoteOnly)
+            {
+                SetToast(FString::Printf(TEXT("Rail line removal estimate: %lld (no rail removed)"), CommandResult.Cost));
+            }
             else if (CommandResult.Kind == Ttd3dBridge::RequestKind::BuildSingleRoad && CommandResult.bQuoteOnly)
             {
                 SetToast(FString::Printf(TEXT("Road construction estimate: %lld (no road built)"), CommandResult.Cost));
+            }
+            else if (CommandResult.Kind == Ttd3dBridge::RequestKind::RemoveSingleRoad && CommandResult.bQuoteOnly)
+            {
+                SetToast(FString::Printf(TEXT("Road removal estimate: %lld (no road removed)"), CommandResult.Cost));
+            }
+            else if (CommandResult.Kind == Ttd3dBridge::RequestKind::RemoveRailStation && CommandResult.bQuoteOnly)
+            {
+                SetToast(FString::Printf(TEXT("Rail station removal estimate: %lld (no station removed)"), CommandResult.Cost));
+            }
+            else if (CommandResult.Kind == Ttd3dBridge::RequestKind::RemoveRailWaypoint && CommandResult.bQuoteOnly)
+            {
+                SetToast(FString::Printf(TEXT("Rail waypoint removal estimate: %lld (no waypoint removed)"), CommandResult.Cost));
             }
             else if ((CommandResult.Kind == Ttd3dBridge::RequestKind::BuildSignalLine ||
                 CommandResult.Kind == Ttd3dBridge::RequestKind::RemoveSignalLine) && CommandResult.bQuoteOnly)
@@ -2164,6 +2200,10 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             else if (CommandResult.Kind == Ttd3dBridge::RequestKind::BuildLock)
             {
                 SetToast(FString::Printf(TEXT("OpenTTD built lock (cost %lld)"), CommandResult.Cost));
+            }
+            else if (CommandResult.bQuoteOnly)
+            {
+                SetToast(FString::Printf(TEXT("Estimated cost: %lld (no changes made)"), CommandResult.Cost));
             }
             else
             {
@@ -3809,12 +3849,12 @@ bool ATtdGameWorldActor::RequestNativeBuyRoadVehicle(ttd3d::sim::TileCoord Depot
     return true;
 }
 
-bool ATtdGameWorldActor::RequestNativeRoadStop(ttd3d::sim::TileCoord Tile, bool bTruckStop, uint8 Direction, uint8 RoadType, bool bQuoteOnly)
+bool ATtdGameWorldActor::RequestNativeRoadStop(ttd3d::sim::TileCoord Tile, bool bTruckStop, uint8 Direction, uint8 RoadType, bool bQuoteOnly, bool bDriveThrough)
 {
     if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient) return false;
-    if (!PendingNativeActions.IsEmpty() || !NativeOpenTTDClient->RequestBuildRoadStop(Tile.x, Tile.y, bTruckStop, Direction, GetNativeRoadTypeForBuild(RoadType), bQuoteOnly))
+    if (!PendingNativeActions.IsEmpty() || !NativeOpenTTDClient->RequestBuildRoadStop(Tile.x, Tile.y, bTruckStop, Direction, GetNativeRoadTypeForBuild(RoadType), bQuoteOnly, bDriveThrough))
     {
-        if (Direction < 4 && QueueNativeAction([this, Tile, bTruckStop, Direction, RoadType, bQuoteOnly]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestBuildRoadStop(Tile.x, Tile.y, bTruckStop, Direction, GetNativeRoadTypeForBuild(RoadType), bQuoteOnly); },
+        if (Direction < 4 && QueueNativeAction([this, Tile, bTruckStop, Direction, RoadType, bQuoteOnly, bDriveThrough]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestBuildRoadStop(Tile.x, Tile.y, bTruckStop, Direction, GetNativeRoadTypeForBuild(RoadType), bQuoteOnly, bDriveThrough); },
                 bQuoteOnly ? TEXT("Sent native road stop cost quote.") : bTruckStop ? TEXT("Sent native truck stop construction request.") : TEXT("Sent native bus stop construction request."))) return true;
         SetToast(TEXT("OpenTTD is processing another request; try the road stop again shortly."));
         return false;
@@ -3926,16 +3966,21 @@ bool ATtdGameWorldActor::RequestNativeRefitVehicle(uint32 VehicleId, uint8 Cargo
     return true;
 }
 
-bool ATtdGameWorldActor::RequestNativeStationOrder(uint32 VehicleId, uint32 StationId, uint8 OrderIndex)
+bool ATtdGameWorldActor::RequestNativeStationOrder(uint32 VehicleId, uint32 StationId, uint8 OrderIndex, uint64 CorrelationRequestId)
 {
     if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient) return false;
     if (!PendingNativeActions.IsEmpty() || !NativeOpenTTDClient->RequestInsertStationOrder(VehicleId, StationId, OrderIndex))
     {
         if (QueueNativeAction([this, VehicleId, StationId, OrderIndex]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestInsertStationOrder(VehicleId, StationId, OrderIndex); },
-                TEXT("Sent native station order request."))) return true;
+                TEXT("Sent native station order request.")))
+        {
+            PendingStationOrderRequestIds.Add(CorrelationRequestId);
+            return true;
+        }
         SetToast(TEXT("OpenTTD is processing another request; try the station order again shortly."));
         return false;
     }
+    PendingStationOrderRequestIds.Add(CorrelationRequestId);
     SetToast(TEXT("Sent native station order request."));
     return true;
 }
@@ -6738,11 +6783,13 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
         }
         else if (Tile.tile_type == 5 && Tile.station_type == 3 && BusStopInstances)
         {
-            BusStopInstances->AddInstance(Transform, false);
+            const float StopYaw = ttd3d::presentation::NativeDiagDirectionToUnrealYawDegrees(Tile.reserved & 0x03);
+            BusStopInstances->AddInstance(FTransform(FRotator(0.0f, StopYaw, 0.0f), Transform.GetLocation(), FVector::OneVector), false);
         }
         else if (Tile.tile_type == 5 && Tile.station_type == 2 && TruckStopInstances)
         {
-            TruckStopInstances->AddInstance(Transform, false);
+            const float StopYaw = ttd3d::presentation::NativeDiagDirectionToUnrealYawDegrees(Tile.reserved & 0x03);
+            TruckStopInstances->AddInstance(FTransform(FRotator(0.0f, StopYaw, 0.0f), Transform.GetLocation(), FVector::OneVector), false);
         }
         if ((Tile.feature_flags & 0x08) != 0 && DepotInstances)
         {
@@ -6753,6 +6800,11 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
         {
             const float DepotYaw = ttd3d::presentation::NativeDiagDirectionToUnrealYawDegrees(Tile.reserved);
             RoadDepotInstances->AddInstance(FTransform(FRotator(0.0f, DepotYaw, 0.0f), Transform.GetLocation(), FVector::OneVector), false);
+        }
+        if (Tile.tile_type == 6 && (Tile.reserved & 0x07) == 3 && DockInstances)
+        {
+            const float ShipDepotYaw = ((Tile.reserved >> 5) & 0x01) == 0 ? 0.0f : 90.0f;
+            DockInstances->AddInstance(FTransform(FRotator(0.0f, ShipDepotYaw, 0.0f), Transform.GetLocation(), FVector(0.95f, 0.95f, 0.85f)), false);
         }
         else if (IndustryKind == NativeIndustryVisual::Forest)
         {

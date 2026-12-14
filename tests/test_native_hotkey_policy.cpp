@@ -401,6 +401,10 @@ TEST_CASE("Native F5 and F9 quick-save and quick-load in normal play with stock 
         CHECK(ResolveNativeHotkey(ctx, NativeHotkeyKey::F5, {}) == NativeHotkeyAction::QuickSave);
         CHECK(ResolveNativeHotkey(ctx, NativeHotkeyKey::F9, {}) == NativeHotkeyAction::QuickLoad);
     }
+    CHECK(ResolveNativeHotkey(company, NativeHotkeyKey::Seven, {}) == NativeHotkeyAction::SelectDepot);
+    CHECK(ResolveNativeHotkey(company, NativeHotkeyKey::Eight, {}) == NativeHotkeyAction::SelectWaypoint);
+    CHECK(ResolveNativeHotkey(spectator, NativeHotkeyKey::Seven, {}) == NativeHotkeyAction::None);
+    CHECK(ResolveNativeHotkey(spectator, NativeHotkeyKey::Eight, {}) == NativeHotkeyAction::None);
     for (const auto key : {NativeHotkeyKey::F5, NativeHotkeyKey::F9}) {
         CHECK(ResolveNativeHotkey(editor, key, {}) == NativeHotkeyAction::None);
         CHECK(ResolveNativeHotkey(menu, key, {}) == NativeHotkeyAction::None);

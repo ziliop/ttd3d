@@ -432,7 +432,7 @@ public:
     bool RequestNativeSellTrainPart(uint32 VehicleId);
     bool RequestNativeRoadDepot(ttd3d::sim::TileCoord Tile, uint8 Direction, uint8 RoadType = 0, bool bQuoteOnly = false);
     bool RequestNativeBuyRoadVehicle(ttd3d::sim::TileCoord DepotTile, uint32 EngineId = UINT32_MAX);
-    bool RequestNativeRoadStop(ttd3d::sim::TileCoord Tile, bool bTruckStop, uint8 Direction, uint8 RoadType = 0, bool bQuoteOnly = false);
+    bool RequestNativeRoadStop(ttd3d::sim::TileCoord Tile, bool bTruckStop, uint8 Direction, uint8 RoadType = 0, bool bQuoteOnly = false, bool bDriveThrough = false);
     bool RequestNativeDock(ttd3d::sim::TileCoord Tile, bool bQuoteOnly = false);
     bool RequestNativeShipDepot(ttd3d::sim::TileCoord Tile, uint8 Axis, bool bQuoteOnly = false);
     bool RequestNativeBuyShip(ttd3d::sim::TileCoord Tile, uint32 EngineId = UINT32_MAX);
@@ -443,7 +443,8 @@ public:
     bool RequestNativeSellShip(uint32 VehicleId);
     bool RequestNativeCloneVehicle(uint32 VehicleId, bool bShareOrders);
     bool RequestNativeRefitVehicle(uint32 VehicleId, uint8 CargoType, uint8 Subtype = 0);
-    bool RequestNativeStationOrder(uint32 VehicleId, uint32 StationId, uint8 OrderIndex);
+    bool RequestNativeStationOrder(uint32 VehicleId, uint32 StationId, uint8 OrderIndex, uint64 CorrelationRequestId = 0);
+    TFunction<void(uint64 RequestId, bool bSucceeded)> OnNativeStationOrderComplete;
     bool RequestNativeConditionalOrder(uint32 VehicleId, uint8 OrderIndex);
     bool RequestNativeNearestDepotOrder(uint32 VehicleId, uint8 OrderIndex);
     bool RequestNativeVehicleStartStop(uint32 VehicleId);
@@ -839,6 +840,7 @@ private:
     uint32 ServiceServerEpoch = 0;
     uint32 ServiceFleetSerial = 0;
     void UpdateNativeVehicleServiceSelection();
+    TArray<uint64> PendingStationOrderRequestIds;
     TtdNativeVehicleService::FState NativeVehicleService;
     TtdNativeVehicleService::FTarget VehicleServiceTarget(uint32 VehicleId) const;
     TSet<uint32> NativeTownRenameAwaitingReadbackIds;

@@ -14,6 +14,7 @@
 #include "InputKeyEventArgs.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "presentation_3d/NativeDiagDirection.hpp"
 #include "presentation_3d/PresentationTypes.hpp"
 #include "TtdCameraPawn.h"
 #include "TtdGameWorldActor.h"
@@ -1144,6 +1145,16 @@ void ATtdPlayerController::SetToolMode(ETtdToolMode Mode)
     {
         CancelNativeRailStationJoinPicker();
         CancelNativeBridgeChooser();
+        const bool bIsBuyTool = Mode == ETtdToolMode::BuyTrain || Mode == ETtdToolMode::BuyRoadVehicle ||
+            Mode == ETtdToolMode::BuyShip || Mode == ETtdToolMode::BuyAircraft;
+        if (!bIsBuyTool)
+        {
+            bHasSelectedNativeDepot = false;
+        }
+    }
+    if (Mode == ETtdToolMode::Depot || Mode == ETtdToolMode::RoadDepot || Mode == ETtdToolMode::ShipDepot)
+    {
+        bRemoveMode = false;
     }
     ToolMode = Mode;
     bDraggingTool = false;
@@ -1168,9 +1179,65 @@ void ATtdPlayerController::SetToolMode(ETtdToolMode Mode)
 
 void ATtdPlayerController::ToggleRemoveMode()
 {
+    if (ToolMode == ETtdToolMode::Depot || ToolMode == ETtdToolMode::RoadDepot || ToolMode == ETtdToolMode::ShipDepot) return;
     bRemoveMode = !bRemoveMode;
     CancelNativeRailStationJoinPicker();
     CancelNativeBridgeChooser();
+}
+
+void ATtdPlayerController::ClearSelectedNativeDepot()
+{
+    bHasSelectedNativeDepot = false;
+}
+
+void ATtdPlayerController::ToggleNativeDriveThroughRoadStop()
+{
+    bNativeDriveThroughRoadStop = !bNativeDriveThroughRoadStop;
+}
+
+uint8 ATtdPlayerController::GetNativeDepotDirection() const
+{
+    using ttd3d::sim::Direction;
+    switch (PlacementFacing)
+    {
+        case Direction::E: return 2; // +X (SW)
+        case Direction::S: return 1; // +Y (SE)
+        case Direction::W: return 0; // -X (NE)
+        case Direction::N: return 3; // -Y (NW)
+        default: return 2;
+    }
+}
+
+uint8 ATtdPlayerController::GetNativeShipDepotAxis() const
+{
+    return (PlacementFacing == ttd3d::sim::Direction::S || PlacementFacing == ttd3d::sim::Direction::N) ? 1 : 0;
+}
+
+FString ATtdPlayerController::GetActiveModeStatusText() const
+{
+    FString ModeText = GetToolModeName();
+    if (bRemoveMode)
+    {
+        ModeText += TEXT(" [REMOVE]");
+    }
+    if (ToolMode == ETtdToolMode::Depot || ToolMode == ETtdToolMode::RoadDepot ||
+        ToolMode == ETtdToolMode::BusStop || ToolMode == ETtdToolMode::TruckStop)
+    {
+        ModeText += FString::Printf(TEXT(" | Facing: %s"), *GetPlacementFacingName());
+        if (ToolMode == ETtdToolMode::BusStop || ToolMode == ETtdToolMode::TruckStop)
+        {
+            ModeText += bNativeDriveThroughRoadStop ? TEXT(" (Drive-Through)") : TEXT(" (Bay)");
+        }
+    }
+    else if (ToolMode == ETtdToolMode::ShipDepot)
+    {
+        ModeText += GetNativeShipDepotAxis() == 0 ? TEXT(" | Axis: X (2 tiles)") : TEXT(" | Axis: Y (2 tiles)");
+    }
+    else if (ToolMode == ETtdToolMode::BuildRoad)
+    {
+        ModeText += NativeRoadAxis == 0 ? TEXT(" | Axis: X") : TEXT(" | Axis: Y");
+    }
+    return ModeText;
 }
 
 void ATtdPlayerController::OpenNativeVehicleDetails(uint32 VehicleId, uint8 VehicleType, uint8 VehicleOwner)
@@ -2104,20 +2171,181 @@ void ATtdPlayerController::UpdateHoverTile()
     const FVector Center = WorldActor->TileToWorldCenter(HoveredTile);
     if (WorldActor->IsNativeOpenTTDViewActive())
     {
-        if (HoverCursorMesh)
+        using namespace ttd3d::presentation;
+        NativePlacementPreviewInput PreviewIn{};
+        PreviewIn.hover_x = HoveredTile.x;
+        PreviewIn.hover_y = HoveredTile.y;
+        PreviewIn.drag_start_x = DragStartTile.x;
+        PreviewIn.drag_start_y = DragStartTile.y;
+        PreviewIn.dragging = bDraggingTool;
+        PreviewIn.remove_mode = bRemoveMode || ToolMode == ETtdToolMode::Dynamite;
+        PreviewIn.shift_quote = IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift);
+        PreviewIn.depot_diag_dir = GetNativeDepotDirection();
+        PreviewIn.road_axis = NativeRoadAxis;
+        PreviewIn.ship_depot_axis = GetNativeShipDepotAxis();
+        PreviewIn.airport_type = SelectedNativeAirportType;
+        PreviewIn.map_width = WorldActor->GetNativeOpenTTDMapWidth() > 0 ? WorldActor->GetNativeOpenTTDMapWidth() : 256;
+        PreviewIn.map_height = WorldActor->GetNativeOpenTTDMapHeight() > 0 ? WorldActor->GetNativeOpenTTDMapHeight() : 256;
+
+        switch (ToolMode)
         {
-            HoverCursorMesh->SetWorldLocation(Center + FVector(0.0f, 0.0f, 32.0f));
-            HoverCursorMesh->SetVisibility(true);
-            const FLinearColor NativeColor = bRemoveMode ? FLinearColor(0.95f, 0.25f, 0.15f) : FLinearColor(0.20f, 0.90f, 0.45f);
-            if (HoverCursorMat)
+            case ETtdToolMode::RailNS:
+            case ETtdToolMode::RailEW:
+            case ETtdToolMode::RailNE:
+            case ETtdToolMode::RailNW:
+            case ETtdToolMode::RailLeft:
+            case ETtdToolMode::RailRight:
+                PreviewIn.kind = NativePreviewKind::RailPiece;
+                break;
+            case ETtdToolMode::AutoRail:
+                PreviewIn.kind = NativePreviewKind::RailLine;
+                break;
+            case ETtdToolMode::BuildRoad:
+                PreviewIn.kind = NativePreviewKind::RoadLine;
+                break;
+            case ETtdToolMode::Station:
+                PreviewIn.kind = NativePreviewKind::RailStation;
+                break;
+            case ETtdToolMode::Depot:
+            case ETtdToolMode::RoadDepot:
+            case ETtdToolMode::BusStop:
+            case ETtdToolMode::TruckStop:
+            case ETtdToolMode::Dock:
+                PreviewIn.kind = NativePreviewKind::DirectionalFacility;
+                break;
+            case ETtdToolMode::ShipDepot:
+                PreviewIn.kind = NativePreviewKind::ShipDepot;
+                break;
+            case ETtdToolMode::BuildAirport:
+                PreviewIn.kind = NativePreviewKind::Airport;
+                break;
+            case ETtdToolMode::BuildEditorObject:
+                PreviewIn.kind = NativePreviewKind::ObjectFootprint;
+                break;
+            case ETtdToolMode::LevelLand:
+            case ETtdToolMode::BuyLand:
+            case ETtdToolMode::PlantTrees:
+            case ETtdToolMode::Dynamite:
+            case ETtdToolMode::ConvertRail:
+            case ETtdToolMode::ConvertRoad:
+            case ETtdToolMode::BuildCanal:
+            case ETtdToolMode::BuildSea:
+            case ETtdToolMode::BuildRiver:
+            case ETtdToolMode::BridgeRail:
+            case ETtdToolMode::BridgeRoad:
+            case ETtdToolMode::Signal:
+                PreviewIn.kind = NativePreviewKind::AreaRect;
+                break;
+            default:
+                PreviewIn.kind = NativePreviewKind::SingleTile;
+                break;
+        }
+
+        NativePlacementPreviewResult Preview = ComputeNativePlacementPreview(PreviewIn);
+        // Immediate client-side terrain-class cue (e.g., land tool hovering water, or water tool hovering dry land)
+        // while still keeping Selection (cyan) distinct from ConfirmedInvalid (red).
+        const bool bLandOnlyTool =
+            ToolMode == ETtdToolMode::RailNS || ToolMode == ETtdToolMode::RailEW ||
+            ToolMode == ETtdToolMode::RailNE || ToolMode == ETtdToolMode::RailNW ||
+            ToolMode == ETtdToolMode::RailLeft || ToolMode == ETtdToolMode::RailRight ||
+            ToolMode == ETtdToolMode::AutoRail || ToolMode == ETtdToolMode::Depot ||
+            ToolMode == ETtdToolMode::Station || ToolMode == ETtdToolMode::BuildRoad ||
+            ToolMode == ETtdToolMode::RoadDepot || ToolMode == ETtdToolMode::BusStop ||
+            ToolMode == ETtdToolMode::TruckStop || ToolMode == ETtdToolMode::BuildAirport;
+        if (Preview.in_bounds && !PreviewIn.remove_mode && (bLandOnlyTool || ToolMode == ETtdToolMode::ShipDepot))
+        {
+            const auto& SnapTiles = WorldActor->GetNativeOpenTTDSnapshot().Tiles;
+            for (const NativePreviewTile& PT : Preview.tiles)
             {
-                HoverCursorMat->SetVectorParameterValue(TEXT("GhostColor"), NativeColor);
-                HoverCursorMat->SetVectorParameterValue(TEXT("Color"), NativeColor);
+                const auto* TileRec = SnapTiles.FindByPredicate([&PT](const Ttd3dBridge::TileRecord& T)
+                {
+                    return T.x == PT.x && T.y == PT.y;
+                });
+                if (!TileRec) continue;
+                const bool bIsWater = TileRec->tile_type == 6;
+                if ((bLandOnlyTool && bIsWater) || (ToolMode == ETtdToolMode::ShipDepot && !bIsWater))
+                {
+                    Preview.color = NativePreviewColorKind::ConfirmedInvalid;
+                    break;
+                }
             }
         }
-        if (PlacementGhostMesh) PlacementGhostMesh->SetVisibility(false);
-        if (FacingArrowMesh) FacingArrowMesh->SetVisibility(false);
-        if (DragPreviewInstances) DragPreviewInstances->SetVisibility(false);
+        FLinearColor PreviewColor(0.20f, 0.78f, 1.0f); // Selection (cyan)
+        if (Preview.color == NativePreviewColorKind::Remove) PreviewColor = FLinearColor(0.95f, 0.25f, 0.15f);
+        else if (Preview.color == NativePreviewColorKind::Quote) PreviewColor = FLinearColor(1.0f, 0.80f, 0.18f);
+        else if (Preview.color == NativePreviewColorKind::ConfirmedValid) PreviewColor = FLinearColor(0.15f, 0.95f, 0.45f);
+        else if (Preview.color == NativePreviewColorKind::ConfirmedInvalid) PreviewColor = FLinearColor(0.95f, 0.18f, 0.18f);
+
+        if (HoverCursorMesh)
+        {
+            HoverCursorMesh->SetWorldLocation(Center + FVector(0.0f, 0.0f, 34.0f));
+            HoverCursorMesh->SetVisibility(true);
+            if (HoverCursorMat)
+            {
+                HoverCursorMat->SetVectorParameterValue(TEXT("GhostColor"), PreviewColor);
+                HoverCursorMat->SetVectorParameterValue(TEXT("Color"), PreviewColor);
+            }
+        }
+
+        if (DragPreviewInstances)
+        {
+            DragPreviewInstances->ClearInstances();
+            if (Preview.tiles.size() > 1 || ToolMode != ETtdToolMode::Inspect)
+            {
+                if (DragPreviewMat)
+                {
+                    DragPreviewMat->SetVectorParameterValue(TEXT("GhostColor"), PreviewColor);
+                }
+                for (const NativePreviewTile& PT : Preview.tiles)
+                {
+                    const FVector TilePos = WorldActor->TileToWorldCenter({PT.x, PT.y, 0}) + FVector(0.0f, 0.0f, 28.0f);
+                    DragPreviewInstances->AddInstance(FTransform(FRotator::ZeroRotator, TilePos, FVector(9.4f, 9.4f, 0.28f)), true);
+                }
+                DragPreviewInstances->MarkRenderStateDirty();
+                DragPreviewInstances->SetVisibility(true);
+            }
+            else
+            {
+                DragPreviewInstances->SetVisibility(false);
+            }
+        }
+
+        UStaticMesh* PreviewMesh = WorldActor->GetPreviewMeshForTool(static_cast<uint8>(ToolMode));
+        if (PlacementGhostMesh && PreviewMesh && !bRemoveMode)
+        {
+            if (PlacementGhostMesh->GetStaticMesh() != PreviewMesh)
+            {
+                PlacementGhostMesh->SetStaticMesh(PreviewMesh);
+            }
+            if (PlacementGhostMat)
+            {
+                PlacementGhostMat->SetVectorParameterValue(TEXT("GhostColor"), PreviewColor);
+                PlacementGhostMesh->SetMaterial(0, PlacementGhostMat);
+            }
+            const float NativeYaw = (ToolMode == ETtdToolMode::ShipDepot)
+                ? (GetNativeShipDepotAxis() == 0 ? 0.0f : 90.0f)
+                : ttd3d::presentation::NativeDiagDirectionToUnrealYawDegrees(GetNativeDepotDirection());
+            PlacementGhostMesh->SetWorldLocation(Center);
+            PlacementGhostMesh->SetWorldRotation(FRotator(0.0f, NativeYaw, 0.0f));
+            PlacementGhostMesh->SetVisibility(true);
+        }
+        else if (PlacementGhostMesh)
+        {
+            PlacementGhostMesh->SetVisibility(false);
+        }
+
+        if (FacingArrowMesh && Preview.has_direction_arrow)
+        {
+            const FVector ArrowDir(static_cast<float>(Preview.arrow_dx), static_cast<float>(Preview.arrow_dy), 0.0f);
+            const float ArrowYaw = FMath::RadiansToDegrees(FMath::Atan2(ArrowDir.Y, ArrowDir.X));
+            FacingArrowMesh->SetWorldLocation(Center + ArrowDir * 520.0f + FVector(0.0f, 0.0f, 200.0f));
+            FacingArrowMesh->SetWorldRotation(FRotator(-90.0f, ArrowYaw, 0.0f));
+            FacingArrowMesh->SetVisibility(true);
+        }
+        else if (FacingArrowMesh)
+        {
+            FacingArrowMesh->SetVisibility(false);
+        }
         return;
     }
 
@@ -2583,6 +2811,12 @@ void ATtdPlayerController::HandleOpenTtdHotkeys()
                 case ttd3d::presentation::NativeHotkeyAction::SelectRailRight:
                     SetToolMode(ETtdToolMode::RailRight);
                     return true;
+                case ttd3d::presentation::NativeHotkeyAction::SelectDepot:
+                    SetToolMode(ETtdToolMode::Depot);
+                    return true;
+                case ttd3d::presentation::NativeHotkeyAction::SelectWaypoint:
+                    SetToolMode(ETtdToolMode::Waypoint);
+                    return true;
                 case ttd3d::presentation::NativeHotkeyAction::SelectStation:
                     SetToolMode(ETtdToolMode::Station);
                     return true;
@@ -2670,6 +2904,8 @@ void ATtdPlayerController::HandleOpenTtdHotkeys()
         ExecuteHotkey(EKeys::Four, PolicyKey::Four);
         ExecuteHotkey(EKeys::Five, PolicyKey::Five);
         ExecuteHotkey(EKeys::Six, PolicyKey::Six);
+        ExecuteHotkey(EKeys::Seven, PolicyKey::Seven);
+        ExecuteHotkey(EKeys::Eight, PolicyKey::Eight);
         ExecuteHotkey(EKeys::Nine, PolicyKey::Nine);
         ExecuteHotkey(EKeys::A, PolicyKey::A);
         ExecuteHotkey(EKeys::S, PolicyKey::S);
@@ -2782,6 +3018,54 @@ void ATtdPlayerController::HandleOpenTtdHotkeys()
     }
 }
 
+void ATtdPlayerController::TryAppendNativeStationOrder(ATtdGameWorldActor* WorldActor, uint32 VehicleId, uint32 StationId)
+{
+    if (!WorldActor) return;
+    if (!WorldActor->OnNativeStationOrderComplete)
+    {
+        TWeakObjectPtr<ATtdPlayerController> WeakThis(this);
+        TWeakObjectPtr<ATtdGameWorldActor> WeakWorld(WorldActor);
+        WorldActor->OnNativeStationOrderComplete = [WeakThis, WeakWorld](uint64 CompletedReqId, bool bSucceeded)
+        {
+            if (ATtdPlayerController* Self = WeakThis.Get())
+            {
+                const uint32 Serial = WeakWorld.IsValid() ? WeakWorld->GetNativeFleetSnapshotSerial() : 0;
+                Self->NativeOrderGuard.OnCommandResult(CompletedReqId, bSucceeded, Serial);
+            }
+        };
+    }
+
+    const auto& Snapshot = WorldActor->GetNativeOpenTTDSnapshot();
+    const auto* Detail = Snapshot.VehicleDetails.FindByPredicate([VehicleId](const auto& Entry) { return Entry.id == VehicleId; });
+    if (!Detail)
+    {
+        WorldActor->SetToast(TEXT("Waiting for vehicle orders to refresh. Try again."));
+        return;
+    }
+
+    const auto Decision = NativeOrderGuard.TryBeginInsert(
+        WorldActor->GetNativeOpenTTDServerEpoch(),
+        Snapshot.MapGeneration,
+        VehicleId,
+        StationId,
+        Detail->manual_order_count,
+        WorldActor->GetNativeFleetSnapshotSerial(),
+        Snapshot.bVehicleOrdersTruncated);
+
+    if (!Decision.allowed)
+    {
+        WorldActor->SetToast(Decision.order_list_full
+            ? TEXT("This vehicle has too many orders to add another.")
+            : TEXT("Waiting for the previous order to be acknowledged. Try again."));
+        return;
+    }
+
+    if (!WorldActor->RequestNativeStationOrder(VehicleId, StationId, Decision.order_index, Decision.request_id))
+    {
+        NativeOrderGuard.CancelRequest(Decision.request_id);
+    }
+}
+
 void ATtdPlayerController::HandleLeftPressed()
 {
     const bool bPressShift = NativeMouseUpModifierCapture.ConsumePressShift(
@@ -2878,12 +3162,40 @@ void ATtdPlayerController::HandleLeftPressed()
             {
                 return Tile.x == HoveredTile.x && Tile.y == HoveredTile.y;
             });
+            if (HoveredNativeTile)
+            {
+                const uint8 DepotType = (HoveredNativeTile->feature_flags & 0x08) ? 0 :
+                    (HoveredNativeTile->feature_flags & 0x10) ? 1 :
+                    (HoveredNativeTile->tile_type == 6 && (HoveredNativeTile->reserved & 0x07) == 3) ? 2 : 0xFF;
+                if (DepotType != 0xFF)
+                {
+                    const auto& Snapshot = WorldActor->GetNativeOpenTTDSnapshot();
+                    if (!Snapshot.bCompanyValid || HoveredNativeTile->owner != Snapshot.LocalCompany)
+                    {
+                        WorldActor->SetToast(TEXT("Select one of your depots to buy vehicles."));
+                        return;
+                    }
+                    CloseNativeTownDetail();
+                    SetToolMode(DepotType == 0 ? ETtdToolMode::BuyTrain : DepotType == 1 ? ETtdToolMode::BuyRoadVehicle : ETtdToolMode::BuyShip);
+                    SelectedNativeDepotTile = HoveredTile;
+                    SelectedNativeDepotVehicleType = DepotType;
+                    bHasSelectedNativeDepot = true;
+                    return;
+                }
+            }
             const auto* StationTile = (HoveredNativeTile && HoveredNativeTile->station_type != 0xFF && HoveredNativeTile->station_type != 7)
                 ? HoveredNativeTile : nullptr;
             if (StationTile)
             {
                 CloseNativeTownDetail();
                 OpenStationId = static_cast<int32>(StationTile->entity_id);
+                const auto& Snapshot = WorldActor->GetNativeOpenTTDSnapshot();
+                if (StationTile->station_type == 1 && Snapshot.bCompanyValid && StationTile->owner == Snapshot.LocalCompany)
+                {
+                    SelectedNativeDepotTile = HoveredTile;
+                    SelectedNativeDepotVehicleType = 3;
+                    bHasSelectedNativeDepot = true;
+                }
                 if (const auto* Station = WorldActor->GetNativeEntityDirectory().FindByPredicate([StationTile](const auto& Entity)
                     { return Entity.kind == 1 && Entity.id == StationTile->entity_id; }))
                 {
@@ -2941,13 +3253,7 @@ void ATtdPlayerController::HandleLeftPressed()
                     });
                 if (StationTile)
                 {
-                    uint8 OrderIndex = 0;
-                    if (const auto* Detail = WorldActor->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate(
-                        [OrderVehicleId](const Ttd3dBridge::VehicleDetailRecord& Entry)
-                        {
-                            return Entry.id == static_cast<uint32>(OrderVehicleId);
-                        })) OrderIndex = static_cast<uint8>(FMath::Min<uint16>(Detail->manual_order_count, 255));
-                    WorldActor->RequestNativeStationOrder(static_cast<uint32>(OrderVehicleId), StationTile->entity_id, OrderIndex);
+                    TryAppendNativeStationOrder(WorldActor, static_cast<uint32>(OrderVehicleId), StationTile->entity_id);
                 }
             }
             return;
@@ -2963,13 +3269,7 @@ void ATtdPlayerController::HandleLeftPressed()
                     });
                 if (StationTile)
                 {
-                    uint8 OrderIndex = 0;
-                    if (const auto* Detail = WorldActor->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate(
-                        [this](const Ttd3dBridge::VehicleDetailRecord& Entry)
-                        {
-                            return Entry.id == static_cast<uint32>(OpenRoadVehId);
-                        })) OrderIndex = static_cast<uint8>(FMath::Min<uint16>(Detail->manual_order_count, 255));
-                    WorldActor->RequestNativeStationOrder(static_cast<uint32>(OpenRoadVehId), StationTile->entity_id, OrderIndex);
+                    TryAppendNativeStationOrder(WorldActor, static_cast<uint32>(OpenRoadVehId), StationTile->entity_id);
                 }
             }
             return;
@@ -3037,16 +3337,7 @@ void ATtdPlayerController::HandleLeftPressed()
         }
         if (ToolMode == ETtdToolMode::Depot)
         {
-            uint8 DepotDirection = 3; // OpenTTD DiagDirection::NW.
-            switch (PlacementFacing)
-            {
-                case ttd3d::sim::Direction::E: DepotDirection = 0; break; // NE
-                case ttd3d::sim::Direction::S: DepotDirection = 1; break; // SE
-                case ttd3d::sim::Direction::W: DepotDirection = 2; break; // SW
-                case ttd3d::sim::Direction::N: DepotDirection = 3; break; // NW
-                default: break;
-            }
-            WorldActor->RequestNativeRailDepot(HoveredTile, DepotDirection, SelectedNativeRailType, bPressShift);
+            WorldActor->RequestNativeRailDepot(HoveredTile, GetNativeDepotDirection(), SelectedNativeRailType, bPressShift);
             return;
         }
         if (ToolMode == ETtdToolMode::BuyTrain)
@@ -3061,8 +3352,9 @@ void ATtdPlayerController::HandleLeftPressed()
                 ? static_cast<uint32>(SelectedNativeRoadEngineId) : UINT32_MAX);
             return;
         }
+        if (ToolMode == ETtdToolMode::RoadDepot) { WorldActor->RequestNativeRoadDepot(HoveredTile, GetNativeDepotDirection(), SelectedNativeRoadType, bPressShift); return; }
         if (ToolMode == ETtdToolMode::Dock) { WorldActor->RequestNativeDock(HoveredTile, bPressShift); return; }
-        if (ToolMode == ETtdToolMode::ShipDepot) { WorldActor->RequestNativeShipDepot(HoveredTile, 0, bPressShift); return; }
+        if (ToolMode == ETtdToolMode::ShipDepot) { WorldActor->RequestNativeShipDepot(HoveredTile, GetNativeShipDepotAxis(), bPressShift); return; }
         if (ToolMode == ETtdToolMode::BuyShip)
         {
             WorldActor->RequestNativeBuyShip(HoveredTile, SelectedNativeShipEngineId >= 0
@@ -3093,16 +3385,7 @@ void ATtdPlayerController::HandleLeftPressed()
         }
         if (ToolMode == ETtdToolMode::BusStop || ToolMode == ETtdToolMode::TruckStop)
         {
-            uint8 StopDirection = 0;
-            switch (PlacementFacing)
-            {
-                case ttd3d::sim::Direction::E: StopDirection = 0; break;
-                case ttd3d::sim::Direction::S: StopDirection = 1; break;
-                case ttd3d::sim::Direction::W: StopDirection = 2; break;
-                case ttd3d::sim::Direction::N: StopDirection = 3; break;
-                default: break;
-            }
-            WorldActor->RequestNativeRoadStop(HoveredTile, ToolMode == ETtdToolMode::TruckStop, StopDirection, SelectedNativeRoadType, bPressShift);
+            WorldActor->RequestNativeRoadStop(HoveredTile, ToolMode == ETtdToolMode::TruckStop, GetNativeDepotDirection(), SelectedNativeRoadType, bPressShift, bNativeDriveThroughRoadStop);
             return;
         }
 
@@ -3261,16 +3544,7 @@ void ATtdPlayerController::HandleLeftPressed()
         case ETtdToolMode::RoadDepot:
             if (WorldActor->IsNativeOpenTTDViewActive())
             {
-                uint8 DepotDirection = 0;
-                switch (PlacementFacing)
-                {
-                    case ttd3d::sim::Direction::E: DepotDirection = 0; break;
-                    case ttd3d::sim::Direction::S: DepotDirection = 1; break;
-                    case ttd3d::sim::Direction::W: DepotDirection = 2; break;
-                    case ttd3d::sim::Direction::N: DepotDirection = 3; break;
-                    default: break;
-                }
-                WorldActor->RequestNativeRoadDepot(HoveredTile, DepotDirection, SelectedNativeRoadType, bPressShift);
+                WorldActor->RequestNativeRoadDepot(HoveredTile, GetNativeDepotDirection(), SelectedNativeRoadType, bPressShift);
             }
             else WorldActor->BuildRoadDepotAtTile(HoveredTile, PlacementFacing);
             break;

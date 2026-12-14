@@ -8,6 +8,8 @@
 #include "presentation_3d/NativeNewsAlertQueue.hpp"
 #include "sim_core/Types.hpp"
 #include "ttd3d_bridge_protocol.h"
+#include "presentation_3d/NativeOrderInsertGuard.hpp"
+#include "presentation_3d/NativePlacementPreview.hpp"
 #include "TtdPlayerController.generated.h"
 
 class ATtdGameWorldActor;
@@ -119,6 +121,19 @@ public:
     void RotatePlacementFacing();
     ttd3d::sim::Direction GetPlacementFacing() const { return PlacementFacing; }
     FString GetPlacementFacingName() const;
+    uint8 GetNativeDepotDirection() const;
+    uint8 GetNativeShipDepotAxis() const;
+    uint8 GetNativeRoadAxis() const { return NativeRoadAxis; }
+    bool HasHoveredTile() const { return bHasHoverTile; }
+
+    bool bHasSelectedNativeDepot = false;
+    ttd3d::sim::TileCoord SelectedNativeDepotTile{};
+    uint8 SelectedNativeDepotVehicleType = 0; // 0=Train, 1=Road/Tram, 2=Ship, 3=Aircraft hangar
+    void ClearSelectedNativeDepot();
+
+    bool bNativeDriveThroughRoadStop = false;
+    void ToggleNativeDriveThroughRoadStop();
+    FString GetActiveModeStatusText() const;
 
     // Floating OpenTTD window toggles
     bool bShowGameMenu = false;
@@ -271,6 +286,8 @@ private:
     TArray<Ttd3dBridge::NewsRecord> NativeNewsKnownItems;
     Ttd3dBridge::NewsRecord NativeNewsAlertItem{};
     ETtdToolMode ToolMode = ETtdToolMode::Inspect;
+    ttd3d::presentation::NativeOrderInsertGuard NativeOrderGuard;
+    void TryAppendNativeStationOrder(ATtdGameWorldActor* WorldActor, uint32 VehicleId, uint32 StationId);
     bool bRemoveMode = false;
     uint8 SelectedCargoSlot = 1;  // Coal
     ttd3d::sim::Direction PlacementFacing = ttd3d::sim::Direction::E;
