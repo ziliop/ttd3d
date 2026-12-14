@@ -221,8 +221,11 @@ class FakeSharedState:
                 self.vehicle_details = self.vehicles
                 self.vehicle_detail_count = len(self.vehicles)
         elif kind == sr.REQ_BUY_ROAD_VEHICLE:
-            want = "tram" if arg == 4 else "road"
-            ok = self.depots.get((x, y)) == want
+            if arg not in (0, 4):
+                ok = False
+            else:
+                want = "tram" if arg == 4 else "road"
+                ok = self.depots.get((x, y)) == want
             self.status = sr.STATUS_COMMAND_COMPLETE
             self.command_result = 1 if ok else 0
             self.command_error = 0 if ok else 503
@@ -246,17 +249,18 @@ class FakeSharedState:
             veh = next((v for v in self.vehicles if v.id == x), None)
             st = next((e for e in self.entities if e.id == y), None)
             existing = [o for o in self.vehicle_orders if o.vehicle_id == x]
+            insert_at = len(existing) if arg == 0xFF else arg
             compatible = (
                 veh is not None
                 and st is not None
                 and ((veh.vehicle_type == 0 and st.station_kind == "rail") or (veh.vehicle_type == 1 and st.station_kind == "road"))
-                and arg <= len(existing)
+                and insert_at <= len(existing)
             )
             self.status = sr.STATUS_COMMAND_COMPLETE
             self.command_result = 1 if compatible else 0
             self.command_error = 0 if compatible else 506
             if compatible:
-                self.vehicle_orders.append(FakeOrder(vehicle_id=x, order_index=arg, destination=y))
+                self.vehicle_orders.append(FakeOrder(vehicle_id=x, order_index=insert_at, destination=y))
                 self.vehicle_order_count = len(self.vehicle_orders)
         elif kind == sr.REQ_FLEET_SNAPSHOT:
             self.status = sr.STATUS_FLEET_READY
@@ -346,6 +350,20 @@ class ServiceAcceptanceRegressionTests(unittest.TestCase):
     def test_dynamic_protocol_version_matches_header(self) -> None:
         self.assertEqual(sr.EXPECTED_VERSION, 169)
         self.assertIn("v169.CommandParity1", sr.MAPPING_NAME)
+
+    def test_bridge_cpp_uses_get_if_valid_and_0xff_append(self) -> None:
+        bridge = (REPO_ROOT / "third_party" / "openttd" / "src" / "ttd3d_bridge.cpp").read_text(
+            encoding="utf-8"
+        )
+        start = bridge.index("void ProcessInsertStationOrderCommand(")
+        end = bridge.index("void ProcessStartStopVehicleCommand(", start)
+        fn = bridge[start:end]
+        self.assertIn("Vehicle::GetIfValid", fn)
+        self.assertIn("Station::GetIfValid", fn)
+        self.assertIn("IsPrimaryVehicle()", fn)
+        self.assertIn("order_index == UINT8_MAX", fn)
+        self.assertNotIn("Vehicle::Get(", fn)
+        self.assertNotIn("Station::Get(", fn)
 
     def test_full_offline_mock_service_acceptance_regressions(self) -> None:
         kernel = FakeKernel32()

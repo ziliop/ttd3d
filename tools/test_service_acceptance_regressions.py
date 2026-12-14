@@ -623,15 +623,25 @@ def execute_service_acceptance_regressions(
     client.command(
         REQ_INSERT_STATION_ORDER, "RejectRailStationOnBus", arg=0, x=bus_id, y=rail_st_a, expect_success=False
     )
-    # 6b. Out-of-range order index (sel_ord > num_orders) -> rejected
+    # 6b. Out-of-range order index (sel_ord > num_orders) & stale vehicle/station IDs -> rejected cleanly
     client.command(
         REQ_INSERT_STATION_ORDER, "RejectOutOfRangeOrderIdx", arg=5, x=train_id, y=rail_st_a, expect_success=False
     )
-    counts["order_checks"] += 3
+    client.command(
+        REQ_INSERT_STATION_ORDER, "RejectStaleVehicleId", arg=0, x=0xFFFE, y=rail_st_a, expect_success=False
+    )
+    client.command(
+        REQ_INSERT_STATION_ORDER, "RejectStaleStationId", arg=0, x=train_id, y=0xFFFE, expect_success=False
+    )
+    client.expect_rejected_zero_cash_drift(
+        REQ_BUY_ROAD_VEHICLE, "RejectNonBuildableRoadEngine", arg=0xFFFE, x=ox, y=oy + 1
+    )
+    counts["order_checks"] += 5
 
-    # 6c. Recovery after rejections: rapid consecutive inserts (0 then 1 WITHOUT intermediate FleetSnapshot)
-    client.command(REQ_INSERT_STATION_ORDER, "RapidInsertOrder0", arg=0, x=train_id, y=rail_st_a)
-    client.command(REQ_INSERT_STATION_ORDER, "RapidInsertOrder1", arg=1, x=train_id, y=rail_st_b)
+    # 6c. Recovery after rejections: rapid consecutive inserts using 0xFF append sentinel
+    # WITHOUT intermediate FleetSnapshot (verifies resilient append-to-end semantics)
+    client.command(REQ_INSERT_STATION_ORDER, "RapidAppendOrder0", arg=0xFF, x=train_id, y=rail_st_a)
+    client.command(REQ_INSERT_STATION_ORDER, "RapidAppendOrder1", arg=0xFF, x=train_id, y=rail_st_b)
     client.request(REQ_FLEET_SNAPSHOT, expected_status=STATUS_FLEET_READY)
     verify_orders_exact(state, train_id, (rail_st_a, rail_st_b))
     counts["order_checks"] += 2

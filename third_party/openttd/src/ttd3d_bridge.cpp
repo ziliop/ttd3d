@@ -2488,6 +2488,8 @@ void ProcessBuyRoadVehicleCommand(int32_t sequence) noexcept
 			});
 			return;
 		}
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		CopyUtf8Text(shared_state->command_error_text, "Selected road or tram vehicle is not buildable");
 	}
 	PublishCommandResponse(sequence);
 }
@@ -2533,7 +2535,11 @@ void ProcessShipCommand(int32_t sequence, Ttd3dBridge::RequestKind kind) noexcep
 			auto result = Command<Commands::BuildVehicle>::Do(DoCommandFlag::QueryCost, tile, engine_id, true, INVALID_CARGO, ClientID::Invalid);
 			const CommandCost &estimate = ExtractCommandCost(result);
 			PostNativeCommand(sequence, estimate, [&](auto callback) { return Command<Commands::BuildVehicle>::Post(callback, tile, engine_id, true, INVALID_CARGO, ClientID::Invalid); });
-		} else PublishCommandResponse(sequence);
+		} else {
+			shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+			CopyUtf8Text(shared_state->command_error_text, "Selected ship is not buildable");
+			PublishCommandResponse(sequence);
+		}
 	}
 }
 
@@ -2572,7 +2578,11 @@ void ProcessAirCommand(int32_t sequence, Ttd3dBridge::RequestKind kind) noexcept
 			auto result = Command<Commands::BuildVehicle>::Do(DoCommandFlag::QueryCost, tile, engine_id, true, INVALID_CARGO, ClientID::Invalid);
 			const CommandCost &estimate = ExtractCommandCost(result);
 			PostNativeCommand(sequence, estimate, [&](auto callback) { return Command<Commands::BuildVehicle>::Post(callback, tile, engine_id, true, INVALID_CARGO, ClientID::Invalid); });
-		} else PublishCommandResponse(sequence);
+		} else {
+			shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+			CopyUtf8Text(shared_state->command_error_text, "Selected aircraft is not buildable");
+			PublishCommandResponse(sequence);
+		}
 	}
 }
 
@@ -4274,15 +4284,17 @@ void ProcessInsertStationOrderCommand(int32_t sequence) noexcept
 	}
 	if (vehicle_value >= 0 && vehicle_value <= UINT16_MAX && station_value >= 0 && station_value <= UINT16_MAX &&
 		order_index <= UINT8_MAX) {
-		const Vehicle *vehicle = Vehicle::Get(VehicleID{static_cast<uint16_t>(vehicle_value)});
+		const Vehicle *vehicle = Vehicle::GetIfValid(VehicleID{static_cast<uint16_t>(vehicle_value)});
 		const StationID station_id{static_cast<uint16_t>(station_value)};
-		if (vehicle != nullptr && Station::Get(station_id) != nullptr) {
+		if (vehicle != nullptr && vehicle->IsPrimaryVehicle() && Station::GetIfValid(station_id) != nullptr) {
 			Order order;
 			order.MakeGoToStation(station_id);
 			/* Road vehicles do not support train platform near/middle stop locations. */
 			order.SetStopLocation(OrderStopLocation::FarEnd);
 			const VehicleID vehicle_id = vehicle->index;
-			const VehicleOrderID insert_at = static_cast<VehicleOrderID>(order_index);
+			const VehicleOrderID insert_at = order_index == UINT8_MAX
+				? vehicle->GetNumOrders()
+				: static_cast<VehicleOrderID>(order_index);
 			const CommandCost estimate = Command<Commands::InsertOrder>::Do(
 				DoCommandFlag::QueryCost, vehicle_id, insert_at, order);
 			PostNativeCommand(sequence, estimate, [&](auto callback) {
@@ -4290,6 +4302,8 @@ void ProcessInsertStationOrderCommand(int32_t sequence) noexcept
 			});
 			return;
 		}
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		CopyUtf8Text(shared_state->command_error_text, "Vehicle or station is no longer valid");
 	}
 	PublishCommandResponse(sequence);
 }
