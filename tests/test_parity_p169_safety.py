@@ -229,6 +229,120 @@ class TestParityP169Safety(unittest.TestCase):
         with self.assertRaises(hp.ParityBridgeError):
             hp.verify_phase_a_quotes_and_tram(client)
 
+    def test_run_live_session_spawns_maps_and_quits_cleanly_in_mock(self):
+        class FakeTile:
+            def __init__(self, x, y, tile_type, slope=0):
+                self.x, self.y, self.tile_type, self.slope = x, y, tile_type, slope
+
+        class FakeEntity:
+            def __init__(self, eid, kind=1):
+                self.id, self.kind = eid, kind
+
+        class FakeVeh:
+            def __init__(self, vid, vtype):
+                self.id, self.vehicle_type, self.role_flags = vid, vtype, 1
+
+        class FakeProc:
+            def __init__(self):
+                self.returncode = None
+                self.terminated = False
+
+            def poll(self):
+                return self.returncode
+
+            def wait(self, timeout=None):
+                self.returncode = 0
+                return 0
+
+            def terminate(self):
+                self.terminated = True
+                self.returncode = -15
+
+        state = FakeSharedState(version=169)
+        state.tiles = [FakeTile(x, y, 0) for y in range(4, 20) for x in range(4, 20)] + [
+            FakeTile(x, y, 6) for y in range(22, 26) for x in range(22, 26)
+        ]
+        state.tile_count = len(state.tiles)
+        state.entities = []
+        state.entity_count = 0
+        state.vehicles = [FakeVeh(1, 0), FakeVeh(2, 0), FakeVeh(3, 1)]
+        state.vehicle_count = 3
+
+        orig_setter = FakeSharedState.request_sequence.fset
+
+        class StationTrackingState(FakeSharedState):
+            @property
+            def request_sequence(self) -> int:
+                return self._request_sequence
+
+            @request_sequence.setter
+            def request_sequence(self, value: int) -> None:
+                if self.request_kind in (hp.REQ_BUILD_RAIL_STATION, hp.REQ_BUILD_AIRPORT) and (
+                    self.request_argument & hp.REQUEST_FLAG_QUOTE_ONLY
+                ) == 0:
+                    self.entities.append(FakeEntity(len(self.entities)))
+                    self.entity_count = len(self.entities)
+                orig_setter(self, value)
+
+        tracked = StationTrackingState(version=169)
+        tracked.tiles = state.tiles
+        tracked.tile_count = state.tile_count
+        tracked.entities = []
+        tracked.entity_count = 0
+        tracked.vehicles = state.vehicles
+        tracked.vehicle_count = state.vehicle_count
+        state = tracked
+
+        class MockLaunchKernel32(FakeKernel32):
+            def __init__(self):
+                super().__init__()
+                self.probed = False
+                self.unmapped = 0
+
+            def OpenFileMappingW(self, access, inherit, name):
+                if not self.probed:
+                    self.probed = True
+                    return super().OpenFileMappingW(access, inherit, name)
+                return 404
+
+            def OpenMutexW(self, access, inherit, name):
+                if access == hp.SYNCHRONIZE:
+                    return super().OpenMutexW(access, inherit, name)
+                return 505
+
+            def MapViewOfFile(self, mapping, access, hi, lo, size):
+                return 606
+
+            def UnmapViewOfFile(self, view):
+                self.unmapped += 1
+                return 1
+
+        k = MockLaunchKernel32()
+        spawned_env = {}
+        proc = FakeProc()
+
+        def fake_popen(cmd, cwd=None, env=None, stdout=None, stderr=None, creationflags=0):
+            spawned_env.update(env or {})
+            return proc
+
+        summary = hp.run_live_session(
+            exe_arg=hp.FIXED_OPENTTD_EXE,
+            mode="all",
+            kernel32=k,
+            popen_factory=fake_popen,
+            view_to_state=lambda _v: state,
+            get_last_error=lambda: k.last_error,
+            set_last_error=lambda v: setattr(k, "last_error", v),
+            sleep=lambda _s: None,
+        )
+        self.assertEqual(summary["version"], 169)
+        self.assertGreaterEqual(summary["phase_a"], 18)
+        self.assertGreaterEqual(summary["phase_b"], 23)
+        self.assertIn("TTD3D_BRIDGE_INSTANCE", spawned_env)
+        self.assertEqual(len(spawned_env["TTD3D_BRIDGE_INSTANCE"]), 32)
+        self.assertEqual(k.unmapped, 1)
+        self.assertIn(hp.REQ_CONFIRMED_QUIT, {entry[0] for entry in state.log})
+
 
 if __name__ == "__main__":
     unittest.main()
