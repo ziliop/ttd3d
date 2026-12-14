@@ -34,6 +34,7 @@
 #include "Containers/StringConv.h"
 #include "presentation_3d/NativeFleetSort.hpp"
 #include "presentation_3d/NativeHeightmapOptions.hpp"
+#include "presentation_3d/NativeHudLayout.hpp"
 
 #include <cstring>
 
@@ -1213,7 +1214,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeNewsPanel()
             const auto* WA = PC ? PC->GetWorldActor() : nullptr;
             return WA && WA->IsNativeOpenTTDViewActive() && PC->bShowNativeNewsWindow ? EVisibility::Visible : EVisibility::Collapsed;
         })
-        .BorderImage(FCoreStyle::Get().GetBrush("White"))
+        .BorderImage(FCoreStyle::Get().GetBrush("GenericWhiteBox"))
         .BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.97f))
         .Padding(10.0f)
         [
@@ -2595,7 +2596,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeNewsAlert()
             return PC && WA && PC->bShowNativeNewsAlert && WA->IsNativeOpenTTDViewActive() && !PC->bShowNativeNewsWindow
                 ? EVisibility::Visible : EVisibility::Collapsed;
         })
-        .BorderImage(FCoreStyle::Get().GetBrush("White"))
+        .BorderImage(FCoreStyle::Get().GetBrush("GenericWhiteBox"))
         .BorderBackgroundColor(FLinearColor(0.07f, 0.10f, 0.15f, 0.96f))
         .Padding(10.0f)
         [
@@ -2802,9 +2803,6 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
     TSharedRef<SVerticalBox> NativeTrainFleetRows = SNew(SVerticalBox);
     TSharedRef<SVerticalBox> NativeRoadFleetRows = SNew(SVerticalBox);
     TSharedRef<SVerticalBox> NativeShipFleetRows = SNew(SVerticalBox);
-    TSharedRef<SVerticalBox> NativeTrainEngineRows = SNew(SVerticalBox);
-    TSharedRef<SVerticalBox> NativeRoadEngineRows = SNew(SVerticalBox);
-    TSharedRef<SVerticalBox> NativeShipEngineRows = SNew(SVerticalBox);
     for (int32 RowIndex = 0; RowIndex < 128; ++RowIndex)
     {
         auto AddFleetRow = [this, RowIndex](TSharedRef<SVerticalBox> Rows, uint8 VehicleType)
@@ -2893,67 +2891,6 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
         AddFleetRow(NativeTrainFleetRows, 0);
         AddFleetRow(NativeRoadFleetRows, 1);
         AddFleetRow(NativeShipFleetRows, 2);
-    }
-    for (int32 RowIndex = 0; RowIndex < 64; ++RowIndex)
-    {
-    auto AddEngineRow = [this, RowIndex](TSharedRef<SVerticalBox> Rows, uint8 VehicleType)
-        {
-            Rows->AddSlot().AutoHeight().Padding(0.0f, 1.0f)
-            [
-                SNew(SButton)
-                .Visibility_Lambda([this, RowIndex, VehicleType]()
-                {
-                    const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr;
-                    const ETtdToolMode Mode = VehicleType == 0 ? ETtdToolMode::BuyTrain : VehicleType == 1 ? ETtdToolMode::BuyRoadVehicle : ETtdToolMode::BuyShip;
-                    if (!PC || !WA || !WA->IsNativeOpenTTDViewActive() || PC->GetToolMode() != Mode) return EVisibility::Collapsed;
-                    const auto& Snap = WA->GetNativeOpenTTDSnapshot();
-                    const auto& Engines = VehicleType == 0 ? Snap.TrainEngines : VehicleType == 1 ? Snap.RoadEngines : Snap.ShipEngines;
-                    const int32 Page = VehicleType == 0 ? NativeTrainEnginePage : VehicleType == 1 ? NativeRoadEnginePage : NativeShipEnginePage;
-                    return Engines.IsValidIndex(Page * 64 + RowIndex) ? EVisibility::Visible : EVisibility::Collapsed;
-                })
-                .HAlign(HAlign_Left)
-                .OnClicked_Lambda([this, RowIndex, VehicleType]() -> FReply
-                {
-                    auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr;
-                    if (PC && WA)
-                    {
-                        const auto& Snap = WA->GetNativeOpenTTDSnapshot();
-                        const auto& Engines = VehicleType == 0 ? Snap.TrainEngines : VehicleType == 1 ? Snap.RoadEngines : Snap.ShipEngines;
-                        const int32 Page = VehicleType == 0 ? NativeTrainEnginePage : VehicleType == 1 ? NativeRoadEnginePage : NativeShipEnginePage;
-                        if (Engines.IsValidIndex(Page * 64 + RowIndex))
-                        {
-                            const uint16 EngineId = Engines[Page * 64 + RowIndex].id;
-                            if (VehicleType == 0) { PC->SelectedNativeTrainEngineId = EngineId; PC->SetToolMode(ETtdToolMode::BuyTrain); }
-                            else if (VehicleType == 1) { PC->SelectedNativeRoadEngineId = EngineId; PC->SetToolMode(ETtdToolMode::BuyRoadVehicle); }
-                            else { PC->SelectedNativeShipEngineId = EngineId; PC->SetToolMode(ETtdToolMode::BuyShip); }
-                        }
-                    }
-                    return FReply::Handled();
-                })
-                [ SNew(STextBlock).Text_Lambda([this, RowIndex, VehicleType]()
-                    {
-                        const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr;
-                        if (!WA) return FText::GetEmpty();
-                        const auto& Snap = WA->GetNativeOpenTTDSnapshot();
-                        const auto& Engines = VehicleType == 0 ? Snap.TrainEngines : VehicleType == 1 ? Snap.RoadEngines : Snap.ShipEngines;
-                        const int32 Page = VehicleType == 0 ? NativeTrainEnginePage : VehicleType == 1 ? NativeRoadEnginePage : NativeShipEnginePage;
-                        if (!Engines.IsValidIndex(Page * 64 + RowIndex)) return FText::GetEmpty();
-                        const auto& E = Engines[Page * 64 + RowIndex];
-                        const int32 NameLength = static_cast<int32>(std::strlen(E.name));
-                        FUTF8ToTCHAR Name(E.name, NameLength);
-                        const auto* NativeRoadType = VehicleType == 1 ? Snap.RoadTypes.FindByPredicate([&E](const auto& R) { return R.type == E.reserved[1]; }) : nullptr;
-                        const FString Kind = VehicleType == 2 ? TEXT("Ship") : VehicleType == 0 && (E.flags & 0x01) ? TEXT("Wagon") : VehicleType == 0 ? TEXT("Train") : NativeRoadType && (NativeRoadType->flags & 0x04) ? TEXT("Tram") : TEXT("Road");
-                        const int32 SelectedEngineId = PC ? (VehicleType == 0 ? PC->SelectedNativeTrainEngineId : VehicleType == 1 ? PC->SelectedNativeRoadEngineId : PC->SelectedNativeShipEngineId) : -1;
-                        const bool bSelected = SelectedEngineId == E.id;
-                        return FText::FromString(FString::Printf(TEXT("%s%s | %s | %u km/h | %u cap | cost %lld | running %lld/yr"),
-                            bSelected ? TEXT("[Selected] ") : TEXT(""), *Kind, *FString(Name.Length(), Name.Get()), E.max_speed,
-                            E.capacity, static_cast<long long>(E.purchase_cost), static_cast<long long>(E.running_cost)));
-                    }) ]
-            ];
-        };
-        AddEngineRow(NativeTrainEngineRows, 0);
-        AddEngineRow(NativeRoadEngineRows, 1);
-        AddEngineRow(NativeShipEngineRows, 2);
     }
 
     auto make_speed_btn = [&](const FString& Label, int32 Speed)
@@ -4107,264 +4044,205 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
         ]
 
         + SOverlay::Slot()
-        .HAlign(HAlign_Right)
+        .HAlign(HAlign_Left)
         .VAlign(VAlign_Top)
-        .Padding(12.0f)
-        [
-            SNew(SVerticalBox)
-            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)
-            [ BuildNativeGameMenuButton() ]
-            + SVerticalBox::Slot().AutoHeight()
-            [
-                SNew(SHorizontalBox)
-                .Visibility_Lambda([this]()
-                {
-                    const auto* PC = OwnerController.Get();
-                    return PC && PC->InspectedForeignServiceId >= 0 ? GetNativeHudVisibility() : EVisibility::Collapsed;
-                })
-                + SHorizontalBox::Slot().FillWidth(1.0f)
-                [
-                    SNew(STextBlock).AutoWrapText(true).Text_Lambda([this]()
-                    {
-                        const auto* PC = OwnerController.Get();
-                        const auto* WA = PC ? PC->GetWorldActor() : nullptr;
-                        const auto* State = WA ? WA->GetNativeVehicleService(PC->InspectedForeignServiceId) : nullptr;
-                        if (State && State->Record.valid)
-                            return FText::FromString(UTF8_TO_TCHAR(State->Record.display_label));
-                        return State && State->RefreshAt > 0.0
-                            ? NSLOCTEXT("TtdService", "Unavailable", "Service details unavailable")
-                            : NSLOCTEXT("TtdService", "Loading", "Reading service details...");
-                    })
-                ]
-                + SHorizontalBox::Slot().AutoWidth()
-                [
-                    SNew(SButton).OnClicked_Lambda([this]()
-                    {
-                        if (auto* PC = OwnerController.Get()) PC->InspectedForeignServiceId = -1;
-                        return FReply::Handled();
-                    })
-                    [ SNew(STextBlock).Text(NSLOCTEXT("TtdService", "Close", "Close")) ]
-                ]
-            ]
-            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)
-            [
-                SNew(SButton)
-                .Visibility(this, &STtdHudWidget::GetNativeHudVisibility)
-                .ToolTipText(NSLOCTEXT("TtdTransparency", "OpenTip", "Open or close the transparency toolbar (Ctrl+X)"))
-                .OnClicked_Lambda([this]()
-                {
-                    if (ATtdPlayerController* PC = OwnerController.Get())
-                        PC->bShowNativeTransparencyToolbar = !PC->bShowNativeTransparencyToolbar;
-                    return FReply::Handled();
-                })
-                [ SNew(STextBlock).Text(NSLOCTEXT("TtdTransparency", "Title", "Transparency")) ]
-            ]
-            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)
-            [
-                SNew(SButton)
-                .Visibility(this, &STtdHudWidget::GetNativeHudVisibility)
-                .OnClicked_Lambda([this]() -> FReply
-                {
-                    if (ATtdPlayerController* PC = OwnerController.Get()) PC->bShowNativeNewsWindow = !PC->bShowNativeNewsWindow;
-                    return FReply::Handled();
-                })
-                [ SNew(STextBlock).Text_Lambda([this]()
-                    {
-                        const auto* PC = OwnerController.Get();
-                        const auto* WA = PC ? PC->GetWorldActor() : nullptr;
-                        return FText::FromString(FString::Printf(TEXT("News (N) · %d"), WA ? WA->GetNativeOpenTTDSnapshot().News.Num() : 0));
-                    }) ]
-            ]
-            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)
-            [
-                SNew(SButton)
-                .Visibility(this, &STtdHudWidget::GetNativeCompanyHudVisibility)
-                .OnClicked_Lambda([this]() -> FReply
-                {
-                    if (ATtdPlayerController* PC = OwnerController.Get()) PC->SetFinancesWindowVisible(!PC->bShowFinancesWindow);
-                    return FReply::Handled();
-                })
-                [ SNew(STextBlock).Text(FText::FromString(TEXT("Company Finances (F8)"))) ]
-            ]
-            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right).Padding(0.0f, 3.0f)
-            [
-                SNew(SButton)
-                .Visibility(this, &STtdHudWidget::GetNativeHudVisibility)
-                .OnClicked_Lambda([this]() -> FReply
-                {
-                    if (auto* PC = OwnerController.Get())
-                    {
-                        PC->bShowNativeEntityDirectory = !PC->bShowNativeEntityDirectory;
-                        if (PC->bShowNativeEntityDirectory)
-                            if (auto* WA = PC->GetWorldActor(); WA && !WA->IsNativeEntityDirectoryComplete()) WA->RequestNativeEntityDirectory();
-                    }
-                    return FReply::Handled();
-                })
-                [ SNew(STextBlock).Text(FText::FromString(TEXT("Towns / Industries / Stations"))) ]
-            ]
-            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right).Padding(0.0f, 3.0f)
-            [
-                SNew(SButton)
-                .Visibility(this, &STtdHudWidget::GetNativeHudVisibility)
-                .OnClicked_Lambda([this]() -> FReply
-                {
-                    if (auto* PC = OwnerController.Get())
-                    {
-                        PC->SetNativeMapWindowVisible(!PC->bShowNativeMapWindow);
-                        if (PC->bShowNativeMapWindow)
-                            if (auto* WA = PC->GetWorldActor(); WA && WA->GetNativeOpenTTDSnapshot().MapOverview.IsEmpty())
-                                WA->RequestNativeMapOverview();
-                    }
-                    return FReply::Handled();
-                })
-                [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(PC && PC->bShowNativeMapWindow ? TEXT("Hide Map (M)") : TEXT("Small Map (M/F4)")); }) ]
-            ]
-            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right).Padding(0.0f, 3.0f)
-            [ BuildNativeMapOverviewPanel() ]
-            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right).Padding(0.0f, 3.0f)
-            [
-                SNew(SButton)
-                .Visibility(this, &STtdHudWidget::GetNativeCompanyHudVisibility)
-                .OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->SetToolMode(ETtdToolMode::BuyTrain); return FReply::Handled(); })
-                [ SNew(STextBlock).Text(FText::FromString(TEXT("Buy Train / Wagon"))) ]
-            ]
-            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right).Padding(0.0f, 3.0f)
-            [
-                SNew(SButton)
-                .Visibility(this, &STtdHudWidget::GetNativeCompanyHudVisibility)
-                .OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->SetToolMode(ETtdToolMode::BuyRoadVehicle); return FReply::Handled(); })
-                [ SNew(STextBlock).Text(FText::FromString(TEXT("Buy Road Vehicle"))) ]
-            ]
-            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right).Padding(0.0f, 3.0f)
-            [ BuildNativeAirportPicker() ]
-            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right).Padding(0.0f, 3.0f)
-            [ BuildNativeRailTypePicker() ]
-            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right).Padding(0.0f, 3.0f)
-            [ BuildNativeRoadTypePicker() ]
-            + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 6.0f)
-            [
-                SNew(SBorder)
-                .Visibility(this, &STtdHudWidget::GetNativeFinancesVisibility)
-                .BorderImage(WhiteBrush)
-                .BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.96f))
-                .Padding(FMargin(10.0f, 8.0f))
-                [
-                    SNew(SVerticalBox)
-                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 5.0f)
-                    [ SNew(STextBlock).Text(this, &STtdHudWidget::GetNativeFinancesText) ]
-                    + SVerticalBox::Slot().AutoHeight()
-                    [ BuildNativeCompanyIdentityEditor() ]
-                    + SVerticalBox::Slot().AutoHeight()
-                    [
-                        SNew(SHorizontalBox)
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-                        [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->GetNativeOpenTTDSnapshot().bCompanyValid; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor()) WA->RequestNativeLoan(true, false); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Borrow interval"))) ] ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-                        [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->GetNativeOpenTTDSnapshot().bCompanyValid; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor()) WA->RequestNativeLoan(false, false); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Repay interval"))) ] ]
-                    ]
-                    + SVerticalBox::Slot().AutoHeight()
-                    [
-                        SNew(SHorizontalBox)
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-                        [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->GetNativeOpenTTDSnapshot().bCompanyValid; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor()) WA->RequestNativeLoan(true, true); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Borrow max"))) ] ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-                        [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->GetNativeOpenTTDSnapshot().bCompanyValid; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor()) WA->RequestNativeLoan(false, true); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Repay max"))) ] ]
-                    ]
-                ]
-            ]
-            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right).Padding(0.0f, 3.0f)
-            [
-                SNew(SButton)
-                .Visibility(this, &STtdHudWidget::GetNativeCompanyHudVisibility)
-                .OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowTrainListWindow = !PC->bShowTrainListWindow; return FReply::Handled(); })
-                [ SNew(STextBlock).Text(FText::FromString(TEXT("Train Fleet"))) ]
-            ]
-            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right).Padding(0.0f, 3.0f)
-            [
-                SNew(SButton)
-                .Visibility(this, &STtdHudWidget::GetNativeCompanyHudVisibility)
-                .OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowRoadVehListWindow = !PC->bShowRoadVehListWindow; return FReply::Handled(); })
-                [ SNew(STextBlock).Text(FText::FromString(TEXT("Road Vehicle Fleet"))) ]
-            ]
-            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right).Padding(0.0f, 3.0f)
-            [ SNew(SButton).Visibility(this, &STtdHudWidget::GetNativeCompanyHudVisibility)
-                .OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowNativeGroupWindow = !PC->bShowNativeGroupWindow; return FReply::Handled(); })
-                [ SNew(STextBlock).Text(FText::FromString(TEXT("Vehicle Groups"))) ] ]
-            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right).Padding(0.0f, 3.0f)
-            [ BuildNativeGroupWindow() ]
-            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right).Padding(0.0f, 3.0f)
-            [
-                SNew(SButton)
-                .Visibility(this, &STtdHudWidget::GetNativeHudVisibility)
-                .OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowNativeConstructionWindow = !PC->bShowNativeConstructionWindow; return FReply::Handled(); })
-                [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(PC && PC->bShowNativeConstructionWindow ? TEXT("Hide Construction Tools") : TEXT("Construction Tools")); }) ]
-            ]
-            + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 6.0f)
-            [ BuildNativeTrainFleetPanel(NativeTrainFleetRows) ]
-            + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 6.0f)
-            [ BuildNativeShipFleetPanel(NativeShipFleetRows) ]
-            + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 6.0f)
-            [ BuildNativeRoadFleetPanel(NativeRoadFleetRows) ]
-        ]
+        .Padding(8.0f, 8.0f, 8.0f, 0.0f)
+        [ BuildNativeQuickAccessBar() ]
 
         + SOverlay::Slot()
         .HAlign(HAlign_Right)
-        .VAlign(VAlign_Bottom)
-        .Padding(12.0f, 0.0f, 12.0f, 60.0f)
+        .VAlign(VAlign_Top)
+        .Padding(8.0f, 58.0f, 8.0f, 0.0f)
         [
-            SNew(SVerticalBox)
-            + SVerticalBox::Slot().AutoHeight()
+            SNew(SBox)
+            .MaxDesiredWidth_Lambda([this]() { return ttd3d::presentation::ComputeNativeHudLayout(CachedViewportSize.X, CachedViewportSize.Y).right_dock_max_width; })
+            .MaxDesiredHeight_Lambda([this]() { return ttd3d::presentation::ComputeNativeHudLayout(CachedViewportSize.X, CachedViewportSize.Y).right_dock_max_height; })
             [
-                SNew(SBorder)
-                .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->IsNativeOpenTTDViewActive() && TtdNativeHudVisibility::HasCompanyPresentation(WA->GetNativeOpenTTDSnapshot().NativeGameMode, WA->GetNativeOpenTTDSnapshot().bCompanyValid) && PC->GetToolMode() == ETtdToolMode::BuyTrain ? EVisibility::Visible : EVisibility::Collapsed; })
-                .BorderImage(WhiteBrush).BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.96f)).Padding(FMargin(10.0f, 8.0f))
+                SNew(SScrollBox)
+                + SScrollBox::Slot()
                 [
                     SNew(SVerticalBox)
+                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)
+                    [ BuildNativeGameMenuButton() ]
                     + SVerticalBox::Slot().AutoHeight()
-                    [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!WA) return FText::GetEmpty(); return FText::FromString(FString::Printf(TEXT("Train and wagon engines (%d available). Select an engine, then click a depot."), WA->GetNativeOpenTTDSnapshot().TrainEngines.Num())); }) ]
-                    + SVerticalBox::Slot().AutoHeight()
-                    [ SNew(SHorizontalBox)
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { return NativeTrainEnginePage > 0; }).OnClicked_Lambda([this]() -> FReply { NativeTrainEnginePage = FMath::Max(0, NativeTrainEnginePage - 1); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Previous"))) ] ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && (NativeTrainEnginePage + 1) * 64 < WA->GetNativeOpenTTDSnapshot().TrainEngines.Num(); }).OnClicked_Lambda([this]() -> FReply { ++NativeTrainEnginePage; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Next"))) ] ]
+                    [
+                        SNew(SHorizontalBox)
+                        .Visibility_Lambda([this]()
+                        {
+                            const auto* PC = OwnerController.Get();
+                            return PC && PC->InspectedForeignServiceId >= 0 ? GetNativeHudVisibility() : EVisibility::Collapsed;
+                        })
+                        + SHorizontalBox::Slot().FillWidth(1.0f)
+                        [
+                            SNew(STextBlock).AutoWrapText(true).Text_Lambda([this]()
+                            {
+                                const auto* PC = OwnerController.Get();
+                                const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                                const auto* State = WA ? WA->GetNativeVehicleService(PC->InspectedForeignServiceId) : nullptr;
+                                if (State && State->Record.valid)
+                                    return FText::FromString(UTF8_TO_TCHAR(State->Record.display_label));
+                                return State && State->RefreshAt > 0.0
+                                    ? NSLOCTEXT("TtdService", "Unavailable", "Service details unavailable")
+                                    : NSLOCTEXT("TtdService", "Loading", "Reading service details...");
+                            })
+                        ]
+                        + SHorizontalBox::Slot().AutoWidth()
+                        [
+                            SNew(SButton).OnClicked_Lambda([this]()
+                            {
+                                if (auto* PC = OwnerController.Get()) PC->InspectedForeignServiceId = -1;
+                                return FReply::Handled();
+                            })
+                            [ SNew(STextBlock).Text(NSLOCTEXT("TtdService", "Close", "Close")) ]
+                        ]
                     ]
-                    + SVerticalBox::Slot().AutoHeight().MaxHeight(240.0f)
-                    [ SNew(SScrollBox) + SScrollBox::Slot() [ NativeTrainEngineRows ] ]
-                ]
-            ]
-            + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 5.0f)
-            [
-                SNew(SBorder)
-                .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->IsNativeOpenTTDViewActive() && TtdNativeHudVisibility::HasCompanyPresentation(WA->GetNativeOpenTTDSnapshot().NativeGameMode, WA->GetNativeOpenTTDSnapshot().bCompanyValid) && PC->GetToolMode() == ETtdToolMode::BuyRoadVehicle ? EVisibility::Visible : EVisibility::Collapsed; })
-                .BorderImage(WhiteBrush).BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.96f)).Padding(FMargin(10.0f, 8.0f))
-                [
-                    SNew(SVerticalBox)
-                    + SVerticalBox::Slot().AutoHeight()
-                    [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!WA) return FText::GetEmpty(); return FText::FromString(FString::Printf(TEXT("Road vehicles (%d available). Select an engine, then click a depot."), WA->GetNativeOpenTTDSnapshot().RoadEngines.Num())); }) ]
-                    + SVerticalBox::Slot().AutoHeight()
-                    [ SNew(SHorizontalBox)
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { return NativeRoadEnginePage > 0; }).OnClicked_Lambda([this]() -> FReply { NativeRoadEnginePage = FMath::Max(0, NativeRoadEnginePage - 1); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Previous"))) ] ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && (NativeRoadEnginePage + 1) * 64 < WA->GetNativeOpenTTDSnapshot().RoadEngines.Num(); }).OnClicked_Lambda([this]() -> FReply { ++NativeRoadEnginePage; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Next"))) ] ]
+                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right).Padding(0.0f, 2.0f)
+                    [
+                        SNew(SWrapBox)
+                        .UseAllottedSize(true)
+                        .Visibility(this, &STtdHudWidget::GetNativeHudVisibility)
+                        + SWrapBox::Slot().Padding(2.0f)
+                        [
+                            SNew(SButton)
+                            .ToolTipText(NSLOCTEXT("TtdTransparency", "OpenTip", "Open or close the transparency toolbar (Ctrl+X)"))
+                            .OnClicked_Lambda([this]()
+                            {
+                                if (ATtdPlayerController* PC = OwnerController.Get())
+                                    PC->bShowNativeTransparencyToolbar = !PC->bShowNativeTransparencyToolbar;
+                                return FReply::Handled();
+                            })
+                            [ SNew(STextBlock).Text(NSLOCTEXT("TtdTransparency", "Title", "Transparency")) ]
+                        ]
+                        + SWrapBox::Slot().Padding(2.0f)
+                        [
+                            SNew(SButton)
+                            .ToolTipText(FText::FromString(TEXT("View company news and alerts (N)")))
+                            .OnClicked_Lambda([this]() -> FReply
+                            {
+                                if (ATtdPlayerController* PC = OwnerController.Get()) PC->bShowNativeNewsWindow = !PC->bShowNativeNewsWindow;
+                                return FReply::Handled();
+                            })
+                            [ SNew(STextBlock).Text_Lambda([this]()
+                                {
+                                    const auto* PC = OwnerController.Get();
+                                    const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                                    return FText::FromString(FString::Printf(TEXT("News (%d)"), WA ? WA->GetNativeOpenTTDSnapshot().News.Num() : 0));
+                                }) ]
+                        ]
+                        + SWrapBox::Slot().Padding(2.0f)
+                        [
+                            SNew(SButton)
+                            .Visibility(this, &STtdHudWidget::GetNativeCompanyHudVisibility)
+                            .ToolTipText(FText::FromString(TEXT("Open company finances and loan controls (F8)")))
+                            .OnClicked_Lambda([this]() -> FReply
+                            {
+                                if (ATtdPlayerController* PC = OwnerController.Get()) PC->SetFinancesWindowVisible(!PC->bShowFinancesWindow);
+                                return FReply::Handled();
+                            })
+                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Finances (F8)"))) ]
+                        ]
+                        + SWrapBox::Slot().Padding(2.0f)
+                        [
+                            SNew(SButton)
+                            .ToolTipText(FText::FromString(TEXT("Browse towns, industries, and stations")))
+                            .OnClicked_Lambda([this]() -> FReply
+                            {
+                                if (auto* PC = OwnerController.Get())
+                                {
+                                    PC->bShowNativeEntityDirectory = !PC->bShowNativeEntityDirectory;
+                                    if (PC->bShowNativeEntityDirectory)
+                                        if (auto* WA = PC->GetWorldActor(); WA && !WA->IsNativeEntityDirectoryComplete()) WA->RequestNativeEntityDirectory();
+                                }
+                                return FReply::Handled();
+                            })
+                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Directory"))) ]
+                        ]
+                        + SWrapBox::Slot().Padding(2.0f)
+                        [
+                            SNew(SButton)
+                            .ToolTipText(FText::FromString(TEXT("Open or hide the small overview map (M / F4)")))
+                            .OnClicked_Lambda([this]() -> FReply
+                            {
+                                if (auto* PC = OwnerController.Get())
+                                {
+                                    PC->SetNativeMapWindowVisible(!PC->bShowNativeMapWindow);
+                                    if (PC->bShowNativeMapWindow)
+                                        if (auto* WA = PC->GetWorldActor(); WA && WA->GetNativeOpenTTDSnapshot().MapOverview.IsEmpty())
+                                            WA->RequestNativeMapOverview();
+                                }
+                                return FReply::Handled();
+                            })
+                            [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(PC && PC->bShowNativeMapWindow ? TEXT("Hide Map") : TEXT("Map (M)")); }) ]
+                        ]
+                        + SWrapBox::Slot().Padding(2.0f)
+                        [
+                            SNew(SButton)
+                            .ToolTipText(FText::FromString(TEXT("Toggle the Construction Tools palette")))
+                            .OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowNativeConstructionWindow = !PC->bShowNativeConstructionWindow; return FReply::Handled(); })
+                            [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(PC && PC->bShowNativeConstructionWindow ? TEXT("Hide Build") : TEXT("Build Tools")); }) ]
+                        ]
                     ]
-                    + SVerticalBox::Slot().AutoHeight().MaxHeight(240.0f)
-                    [ SNew(SScrollBox) + SScrollBox::Slot() [ NativeRoadEngineRows ] ]
-                ]
-            ]
-            + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 5.0f)
-            [
-                SNew(SBorder)
-                .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->IsNativeOpenTTDViewActive() && PC->GetToolMode() == ETtdToolMode::BuyShip ? EVisibility::Visible : EVisibility::Collapsed; })
-                .BorderImage(WhiteBrush).BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.96f)).Padding(FMargin(10.0f, 8.0f))
-                [
-                    SNew(SVerticalBox)
-                    + SVerticalBox::Slot().AutoHeight()
-                    [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!WA) return FText::GetEmpty(); return FText::FromString(FString::Printf(TEXT("Ships (%d available). Select an engine, then click a ship depot."), WA->GetNativeOpenTTDSnapshot().ShipEngines.Num())); }) ]
-                    + SVerticalBox::Slot().AutoHeight()
-                    [ SNew(SHorizontalBox)
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { return NativeShipEnginePage > 0; }).OnClicked_Lambda([this]() -> FReply { NativeShipEnginePage = FMath::Max(0, NativeShipEnginePage - 1); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Previous"))) ] ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && (NativeShipEnginePage + 1) * 64 < WA->GetNativeOpenTTDSnapshot().ShipEngines.Num(); }).OnClicked_Lambda([this]() -> FReply { ++NativeShipEnginePage; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Next"))) ] ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+                    [ BuildNativeDepotInspectionPanel() ]
+                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right).Padding(0.0f, 3.0f)
+                    [ BuildNativeMapOverviewPanel() ]
+                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right).Padding(0.0f, 2.0f)
+                    [
+                        SNew(SBox)
+                        .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && !PC->bShowNativeConstructionWindow ? EVisibility::Visible : EVisibility::Collapsed; })
+                        [ BuildNativeAirportPicker() ]
                     ]
-                    + SVerticalBox::Slot().AutoHeight().MaxHeight(240.0f)
-                    [ SNew(SScrollBox) + SScrollBox::Slot() [ NativeShipEngineRows ] ]
+                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right).Padding(0.0f, 2.0f)
+                    [
+                        SNew(SBox)
+                        .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && !PC->bShowNativeConstructionWindow ? EVisibility::Visible : EVisibility::Collapsed; })
+                        [ BuildNativeRailTypePicker() ]
+                    ]
+                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right).Padding(0.0f, 2.0f)
+                    [
+                        SNew(SBox)
+                        .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && !PC->bShowNativeConstructionWindow ? EVisibility::Visible : EVisibility::Collapsed; })
+                        [ BuildNativeRoadTypePicker() ]
+                    ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
+                    [
+                        SNew(SBorder)
+                        .Visibility(this, &STtdHudWidget::GetNativeFinancesVisibility)
+                        .BorderImage(WhiteBrush)
+                        .BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.96f))
+                        .Padding(FMargin(10.0f, 8.0f))
+                        [
+                            SNew(SVerticalBox)
+                            + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 5.0f)
+                            [ SNew(STextBlock).Text(this, &STtdHudWidget::GetNativeFinancesText) ]
+                            + SVerticalBox::Slot().AutoHeight()
+                            [ BuildNativeCompanyIdentityEditor() ]
+                            + SVerticalBox::Slot().AutoHeight()
+                            [
+                                SNew(SHorizontalBox)
+                                + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+                                [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->GetNativeOpenTTDSnapshot().bCompanyValid; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor()) WA->RequestNativeLoan(true, false); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Borrow interval"))) ] ]
+                                + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+                                [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->GetNativeOpenTTDSnapshot().bCompanyValid; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor()) WA->RequestNativeLoan(false, false); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Repay interval"))) ] ]
+                            ]
+                            + SVerticalBox::Slot().AutoHeight()
+                            [
+                                SNew(SHorizontalBox)
+                                + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+                                [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->GetNativeOpenTTDSnapshot().bCompanyValid; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor()) WA->RequestNativeLoan(true, true); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Borrow max"))) ] ]
+                                + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+                                [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->GetNativeOpenTTDSnapshot().bCompanyValid; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor()) WA->RequestNativeLoan(false, true); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Repay max"))) ] ]
+                            ]
+                        ]
+                    ]
+                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right).Padding(0.0f, 3.0f)
+                    [ BuildNativeGroupWindow() ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
+                    [ BuildNativeTrainFleetPanel(NativeTrainFleetRows) ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
+                    [ BuildNativeShipFleetPanel(NativeShipFleetRows) ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
+                    [ BuildNativeRoadFleetPanel(NativeRoadFleetRows) ]
                 ]
             ]
         ]
@@ -4380,7 +4258,7 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
 
         + SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Center).Padding(FMargin(18.0f, 0.0f, 0.0f, 0.0f))
         [ BuildNativeEntityDirectoryWidget() ]
-        + SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(12.0f, 108.0f, 0.0f, 0.0f)
+        + SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(8.0f, 58.0f, 0.0f, 0.0f)
         [ BuildNativeConstructionPalette() ]
         ]
         + SOverlay::Slot()
@@ -4496,10 +4374,12 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeShipFleetPanel(TSharedRef<SVertica
 {
     const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("GenericWhiteBox");
     return SNew(SBorder)
-                .Visibility(this, &STtdHudWidget::GetNativeTrainListVisibility)
+                .Visibility(this, &STtdHudWidget::GetNativeShipListVisibility)
                 .BorderImage(WhiteBrush).BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.96f)).Padding(FMargin(10.0f, 8.0f))
                 [
                     SNew(SVerticalBox)
+                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)
+                    [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { bShowNativeShipListWindow = false; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Close"))) ] ]
                     + SVerticalBox::Slot().AutoHeight()
                     [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); if (!PC || !PC->GetWorldActor()) return FText::GetEmpty(); const int32 Count = GetNativeFleetFilteredRows(2).Num(); return FText::FromString(FString::Printf(TEXT("Ships %d-%d of %d%s"), Count == 0 ? 0 : ShipFleetPage * 128 + 1, FMath::Min((ShipFleetPage + 1) * 128, Count), Count, PC->bNativeFleetGroupFilter ? (PC->bNativeFleetIncludeSubgroups ? TEXT(" (group and descendants)") : TEXT(" (group filtered)")) : TEXT(""))); }) ]
                     + SVerticalBox::Slot().AutoHeight()[ BuildNativeFleetSortControl(2) ]
@@ -4628,16 +4508,6 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeRoadFleetPanel(TSharedRef<SVertica
 
 TSharedRef<SWidget> STtdHudWidget::BuildNativeAircraftOverlay()
 {
-    TSharedRef<SVerticalBox> EngineRows = SNew(SVerticalBox);
-    for (int32 Row = 0; Row < 64; ++Row)
-    {
-        EngineRows->AddSlot().AutoHeight().Padding(0.0f, 1.0f)
-        [ SNew(SButton)
-            .Visibility_Lambda([this, Row]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return PC && WA && PC->GetToolMode() == ETtdToolMode::BuyAircraft && WA->GetNativeOpenTTDSnapshot().AircraftEngines.IsValidIndex(NativeAircraftEnginePage * 64 + Row) ? EVisibility::Visible : EVisibility::Collapsed; })
-            .OnClicked_Lambda([this, Row]() -> FReply { auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr; if (PC && WA) { const auto& Rows = WA->GetNativeOpenTTDSnapshot().AircraftEngines; const int32 Index = NativeAircraftEnginePage * 64 + Row; if (Rows.IsValidIndex(Index)) { PC->SelectedNativeAircraftEngineId = Rows[Index].id; PC->SetToolMode(ETtdToolMode::BuyAircraft); } } return FReply::Handled(); })
-            [ SNew(STextBlock).Text_Lambda([this, Row]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!WA) return FText::GetEmpty(); const auto& Rows = WA->GetNativeOpenTTDSnapshot().AircraftEngines; const int32 Index = NativeAircraftEnginePage * 64 + Row; if (!Rows.IsValidIndex(Index)) return FText::GetEmpty(); const auto& E = Rows[Index]; const int32 Length = static_cast<int32>(std::strlen(E.name)); FUTF8ToTCHAR Name(E.name, Length); return FText::FromString(FString::Printf(TEXT("%s%s | %u km/h | %u seats | cost %lld"), PC && PC->SelectedNativeAircraftEngineId == E.id ? TEXT("[Selected] ") : TEXT(""), *FString(Name.Length(), Name.Get()), E.max_speed, E.capacity, static_cast<long long>(E.purchase_cost))); }) ]
-        ];
-    }
     TSharedRef<SVerticalBox> FleetRows = SNew(SVerticalBox);
     for (int32 Row = 0; Row < 128; ++Row)
     {
@@ -4649,20 +4519,18 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeAircraftOverlay()
         ];
     }
     return SNew(SOverlay)
-        + SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Top).Padding(12.0f, 90.0f, 12.0f, 0.0f)
-        [ SNew(SBorder).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->IsNativeOpenTTDViewActive() && PC->GetToolMode() == ETtdToolMode::BuyAircraft ? EVisibility::Visible : EVisibility::Collapsed; }).BorderImage(FCoreStyle::Get().GetBrush("White")).BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.96f)).Padding(10.0f)
-            [ SNew(SVerticalBox)
-                + SVerticalBox::Slot().AutoHeight()[ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!WA) return FText::GetEmpty(); return FText::FromString(FString::Printf(TEXT("Select aircraft engine (%d available), then click an airport."), WA->GetNativeOpenTTDSnapshot().AircraftEngines.Num())); }) ]
-                + SVerticalBox::Slot().AutoHeight()[ SNew(SHorizontalBox)
-                    + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)[ SNew(SButton).IsEnabled_Lambda([this]() { return NativeAircraftEnginePage > 0; }).OnClicked_Lambda([this]() -> FReply { NativeAircraftEnginePage = FMath::Max(0, NativeAircraftEnginePage - 1); return FReply::Handled(); })[ SNew(STextBlock).Text(FText::FromString(TEXT("Previous"))) ] ]
-                    + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)[ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && (NativeAircraftEnginePage + 1) * 64 < WA->GetNativeOpenTTDSnapshot().AircraftEngines.Num(); }).OnClicked_Lambda([this]() -> FReply { ++NativeAircraftEnginePage; return FReply::Handled(); })[ SNew(STextBlock).Text(FText::FromString(TEXT("Next"))) ] ]
-                    + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)[ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowAircraftListWindow = !PC->bShowAircraftListWindow; return FReply::Handled(); })[ SNew(STextBlock).Text(FText::FromString(TEXT("Aircraft fleet"))) ] ]
-                ]
-                + SVerticalBox::Slot().AutoHeight().MaxHeight(320.0f)[ SNew(SScrollBox) + SScrollBox::Slot()[ EngineRows ] ]
-            ] ]
-        + SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Center).Padding(FMargin(18.0f, 0.0f, 0.0f, 0.0f))
-        [ SNew(SBorder).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->IsNativeOpenTTDViewActive() && TtdNativeHudVisibility::HasCompanyPresentation(WA->GetNativeOpenTTDSnapshot().NativeGameMode, WA->GetNativeOpenTTDSnapshot().bCompanyValid) && PC->bShowAircraftListWindow ? EVisibility::Visible : EVisibility::Collapsed; }).BorderImage(FCoreStyle::Get().GetBrush("White")).BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.96f)).Padding(10.0f)
-            [ SNew(SVerticalBox)
+        + SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(FMargin(8.0f, 58.0f, 8.0f, 0.0f))
+        [
+            SNew(SBox)
+            .MaxDesiredWidth_Lambda([this]() { return FMath::Min(560.0f, CachedViewportSize.X * 0.55f); })
+            .MaxDesiredHeight_Lambda([this]() { return ttd3d::presentation::ComputeNativeHudLayout(CachedViewportSize.X, CachedViewportSize.Y).left_panel_max_height; })
+            [
+                SNew(SBorder).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->IsNativeOpenTTDViewActive() && TtdNativeHudVisibility::HasCompanyPresentation(WA->GetNativeOpenTTDSnapshot().NativeGameMode, WA->GetNativeOpenTTDSnapshot().bCompanyValid) && PC->bShowAircraftListWindow ? EVisibility::Visible : EVisibility::Collapsed; }).BorderImage(FCoreStyle::Get().GetBrush("GenericWhiteBox")).BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.96f)).Padding(10.0f)
+                [
+                    SNew(SScrollBox)
+                    + SScrollBox::Slot()
+                    [
+                        SNew(SVerticalBox)
                 + SVerticalBox::Slot().AutoHeight()[ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!WA) return FText::GetEmpty(); const int32 Count = GetNativeFleetFilteredRows(3).Num(); return FText::FromString(FString::Printf(TEXT("Aircraft %d-%d of %d%s%s"), Count == 0 ? 0 : AircraftFleetPage * 128 + 1, FMath::Min((AircraftFleetPage + 1) * 128, Count), Count, PC && PC->bNativeFleetGroupFilter ? (PC->bNativeFleetIncludeSubgroups ? TEXT(" (group and descendants)") : TEXT(" (group filtered)")) : TEXT(""), (WA->GetNativeOpenTTDSnapshot().bVehiclesTruncated || WA->GetNativeOpenTTDSnapshot().bVehicleDetailsTruncated) ? TEXT(" (fleet snapshot incomplete)") : TEXT(""))); }) ]
                 + SVerticalBox::Slot().AutoHeight()[ BuildNativeFleetSortControl(3) ]
                 + SVerticalBox::Slot().AutoHeight()[ SNew(SHorizontalBox)
@@ -4695,8 +4563,11 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeAircraftOverlay()
                         [ SNew(STextBlock).Text(FText::FromString(TEXT("Reset name"))) ] ]
                 ]
                 + SVerticalBox::Slot().AutoHeight()[ BuildNativeRefitWidget(3) ]
-                + SVerticalBox::Slot().AutoHeight().MaxHeight(260.0f)[ SNew(SScrollBox) + SScrollBox::Slot()[ FleetRows ] ]
-            ] ];
+                + SVerticalBox::Slot().AutoHeight().MaxHeight(180.0f)[ SNew(SScrollBox) + SScrollBox::Slot()[ FleetRows ] ]
+                    ]
+                ]
+            ]
+        ];
 }
 
 TSharedRef<SWidget> STtdHudWidget::BuildNativeVehicleServiceControls(TFunction<int32()> SelectedVehicleId)
@@ -4896,15 +4767,675 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeReplaceControls(TFunction<int32()>
         ];
 }
 
+void STtdHudWidget::OpenNativeConstructionCategory(int32 CategoryIndex, bool bPreferTram)
+{
+    ATtdPlayerController* PC = OwnerController.Get();
+    if (!PC) return;
+    NativeConstructionCategory = FMath::Clamp(CategoryIndex, 0, 5);
+    PC->bShowNativeConstructionWindow = true;
+    PC->bShowAircraftListWindow = false;
+
+    if (CategoryIndex == 1 || CategoryIndex == 2)
+    {
+        if (ATtdGameWorldActor* WA = PC->GetWorldActor())
+        {
+            const auto& RoadTypes = WA->GetNativeOpenTTDSnapshot().RoadTypes;
+            const bool bWantTram = (CategoryIndex == 2) || bPreferTram;
+            const auto* Match = RoadTypes.FindByPredicate([bWantTram](const auto& Entry)
+            {
+                const bool bAvail = (Entry.flags & 0x02) != 0;
+                const bool bIsTram = (Entry.flags & 0x04) != 0;
+                return bAvail && bIsTram == bWantTram;
+            });
+            if (Match)
+            {
+                PC->SelectedNativeRoadType = Match->type;
+            }
+            else if (bWantTram)
+            {
+                WA->SetToast(TEXT("Trams are not yet available in this game year or NewGRF set."));
+            }
+        }
+    }
+}
+
+void STtdHudWidget::OpenNativeFleetPanel(uint8 VehicleType)
+{
+    ATtdPlayerController* PC = OwnerController.Get();
+    if (!PC) return;
+    const bool bWasOpen =
+        (VehicleType == 0 && PC->bShowTrainListWindow) ||
+        (VehicleType == 1 && PC->bShowRoadVehListWindow) ||
+        (VehicleType == 2 && bShowNativeShipListWindow) ||
+        (VehicleType == 3 && PC->bShowAircraftListWindow);
+    PC->bShowTrainListWindow = (VehicleType == 0) ? !bWasOpen : false;
+    PC->bShowRoadVehListWindow = (VehicleType == 1) ? !bWasOpen : false;
+    bShowNativeShipListWindow = (VehicleType == 2) ? !bWasOpen : false;
+    PC->bShowAircraftListWindow = (VehicleType == 3) ? !bWasOpen : false;
+    if (PC->bShowAircraftListWindow)
+    {
+        PC->bShowNativeConstructionWindow = false;
+    }
+}
+
+bool STtdHudWidget::IsSelectedNativeDepotTram() const
+{
+    const ATtdPlayerController* PC = OwnerController.Get();
+    const ATtdGameWorldActor* WA = PC ? PC->GetWorldActor() : nullptr;
+    if (!PC || !WA || !PC->bHasSelectedNativeDepot || PC->SelectedNativeDepotVehicleType != 1) return false;
+    const auto& Snap = WA->GetNativeOpenTTDSnapshot();
+    const auto* Tile = Snap.Tiles.FindByPredicate([PC](const Ttd3dBridge::TileRecord& Record)
+    {
+        return Record.x == PC->SelectedNativeDepotTile.x && Record.y == PC->SelectedNativeDepotTile.y;
+    });
+    if (!Tile) return false;
+    return ttd3d::presentation::IsRoadTypeTram(Snap.RoadTypes.GetData(), static_cast<size_t>(Snap.RoadTypes.Num()), Tile->road_type);
+}
+
+int32 STtdHudWidget::GetActiveNativeDepotVehicleType() const
+{
+    const ATtdPlayerController* PC = OwnerController.Get();
+    const ATtdGameWorldActor* WA = PC ? PC->GetWorldActor() : nullptr;
+    if (!PC || !WA || !WA->IsNativeOpenTTDViewActive()) return -1;
+    const auto& Snap = WA->GetNativeOpenTTDSnapshot();
+    if (!TtdNativeHudVisibility::HasCompanyPresentation(Snap.NativeGameMode, Snap.bCompanyValid)) return -1;
+    if (PC->bHasSelectedNativeDepot && PC->SelectedNativeDepotVehicleType <= 3)
+        return static_cast<int32>(PC->SelectedNativeDepotVehicleType);
+    switch (PC->GetToolMode())
+    {
+        case ETtdToolMode::BuyTrain: return 0;
+        case ETtdToolMode::BuyRoadVehicle: return 1;
+        case ETtdToolMode::BuyShip: return 2;
+        case ETtdToolMode::BuyAircraft: return 3;
+        default: return -1;
+    }
+}
+
+TSharedRef<SWidget> STtdHudWidget::BuildNativeQuickAccessBar()
+{
+    const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("GenericWhiteBox");
+    auto MakeCategoryBtn = [this](const TCHAR* Label, const TCHAR* Tip, int32 CategoryIndex, bool bPreferTram = false)
+    {
+        return SNew(SButton)
+            .ToolTipText(FText::FromString(Tip))
+            .ButtonColorAndOpacity_Lambda([this, CategoryIndex]()
+            {
+                const auto* PC = OwnerController.Get();
+                return GetToggleColor(PC && PC->bShowNativeConstructionWindow && NativeConstructionCategory == CategoryIndex);
+            })
+            .OnClicked_Lambda([this, CategoryIndex, bPreferTram]() -> FReply
+            {
+                ATtdPlayerController* PC = OwnerController.Get();
+                if (PC && PC->bShowNativeConstructionWindow && NativeConstructionCategory == CategoryIndex)
+                {
+                    PC->bShowNativeConstructionWindow = false;
+                }
+                else
+                {
+                    OpenNativeConstructionCategory(CategoryIndex, bPreferTram);
+                }
+                return FReply::Handled();
+            })
+            [ SNew(STextBlock).Text(FText::FromString(Label)) ];
+    };
+
+    auto MakeFleetBtn = [this](const TCHAR* Label, const TCHAR* Tip, uint8 VehicleType)
+    {
+        return SNew(SButton)
+            .Visibility(this, &STtdHudWidget::GetNativeCompanyHudVisibility)
+            .ToolTipText(FText::FromString(Tip))
+            .ButtonColorAndOpacity_Lambda([this, VehicleType]()
+            {
+                const auto* PC = OwnerController.Get();
+                const bool bActive = PC && (
+                    (VehicleType == 0 && PC->bShowTrainListWindow) ||
+                    (VehicleType == 1 && PC->bShowRoadVehListWindow) ||
+                    (VehicleType == 2 && bShowNativeShipListWindow) ||
+                    (VehicleType == 3 && PC->bShowAircraftListWindow));
+                return GetToggleColor(bActive);
+            })
+            .OnClicked_Lambda([this, VehicleType]() -> FReply
+            {
+                OpenNativeFleetPanel(VehicleType);
+                return FReply::Handled();
+            })
+            [ SNew(STextBlock).Text(FText::FromString(Label)) ];
+    };
+
+    return SNew(SBorder)
+        .Visibility(this, &STtdHudWidget::GetNativeHudVisibility)
+        .BorderImage(WhiteBrush)
+        .BorderBackgroundColor(FLinearColor(0.035f, 0.055f, 0.075f, 0.94f))
+        .Padding(FMargin(6.0f, 4.0f))
+        [
+            SNew(SWrapBox)
+            .UseAllottedSize(true)
+            + SWrapBox::Slot().Padding(2.0f)
+            [ MakeCategoryBtn(TEXT("Rail"), TEXT("Open Rail construction tools (tracks, signals, stations, depots, buy trains)"), 0) ]
+            + SWrapBox::Slot().Padding(2.0f)
+            [ MakeCategoryBtn(TEXT("Road"), TEXT("Open Road construction tools (roads, bus/truck stops, depots, buy road vehicles)"), 1, false) ]
+            + SWrapBox::Slot().Padding(2.0f)
+            [ MakeCategoryBtn(TEXT("Tram"), TEXT("Open Tram construction tools (tram tracks, stops, depots, buy trams)"), 2, true) ]
+            + SWrapBox::Slot().Padding(2.0f)
+            [ MakeCategoryBtn(TEXT("Ship"), TEXT("Open Ship & Waterway construction tools (docks, ship depots, canals, buy ships)"), 3) ]
+            + SWrapBox::Slot().Padding(2.0f)
+            [ MakeCategoryBtn(TEXT("Air"), TEXT("Open Airport & Aircraft tools (airports/hangars, buy aircraft)"), 4) ]
+            + SWrapBox::Slot().Padding(2.0f)
+            [ MakeCategoryBtn(TEXT("Terrain"), TEXT("Open Terrain & Landscape tools (raise, lower, level, demolish, signs)"), 5) ]
+            + SWrapBox::Slot().Padding(2.0f)
+            [
+                SNew(SButton)
+                .ToolTipText(FText::FromString(TEXT("Demolish tiles or structures (drag area; Shift quotes cost)")))
+                .ButtonColorAndOpacity(this, &STtdHudWidget::GetToolButtonColor, static_cast<uint8>(ETtdToolMode::Dynamite))
+                .OnClicked_Lambda([this]() -> FReply
+                {
+                    if (ATtdPlayerController* PC = OwnerController.Get()) PC->SetToolMode(ETtdToolMode::Dynamite);
+                    return FReply::Handled();
+                })
+                [ SNew(STextBlock).Text(FText::FromString(TEXT("Demolish"))) ]
+            ]
+            + SWrapBox::Slot().Padding(2.0f)
+            [
+                SNew(SButton)
+                .Visibility_Lambda([this]()
+                {
+                    const auto* PC = OwnerController.Get();
+                    return PC && (PC->GetToolMode() != ETtdToolMode::Inspect || PC->bHasSelectedNativeDepot)
+                        ? EVisibility::Visible : EVisibility::Collapsed;
+                })
+                .ToolTipText(FText::FromString(TEXT("Cancel active tool and return to Inspect mode (Esc or Right-Click)")))
+                .ButtonColorAndOpacity(FLinearColor(0.65f, 0.22f, 0.22f, 1.0f))
+                .OnClicked_Lambda([this]() -> FReply
+                {
+                    if (ATtdPlayerController* PC = OwnerController.Get())
+                    {
+                        PC->ClearSelectedNativeDepot();
+                        PC->SetToolMode(ETtdToolMode::Inspect);
+                    }
+                    return FReply::Handled();
+                })
+                [ SNew(STextBlock).Text(FText::FromString(TEXT("Cancel (Esc)"))) ]
+            ]
+            + SWrapBox::Slot().Padding(6.0f, 2.0f, 2.0f, 2.0f)
+            [ MakeFleetBtn(TEXT("Trains"), TEXT("Open Train fleet, orders, refit, and start/stop controls"), 0) ]
+            + SWrapBox::Slot().Padding(2.0f)
+            [ MakeFleetBtn(TEXT("Road/Tram Fleet"), TEXT("Open Road & Tram fleet, orders, refit, and start/stop controls"), 1) ]
+            + SWrapBox::Slot().Padding(2.0f)
+            [ MakeFleetBtn(TEXT("Ships"), TEXT("Open Ship fleet, orders, refit, and start/stop controls"), 2) ]
+            + SWrapBox::Slot().Padding(2.0f)
+            [ MakeFleetBtn(TEXT("Aircraft"), TEXT("Open Aircraft fleet, orders, refit, and start/stop controls"), 3) ]
+            + SWrapBox::Slot().Padding(2.0f)
+            [
+                SNew(SButton)
+                .Visibility(this, &STtdHudWidget::GetNativeCompanyHudVisibility)
+                .ToolTipText(FText::FromString(TEXT("Manage vehicle groups and autoreplace")))
+                .ButtonColorAndOpacity_Lambda([this]() { const auto* PC = OwnerController.Get(); return GetToggleColor(PC && PC->bShowNativeGroupWindow); })
+                .OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowNativeGroupWindow = !PC->bShowNativeGroupWindow; return FReply::Handled(); })
+                [ SNew(STextBlock).Text(FText::FromString(TEXT("Groups"))) ]
+            ]
+        ];
+}
+
+TSharedRef<SWidget> STtdHudWidget::BuildNativeDepotInspectionPanel()
+{
+    const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("GenericWhiteBox");
+
+    auto CollectCompatibleEngines = [this](int32 VehicleType, TArray<const Ttd3dBridge::EngineRecord*>& OutEngines)
+    {
+        OutEngines.Reset();
+        const auto* PC = OwnerController.Get();
+        const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+        if (!PC || !WA || VehicleType < 0 || VehicleType > 3) return;
+        const auto& Snap = WA->GetNativeOpenTTDSnapshot();
+        const TArray<Ttd3dBridge::EngineRecord>& Source =
+            VehicleType == 0 ? Snap.TrainEngines :
+            VehicleType == 1 ? Snap.RoadEngines :
+            VehicleType == 2 ? Snap.ShipEngines : Snap.AircraftEngines;
+        const bool bDepotSelected = PC->bHasSelectedNativeDepot && PC->SelectedNativeDepotVehicleType == static_cast<uint8>(VehicleType);
+        const bool bDepotTram = bDepotSelected && IsSelectedNativeDepotTram();
+        for (const auto& Engine : Source)
+        {
+            if (ttd3d::presentation::IsEngineCompatibleWithDepot(
+                Engine,
+                static_cast<uint8>(VehicleType),
+                bDepotSelected,
+                bDepotTram,
+                Snap.RoadTypes.GetData(),
+                static_cast<size_t>(Snap.RoadTypes.Num()),
+                NativeTrainEngineSubFilter))
+            {
+                OutEngines.Add(&Engine);
+            }
+        }
+    };
+
+    auto CollectDepotVehicles = [this](int32 VehicleType, TArray<const Ttd3dBridge::VehicleRecord*>& OutVehicles)
+    {
+        OutVehicles.Reset();
+        const auto* PC = OwnerController.Get();
+        const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+        if (!PC || !WA || !PC->bHasSelectedNativeDepot || VehicleType < 0 || VehicleType > 3) return;
+        const auto& Snap = WA->GetNativeOpenTTDSnapshot();
+        for (const auto& Veh : Snap.Vehicles)
+        {
+            const auto* Detail = Snap.VehicleDetails.FindByPredicate([&Veh](const auto& D) { return D.id == Veh.id; });
+            if (ttd3d::presentation::IsVehicleInSelectedDepot(
+                Veh,
+                Detail,
+                static_cast<uint8>(VehicleType),
+                PC->SelectedNativeDepotTile.x,
+                PC->SelectedNativeDepotTile.y,
+                Snap.LocalCompany,
+                Snap.bCompanyValid))
+            {
+                OutVehicles.Add(&Veh);
+            }
+        }
+    };
+
+    TSharedRef<SVerticalBox> DepotVehicleRows = SNew(SVerticalBox);
+    for (int32 Row = 0; Row < 16; ++Row)
+    {
+        DepotVehicleRows->AddSlot().AutoHeight().Padding(0.0f, 1.0f)
+        [
+            SNew(SHorizontalBox)
+            .Visibility_Lambda([this, Row, CollectDepotVehicles]()
+            {
+                const int32 VType = GetActiveNativeDepotVehicleType();
+                TArray<const Ttd3dBridge::VehicleRecord*> Vehicles;
+                CollectDepotVehicles(VType, Vehicles);
+                return Vehicles.IsValidIndex(Row) ? EVisibility::Visible : EVisibility::Collapsed;
+            })
+            + SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center).Padding(2.0f)
+            [
+                SNew(STextBlock).AutoWrapText(true).Text_Lambda([this, Row, CollectDepotVehicles]()
+                {
+                    const int32 VType = GetActiveNativeDepotVehicleType();
+                    const auto* PC = OwnerController.Get();
+                    const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                    TArray<const Ttd3dBridge::VehicleRecord*> Vehicles;
+                    CollectDepotVehicles(VType, Vehicles);
+                    if (!WA || !Vehicles.IsValidIndex(Row)) return FText::GetEmpty();
+                    const auto* V = Vehicles[Row];
+                    const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([V](const auto& X) { return X.id == V->id; });
+                    const uint16 OrderCount = D ? D->manual_order_count : 0;
+                    const TCHAR* Kind = VType == 0 ? ((V->role_flags & 0x08) ? TEXT("Wagon") : TEXT("Train")) : VType == 1 ? TEXT("Road/Tram") : VType == 2 ? TEXT("Ship") : TEXT("Aircraft");
+                    return FText::FromString(FString::Printf(TEXT("%s #%u (%u orders)"), Kind, V->id, OrderCount));
+                })
+            ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
+            [
+                SNew(SButton)
+                .ToolTipText(FText::FromString(TEXT("Select this vehicle, open its fleet/refit panel, and locate it")))
+                .OnClicked_Lambda([this, Row, CollectDepotVehicles]() -> FReply
+                {
+                    auto* PC = OwnerController.Get();
+                    const int32 VType = GetActiveNativeDepotVehicleType();
+                    TArray<const Ttd3dBridge::VehicleRecord*> Vehicles;
+                    CollectDepotVehicles(VType, Vehicles);
+                    if (PC && Vehicles.IsValidIndex(Row))
+                    {
+                        const auto* V = Vehicles[Row];
+                        PC->OpenNativeVehicleDetails(V->id, static_cast<uint8>(VType), V->owner);
+                        PC->SelectedNativeOrderIndex = 0;
+                        OpenNativeFleetPanel(static_cast<uint8>(VType));
+                        PC->JumpCameraToTile({static_cast<int32>(V->x / Ttd3dBridge::WORLD_UNITS_PER_TILE), static_cast<int32>(V->y / Ttd3dBridge::WORLD_UNITS_PER_TILE), 0});
+                    }
+                    return FReply::Handled();
+                })
+                [ SNew(STextBlock).Text(FText::FromString(TEXT("Select / Refit"))) ]
+            ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
+            [
+                SNew(SButton)
+                .ToolTipText(FText::FromString(TEXT("Select this vehicle and click 2+ stations/stops on the map to add orders")))
+                .OnClicked_Lambda([this, Row, CollectDepotVehicles]() -> FReply
+                {
+                    auto* PC = OwnerController.Get();
+                    const int32 VType = GetActiveNativeDepotVehicleType();
+                    TArray<const Ttd3dBridge::VehicleRecord*> Vehicles;
+                    CollectDepotVehicles(VType, Vehicles);
+                    if (PC && Vehicles.IsValidIndex(Row))
+                    {
+                        const auto* V = Vehicles[Row];
+                        PC->OpenNativeVehicleDetails(V->id, static_cast<uint8>(VType), V->owner);
+                        PC->SelectedNativeOrderIndex = 0;
+                        PC->SetToolMode(VType == 1 ? ETtdToolMode::PickRoadOrder : ETtdToolMode::PickOrderStation);
+                    }
+                    return FReply::Handled();
+                })
+                [ SNew(STextBlock).Text(FText::FromString(TEXT("Add Stops"))) ]
+            ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
+            [
+                SNew(SButton)
+                .ToolTipText(FText::FromString(TEXT("Start or stop this vehicle")))
+                .OnClicked_Lambda([this, Row, CollectDepotVehicles]() -> FReply
+                {
+                    auto* PC = OwnerController.Get();
+                    auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                    const int32 VType = GetActiveNativeDepotVehicleType();
+                    TArray<const Ttd3dBridge::VehicleRecord*> Vehicles;
+                    CollectDepotVehicles(VType, Vehicles);
+                    if (PC && WA && Vehicles.IsValidIndex(Row))
+                    {
+                        WA->RequestNativeVehicleStartStop(Vehicles[Row]->id);
+                    }
+                    return FReply::Handled();
+                })
+                [ SNew(STextBlock).Text(FText::FromString(TEXT("Start"))) ]
+            ]
+        ];
+    }
+
+    TSharedRef<SVerticalBox> EngineRows = SNew(SVerticalBox);
+    for (int32 RowIndex = 0; RowIndex < 64; ++RowIndex)
+    {
+        EngineRows->AddSlot().AutoHeight().Padding(0.0f, 1.0f)
+        [
+            SNew(SButton)
+            .Visibility_Lambda([this, RowIndex, CollectCompatibleEngines]()
+            {
+                const int32 VType = GetActiveNativeDepotVehicleType();
+                if (VType < 0) return EVisibility::Collapsed;
+                TArray<const Ttd3dBridge::EngineRecord*> Engines;
+                CollectCompatibleEngines(VType, Engines);
+                const int32 Page = VType == 0 ? NativeTrainEnginePage : VType == 1 ? NativeRoadEnginePage : VType == 2 ? NativeShipEnginePage : NativeAircraftEnginePage;
+                return Engines.IsValidIndex(Page * 64 + RowIndex) ? EVisibility::Visible : EVisibility::Collapsed;
+            })
+            .HAlign(HAlign_Left)
+            .OnClicked_Lambda([this, RowIndex, CollectCompatibleEngines]() -> FReply
+            {
+                auto* PC = OwnerController.Get();
+                auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                const int32 VType = GetActiveNativeDepotVehicleType();
+                if (!PC || !WA || VType < 0) return FReply::Handled();
+                TArray<const Ttd3dBridge::EngineRecord*> Engines;
+                CollectCompatibleEngines(VType, Engines);
+                const int32 Page = VType == 0 ? NativeTrainEnginePage : VType == 1 ? NativeRoadEnginePage : VType == 2 ? NativeShipEnginePage : NativeAircraftEnginePage;
+                if (!Engines.IsValidIndex(Page * 64 + RowIndex)) return FReply::Handled();
+
+                const uint16 EngineId = Engines[Page * 64 + RowIndex]->id;
+                const bool bWasDepotSelected = PC->bHasSelectedNativeDepot && PC->SelectedNativeDepotVehicleType == static_cast<uint8>(VType);
+                const ttd3d::sim::TileCoord DepotTile = PC->SelectedNativeDepotTile;
+
+                if (VType == 0) PC->SelectedNativeTrainEngineId = EngineId;
+                else if (VType == 1) PC->SelectedNativeRoadEngineId = EngineId;
+                else if (VType == 2) PC->SelectedNativeShipEngineId = EngineId;
+                else PC->SelectedNativeAircraftEngineId = EngineId;
+
+                if (bWasDepotSelected)
+                {
+                    const auto& Snap = WA->GetNativeOpenTTDSnapshot();
+                    const auto* Tile = Snap.Tiles.FindByPredicate([DepotTile](const Ttd3dBridge::TileRecord& Record)
+                    {
+                        return Record.x == DepotTile.x && Record.y == DepotTile.y;
+                    });
+                    const bool bMatchesDepot = Tile && ttd3d::presentation::IsTileMatchingSelectedDepot(*Tile, static_cast<uint8>(VType));
+                    if (bMatchesDepot && Snap.bCompanyValid && Tile->owner == Snap.LocalCompany)
+                    {
+                        if (VType == 0) WA->RequestNativeBuyTrain(DepotTile, EngineId);
+                        else if (VType == 1) WA->RequestNativeBuyRoadVehicle(DepotTile, EngineId);
+                        else if (VType == 2) WA->RequestNativeBuyShip(DepotTile, EngineId);
+                        else WA->RequestNativeBuyAircraft(DepotTile, EngineId);
+                        // Keep depot selected so the player can buy wagons or additional vehicles, then select/order/start them.
+                    }
+                    else
+                    {
+                        WA->SetToast(TEXT("The selected depot is no longer available. Select your depot again."));
+                        PC->ClearSelectedNativeDepot();
+                    }
+                }
+                else
+                {
+                    const ETtdToolMode BuyMode =
+                        VType == 0 ? ETtdToolMode::BuyTrain :
+                        VType == 1 ? ETtdToolMode::BuyRoadVehicle :
+                        VType == 2 ? ETtdToolMode::BuyShip : ETtdToolMode::BuyAircraft;
+                    PC->SetToolMode(BuyMode);
+                }
+                return FReply::Handled();
+            })
+            [
+                SNew(STextBlock).AutoWrapText(true).Text_Lambda([this, RowIndex, CollectCompatibleEngines]()
+                {
+                    const auto* PC = OwnerController.Get();
+                    const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                    const int32 VType = GetActiveNativeDepotVehicleType();
+                    if (!PC || !WA || VType < 0) return FText::GetEmpty();
+                    TArray<const Ttd3dBridge::EngineRecord*> Engines;
+                    CollectCompatibleEngines(VType, Engines);
+                    const int32 Page = VType == 0 ? NativeTrainEnginePage : VType == 1 ? NativeRoadEnginePage : VType == 2 ? NativeShipEnginePage : NativeAircraftEnginePage;
+                    if (!Engines.IsValidIndex(Page * 64 + RowIndex)) return FText::GetEmpty();
+                    const auto& E = *Engines[Page * 64 + RowIndex];
+                    const auto& Snap = WA->GetNativeOpenTTDSnapshot();
+                    const int32 NameLength = static_cast<int32>(std::strlen(E.name));
+                    FUTF8ToTCHAR Name(E.name, NameLength);
+                    const bool bIsTram = VType == 1 && ttd3d::presentation::IsRoadTypeTram(Snap.RoadTypes.GetData(), static_cast<size_t>(Snap.RoadTypes.Num()), E.reserved[1]);
+                    const TCHAR* Kind =
+                        VType == 0 ? ((E.flags & 0x01) ? TEXT("Wagon") : TEXT("Engine")) :
+                        VType == 1 ? (bIsTram ? TEXT("Tram") : TEXT("Road")) :
+                        VType == 2 ? TEXT("Ship") : TEXT("Aircraft");
+                    const int32 SelectedEngineId =
+                        VType == 0 ? PC->SelectedNativeTrainEngineId :
+                        VType == 1 ? PC->SelectedNativeRoadEngineId :
+                        VType == 2 ? PC->SelectedNativeShipEngineId : PC->SelectedNativeAircraftEngineId;
+                    const bool bSelected = SelectedEngineId == E.id;
+                    return FText::FromString(FString::Printf(TEXT("%s[%s] %s | %u km/h | %u cap | $%lld"),
+                        bSelected ? TEXT("* ") : TEXT(""), Kind, *FString(Name.Length(), Name.Get()),
+                        E.max_speed, E.capacity, static_cast<long long>(E.purchase_cost)));
+                })
+            ]
+        ];
+    }
+
+    return SNew(SBorder)
+        .Visibility_Lambda([this]() { return GetActiveNativeDepotVehicleType() >= 0 ? EVisibility::Visible : EVisibility::Collapsed; })
+        .BorderImage(WhiteBrush)
+        .BorderBackgroundColor(FLinearColor(0.06f, 0.10f, 0.16f, 0.96f))
+        .Padding(FMargin(8.0f, 6.0f))
+        [
+            SNew(SVerticalBox)
+            + SVerticalBox::Slot().AutoHeight()
+            [
+                SNew(SHorizontalBox)
+                + SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
+                [
+                    SNew(STextBlock).AutoWrapText(true).Text_Lambda([this]()
+                    {
+                        const auto* PC = OwnerController.Get();
+                        const int32 VType = GetActiveNativeDepotVehicleType();
+                        if (!PC || VType < 0) return FText::GetEmpty();
+                        const FString KindLabel = UTF8_TO_TCHAR(ttd3d::presentation::FormatDepotKindLabel(static_cast<uint8>(VType), IsSelectedNativeDepotTram()));
+                        if (PC->bHasSelectedNativeDepot && PC->SelectedNativeDepotVehicleType == static_cast<uint8>(VType))
+                        {
+                            return FText::FromString(FString::Printf(TEXT("%s (%d, %d)"), *KindLabel, PC->SelectedNativeDepotTile.x, PC->SelectedNativeDepotTile.y));
+                        }
+                        return FText::FromString(FString::Printf(TEXT("Buy Vehicle — %s"), *KindLabel));
+                    })
+                ]
+                + SHorizontalBox::Slot().AutoWidth().Padding(2.0f, 0.0f)
+                [
+                    SNew(SButton)
+                    .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->bHasSelectedNativeDepot ? EVisibility::Visible : EVisibility::Collapsed; })
+                    .ToolTipText(FText::FromString(TEXT("Center camera on the inspected depot")))
+                    .OnClicked_Lambda([this]() -> FReply
+                    {
+                        if (auto* PC = OwnerController.Get(); PC && PC->bHasSelectedNativeDepot)
+                            PC->JumpCameraToTile(PC->SelectedNativeDepotTile);
+                        return FReply::Handled();
+                    })
+                    [ SNew(STextBlock).Text(FText::FromString(TEXT("Locate"))) ]
+                ]
+                + SHorizontalBox::Slot().AutoWidth().Padding(2.0f, 0.0f)
+                [
+                    SNew(SButton)
+                    .ToolTipText(FText::FromString(TEXT("Open the full fleet window for refit, orders, and timetables")))
+                    .OnClicked_Lambda([this]() -> FReply
+                    {
+                        const int32 VType = GetActiveNativeDepotVehicleType();
+                        if (VType >= 0) OpenNativeFleetPanel(static_cast<uint8>(VType));
+                        return FReply::Handled();
+                    })
+                    [ SNew(STextBlock).Text(FText::FromString(TEXT("Fleet"))) ]
+                ]
+                + SHorizontalBox::Slot().AutoWidth().Padding(2.0f, 0.0f)
+                [
+                    SNew(SButton)
+                    .ToolTipText(FText::FromString(TEXT("Close depot panel and return to Inspect mode")))
+                    .OnClicked_Lambda([this]() -> FReply
+                    {
+                        if (auto* PC = OwnerController.Get())
+                        {
+                            PC->ClearSelectedNativeDepot();
+                            PC->SetToolMode(ETtdToolMode::Inspect);
+                        }
+                        return FReply::Handled();
+                    })
+                    [ SNew(STextBlock).Text(FText::FromString(TEXT("×"))) ]
+                ]
+            ]
+            + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+            [
+                SNew(STextBlock).AutoWrapText(true).Text_Lambda([this, CollectCompatibleEngines]()
+                {
+                    const auto* PC = OwnerController.Get();
+                    const int32 VType = GetActiveNativeDepotVehicleType();
+                    if (!PC || VType < 0) return FText::GetEmpty();
+                    TArray<const Ttd3dBridge::EngineRecord*> Engines;
+                    CollectCompatibleEngines(VType, Engines);
+                    if (PC->bHasSelectedNativeDepot && PC->SelectedNativeDepotVehicleType == static_cast<uint8>(VType))
+                    {
+                        return FText::FromString(FString::Printf(
+                            TEXT("%d compatible vehicles. Click one to buy directly into this depot."),
+                            Engines.Num()));
+                    }
+                    return FText::FromString(FString::Printf(
+                        TEXT("%d available. Select a vehicle below, then click your depot on the map (or click a depot first)."),
+                        Engines.Num()));
+                })
+            ]
+            + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+            [
+                SNew(SVerticalBox)
+                .Visibility_Lambda([this]()
+                {
+                    const auto* PC = OwnerController.Get();
+                    return PC && PC->bHasSelectedNativeDepot ? EVisibility::Visible : EVisibility::Collapsed;
+                })
+                + SVerticalBox::Slot().AutoHeight()
+                [
+                    SNew(STextBlock).Text_Lambda([this, CollectDepotVehicles]()
+                    {
+                        const int32 VType = GetActiveNativeDepotVehicleType();
+                        TArray<const Ttd3dBridge::VehicleRecord*> Vehicles;
+                        CollectDepotVehicles(VType, Vehicles);
+                        return FText::FromString(Vehicles.IsEmpty()
+                            ? TEXT("Vehicles in this depot: none yet (buy below)")
+                            : FString::Printf(TEXT("Vehicles in this depot (%d):"), Vehicles.Num()));
+                    })
+                ]
+                + SVerticalBox::Slot().AutoHeight()
+                [
+                    SNew(SBox)
+                    .MaxDesiredHeight_Lambda([this]() { return ttd3d::presentation::ComputeNativeHudLayout(CachedViewportSize.X, CachedViewportSize.Y).depot_vehicles_max_height; })
+                    [ SNew(SScrollBox) + SScrollBox::Slot()[ DepotVehicleRows ] ]
+                ]
+            ]
+            + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+            [
+                SNew(SHorizontalBox)
+                .Visibility_Lambda([this]() { return GetActiveNativeDepotVehicleType() == 0 ? EVisibility::Visible : EVisibility::Collapsed; })
+                + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
+                [ SNew(SButton).ButtonColorAndOpacity_Lambda([this]() { return GetToggleColor(NativeTrainEngineSubFilter == 0); }).OnClicked_Lambda([this]() -> FReply { NativeTrainEngineSubFilter = 0; NativeTrainEnginePage = 0; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("All"))) ] ]
+                + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
+                [ SNew(SButton).ButtonColorAndOpacity_Lambda([this]() { return GetToggleColor(NativeTrainEngineSubFilter == 1); }).OnClicked_Lambda([this]() -> FReply { NativeTrainEngineSubFilter = 1; NativeTrainEnginePage = 0; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Engines"))) ] ]
+                + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
+                [ SNew(SButton).ButtonColorAndOpacity_Lambda([this]() { return GetToggleColor(NativeTrainEngineSubFilter == 2); }).OnClicked_Lambda([this]() -> FReply { NativeTrainEngineSubFilter = 2; NativeTrainEnginePage = 0; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Wagons"))) ] ]
+            ]
+            + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+            [
+                SNew(SHorizontalBox)
+                + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+                [
+                    SNew(SButton)
+                    .IsEnabled_Lambda([this]()
+                    {
+                        const int32 VType = GetActiveNativeDepotVehicleType();
+                        const int32 Page = VType == 0 ? NativeTrainEnginePage : VType == 1 ? NativeRoadEnginePage : VType == 2 ? NativeShipEnginePage : NativeAircraftEnginePage;
+                        return Page > 0;
+                    })
+                    .OnClicked_Lambda([this]() -> FReply
+                    {
+                        const int32 VType = GetActiveNativeDepotVehicleType();
+                        if (VType == 0) NativeTrainEnginePage = FMath::Max(0, NativeTrainEnginePage - 1);
+                        else if (VType == 1) NativeRoadEnginePage = FMath::Max(0, NativeRoadEnginePage - 1);
+                        else if (VType == 2) NativeShipEnginePage = FMath::Max(0, NativeShipEnginePage - 1);
+                        else if (VType == 3) NativeAircraftEnginePage = FMath::Max(0, NativeAircraftEnginePage - 1);
+                        return FReply::Handled();
+                    })
+                    [ SNew(STextBlock).Text(FText::FromString(TEXT("Previous"))) ]
+                ]
+                + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+                [
+                    SNew(SButton)
+                    .IsEnabled_Lambda([this, CollectCompatibleEngines]()
+                    {
+                        const int32 VType = GetActiveNativeDepotVehicleType();
+                        TArray<const Ttd3dBridge::EngineRecord*> Engines;
+                        CollectCompatibleEngines(VType, Engines);
+                        const int32 Page = VType == 0 ? NativeTrainEnginePage : VType == 1 ? NativeRoadEnginePage : VType == 2 ? NativeShipEnginePage : NativeAircraftEnginePage;
+                        return (Page + 1) * 64 < Engines.Num();
+                    })
+                    .OnClicked_Lambda([this]() -> FReply
+                    {
+                        const int32 VType = GetActiveNativeDepotVehicleType();
+                        if (VType == 0) ++NativeTrainEnginePage;
+                        else if (VType == 1) ++NativeRoadEnginePage;
+                        else if (VType == 2) ++NativeShipEnginePage;
+                        else if (VType == 3) ++NativeAircraftEnginePage;
+                        return FReply::Handled();
+                    })
+                    [ SNew(STextBlock).Text(FText::FromString(TEXT("Next"))) ]
+                ]
+            ]
+            + SVerticalBox::Slot().AutoHeight()
+            [
+                SNew(SBox)
+                .MaxDesiredHeight_Lambda([this]() { return ttd3d::presentation::ComputeNativeHudLayout(CachedViewportSize.X, CachedViewportSize.Y).depot_engines_max_height; })
+                [ SNew(SScrollBox) + SScrollBox::Slot()[ EngineRows ] ]
+            ]
+            + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+            [
+                SNew(STextBlock)
+                .AutoWrapText(true)
+                .ColorAndOpacity(FLinearColor(1.0f, 0.88f, 0.55f))
+                .Visibility_Lambda([this]()
+                {
+                    const auto* PC = OwnerController.Get();
+                    const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                    return WA && !WA->GetLastToastMessage().IsEmpty() ? EVisibility::Visible : EVisibility::Collapsed;
+                })
+                .Text_Lambda([this]()
+                {
+                    const auto* PC = OwnerController.Get();
+                    const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                    return WA ? FText::FromString(WA->GetLastToastMessage()) : FText::GetEmpty();
+                })
+            ]
+        ];
+}
+
 TSharedRef<SWidget> STtdHudWidget::BuildNativeConstructionPalette()
 {
-    TArray<TSharedRef<SVerticalBox>, TInlineAllocator<4>> Categories;
-    for (int32 Index = 0; Index < 4; ++Index) Categories.Add(SNew(SVerticalBox));
-    auto AddTool = [this](TSharedRef<SVerticalBox>& Tools, const TCHAR* Label, ETtdToolMode Mode, bool bEditorOnly = false)
+    TArray<TSharedRef<SVerticalBox>, TInlineAllocator<6>> Categories;
+    for (int32 Index = 0; Index < 6; ++Index) Categories.Add(SNew(SVerticalBox));
+    auto AddTool = [this](TSharedRef<SVerticalBox>& Tools, const TCHAR* Label, ETtdToolMode Mode, const TCHAR* Tip = TEXT(""), bool bEditorOnly = false)
     {
         Tools->AddSlot().AutoHeight().Padding(1.0f)
         [
             SNew(SButton)
+            .ToolTipText(FText::FromString(Tip[0] != TEXT('\0') ? Tip : Label))
             .Visibility_Lambda([this, Mode, bEditorOnly]()
             {
                 const auto* PC = OwnerController.Get();
@@ -4920,63 +5451,97 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeConstructionPalette()
             .ButtonColorAndOpacity(this, &STtdHudWidget::GetToolButtonColor, static_cast<uint8>(Mode))
             .OnClicked_Lambda([this, Mode]() -> FReply
             {
-                if (ATtdPlayerController* PC = OwnerController.Get()) PC->SetToolMode(Mode);
+                if (ATtdPlayerController* PC = OwnerController.Get())
+                {
+                    if (Mode == ETtdToolMode::BuyTrain || Mode == ETtdToolMode::BuyRoadVehicle ||
+                        Mode == ETtdToolMode::BuyShip || Mode == ETtdToolMode::BuyAircraft)
+                    {
+                        PC->ClearSelectedNativeDepot();
+                    }
+                    PC->SetToolMode(Mode);
+                }
                 return FReply::Handled();
             })
-            [ SNew(STextBlock).Text(FText::FromString(Label)) ]
+            [ SNew(STextBlock).AutoWrapText(true).Text(FText::FromString(Label)) ]
         ];
     };
 
+    // Category 0: Rail
     {
         auto& Tools = Categories[0];
+        Tools->AddSlot().AutoHeight().Padding(0.0f, 2.0f) [ BuildNativeRailTypePicker() ];
+        AddTool(Tools, TEXT("Place rail depot"), ETtdToolMode::Depot, TEXT("Place a train depot; rotate entrance with Shift+X or Rotate button"));
+        AddTool(Tools, TEXT("Buy train / wagon"), ETtdToolMode::BuyTrain, TEXT("Choose a locomotive or wagon, then click your rail depot (or inspect a depot first)"));
+        AddTool(Tools, TEXT("Autorail (drag)"), ETtdToolMode::AutoRail, TEXT("Drag to build straight or diagonal rail tracks automatically; hold Shift to quote"));
         AddTool(Tools, TEXT("Rail: X / North-South"), ETtdToolMode::RailNS);
         AddTool(Tools, TEXT("Rail: Y / East-West"), ETtdToolMode::RailEW);
         AddTool(Tools, TEXT("Rail: Upper diagonal"), ETtdToolMode::RailNE);
         AddTool(Tools, TEXT("Rail: Lower diagonal"), ETtdToolMode::RailNW);
         AddTool(Tools, TEXT("Rail: Left curve"), ETtdToolMode::RailLeft);
         AddTool(Tools, TEXT("Rail: Right curve"), ETtdToolMode::RailRight);
-        AddTool(Tools, TEXT("Convert rail type (drag; Ctrl diagonal)"), ETtdToolMode::ConvertRail);
-        AddTool(Tools, TEXT("Autorail (drag)"), ETtdToolMode::AutoRail);
-        AddTool(Tools, TEXT("Rail waypoint (parallel track drag; Shift quotes)"), ETtdToolMode::Waypoint);
-        AddTool(Tools, TEXT("Rail station (drag)"), ETtdToolMode::Station);
-        AddTool(Tools, TEXT("Signal / cycle type"), ETtdToolMode::Signal);
-        AddTool(Tools, TEXT("Rail depot"), ETtdToolMode::Depot);
+        AddTool(Tools, TEXT("Rail station (drag)"), ETtdToolMode::Station, TEXT("Drag to place a rail station; Shift+X rotates platform axis; Shift quotes"));
+        AddTool(Tools, TEXT("Signal / cycle type"), ETtdToolMode::Signal, TEXT("Place or cycle rail signals along tracks; R toggles remove"));
+        AddTool(Tools, TEXT("Rail waypoint (drag)"), ETtdToolMode::Waypoint, TEXT("Drag across parallel straight rail tiles to place a waypoint; Shift quotes"));
         AddTool(Tools, TEXT("Rail tunnel"), ETtdToolMode::TunnelRail);
         AddTool(Tools, TEXT("Rail bridge (drag banks)"), ETtdToolMode::BridgeRail);
-        AddTool(Tools, TEXT("Buy train"), ETtdToolMode::BuyTrain);
+        AddTool(Tools, TEXT("Convert rail type (drag)"), ETtdToolMode::ConvertRail);
     }
+    // Category 1: Road
     {
         auto& Tools = Categories[1];
-        AddTool(Tools, TEXT("Road (drag)"), ETtdToolMode::BuildRoad);
-        AddTool(Tools, TEXT("Convert road type (drag; Ctrl diagonal)"), ETtdToolMode::ConvertRoad);
-        AddTool(Tools, TEXT("Road depot"), ETtdToolMode::RoadDepot);
+        Tools->AddSlot().AutoHeight().Padding(0.0f, 2.0f) [ BuildNativeRoadTypePicker() ];
+        AddTool(Tools, TEXT("Place road depot"), ETtdToolMode::RoadDepot, TEXT("Place a road depot; rotate entrance with Shift+X or Rotate button"));
+        AddTool(Tools, TEXT("Buy road vehicle"), ETtdToolMode::BuyRoadVehicle, TEXT("Choose a bus or truck, then click your road depot (or inspect a depot first)"));
+        AddTool(Tools, TEXT("Road (drag)"), ETtdToolMode::BuildRoad, TEXT("Drag to build road segments; R toggles remove; Shift quotes"));
+        AddTool(Tools, TEXT("Bus stop (bay / drive-through)"), ETtdToolMode::BusStop, TEXT("Place a bus stop; toggle Drive-Through or Rotate facing before clicking"));
+        AddTool(Tools, TEXT("Truck stop (bay / drive-through)"), ETtdToolMode::TruckStop, TEXT("Place a truck loading bay; toggle Drive-Through or Rotate facing before clicking"));
         AddTool(Tools, TEXT("Road tunnel"), ETtdToolMode::TunnelRoad);
         AddTool(Tools, TEXT("Road bridge (drag banks)"), ETtdToolMode::BridgeRoad);
-        AddTool(Tools, TEXT("Bus stop"), ETtdToolMode::BusStop);
-        AddTool(Tools, TEXT("Truck stop"), ETtdToolMode::TruckStop);
-        AddTool(Tools, TEXT("Buy road vehicle"), ETtdToolMode::BuyRoadVehicle);
+        AddTool(Tools, TEXT("Convert road type (drag)"), ETtdToolMode::ConvertRoad);
     }
+    // Category 2: Tram
     {
         auto& Tools = Categories[2];
-        AddTool(Tools, TEXT("Canal (drag; Ctrl diagonal; Editor Ctrl sea; Shift estimate)"), ETtdToolMode::BuildCanal);
-        AddTool(Tools, TEXT("Sea (Editor; drag; Shift estimate)"), ETtdToolMode::BuildSea, true);
-        AddTool(Tools, TEXT("River (Editor; drag; Ctrl diagonal; Shift estimate)"), ETtdToolMode::BuildRiver, true);
-        AddTool(Tools, TEXT("Lock (click sloped tile; Shift estimate)"), ETtdToolMode::BuildLock);
-        AddTool(Tools, TEXT("Dock"), ETtdToolMode::Dock);
-        AddTool(Tools, TEXT("Ship depot"), ETtdToolMode::ShipDepot);
-        AddTool(Tools, TEXT("Buy ship"), ETtdToolMode::BuyShip);
-        AddTool(Tools, TEXT("Airport"), ETtdToolMode::BuildAirport);
-        AddTool(Tools, TEXT("Buy aircraft"), ETtdToolMode::BuyAircraft);
+        Tools->AddSlot().AutoHeight().Padding(0.0f, 2.0f) [ BuildNativeRoadTypePicker() ];
+        AddTool(Tools, TEXT("Place tram depot"), ETtdToolMode::RoadDepot, TEXT("Place a tram depot (ensure a Tram road type is selected above); Shift+X rotates"));
+        AddTool(Tools, TEXT("Buy tram"), ETtdToolMode::BuyRoadVehicle, TEXT("Choose a tram, then click your tram depot (or inspect a tram depot first)"));
+        AddTool(Tools, TEXT("Tramway (drag)"), ETtdToolMode::BuildRoad, TEXT("Drag to build tram tracks; R toggles remove; Shift quotes"));
+        AddTool(Tools, TEXT("Tram passenger stop"), ETtdToolMode::BusStop, TEXT("Place a tram passenger stop (drive-through recommended for trams)"));
+        AddTool(Tools, TEXT("Tram freight stop"), ETtdToolMode::TruckStop, TEXT("Place a tram cargo stop (drive-through recommended for trams)"));
+        AddTool(Tools, TEXT("Tram tunnel"), ETtdToolMode::TunnelRoad);
+        AddTool(Tools, TEXT("Tram bridge (drag banks)"), ETtdToolMode::BridgeRoad);
+        AddTool(Tools, TEXT("Convert tram type (drag)"), ETtdToolMode::ConvertRoad);
     }
+    // Category 3: Ship
     {
         auto& Tools = Categories[3];
+        AddTool(Tools, TEXT("Place ship depot (2-tile)"), ETtdToolMode::ShipDepot, TEXT("Place a 2-tile ship depot on water; Shift+X rotates X/Y axis"));
+        AddTool(Tools, TEXT("Dock (coastal slope)"), ETtdToolMode::Dock, TEXT("Place a dock on a sloped coastal tile adjacent to water"));
+        AddTool(Tools, TEXT("Buy ship"), ETtdToolMode::BuyShip, TEXT("Choose a ship, then click your ship depot (or inspect a ship depot first)"));
+        AddTool(Tools, TEXT("Canal (drag; Ctrl diagonal)"), ETtdToolMode::BuildCanal);
+        AddTool(Tools, TEXT("Lock (sloped tile)"), ETtdToolMode::BuildLock);
+        AddTool(Tools, TEXT("Sea (Editor; drag)"), ETtdToolMode::BuildSea, TEXT(""), true);
+        AddTool(Tools, TEXT("River (Editor; drag)"), ETtdToolMode::BuildRiver, TEXT(""), true);
+    }
+    // Category 4: Air
+    {
+        auto& Tools = Categories[4];
+        Tools->AddSlot().AutoHeight().Padding(0.0f, 2.0f) [ BuildNativeAirportPicker() ];
+        AddTool(Tools, TEXT("Place airport (with hangar)"), ETtdToolMode::BuildAirport, TEXT("Place an airport (includes aircraft hangar); choose type/layout above"));
+        AddTool(Tools, TEXT("Buy aircraft (hangar)"), ETtdToolMode::BuyAircraft, TEXT("Choose an aircraft, then click your airport/hangar (or inspect an airport first)"));
+    }
+    // Category 5: Terrain
+    {
+        auto& Tools = Categories[5];
         AddTool(Tools, TEXT("Raise land"), ETtdToolMode::RaiseLand);
         AddTool(Tools, TEXT("Lower land"), ETtdToolMode::LowerLand);
         AddTool(Tools, TEXT("Level land (drag)"), ETtdToolMode::LevelLand);
+        AddTool(Tools, TEXT("Plant trees (drag)"), ETtdToolMode::PlantTrees);
         AddTool(Tools, TEXT("Demolish (drag)"), ETtdToolMode::Dynamite);
+        AddTool(Tools, TEXT("Buy land (drag)"), ETtdToolMode::BuyLand);
         AddTool(Tools, TEXT("Place sign"), ETtdToolMode::PlaceMapSign);
-        AddTool(Tools, TEXT("Place industry (Editor; G type; L layout)"), ETtdToolMode::BuildIndustry, true);
-        AddTool(Tools, TEXT("Place map object (Editor; O type; V view)"), ETtdToolMode::BuildEditorObject, true);
+        AddTool(Tools, TEXT("Place industry (Editor; G/L)"), ETtdToolMode::BuildIndustry, TEXT(""), true);
+        AddTool(Tools, TEXT("Place map object (Editor; O/V)"), ETtdToolMode::BuildEditorObject, TEXT(""), true);
         Tools->AddSlot().AutoHeight().Padding(1.0f)
         [
             SNew(SButton)
@@ -5085,34 +5650,158 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeConstructionPalette()
         ];
     }
 
-    return SNew(SBorder)
-        .Visibility_Lambda([this]()
-        {
-            const auto* PC = OwnerController.Get();
-            return PC && PC->IsNativeOpenTTDViewportMode() && PC->bShowNativeConstructionWindow
-                ? EVisibility::Visible : EVisibility::Collapsed;
-        })
-        .BorderImage(FCoreStyle::Get().GetBrush("White"))
-        .BorderBackgroundColor(FLinearColor(0.035f, 0.055f, 0.075f, 0.96f))
-        .Padding(FMargin(8.0f))
+    auto MakeTab = [this](const TCHAR* Label, int32 Index, bool bPreferTram = false)
+    {
+        return SNew(SButton)
+            .ButtonColorAndOpacity_Lambda([this, Index]() { return GetToggleColor(NativeConstructionCategory == Index); })
+            .OnClicked_Lambda([this, Index, bPreferTram]() -> FReply
+            {
+                OpenNativeConstructionCategory(Index, bPreferTram);
+                return FReply::Handled();
+            })
+            [ SNew(STextBlock).Text(FText::FromString(Label)) ];
+    };
+
+    return SNew(SBox)
+        .MaxDesiredWidth_Lambda([this]() { return ttd3d::presentation::ComputeNativeHudLayout(CachedViewportSize.X, CachedViewportSize.Y).left_panel_max_width; })
+        .MaxDesiredHeight_Lambda([this]() { return ttd3d::presentation::ComputeNativeHudLayout(CachedViewportSize.X, CachedViewportSize.Y).left_panel_max_height; })
         [
-            SNew(SVerticalBox)
-            + SVerticalBox::Slot().AutoHeight()
+            SNew(SBorder)
+            .Visibility_Lambda([this]()
+            {
+                const auto* PC = OwnerController.Get();
+                return PC && PC->IsNativeOpenTTDViewportMode() && PC->bShowNativeConstructionWindow
+                    ? EVisibility::Visible : EVisibility::Collapsed;
+            })
+            .BorderImage(FCoreStyle::Get().GetBrush("GenericWhiteBox"))
+            .BorderBackgroundColor(FLinearColor(0.035f, 0.055f, 0.075f, 0.96f))
+            .Padding(FMargin(8.0f))
             [
-                SNew(SHorizontalBox)
-                + SHorizontalBox::Slot().FillWidth(1.0f).Padding(1.0f)
-                [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { NativeConstructionCategory = 0; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Rail"))) ] ]
-                + SHorizontalBox::Slot().FillWidth(1.0f).Padding(1.0f)
-                [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { NativeConstructionCategory = 1; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Road"))) ] ]
-                + SHorizontalBox::Slot().FillWidth(1.0f).Padding(1.0f)
-                [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { NativeConstructionCategory = 2; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Water / Air"))) ] ]
-                + SHorizontalBox::Slot().FillWidth(1.0f).Padding(1.0f)
-                [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { NativeConstructionCategory = 3; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Terrain"))) ] ]
-                + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
-                [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowNativeConstructionWindow = false; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("×"))) ] ]
+                SNew(SVerticalBox)
+                + SVerticalBox::Slot().AutoHeight()
+                [
+                    SNew(SHorizontalBox)
+                    + SHorizontalBox::Slot().FillWidth(1.0f)
+                    [
+                        SNew(SWrapBox)
+                        .UseAllottedSize(true)
+                        + SWrapBox::Slot().Padding(1.0f) [ MakeTab(TEXT("Rail"), 0) ]
+                        + SWrapBox::Slot().Padding(1.0f) [ MakeTab(TEXT("Road"), 1, false) ]
+                        + SWrapBox::Slot().Padding(1.0f) [ MakeTab(TEXT("Tram"), 2, true) ]
+                        + SWrapBox::Slot().Padding(1.0f) [ MakeTab(TEXT("Ship"), 3) ]
+                        + SWrapBox::Slot().Padding(1.0f) [ MakeTab(TEXT("Air"), 4) ]
+                        + SWrapBox::Slot().Padding(1.0f) [ MakeTab(TEXT("Terrain"), 5) ]
+                    ]
+                    + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Top).Padding(2.0f, 1.0f)
+                    [ SNew(SButton).ToolTipText(FText::FromString(TEXT("Close construction palette"))).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowNativeConstructionWindow = false; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("×"))) ] ]
+                ]
+                + SVerticalBox::Slot().AutoHeight().Padding(1.0f, 3.0f)
+                [
+                    SNew(STextBlock).AutoWrapText(true).Text_Lambda([this]()
+                    {
+                        const auto* PC = OwnerController.Get();
+                        return FText::FromString(PC ? PC->GetActiveModeStatusText() : TEXT("Select a tool, then click the map."));
+                    })
+                ]
+                + SVerticalBox::Slot().AutoHeight().Padding(1.0f, 2.0f)
+                [
+                    SNew(SWrapBox)
+                    .UseAllottedSize(true)
+                    + SWrapBox::Slot().Padding(1.0f)
+                    [
+                        SNew(SButton)
+                        .ToolTipText(FText::FromString(TEXT("Rotate depot entrance, station axis, or road stop facing (Shift+X)")))
+                        .OnClicked_Lambda([this]() -> FReply
+                        {
+                            if (ATtdPlayerController* PC = OwnerController.Get()) PC->RotatePlacementFacing();
+                            return FReply::Handled();
+                        })
+                        [ SNew(STextBlock).Text_Lambda([this]()
+                            {
+                                const auto* PC = OwnerController.Get();
+                                return FText::FromString(FString::Printf(TEXT("Rotate (Shift+X): %s"), PC ? *PC->GetPlacementFacingName() : TEXT("—")));
+                            }) ]
+                    ]
+                    + SWrapBox::Slot().Padding(1.0f)
+                    [
+                        SNew(SButton)
+                        .IsEnabled_Lambda([this]()
+                        {
+                            const auto* PC = OwnerController.Get();
+                            if (!PC) return false;
+                            const ETtdToolMode M = PC->GetToolMode();
+                            return M != ETtdToolMode::Depot && M != ETtdToolMode::RoadDepot && M != ETtdToolMode::ShipDepot;
+                        })
+                        .ToolTipText(FText::FromString(TEXT("Toggle Remove mode for tracks, roads, signals, stations, and stops (R)")))
+                        .ButtonColorAndOpacity(this, &STtdHudWidget::GetRemoveButtonColor)
+                        .OnClicked_Lambda([this]() -> FReply
+                        {
+                            if (ATtdPlayerController* PC = OwnerController.Get()) PC->ToggleRemoveMode();
+                            return FReply::Handled();
+                        })
+                        [ SNew(STextBlock).Text_Lambda([this]()
+                            {
+                                const auto* PC = OwnerController.Get();
+                                return FText::FromString(PC && PC->IsRemoveMode() ? TEXT("Remove: ON (R)") : TEXT("Remove (R)"));
+                            }) ]
+                    ]
+                    + SWrapBox::Slot().Padding(1.0f)
+                    [
+                        SNew(SButton)
+                        .Visibility_Lambda([this]()
+                        {
+                            const auto* PC = OwnerController.Get();
+                            if (!PC) return EVisibility::Collapsed;
+                            const ETtdToolMode M = PC->GetToolMode();
+                            return (M == ETtdToolMode::BusStop || M == ETtdToolMode::TruckStop) ? EVisibility::Visible : EVisibility::Collapsed;
+                        })
+                        .ToolTipText(FText::FromString(TEXT("Switch between bay stop and drive-through road/tram stop")))
+                        .ButtonColorAndOpacity_Lambda([this]()
+                        {
+                            const auto* PC = OwnerController.Get();
+                            return GetToggleColor(PC && PC->bNativeDriveThroughRoadStop);
+                        })
+                        .OnClicked_Lambda([this]() -> FReply
+                        {
+                            if (ATtdPlayerController* PC = OwnerController.Get()) PC->ToggleNativeDriveThroughRoadStop();
+                            return FReply::Handled();
+                        })
+                        [ SNew(STextBlock).Text_Lambda([this]()
+                            {
+                                const auto* PC = OwnerController.Get();
+                                return FText::FromString(PC && PC->bNativeDriveThroughRoadStop ? TEXT("Drive-Through: ON") : TEXT("Bay Stop"));
+                            }) ]
+                    ]
+                    + SWrapBox::Slot().Padding(1.0f)
+                    [
+                        SNew(SButton)
+                        .ToolTipText(FText::FromString(TEXT("Cancel active tool and return to Inspect mode (Esc or Right-Click)")))
+                        .OnClicked_Lambda([this]() -> FReply
+                        {
+                            if (ATtdPlayerController* PC = OwnerController.Get())
+                            {
+                                PC->ClearSelectedNativeDepot();
+                                PC->SetToolMode(ETtdToolMode::Inspect);
+                            }
+                            return FReply::Handled();
+                        })
+                        [ SNew(STextBlock).Text(FText::FromString(TEXT("Cancel (Esc)"))) ]
+                    ]
+                ]
+                + SVerticalBox::Slot().AutoHeight().Padding(1.0f, 1.0f)
+                [
+                    SNew(STextBlock)
+                    .AutoWrapText(true)
+                    .ColorAndOpacity(FLinearColor(0.75f, 0.85f, 0.95f))
+                    .Text(FText::FromString(TEXT("Tip: Hold Shift while clicking/dragging to quote cost without building.")))
+                ]
+                + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
+                [
+                    SNew(SBox)
+                    .MaxDesiredHeight_Lambda([this]() { return ttd3d::presentation::ComputeNativeHudLayout(CachedViewportSize.X, CachedViewportSize.Y).palette_scroll_max_height; })
+                    [ SNew(SScrollBox) + SScrollBox::Slot()[ CategoryItems ] ]
+                ]
             ]
-            + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
-            [ SNew(SScrollBox) + SScrollBox::Slot()[ CategoryItems ] ]
         ];
 }
 
@@ -5251,7 +5940,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTransparencyToolbar()
             const ATtdPlayerController* PC = OwnerController.Get();
             return PC && PC->bShowNativeTransparencyToolbar ? GetNativeHudVisibility() : EVisibility::Collapsed;
         })
-        .BorderImage(FCoreStyle::Get().GetBrush("White"))
+        .BorderImage(FCoreStyle::Get().GetBrush("GenericWhiteBox"))
         .BorderBackgroundColor(FLinearColor(0.035f, 0.055f, 0.075f, 0.97f))
         .Padding(PanelPadding)
         [
@@ -6209,7 +6898,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeNewGRFManagerPanel()
     };
     return SNew(SBorder)
         .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return PC && PC->bShowNativeNewGRFManager && WA && WA->IsNativeMainMenu() ? EVisibility::Visible : EVisibility::Collapsed; })
-        .BorderImage(FCoreStyle::Get().GetBrush("White"))
+        .BorderImage(FCoreStyle::Get().GetBrush("GenericWhiteBox"))
         .BorderBackgroundColor(FLinearColor(0.035f, 0.05f, 0.07f, 0.98f))
         .Padding(14.0f)
         [ SNew(SVerticalBox)
@@ -6323,7 +7012,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeAirportPicker()
             return WA && WA->IsNativeOpenTTDViewActive() && PC->GetToolMode() == ETtdToolMode::BuildAirport
                 ? EVisibility::Visible : EVisibility::Collapsed;
         })
-        .BorderImage(FCoreStyle::Get().GetBrush("White"))
+        .BorderImage(FCoreStyle::Get().GetBrush("GenericWhiteBox"))
         .BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.96f))
         .Padding(10.0f)
         [ SNew(SVerticalBox)
@@ -6417,7 +7106,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeRailTypePicker()
                 Mode == ETtdToolMode::BridgeRail || Mode == ETtdToolMode::ConvertRail;
             return bRailTool ? EVisibility::Visible : EVisibility::Collapsed;
         })
-        .BorderImage(FCoreStyle::Get().GetBrush("White"))
+        .BorderImage(FCoreStyle::Get().GetBrush("GenericWhiteBox"))
         .BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.96f))
         .Padding(10.0f)
         [ SNew(SHorizontalBox)
@@ -6465,7 +7154,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeRoadTypePicker()
             const bool bRoadTool = M == ETtdToolMode::BuildRoad || M == ETtdToolMode::RoadDepot || M == ETtdToolMode::BusStop || M == ETtdToolMode::TruckStop || M == ETtdToolMode::TunnelRoad || M == ETtdToolMode::BridgeRoad || M == ETtdToolMode::ConvertRoad;
             return bRoadTool ? EVisibility::Visible : EVisibility::Collapsed;
         })
-        .BorderImage(FCoreStyle::Get().GetBrush("White"))
+        .BorderImage(FCoreStyle::Get().GetBrush("GenericWhiteBox"))
         .BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.96f)).Padding(10.0f)
         [ SNew(SHorizontalBox)
             + SHorizontalBox::Slot().AutoWidth().Padding(4.0f)
@@ -7635,6 +8324,50 @@ TSharedRef<SWidget> STtdHudWidget::BuildStationWindow(bool bNative)
                 .Text(this, &STtdHudWidget::GetStationWindowText)
                 .WrapTextAt(460.0f)
             ]
+            + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
+            [
+                SNew(SButton)
+                .Visibility_Lambda([this, bNative]()
+                {
+                    if (!bNative) return EVisibility::Collapsed;
+                    const auto* PC = OwnerController.Get();
+                    const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                    if (!PC || !WA || PC->OpenStationId < 0) return EVisibility::Collapsed;
+                    const auto& Snap = WA->GetNativeOpenTTDSnapshot();
+                    if (!Snap.bCompanyValid) return EVisibility::Collapsed;
+                    const bool bOwnedAirport = Snap.Tiles.ContainsByPredicate([PC, &Snap](const Ttd3dBridge::TileRecord& Tile)
+                    {
+                        return Tile.entity_id == static_cast<uint32>(PC->OpenStationId) &&
+                            ttd3d::presentation::IsTileMatchingSelectedDepot(Tile, 3) &&
+                            Tile.owner == Snap.LocalCompany;
+                    });
+                    return bOwnedAirport ? EVisibility::Visible : EVisibility::Collapsed;
+                })
+                .ToolTipText(FText::FromString(TEXT("Inspect this airport's hangar to buy and manage aircraft")))
+                .OnClicked_Lambda([this]() -> FReply
+                {
+                    auto* PC = OwnerController.Get();
+                    auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                    if (PC && WA && PC->OpenStationId >= 0)
+                    {
+                        const auto& Snap = WA->GetNativeOpenTTDSnapshot();
+                        if (const auto* Tile = Snap.Tiles.FindByPredicate([PC, &Snap](const Ttd3dBridge::TileRecord& T)
+                        {
+                            return T.entity_id == static_cast<uint32>(PC->OpenStationId) &&
+                                ttd3d::presentation::IsTileMatchingSelectedDepot(T, 3) &&
+                                Snap.bCompanyValid && T.owner == Snap.LocalCompany;
+                        }))
+                        {
+                            PC->SetToolMode(ETtdToolMode::BuyAircraft);
+                            PC->SelectedNativeDepotTile = { static_cast<int32>(Tile->x), static_cast<int32>(Tile->y), 0 };
+                            PC->SelectedNativeDepotVehicleType = 3;
+                            PC->bHasSelectedNativeDepot = true;
+                        }
+                    }
+                    return FReply::Handled();
+                })
+                [ SNew(STextBlock).Text(FText::FromString(TEXT("Open Hangar / Buy Aircraft"))) ]
+            ]
         ];
 }
 
@@ -8568,6 +9301,16 @@ EVisibility STtdHudWidget::GetNativeTrainListVisibility() const
         ? EVisibility::Visible : EVisibility::Collapsed;
 }
 
+EVisibility STtdHudWidget::GetNativeShipListVisibility() const
+{
+    const ATtdPlayerController* PC = OwnerController.Get();
+    const ATtdGameWorldActor* WA = PC ? PC->GetWorldActor() : nullptr;
+    return PC && WA && WA->IsNativeOpenTTDViewActive() &&
+        TtdNativeHudVisibility::HasCompanyPresentation(WA->GetNativeOpenTTDSnapshot().NativeGameMode,
+            WA->GetNativeOpenTTDSnapshot().bCompanyValid) && bShowNativeShipListWindow
+        ? EVisibility::Visible : EVisibility::Collapsed;
+}
+
 EVisibility STtdHudWidget::GetNativeRoadVehListVisibility() const
 {
     const ATtdPlayerController* PC = OwnerController.Get();
@@ -8848,15 +9591,31 @@ FText STtdHudWidget::GetNativeStatusText() const
     {
         return FText::FromString(TEXT("OPEN TTD MAIN MENU\nOpenTTD is ready. Start a new game, load a save, open a scenario, or choose another route."));
     }
+    const ETtdToolMode Mode = PC->GetToolMode();
+    ttd3d::presentation::NativeStatusHintKind HintKind = ttd3d::presentation::NativeStatusHintKind::Inspect;
+    if (Mode == ETtdToolMode::PickOrderStation || Mode == ETtdToolMode::PickRoadOrder)
+        HintKind = ttd3d::presentation::NativeStatusHintKind::OrderPick;
+    else if (Mode == ETtdToolMode::BuyTrain || Mode == ETtdToolMode::BuyRoadVehicle ||
+             Mode == ETtdToolMode::BuyShip || Mode == ETtdToolMode::BuyAircraft || PC->bHasSelectedNativeDepot)
+        HintKind = ttd3d::presentation::NativeStatusHintKind::BuyVehicle;
+    else if (Mode != ETtdToolMode::Inspect)
+        HintKind = (PC->IsRemoveMode() || Mode == ETtdToolMode::Dynamite)
+            ? ttd3d::presentation::NativeStatusHintKind::Remove
+            : ttd3d::presentation::NativeStatusHintKind::Build;
+
+    const FString ContextLine = (HintKind == ttd3d::presentation::NativeStatusHintKind::Inspect && !PC->GetSelectedDescription().IsEmpty())
+        ? PC->GetSelectedDescription()
+        : FString(UTF8_TO_TCHAR(ttd3d::presentation::FormatNativeModeHint(HintKind, PC->bHasSelectedNativeDepot)));
+
     return FText::FromString(FString::Printf(
         TEXT("%04d-%02u-%02u  |  %s  |  Cash $%lld  |  Loan $%lld  |  %s%s  |  F1: pause  Space: dismiss\n"
-             "Tool: %s  |  Tile: (%d, %d)  |  %s\n%s"),
+             "%s  |  Tile: (%d, %d)  |  %s\n%s"),
         Native.CalendarYear, static_cast<uint32>(Native.CalendarMonth) + 1, Native.CalendarDay,
         Native.bCompanyValid ? TEXT("Connected") : TEXT("No active company"),
         Native.CompanyMoney, Native.CompanyLoan,
         Native.bPaused ? TEXT("Paused") : TEXT("Running"),
         Native.bFastForward ? TEXT(" (fast forward)") : TEXT(""),
-        *PC->GetToolModeName(), Tile.x, Tile.y, *PC->GetSelectedDescription(), *WA->GetLastToastMessage()));
+        *PC->GetActiveModeStatusText(), Tile.x, Tile.y, *ContextLine, *WA->GetLastToastMessage()));
 }
 
 EVisibility STtdHudWidget::GetGameMenuVisibility() const
@@ -8948,7 +9707,12 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTitleLauncher()
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
                     [ SAssignNew(NativeTitleNewGameBox, SVerticalBox).Visibility_Lambda([this]() { return NativeTitlePage == ENativeTitlePage::NewGame ? EVisibility::Visible : EVisibility::Collapsed; })
                         + SVerticalBox::Slot().AutoHeight()[ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text(FText::FromString(TEXT("New Game Settings"))) ]
-                        + SVerticalBox::Slot().AutoHeight().MaxHeight(510.0f)[ SNew(SScrollBox).ScrollWhenFocusChanges(EScrollWhenFocusChanges::InstantScroll) + SScrollBox::Slot()[ BuildNativeNewGameSettingsWidget() ] ]
+                        + SVerticalBox::Slot().AutoHeight()
+                        [
+                            SNew(SBox)
+                            .MaxDesiredHeight_Lambda([this]() { return FMath::Clamp(CachedViewportSize.Y - 310.0f, 220.0f, 510.0f); })
+                            [ SNew(SScrollBox).ScrollWhenFocusChanges(EScrollWhenFocusChanges::InstantScroll) + SScrollBox::Slot()[ BuildNativeNewGameSettingsWidget() ] ]
+                        ]
                         + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Start New Game"), [this](ATtdPlayerController*) { StartNativeTitleNewGame(); }) ]
                         + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ BackButton() ] ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
@@ -9166,6 +9930,11 @@ TSharedPtr<SWidget> STtdHudWidget::GetNativeTitleInitialFocusTarget() const
 void STtdHudWidget::Tick(const FGeometry& AllottedGeometry, double InCurrentTime, float InDeltaTime)
 {
     SCompoundWidget::Tick(AllottedGeometry, InCurrentTime, InDeltaTime);
+    const FVector2D LocalSize = AllottedGeometry.GetLocalSize();
+    if (LocalSize.X >= 320.0 && LocalSize.Y >= 240.0)
+    {
+        CachedViewportSize = LocalSize;
+    }
     UpdateNativeMapSignWidgets();
 
     if (bQuitConfirmationWaitingForNative)
