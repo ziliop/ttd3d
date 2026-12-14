@@ -430,7 +430,7 @@ def verify_orders_exact(state: Any, vehicle_id: int, expected_stops: tuple[int, 
 def find_flat_clear_origin(tiles: Any, count: int, width: int = 12, height: int = 10) -> tuple[int, int]:
     by_xy = {(int(tiles[i].x), int(tiles[i].y)): tiles[i] for i in range(count)}
     for (x, y), t0 in sorted(by_xy.items()):
-        if int(t0.tile_type) != 0 or int(t0.slope) != 0:
+        if int(t0.tile_type) not in (0, 4) or int(t0.slope) != 0:
             continue
         h0 = int(t0.corner_north_height)
         ok = True
@@ -439,7 +439,7 @@ def find_flat_clear_origin(tiles: Any, count: int, width: int = 12, height: int 
                 t = by_xy.get((x + dx, y + dy))
                 if (
                     t is None
-                    or int(t.tile_type) != 0
+                    or int(t.tile_type) not in (0, 4)
                     or int(t.slope) != 0
                     or int(t.corner_north_height) != h0
                 ):
@@ -449,7 +449,7 @@ def find_flat_clear_origin(tiles: Any, count: int, width: int = 12, height: int 
                 break
         if ok:
             return x, y
-    raise BridgeResponseError(f"Could not find a {width}x{height} flat clear patch")
+    raise BridgeResponseError(f"Could not find a {width}x{height} flat clear/tree patch")
 
 
 def execute_service_acceptance_regressions(
