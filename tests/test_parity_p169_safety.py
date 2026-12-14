@@ -263,10 +263,35 @@ class TestParityP169Safety(unittest.TestCase):
             FakeTile(x, y, 6) for y in range(22, 26) for x in range(22, 26)
         ]
         state.tile_count = len(state.tiles)
-        state.entities = [FakeEntity(0), FakeEntity(1)]
-        state.entity_count = 2
+        state.entities = []
+        state.entity_count = 0
         state.vehicles = [FakeVeh(1, 0), FakeVeh(2, 0), FakeVeh(3, 1)]
         state.vehicle_count = 3
+
+        orig_setter = FakeSharedState.request_sequence.fset
+
+        class StationTrackingState(FakeSharedState):
+            @property
+            def request_sequence(self) -> int:
+                return self._request_sequence
+
+            @request_sequence.setter
+            def request_sequence(self, value: int) -> None:
+                if self.request_kind in (hp.REQ_BUILD_RAIL_STATION, hp.REQ_BUILD_AIRPORT) and (
+                    self.request_argument & hp.REQUEST_FLAG_QUOTE_ONLY
+                ) == 0:
+                    self.entities.append(FakeEntity(len(self.entities)))
+                    self.entity_count = len(self.entities)
+                orig_setter(self, value)
+
+        tracked = StationTrackingState(version=169)
+        tracked.tiles = state.tiles
+        tracked.tile_count = state.tile_count
+        tracked.entities = []
+        tracked.entity_count = 0
+        tracked.vehicles = state.vehicles
+        tracked.vehicle_count = state.vehicle_count
+        state = tracked
 
         class MockLaunchKernel32(FakeKernel32):
             def __init__(self):

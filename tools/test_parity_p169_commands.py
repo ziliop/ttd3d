@@ -424,21 +424,21 @@ def find_live_sites(client: ParityBridgeClient) -> tuple[tuple[int, int], tuple[
         tx, ty = int(t.x), int(t.y)
         tt = int(t.tile_type)
         sl = int(t.slope)
-        if tt == 0 and sl == 0:
+        if tt in (0, 4) and sl == 0:
             clear_flat.add((tx, ty))
         elif tt == 6 and sl == 0:
             water_tiles.add((tx, ty))
 
     land_origin: tuple[int, int] | None = None
-    for y in range(4, 110):
-        for x in range(4, 110):
-            if all((x + dx, y + dy) in clear_flat for dy in range(14) for dx in range(14)):
+    for y in range(4, 112):
+        for x in range(4, 112):
+            if all((x + dx, y + dy) in clear_flat for dy in range(12) for dx in range(12)):
                 land_origin = (x, y)
                 break
         if land_origin is not None:
             break
     if land_origin is None:
-        raise ParityBridgeError("Could not find a 14x14 flat clear land patch for live parity tests")
+        raise ParityBridgeError("Could not find a 12x12 flat clear/tree land patch for live parity tests")
 
     water_site: tuple[int, int] | None = None
     for wx, wy in sorted(water_tiles):
@@ -496,6 +496,7 @@ def verify_phase_a_quotes_and_tram(client: ParityBridgeClient, *, x: int = 32, y
     )
     records.append(client.send(REQ_REMOVE_RAIL_STATION, x=x, y=y + 2, width=x + 1, height=y + 2, argument=(1 << 1) | 0))
 
+    records.append(client.send(REQ_BUILD_SINGLE_RAIL, x=x, y=y + 4, argument=pack_rail_arg(0, 0, quote_only=False)))
     records.append(client.send(REQ_BUILD_RAIL_WAYPOINT, x=x, y=y + 4, argument=0))
     check_quote_no_spend(REQ_REMOVE_RAIL_WAYPOINT, x=x, y=y + 4, argument=REQUEST_FLAG_QUOTE_ONLY)
     records.append(client.send(REQ_REMOVE_RAIL_WAYPOINT, x=x, y=y + 4, argument=0))
@@ -643,7 +644,7 @@ def verify_phase_b_p169_commands(
 
 
 def _list_station_ids(client: ParityBridgeClient) -> list[int]:
-    client.send(REQ_LIST_ENTITIES, is_query=True)
+    client.send(REQ_LIST_ENTITIES, argument=8192, is_query=True)
     ids: list[int] = []
     for i in range(int(client.state.entity_count)):
         ent = client.state.entities[i]
@@ -701,7 +702,7 @@ def run_live_session(
         cfg = tmp_path / f"ttd3d-{token}.cfg"
         cfg.write_text(
             "[difficulty]\nnumber_towns = 3\nterrain_type = 0\nquantity_sea_lakes = 1\n"
-            "[game_creation]\nmap_x = 7\nmap_y = 7\nstarting_year = 1970\n"
+            "[game_creation]\nmap_x = 7\nmap_y = 7\nstarting_year = 1955\n"
             "[graphicsset]\nname = OpenGFX2 Classic\nshortname = 6f676678\n"
             "[misc]\nsoundsset = NoSound\nmusicset = NoMusic\n"
             "[gui]\nautosave = off\nautosave_on_exit = false\n",
@@ -766,7 +767,9 @@ def run_live_session(
                 before_stations = set(_list_station_ids(client))
                 client.send(REQ_BUILD_RAIL_STATION, x=lx, y=ly + 2, width=lx, height=ly + 2, argument=(1 << 1) | 0)
                 station_ids = sorted(set(_list_station_ids(client)) - before_stations)
-                station_id = station_ids[0] if station_ids else 0
+                if not station_ids:
+                    raise ParityBridgeError("Could not locate newly built rail station ID")
+                station_id = station_ids[0]
 
                 client.send(REQ_BUILD_RAIL_DEPOT, x=lx, y=ly + 8, argument=1)
                 client.send(REQ_BUILD_SINGLE_RAIL, x=lx + 1, y=ly + 8, argument=pack_rail_arg(0, 0))
