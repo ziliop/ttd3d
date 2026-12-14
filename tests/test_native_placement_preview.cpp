@@ -90,4 +90,14 @@ TEST_CASE("NativePlacementPreview handles reverse road/rail/station drags and ai
     airport.airport_type = 0; // Small 4x3
     auto ra = ComputeNativePlacementPreview(airport);
     CHECK(ra.tiles.size() == 12);
+
+    NativePlacementPreviewInput rail_piece{};
+    rail_piece.kind = NativePreviewKind::RailPiece;
+    rail_piece.hover_x = 10;
+    rail_piece.hover_y = 10;
+    rail_piece.rail_piece_track = 1; // Track::Y
+    auto rp = ComputeNativePlacementPreview(rail_piece);
+    CHECK(rp.has_direction_arrow);
+    CHECK(rp.arrow_dx == 0);
+    CHECK(rp.arrow_dy == 1);
 }

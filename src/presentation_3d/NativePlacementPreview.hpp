@@ -44,6 +44,7 @@ struct NativePlacementPreviewInput {
     bool remove_mode = false;
     bool shift_quote = false;
     uint8_t depot_diag_dir = 2;    // OpenTTD DiagDirection: 0=-X(NE), 1=+Y(SE), 2=+X(SW), 3=-Y(NW)
+    uint8_t rail_piece_track = 0;  // OpenTTD Track: 0=X, 1=Y, 2=Upper, 3=Lower, 4=Left, 5=Right
     uint8_t road_axis = 0;         // 0=X, 1=Y
     uint8_t ship_depot_axis = 0;   // 0=X (2 tiles along X), 1=Y (2 tiles along Y)
     uint8_t airport_type = 0;      // OpenTTD AirportTypes
@@ -110,8 +111,21 @@ inline NativePlacementPreviewResult ComputeNativePlacementPreview(const NativePl
 
     switch (in.kind) {
         case NativePreviewKind::SingleTile:
+            out.tiles.push_back({in.hover_x, in.hover_y});
+            break;
+
         case NativePreviewKind::RailPiece:
             out.tiles.push_back({in.hover_x, in.hover_y});
+            out.has_direction_arrow = true;
+            switch (in.rail_piece_track) {
+                case 0: out.arrow_dx = 1; out.arrow_dy = 0; break;   // Track::X
+                case 1: out.arrow_dx = 0; out.arrow_dy = 1; break;   // Track::Y
+                case 2: out.arrow_dx = 1; out.arrow_dy = -1; break;  // Track::Upper
+                case 3: out.arrow_dx = 1; out.arrow_dy = 1; break;   // Track::Lower
+                case 4: out.arrow_dx = -1; out.arrow_dy = 1; break;  // Track::Left
+                case 5: out.arrow_dx = 1; out.arrow_dy = -1; break;  // Track::Right
+                default: out.arrow_dx = 1; out.arrow_dy = 0; break;
+            }
             break;
 
         case NativePreviewKind::DirectionalFacility:

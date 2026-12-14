@@ -2189,14 +2189,12 @@ void ATtdPlayerController::UpdateHoverTile()
 
         switch (ToolMode)
         {
-            case ETtdToolMode::RailNS:
-            case ETtdToolMode::RailEW:
-            case ETtdToolMode::RailNE:
-            case ETtdToolMode::RailNW:
-            case ETtdToolMode::RailLeft:
-            case ETtdToolMode::RailRight:
-                PreviewIn.kind = NativePreviewKind::RailPiece;
-                break;
+            case ETtdToolMode::RailNS: PreviewIn.kind = NativePreviewKind::RailPiece; PreviewIn.rail_piece_track = 0; break;
+            case ETtdToolMode::RailEW: PreviewIn.kind = NativePreviewKind::RailPiece; PreviewIn.rail_piece_track = 1; break;
+            case ETtdToolMode::RailNE: PreviewIn.kind = NativePreviewKind::RailPiece; PreviewIn.rail_piece_track = 2; break;
+            case ETtdToolMode::RailNW: PreviewIn.kind = NativePreviewKind::RailPiece; PreviewIn.rail_piece_track = 3; break;
+            case ETtdToolMode::RailLeft: PreviewIn.kind = NativePreviewKind::RailPiece; PreviewIn.rail_piece_track = 4; break;
+            case ETtdToolMode::RailRight: PreviewIn.kind = NativePreviewKind::RailPiece; PreviewIn.rail_piece_track = 5; break;
             case ETtdToolMode::AutoRail:
                 PreviewIn.kind = NativePreviewKind::RailLine;
                 break;
@@ -2255,18 +2253,26 @@ void ATtdPlayerController::UpdateHoverTile()
         if (Preview.in_bounds && !PreviewIn.remove_mode && (bLandOnlyTool || ToolMode == ETtdToolMode::ShipDepot))
         {
             const auto& SnapTiles = WorldActor->GetNativeOpenTTDSnapshot().Tiles;
-            for (const NativePreviewTile& PT : Preview.tiles)
+            const int32 NumSnapTiles = SnapTiles.Num();
+            if (NumSnapTiles > 0)
             {
-                const auto* TileRec = SnapTiles.FindByPredicate([&PT](const Ttd3dBridge::TileRecord& T)
+                const Ttd3dBridge::TileRecord* Begin = SnapTiles.GetData();
+                const Ttd3dBridge::TileRecord* End = Begin + NumSnapTiles;
+                for (const NativePreviewTile& PT : Preview.tiles)
                 {
-                    return T.x == PT.x && T.y == PT.y;
-                });
-                if (!TileRec) continue;
-                const bool bIsWater = TileRec->tile_type == 6;
-                if ((bLandOnlyTool && bIsWater) || (ToolMode == ETtdToolMode::ShipDepot && !bIsWater))
-                {
-                    Preview.color = NativePreviewColorKind::ConfirmedInvalid;
-                    break;
+                    // SnapTiles is row-major sorted by (y, x); O(log N) lookup avoids O(N*M) per-tick scans.
+                    const Ttd3dBridge::TileRecord* It = std::lower_bound(Begin, End, PT,
+                        [](const Ttd3dBridge::TileRecord& Rec, const NativePreviewTile& Key)
+                        {
+                            return Rec.y != Key.y ? Rec.y < Key.y : Rec.x < Key.x;
+                        });
+                    if (It == End || It->x != PT.x || It->y != PT.y) continue;
+                    const bool bIsWater = It->tile_type == 6;
+                    if ((bLandOnlyTool && bIsWater) || (ToolMode == ETtdToolMode::ShipDepot && !bIsWater))
+                    {
+                        Preview.color = NativePreviewColorKind::ConfirmedInvalid;
+                        break;
+                    }
                 }
             }
         }
@@ -2336,7 +2342,7 @@ void ATtdPlayerController::UpdateHoverTile()
 
         if (FacingArrowMesh && Preview.has_direction_arrow)
         {
-            const FVector ArrowDir(static_cast<float>(Preview.arrow_dx), static_cast<float>(Preview.arrow_dy), 0.0f);
+            const FVector ArrowDir = FVector(static_cast<float>(Preview.arrow_dx), static_cast<float>(Preview.arrow_dy), 0.0f).GetSafeNormal();
             const float ArrowYaw = FMath::RadiansToDegrees(FMath::Atan2(ArrowDir.Y, ArrowDir.X));
             FacingArrowMesh->SetWorldLocation(Center + ArrowDir * 520.0f + FVector(0.0f, 0.0f, 200.0f));
             FacingArrowMesh->SetWorldRotation(FRotator(-90.0f, ArrowYaw, 0.0f));
