@@ -9826,6 +9826,7 @@ void ATtdGameWorldActor::UpdateNativePreviewOverlay(
 
     ttd3d::presentation::MeshData PreviewMesh;
     const ttd3d::presentation::Vec3f Col = ttd3d::presentation::NativePreviewColorToRgb(Preview.color);
+    const float TileSizeCm = TrainController.Config().tile_size_cm;
     for (const ttd3d::presentation::NativePreviewTile& PT : Preview.tiles)
     {
         const FVector Center = TileToWorldCenter({PT.x, PT.y, 0});
@@ -9834,7 +9835,7 @@ void ATtdGameWorldActor::UpdateNativePreviewOverlay(
             static_cast<float>(Center.X),
             static_cast<float>(Center.Y),
             static_cast<float>(Center.Z),
-            TileSize,
+            TileSizeCm,
             Col);
     }
     if (Preview.has_direction_arrow)
