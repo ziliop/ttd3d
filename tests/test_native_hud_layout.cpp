@@ -155,3 +155,26 @@ TEST_CASE("FormatDepotKindLabel and FormatNativeModeHint provide player-friendly
     REQUIRE(std::string(FormatNativeModeHint(NativeStatusHintKind::OrderPick, false)).find("2+") != std::string::npos);
     REQUIRE(std::string(FormatNativeModeHint(NativeStatusHintKind::BuyVehicle, true)).find("Depot selected") != std::string::npos);
 }
+
+TEST_CASE("Protocol-169 depot rename and order clone/share guards validate inputs", "[hud][depot][p169]") {
+    REQUIRE(IsDepotRenameSupported(0, 7));
+    REQUIRE(IsDepotRenameSupported(1, 0));
+    REQUIRE(IsDepotRenameSupported(2, 65535));
+    REQUIRE_FALSE(IsDepotRenameSupported(0, 0xFFFFFFFFu)); // Missing DepotID
+    REQUIRE_FALSE(IsDepotRenameSupported(3, 7));            // Airport uses Station rename
+
+    // Share (0) & Copy (1) require a distinct valid source vehicle.
+    REQUIRE(CanCloneOrShareOrders(10, 5, 0));
+    REQUIRE(CanCloneOrShareOrders(10, 5, 1));
+    REQUIRE_FALSE(CanCloneOrShareOrders(10, 10, 0));
+    REQUIRE_FALSE(CanCloneOrShareOrders(10, -1, 1));
+    REQUIRE_FALSE(CanCloneOrShareOrders(-1, 5, 0));
+
+    // Unshare (2) only requires a valid destination vehicle.
+    REQUIRE(CanCloneOrShareOrders(10, -1, 2));
+    REQUIRE(CanCloneOrShareOrders(10, 10, 2));
+    REQUIRE_FALSE(CanCloneOrShareOrders(-1, 5, 2));
+
+    // Unknown clone mode rejected.
+    REQUIRE_FALSE(CanCloneOrShareOrders(10, 5, 3));
+}
