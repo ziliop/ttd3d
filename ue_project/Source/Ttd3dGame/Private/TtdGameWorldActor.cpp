@@ -532,26 +532,26 @@ void AppendNativeRailTrack(
         AppendNativeRibbon(Mesh, Centerline[Segment - 1], Centerline[Segment], Width, Color, UVScale);
     }
 
-    const FLinearColor SleeperColor(0.28f, 0.17f, 0.09f, 1.0f);
-    const FLinearColor RailColor(0.52f, 0.54f, 0.55f, 1.0f);
+    const FLinearColor SleeperColor(0.20f, 0.11f, 0.05f, 1.0f);
+    const FLinearColor RailColor(0.84f, 0.87f, 0.90f, 1.0f);
     float PathLength = 0.0f;
     for (int32 Segment = 1; Segment < Centerline.Num(); ++Segment)
     {
         PathLength += FVector::Dist2D(Centerline[Segment - 1], Centerline[Segment]);
     }
 
-    const int32 SleeperCount = FMath::Max(2, FMath::RoundToInt(PathLength / 145.0f));
+    const int32 SleeperCount = FMath::Max(2, FMath::RoundToInt(PathLength / 140.0f));
     for (int32 Sleeper = 0; Sleeper < SleeperCount; ++Sleeper)
     {
         const float T = (static_cast<float>(Sleeper) + 0.5f) / static_cast<float>(SleeperCount);
-        const FVector CenterPoint = WorldPoint(Path.Point(T)) + FVector(0.0f, 0.0f, 8.0f);
+        const FVector CenterPoint = WorldPoint(Path.Point(T)) + FVector(0.0f, 0.0f, 10.0f);
         const FVector2D Tangent = TangentAt(T);
         const FVector2D Side(-Tangent.Y, Tangent.X);
-        const FVector Across(Side.X * 130.0f, Side.Y * 130.0f, 0.0f);
-        AppendNativeRibbon(Mesh, CenterPoint - Across, CenterPoint + Across, 32.0f, SleeperColor, UVScale);
+        const FVector Across(Side.X * 145.0f, Side.Y * 145.0f, 0.0f);
+        AppendNativeRibbon(Mesh, CenterPoint - Across, CenterPoint + Across, 42.0f, SleeperColor, UVScale);
     }
 
-    constexpr float GaugeHalfWidth = 58.0f;
+    constexpr float GaugeHalfWidth = 60.0f;
     for (float RailOffset : {-GaugeHalfWidth, GaugeHalfWidth})
     {
         for (int32 Segment = 1; Segment < Centerline.Num(); ++Segment)
@@ -560,9 +560,9 @@ void AppendNativeRailTrack(
             const float T1 = static_cast<float>(Segment) / static_cast<float>(RailSegments);
             const FVector2D Side0(-TangentAt(T0).Y, TangentAt(T0).X);
             const FVector2D Side1(-TangentAt(T1).Y, TangentAt(T1).X);
-            FVector RailStart = Centerline[Segment - 1] + FVector(Side0.X * RailOffset, Side0.Y * RailOffset, 20.0f);
-            FVector RailEnd = Centerline[Segment] + FVector(Side1.X * RailOffset, Side1.Y * RailOffset, 20.0f);
-            AppendNativeRibbon(Mesh, RailStart, RailEnd, 14.0f, RailColor, UVScale);
+            FVector RailStart = Centerline[Segment - 1] + FVector(Side0.X * RailOffset, Side0.Y * RailOffset, 24.0f);
+            FVector RailEnd = Centerline[Segment] + FVector(Side1.X * RailOffset, Side1.Y * RailOffset, 24.0f);
+            AppendNativeRibbon(Mesh, RailStart, RailEnd, 22.0f, RailColor, UVScale);
         }
     }
 }
@@ -730,6 +730,7 @@ ATtdGameWorldActor::ATtdGameWorldActor()
     StationPlatformInstances = make_ism(TEXT("StationPlatformInstances"));
     WaypointInstances = make_ism(TEXT("WaypointInstances"));
     DockInstances = make_ism(TEXT("DockInstances"));
+    ShipDepotInstances = make_ism(TEXT("ShipDepotInstances"));
     AirportInstances = make_ism(TEXT("AirportInstances"));
     AirportCityInstances = make_ism(TEXT("AirportCityInstances"));
     AirportInternationalInstances = make_ism(TEXT("AirportInternationalInstances"));
@@ -5442,6 +5443,7 @@ void ATtdGameWorldActor::SetupProceduralVisuals()
     bind_with_ground(StationPlatformInstances, ttd3d::presentation::ProceduralModels::BuildStationMesh);
     bind_proc(WaypointInstances, ttd3d::presentation::ProceduralModels::BuildWaypointMarkerMesh());
     bind_proc(DockInstances, ttd3d::presentation::FacilityModels::BuildDockMesh());
+    bind_proc(ShipDepotInstances, ttd3d::presentation::FacilityModels::BuildShipDepotMesh());
     bind_airport(AirportInstances, ttd3d::presentation::AirportArchetype::SmallAirfield);
     bind_airport(AirportCityInstances, ttd3d::presentation::AirportArchetype::CityAirport);
     bind_airport(AirportInternationalInstances, ttd3d::presentation::AirportArchetype::InternationalHub);
@@ -5636,7 +5638,7 @@ void ATtdGameWorldActor::ApplyNativeTransparency()
 
     for (UInstancedStaticMeshComponent* Component : {DepotInstances.Get(), RoadDepotInstances.Get(),
         BusStopInstances.Get(), TruckStopInstances.Get(), StationPlatformInstances.Get(), WaypointInstances.Get(),
-        DockInstances.Get(), StationPropInstances.Get(), AirportInstances.Get(), AirportCityInstances.Get(), AirportInternationalInstances.Get(),
+        DockInstances.Get(), ShipDepotInstances.Get(), StationPropInstances.Get(), AirportInstances.Get(), AirportCityInstances.Get(), AirportInternationalInstances.Get(),
         AirportIntercontinentalInstances.Get(), HeliportInstances.Get(), HelidepotInstances.Get(), HelistationInstances.Get()})
         Apply(ETtdTransparencyCategory::Buildings, Component);
 
@@ -6421,7 +6423,7 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
         LocomotiveInstances, LocomotiveDieselInstances, LocomotiveElectricInstances,
         LocomotiveMonorailInstances, LocomotiveMaglevInstances, WagonInstances, WagonPassengerInstances,
         WagonWoodInstances, WagonGoodsInstances, WagonTankInstances, BusInstances, TruckInstances, TankTruckInstances, BoxTruckInstances, ShipInstances, AircraftInstances, DepotInstances,
-        RoadDepotInstances, BusStopInstances, TruckStopInstances, HqInstances, StationPlatformInstances, WaypointInstances, DockInstances,
+        RoadDepotInstances, BusStopInstances, TruckStopInstances, HqInstances, StationPlatformInstances, WaypointInstances, DockInstances, ShipDepotInstances,
         AirportInstances, AirportCityInstances, AirportInternationalInstances, AirportIntercontinentalInstances,
         HeliportInstances, HelidepotInstances, HelistationInstances, OilRigInstances,
         StationPropInstances, SignalGreenInstances, SignalRedInstances, SemaphoreGreenInstances, SemaphoreRedInstances,
@@ -6801,10 +6803,10 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
             const float DepotYaw = ttd3d::presentation::NativeDiagDirectionToUnrealYawDegrees(Tile.reserved);
             RoadDepotInstances->AddInstance(FTransform(FRotator(0.0f, DepotYaw, 0.0f), Transform.GetLocation(), FVector::OneVector), false);
         }
-        if (Tile.tile_type == 6 && (Tile.reserved & 0x07) == 3 && DockInstances)
+        if (Tile.tile_type == 6 && (Tile.reserved & 0x07) == 3 && ShipDepotInstances)
         {
             const float ShipDepotYaw = ((Tile.reserved >> 5) & 0x01) == 0 ? 0.0f : 90.0f;
-            DockInstances->AddInstance(FTransform(FRotator(0.0f, ShipDepotYaw, 0.0f), Transform.GetLocation(), FVector(0.95f, 0.95f, 0.85f)), false);
+            ShipDepotInstances->AddInstance(FTransform(FRotator(0.0f, ShipDepotYaw, 0.0f), Transform.GetLocation(), FVector::OneVector), false);
         }
         else if (IndustryKind == NativeIndustryVisual::Forest)
         {
@@ -7614,6 +7616,7 @@ void ATtdGameWorldActor::SyncDynamicEntities()
     // 3. Stations (train platforms, bus stations, truck loading bays)
     StationPlatformInstances->ClearInstances();
     DockInstances->ClearInstances();
+    if (ShipDepotInstances) ShipDepotInstances->ClearInstances();
     AirportInstances->ClearInstances();
     if (AirportCityInstances) AirportCityInstances->ClearInstances();
     if (AirportInternationalInstances) AirportInternationalInstances->ClearInstances();
@@ -7667,6 +7670,7 @@ void ATtdGameWorldActor::SyncDynamicEntities()
     }
     StationPlatformInstances->MarkRenderStateDirty();
     DockInstances->MarkRenderStateDirty();
+    if (ShipDepotInstances) ShipDepotInstances->MarkRenderStateDirty();
     AirportInstances->MarkRenderStateDirty();
     if (AirportCityInstances) AirportCityInstances->MarkRenderStateDirty();
     if (AirportInternationalInstances) AirportInternationalInstances->MarkRenderStateDirty();
