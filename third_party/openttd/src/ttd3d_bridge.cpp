@@ -72,6 +72,7 @@ extern void TTD3DSetScenarioEditorRandomLand(bool random_land);
 #include "roadveh.h"
 #include "roadveh_cmd.h"
 #include "depot_base.h"
+#include "depot_map.h"
 #include "depot_cmd.h"
 #include "station_map.h"
 #include "station_cmd.h"
@@ -5702,10 +5703,15 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 			if (IsRailDepotTile(tile)) {
 				out.feature_flags |= 0x08;
 				out.reserved = static_cast<uint8_t>(GetRailDepotDirection(tile));
+				out.entity_id = GetDepotIndex(tile).base();
 			}
 			if (IsRoadDepotTile(tile)) {
 				out.feature_flags |= 0x10;
 				out.reserved = static_cast<uint8_t>(GetRoadDepotDirection(tile));
+				out.entity_id = GetDepotIndex(tile).base();
+			}
+			if (IsShipDepotTile(tile)) {
+				out.entity_id = GetDepotIndex(tile).base();
 			}
 			if (tile_type == TileType::TunnelBridge) {
 				/* Tile-specific metadata: low 2 bits direction, next 2 transport,
