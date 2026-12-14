@@ -364,6 +364,8 @@ class ServiceAcceptanceRegressionTests(unittest.TestCase):
         self.assertIn("order_index == UINT8_MAX", fn)
         self.assertNotIn("Vehicle::Get(", fn)
         self.assertNotIn("Station::Get(", fn)
+        self.assertIn("out.entity_id = GetDepotIndex(tile).base();", bridge)
+        self.assertIn("IsShipDepotTile(tile)", bridge)
 
     def test_full_offline_mock_service_acceptance_regressions(self) -> None:
         kernel = FakeKernel32()

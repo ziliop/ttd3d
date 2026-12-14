@@ -1721,7 +1721,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..503e2c7ba512c9b14da17bdf48a806ef2f694c30
 --- /dev/null
 +++ b/src/ttd3d_bridge.cpp
-@@ -0,0 +1,8504 @@
+@@ -0,0 +1,8510 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -1796,6 +1796,7 @@ index 0000000000000000000000000000000000000000..503e2c7ba512c9b14da17bdf48a806ef
 +#include "roadveh.h"
 +#include "roadveh_cmd.h"
 +#include "depot_base.h"
++#include "depot_map.h"
 +#include "depot_cmd.h"
 +#include "station_map.h"
 +#include "station_cmd.h"
@@ -7426,10 +7427,15 @@ index 0000000000000000000000000000000000000000..503e2c7ba512c9b14da17bdf48a806ef
 +			if (IsRailDepotTile(tile)) {
 +				out.feature_flags |= 0x08;
 +				out.reserved = static_cast<uint8_t>(GetRailDepotDirection(tile));
++				out.entity_id = GetDepotIndex(tile).base();
 +			}
 +			if (IsRoadDepotTile(tile)) {
 +				out.feature_flags |= 0x10;
 +				out.reserved = static_cast<uint8_t>(GetRoadDepotDirection(tile));
++				out.entity_id = GetDepotIndex(tile).base();
++			}
++			if (IsShipDepotTile(tile)) {
++				out.entity_id = GetDepotIndex(tile).base();
 +			}
 +			if (tile_type == TileType::TunnelBridge) {
 +				/* Tile-specific metadata: low 2 bits direction, next 2 transport,
