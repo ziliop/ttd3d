@@ -4235,6 +4235,12 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
                 .OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->SetToolMode(ETtdToolMode::BuyRoadVehicle); return FReply::Handled(); })
                 [ SNew(STextBlock).Text(FText::FromString(TEXT("Buy Road Vehicle"))) ]
             ]
+            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right).Padding(0.0f, 3.0f)
+            [ BuildNativeAirportPicker() ]
+            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right).Padding(0.0f, 3.0f)
+            [ BuildNativeRailTypePicker() ]
+            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right).Padding(0.0f, 3.0f)
+            [ BuildNativeRoadTypePicker() ]
             + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 6.0f)
             [
                 SNew(SBorder)
@@ -4374,12 +4380,6 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
 
         + SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Center).Padding(FMargin(18.0f, 0.0f, 0.0f, 0.0f))
         [ BuildNativeEntityDirectoryWidget() ]
-        + SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Top).Padding(12.0f, 90.0f, 12.0f, 0.0f)
-        [ BuildNativeAirportPicker() ]
-        + SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Top).Padding(12.0f, 90.0f, 12.0f, 0.0f)
-        [ BuildNativeRailTypePicker() ]
-        + SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Top).Padding(12.0f, 90.0f, 12.0f, 0.0f)
-        [ BuildNativeRoadTypePicker() ]
         + SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(12.0f, 108.0f, 0.0f, 0.0f)
         [ BuildNativeConstructionPalette() ]
         ]
@@ -5455,7 +5455,85 @@ TSharedRef<SWidget> STtdHudWidget::BuildGameMenu()
                             + SScrollBox::Slot()
                             [
                                 SNew(SVerticalBox)
-                        + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 0.0f, 0.0f, 8.0f)
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+                        [
+                            SNew(SButton)
+                            .ButtonColorAndOpacity(FLinearColor(0.18f, 0.22f, 0.26f, 1.0f))
+                            .HAlign(HAlign_Center)
+                            .OnClicked_Lambda([this]() -> FReply
+                            {
+                                if (ATtdPlayerController* PC = OwnerController.Get())
+                                {
+                                    if (PC->IsNativeOpenTTDViewportMode())
+                                    {
+                                        PC->OpenNativeSaveLoadDialog(true);
+                                    }
+                                    else
+                                    {
+                                        if (ATtdGameWorldActor* WA = PC->GetWorldActor()) WA->QuickSave();
+                                        PC->bShowGameMenu = false;
+                                    }
+                                }
+                                return FReply::Handled();
+                            })
+                            [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(PC && PC->IsNativeOpenTTDViewportMode() ? TEXT("Save Game As...") : TEXT("Quick Save (F5)")); }) ]
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+                        [
+                            SNew(SButton)
+                            .ButtonColorAndOpacity(FLinearColor(0.18f, 0.22f, 0.26f, 1.0f))
+                            .HAlign(HAlign_Center)
+                            .OnClicked_Lambda([this]() -> FReply
+                            {
+                                if (ATtdPlayerController* PC = OwnerController.Get())
+                                {
+                                    if (PC->IsNativeOpenTTDViewportMode())
+                                    {
+                                        PC->OpenNativeSaveLoadDialog(false);
+                                    }
+                                    else
+                                    {
+                                        if (ATtdGameWorldActor* WA = PC->GetWorldActor()) WA->QuickLoad();
+                                        PC->bShowGameMenu = false;
+                                    }
+                                }
+                                return FReply::Handled();
+                            })
+                            [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(PC && PC->IsNativeOpenTTDViewportMode() ? TEXT("Load Game...") : TEXT("Quick Load (F9)")); }) ]
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+                        [
+                            SNew(SButton)
+                            .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->IsNativeOpenTTDViewportMode() ? EVisibility::Visible : EVisibility::Collapsed; })
+                            .ButtonColorAndOpacity(FLinearColor(0.18f, 0.22f, 0.26f, 1.0f))
+                            .HAlign(HAlign_Center)
+                            .OnClicked_Lambda([this]() -> FReply
+                            {
+                                if (ATtdPlayerController* PC = OwnerController.Get())
+                                {
+                                    if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA && WA->QuickSave()) PC->bShowGameMenu = false;
+                                }
+                                return FReply::Handled();
+                            })
+                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Quick Save (F5)"))) ]
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+                        [
+                            SNew(SButton)
+                            .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->IsNativeOpenTTDViewportMode() ? EVisibility::Visible : EVisibility::Collapsed; })
+                            .ButtonColorAndOpacity(FLinearColor(0.18f, 0.22f, 0.26f, 1.0f))
+                            .HAlign(HAlign_Center)
+                            .OnClicked_Lambda([this]() -> FReply
+                            {
+                                if (ATtdPlayerController* PC = OwnerController.Get())
+                                {
+                                    if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA && WA->QuickLoad()) PC->bShowGameMenu = false;
+                                }
+                                return FReply::Handled();
+                            })
+                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Quick Load (F9)"))) ]
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 4.0f, 0.0f, 8.0f)
                         [ BuildHighScoreButton() ]
                         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 8.0f)
                         [ BuildNativeNewGameSettingsWidget() ]
@@ -5569,84 +5647,6 @@ TSharedRef<SWidget> STtdHudWidget::BuildGameMenu()
                                 return FReply::Handled();
                             })
                             [ SNew(STextBlock).Text(FText::FromString(TEXT("Export Heightmap..."))) ]
-                        ]
-                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
-                        [
-                            SNew(SButton)
-                            .ButtonColorAndOpacity(FLinearColor(0.18f, 0.22f, 0.26f, 1.0f))
-                            .HAlign(HAlign_Center)
-                            .OnClicked_Lambda([this]() -> FReply
-                            {
-                                if (ATtdPlayerController* PC = OwnerController.Get())
-                                {
-                                    if (PC->IsNativeOpenTTDViewportMode())
-                                    {
-                                        PC->OpenNativeSaveLoadDialog(true);
-                                    }
-                                    else
-                                    {
-                                        if (ATtdGameWorldActor* WA = PC->GetWorldActor()) WA->QuickSave();
-                                        PC->bShowGameMenu = false;
-                                    }
-                                }
-                                return FReply::Handled();
-                            })
-                            [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(PC && PC->IsNativeOpenTTDViewportMode() ? TEXT("Save Game As...") : TEXT("Quick Save (F5)")); }) ]
-                        ]
-                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
-                        [
-                            SNew(SButton)
-                            .ButtonColorAndOpacity(FLinearColor(0.18f, 0.22f, 0.26f, 1.0f))
-                            .HAlign(HAlign_Center)
-                            .OnClicked_Lambda([this]() -> FReply
-                            {
-                                if (ATtdPlayerController* PC = OwnerController.Get())
-                                {
-                                    if (PC->IsNativeOpenTTDViewportMode())
-                                    {
-                                        PC->OpenNativeSaveLoadDialog(false);
-                                    }
-                                    else
-                                    {
-                                        if (ATtdGameWorldActor* WA = PC->GetWorldActor()) WA->QuickLoad();
-                                        PC->bShowGameMenu = false;
-                                    }
-                                }
-                                return FReply::Handled();
-                            })
-                            [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(PC && PC->IsNativeOpenTTDViewportMode() ? TEXT("Load Game...") : TEXT("Quick Load (F9)")); }) ]
-                        ]
-                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
-                        [
-                            SNew(SButton)
-                            .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->IsNativeOpenTTDViewportMode() ? EVisibility::Visible : EVisibility::Collapsed; })
-                            .ButtonColorAndOpacity(FLinearColor(0.18f, 0.22f, 0.26f, 1.0f))
-                            .HAlign(HAlign_Center)
-                            .OnClicked_Lambda([this]() -> FReply
-                            {
-                                if (ATtdPlayerController* PC = OwnerController.Get())
-                                {
-                                    if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA && WA->QuickSave()) PC->bShowGameMenu = false;
-                                }
-                                return FReply::Handled();
-                            })
-                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Quick Save (F5)"))) ]
-                        ]
-                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
-                        [
-                            SNew(SButton)
-                            .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->IsNativeOpenTTDViewportMode() ? EVisibility::Visible : EVisibility::Collapsed; })
-                            .ButtonColorAndOpacity(FLinearColor(0.18f, 0.22f, 0.26f, 1.0f))
-                            .HAlign(HAlign_Center)
-                            .OnClicked_Lambda([this]() -> FReply
-                            {
-                                if (ATtdPlayerController* PC = OwnerController.Get())
-                                {
-                                    if (ATtdGameWorldActor* WA = PC->GetWorldActor(); WA && WA->QuickLoad()) PC->bShowGameMenu = false;
-                                }
-                                return FReply::Handled();
-                            })
-                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Quick Load (F9)"))) ]
                         ]
                         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
                         [
@@ -5978,11 +5978,11 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeNewGameSettingsWidget()
     TSharedRef<SVerticalBox> ScriptOptions = SNew(SVerticalBox)
         + SVerticalBox::Slot().AutoHeight()[ BuildScriptRow(false) ]
         + SVerticalBox::Slot().AutoHeight()[ BuildScriptRow(true) ];
-    TSharedRef<SHorizontalBox> ScriptSettingPagers = SNew(SHorizontalBox);
+    TSharedRef<SVerticalBox> ScriptSettingPagers = SNew(SVerticalBox);
     for (int32 Kind = 0; Kind < 2; ++Kind)
     {
         const bool bGameScript = Kind == 1;
-        ScriptSettingPagers->AddSlot().AutoWidth().Padding(2.0f)
+        ScriptSettingPagers->AddSlot().AutoHeight().Padding(0.0f, 1.0f)
         [ SNew(SHorizontalBox)
             + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(1.0f)
             [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text_Lambda([this, bGameScript]() {

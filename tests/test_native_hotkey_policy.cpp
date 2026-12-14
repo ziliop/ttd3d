@@ -245,6 +245,8 @@ TEST_CASE("Action-specific spectator, company, and editor guards", "[presentatio
 
     // Scenario Editor: FoundTown/Industry/Object/Road/Map allowed; company rail/vehicle denied.
     NativeHotkeyContext editor = MakeEditorContext();
+    CHECK(ResolveNativeHotkey(editor, NativeHotkeyKey::F5, {}) == NativeHotkeyAction::None);
+    CHECK(ResolveNativeHotkey(editor, NativeHotkeyKey::F9, {}) == NativeHotkeyAction::None);
     CHECK(ResolveNativeHotkey(editor, NativeHotkeyKey::E, {}) == NativeHotkeyAction::FoundTown);
     CHECK(ResolveNativeHotkey(editor, NativeHotkeyKey::G, {}) == NativeHotkeyAction::SelectEditorIndustry);
     CHECK(ResolveNativeHotkey(editor, NativeHotkeyKey::L, {}) == NativeHotkeyAction::None);
@@ -378,6 +380,38 @@ TEST_CASE("Native F4 and F8 open map and finances with stock gates", "[presentat
     for (const auto key : {NativeHotkeyKey::F4, NativeHotkeyKey::F8}) {
         for (const auto modifiers : {NativeHotkeyModifiers{true, false, false, false}, NativeHotkeyModifiers{false, true, false, false}, NativeHotkeyModifiers{false, false, true, false}, NativeHotkeyModifiers{false, false, false, true}})
             CHECK(ResolveNativeHotkey(company, key, modifiers) == NativeHotkeyAction::None);
+        auto blocked = company;
+        blocked.text_entry_focused = true;
+        CHECK(ResolveNativeHotkey(blocked, key, {}) == NativeHotkeyAction::None);
+        blocked = company;
+        blocked.active_slate_modal_window = true;
+        CHECK(ResolveNativeHotkey(blocked, key, {}) == NativeHotkeyAction::None);
+        blocked = company;
+        blocked.game_menu_open = true;
+        CHECK(ResolveNativeHotkey(blocked, key, {}) == NativeHotkeyAction::None);
+    }
+}
+
+TEST_CASE("Native F5 and F9 quick-save and quick-load in normal play with stock gates", "[presentation_3d][hotkeys]") {
+    const auto company = MakeNormalCompanyContext();
+    const auto spectator = MakeSpectatorContext();
+    const auto editor = MakeEditorContext();
+    const auto menu = MakeMainMenuContext();
+    for (const auto& ctx : {company, spectator}) {
+        CHECK(ResolveNativeHotkey(ctx, NativeHotkeyKey::F5, {}) == NativeHotkeyAction::QuickSave);
+        CHECK(ResolveNativeHotkey(ctx, NativeHotkeyKey::F9, {}) == NativeHotkeyAction::QuickLoad);
+    }
+    for (const auto key : {NativeHotkeyKey::F5, NativeHotkeyKey::F9}) {
+        CHECK(ResolveNativeHotkey(editor, key, {}) == NativeHotkeyAction::None);
+        CHECK(ResolveNativeHotkey(menu, key, {}) == NativeHotkeyAction::None);
+        for (const auto modifiers : {
+                 NativeHotkeyModifiers{true, false, false, false},
+                 NativeHotkeyModifiers{false, true, false, false},
+                 NativeHotkeyModifiers{false, false, true, false},
+                 NativeHotkeyModifiers{false, false, false, true},
+             }) {
+            CHECK(ResolveNativeHotkey(company, key, modifiers) == NativeHotkeyAction::None);
+        }
         auto blocked = company;
         blocked.text_entry_focused = true;
         CHECK(ResolveNativeHotkey(blocked, key, {}) == NativeHotkeyAction::None);

@@ -2648,6 +2648,12 @@ void ATtdPlayerController::HandleOpenTtdHotkeys()
                 case ttd3d::presentation::NativeHotkeyAction::ToggleGameMenu:
                     bShowGameMenu = !bShowGameMenu;
                     return true;
+                case ttd3d::presentation::NativeHotkeyAction::QuickSave:
+                    NativeWorld->QuickSave();
+                    return true;
+                case ttd3d::presentation::NativeHotkeyAction::QuickLoad:
+                    NativeWorld->QuickLoad();
+                    return true;
             }
             return false;
         };
@@ -2676,7 +2682,9 @@ void ATtdPlayerController::HandleOpenTtdHotkeys()
         ExecuteHotkey(EKeys::C, PolicyKey::C);
         ExecuteHotkey(EKeys::SpaceBar, PolicyKey::Space);
         ExecuteHotkey(EKeys::F4, PolicyKey::F4);
+        ExecuteHotkey(EKeys::F5, PolicyKey::F5);
         ExecuteHotkey(EKeys::F8, PolicyKey::F8);
+        ExecuteHotkey(EKeys::F9, PolicyKey::F9);
         if (!ExecuteHotkey(EKeys::F1, PolicyKey::F1))
             ExecuteHotkey(EKeys::Pause, PolicyKey::Pause);
         return;
