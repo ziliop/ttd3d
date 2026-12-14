@@ -25,7 +25,12 @@ _DEFAULT_VERSION = 168
 
 
 def _load_protocol_constants() -> tuple[str, str, str, int]:
-    header = pathlib.Path(__file__).resolve().parents[1] / "src" / "ttd3d_bridge_protocol.h"
+    override = os.environ.get("TTD3D_BRIDGE_PROTOCOL_HEADER")
+    header = (
+        pathlib.Path(override)
+        if override
+        else pathlib.Path(__file__).resolve().parents[1] / "src" / "ttd3d_bridge_protocol.h"
+    )
     if not header.is_file():
         return (
             _DEFAULT_MAPPING_NAME,
@@ -605,7 +610,7 @@ def find_town_road_corridor(
         h_a = sum(1 for hx, hy in houses if abs(hx - (x + 4)) <= 3 and abs(hy - (y - 1)) <= 3)
         h_b = sum(1 for hx, hy in houses if abs(hx - (x + 10)) <= 3 and abs(hy - y) <= 3)
         h_ta = sum(1 for hx, hy in houses if abs(hx - (x + 4)) <= 3 and abs(hy - (y + 1)) <= 3)
-        h_tb = sum(1 for hx, hy in houses if abs(hx - (x + 10)) <= 3 and abs(hy - (y + 1)) <= 3)
+        h_tb = sum(1 for hx, hy in houses if abs(hx - (x + 8)) <= 3 and abs(hy - (y + 1)) <= 3)
         score = min(h_a, h_b) * 100 + min(h_ta, h_tb) * 10 + h_a + h_b
         if score > 0 and (best is None or score > best[0]):
             best = (score, x, y)
@@ -756,11 +761,12 @@ def execute_multimodal_loop(
     log(f"PASS: Road bus {bus_id} refitted 0->{alt_cargo}->0 and ordered {bus_stops}")
 
     # 5. Tram corridor on parallel row (oy + 1): tram depot + tram line + 2 drive-through stops
+    # Place TramStop B at (ox+8, tram_y) so it never auto-joins BusStop B at (ox+10, oy).
     tram_id: int | None = None
     tram_stops: tuple[int, int] | None = None
     tram_y = oy + 1
     tram_stop_a_xy = (ox + 4, tram_y)
-    tram_stop_b_xy = (ox + 10, tram_y)
+    tram_stop_b_xy = (ox + 8, tram_y)
     if include_tram:
         client.command(
             REQ_BUILD_SINGLE_ROAD,
@@ -768,7 +774,16 @@ def execute_multimodal_loop(
             arg=(tram_rt << 8) | 0,
             x=ox + 1,
             y=tram_y,
-            w=ox + 10,
+            w=ox + 9,
+            h=tram_y,
+        )
+        client.command(
+            REQ_BUILD_SINGLE_ROAD,
+            "BuildTramDepotLink",
+            arg=(tram_rt << 8) | 0,
+            x=ox + 1,
+            y=tram_y,
+            w=ox + 1,
             h=tram_y,
         )
         client.command(
