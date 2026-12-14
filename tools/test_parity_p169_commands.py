@@ -2,7 +2,7 @@
 """Fixed-path, private-IPC live verification harness for Phase A (p168) & Phase B (p169).
 
 Verifies #148 native quotes, tram drive-through road stops, and Protocol-169 Tier 1
-commands (RequestKind 145..157) against the single fixed Shipping OpenTTD executable
+commands (RequestKind 145..157) live against the single fixed Shipping OpenTTD executable
 without disturbing any existing production bridge session.
 """
 
@@ -43,6 +43,7 @@ ROAD_STOP_DRIVE_THROUGH_FLAG = 1 << 3
 FILE_MAP_READ = 0x0004
 FILE_MAP_ALL_ACCESS = 0xF001F
 SYNCHRONIZE = 0x00100000
+MUTEX_MODIFY_STATE = 0x00000001
 WAIT_OBJECT_0 = 0x00000000
 WAIT_ABANDONED = 0x00000080
 ERROR_ALREADY_EXISTS = 183
@@ -62,6 +63,7 @@ REQ_INCREASE_LOAN = 20
 REQ_BUILD_RAIL_DEPOT = 22
 REQ_BUY_TRAIN = 23
 REQ_INSERT_STATION_ORDER = 24
+REQ_START_STOP_VEHICLE = 25
 REQ_BUILD_ROAD_DEPOT = 28
 REQ_BUY_ROAD_VEHICLE = 29
 REQ_BUILD_ROAD_STOP = 30
@@ -91,6 +93,7 @@ CLONE_MODE_SHARE = 0
 CLONE_MODE_COPY = 1
 CLONE_MODE_UNSHARE = 2
 
+OBJECT_OWNED_LAND = 3
 STATUS_COMMAND_COMPLETE = 4
 
 
@@ -156,6 +159,29 @@ def validate_executable_path(
         if not raw_path.is_file():
             raise FileNotFoundError(f"openttd.exe not found: {raw_path}")
     return expected_exe
+
+
+def _configure_kernel32(kernel32: Any) -> None:
+    if not isinstance(kernel32, ctypes.WinDLL):
+        return
+    kernel32.OpenFileMappingW.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_wchar_p]
+    kernel32.OpenFileMappingW.restype = ctypes.c_void_p
+    kernel32.MapViewOfFile.argtypes = [
+        ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_size_t
+    ]
+    kernel32.MapViewOfFile.restype = ctypes.c_void_p
+    kernel32.UnmapViewOfFile.argtypes = [ctypes.c_void_p]
+    kernel32.UnmapViewOfFile.restype = ctypes.c_int
+    kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p]
+    kernel32.CreateMutexW.restype = ctypes.c_void_p
+    kernel32.OpenMutexW.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_wchar_p]
+    kernel32.OpenMutexW.restype = ctypes.c_void_p
+    kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    kernel32.WaitForSingleObject.restype = ctypes.c_uint32
+    kernel32.ReleaseMutex.argtypes = [ctypes.c_void_p]
+    kernel32.ReleaseMutex.restype = ctypes.c_int
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    kernel32.CloseHandle.restype = ctypes.c_int
 
 
 def probe_no_existing_bridge(
@@ -300,15 +326,37 @@ def pack_object_area_arg(
     )
 
 
+def _load_shared_state_type() -> Any:
+    tools_dir = str(pathlib.Path(__file__).resolve().parent)
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    import ttd3d_bridge_smoke as bs  # noqa: PLC0415
+    return bs.SharedState
+
+
 class ParityBridgeClient:
     """Minimal mutex-guarded bridge request client for offline mock and live runs."""
 
-    def __init__(self, state: Any, kernel32: Any, mutex: Any, *, expected_epoch: int, timeout_s: float = 10.0):
+    def __init__(
+        self,
+        state: Any,
+        kernel32: Any,
+        mutex: Any,
+        *,
+        expected_epoch: int,
+        proc: Any = None,
+        timeout_s: float = 15.0,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+    ):
         self.state = state
         self.kernel32 = kernel32
         self.mutex = mutex
         self.expected_epoch = expected_epoch
+        self.proc = proc
         self.timeout_s = timeout_s
+        self.clock = clock
+        self.sleep = sleep
         self.sequence = max(0, int(state.request_sequence))
 
     def send(
@@ -323,6 +371,7 @@ class ParityBridgeClient:
         station_id: int = 0xFFFFFFFF,
         text: str | None = None,
         require_success: bool = True,
+        is_query: bool = False,
     ) -> dict[str, int]:
         wait_res = self.kernel32.WaitForSingleObject(self.mutex, int(self.timeout_s * 1000))
         if wait_res not in (WAIT_OBJECT_0, WAIT_ABANDONED):
@@ -339,14 +388,15 @@ class ParityBridgeClient:
             if hasattr(self.state, "request_station_id"):
                 self.state.request_station_id = station_id
             if text is not None and hasattr(self.state, "request_filename"):
-                encoded = text.encode("utf-8")
-                self.state.request_filename = encoded
+                self.state.request_filename = text.encode("utf-8")
             self.state.request_sequence = seq
-            deadline = time.monotonic() + self.timeout_s
+            deadline = self.clock() + self.timeout_s
             while int(self.state.response_sequence) != seq:
-                if time.monotonic() > deadline:
+                if self.proc is not None and self.proc.poll() is not None:
+                    raise ParityBridgeError(f"OpenTTD exited during kind={kind} seq={seq}: rc={self.proc.returncode}")
+                if self.clock() > deadline:
                     raise ParityBridgeError(f"Timeout waiting for kind={kind} seq={seq}")
-                time.sleep(0.005)
+                self.sleep(0.005)
             if int(self.state.server_epoch) != self.expected_epoch:
                 raise ParityBridgeError(
                     f"Server epoch changed during request: {int(self.state.server_epoch)} != {self.expected_epoch}"
@@ -354,13 +404,54 @@ class ParityBridgeClient:
             result = int(self.state.command_result)
             cost = int(self.state.command_cost)
             cash = int(getattr(self.state, "company_money", 0))
-            if require_success and result != 1:
+            if not is_query and require_success and result != 1:
                 raise ParityBridgeError(
                     f"Command kind={kind} failed (result={result}, cost={cost}, error={int(self.state.command_error)})"
                 )
             return {"seq": seq, "kind": kind, "result": result, "cost": cost, "cash": cash}
         finally:
             self.kernel32.ReleaseMutex(self.mutex)
+
+
+def find_live_sites(client: ParityBridgeClient) -> tuple[tuple[int, int], tuple[int, int]]:
+    """Discover a 14x14 flat clear patch and a water tile from a live RegionSnapshot."""
+    client.send(REQ_REGION_SNAPSHOT, x=0, y=0, width=128, height=128, is_query=True)
+    count = int(client.state.tile_count)
+    clear_flat: set[tuple[int, int]] = set()
+    water_tiles: set[tuple[int, int]] = set()
+    for i in range(count):
+        t = client.state.tiles[i]
+        tx, ty = int(t.x), int(t.y)
+        tt = int(t.tile_type)
+        sl = int(t.slope)
+        if tt == 0 and sl == 0:
+            clear_flat.add((tx, ty))
+        elif tt == 6 and sl == 0:
+            water_tiles.add((tx, ty))
+
+    land_origin: tuple[int, int] | None = None
+    for y in range(4, 110):
+        for x in range(4, 110):
+            if all((x + dx, y + dy) in clear_flat for dy in range(14) for dx in range(14)):
+                land_origin = (x, y)
+                break
+        if land_origin is not None:
+            break
+    if land_origin is None:
+        raise ParityBridgeError("Could not find a 14x14 flat clear land patch for live parity tests")
+
+    water_site: tuple[int, int] | None = None
+    for wx, wy in sorted(water_tiles):
+        if 2 <= wx <= 125 and 2 <= wy <= 125 and all(
+            (wx + dx, wy + dy) in water_tiles for dx in (-1, 0, 1) for dy in (-1, 0, 1)
+        ):
+            water_site = (wx, wy)
+            break
+    if water_site is None:
+        if not water_tiles:
+            raise ParityBridgeError("Could not find any flat water tile for BuildBuoy live test")
+        water_site = next(iter(sorted(water_tiles)))
+    return land_origin, water_site
 
 
 def verify_phase_a_quotes_and_tram(client: ParityBridgeClient, *, x: int = 32, y: int = 32) -> list[dict[str, int]]:
@@ -411,15 +502,15 @@ def verify_phase_a_quotes_and_tram(client: ParityBridgeClient, *, x: int = 32, y
 
     # Road remove quote & execution + drive-through road/tram stop (bit 3).
     records.append(
-        client.send(REQ_BUILD_SINGLE_ROAD, x=x, y=y + 6, width=x + 2, height=y + 6, argument=pack_road_arg(0, 0))
+        client.send(REQ_BUILD_SINGLE_ROAD, x=x, y=y + 6, width=x + 3, height=y + 6, argument=pack_road_arg(0, 0))
     )
     check_quote_no_spend(
-        REQ_REMOVE_SINGLE_ROAD, x=x + 2, y=y + 6, width=x + 2, height=y + 6,
+        REQ_REMOVE_SINGLE_ROAD, x=x + 3, y=y + 6, width=x + 3, height=y + 6,
         argument=pack_road_arg(0, 0, quote_only=True),
     )
     records.append(
         client.send(
-            REQ_REMOVE_SINGLE_ROAD, x=x + 2, y=y + 6, width=x + 2, height=y + 6,
+            REQ_REMOVE_SINGLE_ROAD, x=x + 3, y=y + 6, width=x + 3, height=y + 6,
             argument=pack_road_arg(0, 0, quote_only=False),
         )
     )
@@ -433,10 +524,25 @@ def verify_phase_a_quotes_and_tram(client: ParityBridgeClient, *, x: int = 32, y
 
 
 def verify_phase_b_p169_commands(
-    client: ParityBridgeClient, *, x: int = 32, y: int = 32, water_x: int = 10, water_y: int = 10,
+    client: ParityBridgeClient,
+    *,
+    x: int = 32,
+    y: int = 32,
+    water_x: int = 10,
+    water_y: int = 10,
+    station_id: int = 0,
+    depot_id: int = 0,
+    train1_id: int = 1,
+    train2_id: int = 2,
+    road_veh_id: int = 3,
+    airport_station_id: int = 0,
+    depot_x: int | None = None,
+    depot_y: int | None = None,
 ) -> list[dict[str, int]]:
     """Verify all 13 Protocol-169 Tier 1 commands (RequestKind 145..157)."""
     records: list[dict[str, int]] = []
+    dx = x if depot_x is None else depot_x
+    dy = y + 8 if depot_y is None else depot_y
 
     def check_quote_no_spend(kind: int, **kwargs: Any) -> dict[str, int]:
         cash_before = int(getattr(client.state, "company_money", 0))
@@ -481,59 +587,245 @@ def verify_phase_b_p169_commands(
     )
 
     # 149 & 150: RenameStation & RenameDepot
-    records.append(client.send(REQ_RENAME_STATION, x=0, text="TTD3D Parity Central"))
-    records.append(client.send(REQ_RENAME_DEPOT, x=0, text="TTD3D Parity Depot"))
+    records.append(client.send(REQ_RENAME_STATION, x=station_id, text="TTD3D Parity Central"))
+    records.append(client.send(REQ_RENAME_DEPOT, x=depot_id, text="TTD3D Parity Depot"))
 
     # 151: CloneOrder (Copy, Share, Unshare)
-    records.append(client.send(REQ_CLONE_ORDER, x=2, argument=pack_clone_order_arg(1, CLONE_MODE_COPY)))
-    records.append(client.send(REQ_CLONE_ORDER, x=2, argument=pack_clone_order_arg(1, CLONE_MODE_SHARE)))
-    records.append(client.send(REQ_CLONE_ORDER, x=2, argument=pack_clone_order_arg(0, CLONE_MODE_UNSHARE)))
+    records.append(client.send(REQ_CLONE_ORDER, x=train2_id, argument=pack_clone_order_arg(train1_id, CLONE_MODE_COPY)))
+    records.append(client.send(REQ_CLONE_ORDER, x=train2_id, argument=pack_clone_order_arg(train1_id, CLONE_MODE_SHARE)))
+    records.append(client.send(REQ_CLONE_ORDER, x=train2_id, argument=pack_clone_order_arg(0, CLONE_MODE_UNSHARE)))
 
     # 152 & 153: ForceTrainProceed & TurnRoadVehicle
-    records.append(client.send(REQ_FORCE_TRAIN_PROCEED, x=1))
-    records.append(client.send(REQ_TURN_ROAD_VEHICLE, x=3))
+    records.append(client.send(REQ_FORCE_TRAIN_PROCEED, x=train1_id))
+    records.append(client.send(REQ_TURN_ROAD_VEHICLE, x=road_veh_id))
 
     # 154: OpenCloseAirport
-    records.append(client.send(REQ_OPEN_CLOSE_AIRPORT, x=0))
-    records.append(client.send(REQ_OPEN_CLOSE_AIRPORT, x=0))
+    records.append(client.send(REQ_OPEN_CLOSE_AIRPORT, x=airport_station_id))
+    records.append(client.send(REQ_OPEN_CLOSE_AIRPORT, x=airport_station_id))
 
     # 155 & 156: MassStartStop & DepotMassSell
     records.append(
         client.send(
-            REQ_MASS_START_STOP, x=x, y=y + 8,
+            REQ_MASS_START_STOP, x=dx, y=dy,
             argument=pack_mass_start_stop_arg(do_start=True, vehicle_list_window=False, vehicle_type=0),
         )
     )
     records.append(
         client.send(
-            REQ_MASS_START_STOP, x=x, y=y + 8,
+            REQ_MASS_START_STOP, x=dx, y=dy,
             argument=pack_mass_start_stop_arg(do_start=False, vehicle_list_window=False, vehicle_type=0),
         )
     )
-    records.append(client.send(REQ_DEPOT_MASS_SELL, x=x, y=y + 8, argument=0))
+    records.append(client.send(REQ_DEPOT_MASS_SELL, x=dx, y=dy, argument=0))
 
     # 157: BuildObjectArea (single-tile quote+build + 2x1 area quote+build)
     check_quote_no_spend(
         REQ_BUILD_OBJECT_AREA, x=x + 5, y=y, width=x + 5, height=y,
-        argument=pack_object_area_arg(0, view=0, diagonal=False, quote_only=True),
+        argument=pack_object_area_arg(OBJECT_OWNED_LAND, view=0, diagonal=False, quote_only=True),
     )
     records.append(
         client.send(
             REQ_BUILD_OBJECT_AREA, x=x + 5, y=y, width=x + 5, height=y,
-            argument=pack_object_area_arg(0, view=0, diagonal=False, quote_only=False),
+            argument=pack_object_area_arg(OBJECT_OWNED_LAND, view=0, diagonal=False, quote_only=False),
         )
     )
     check_quote_no_spend(
         REQ_BUILD_OBJECT_AREA, x=x + 6, y=y, width=x + 7, height=y,
-        argument=pack_object_area_arg(0, view=0, diagonal=False, quote_only=True),
+        argument=pack_object_area_arg(OBJECT_OWNED_LAND, view=0, diagonal=False, quote_only=True),
     )
     records.append(
         client.send(
             REQ_BUILD_OBJECT_AREA, x=x + 6, y=y, width=x + 7, height=y,
-            argument=pack_object_area_arg(0, view=0, diagonal=False, quote_only=False),
+            argument=pack_object_area_arg(OBJECT_OWNED_LAND, view=0, diagonal=False, quote_only=False),
         )
     )
     return records
+
+
+def _list_station_ids(client: ParityBridgeClient) -> list[int]:
+    client.send(REQ_LIST_ENTITIES, is_query=True)
+    ids: list[int] = []
+    for i in range(int(client.state.entity_count)):
+        ent = client.state.entities[i]
+        if int(ent.kind) == 1:
+            ids.append(int(ent.id))
+    return ids
+
+
+def _list_vehicle_ids(client: ParityBridgeClient, vehicle_type: int) -> list[int]:
+    client.send(REQ_FLEET_SNAPSHOT, is_query=True)
+    ids: list[int] = []
+    for i in range(int(client.state.vehicle_count)):
+        veh = client.state.vehicles[i]
+        if int(veh.vehicle_type) == vehicle_type and (int(veh.role_flags) & 1) != 0:
+            ids.append(int(veh.id))
+    return ids
+
+
+def run_live_session(
+    *,
+    exe_arg: str | pathlib.Path = FIXED_OPENTTD_EXE,
+    mode: str = "all",
+    kernel32: Any = None,
+    popen_factory: Any = None,
+    view_to_state: Any = None,
+    get_last_error: Callable[[], int] = lambda: ctypes.get_last_error(),
+    set_last_error: Callable[[int], None] = lambda value: ctypes.set_last_error(value),
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict[str, int]:
+    """Launch OpenTTD in private IPC isolation and execute Phase A (+ Phase B in 'all' mode)."""
+    exe = validate_executable_path(exe_arg, require_exists=(popen_factory is None))
+    version = VERSION_V168 if mode == "phase-a" else VERSION_V169
+    token = secrets.token_hex(16)
+    mapping_name, req_mutex_name, srv_mutex_name = private_names(token, version=version)
+
+    if kernel32 is None:
+        if sys.platform != "win32":
+            raise ParitySafetyError("Live bridge verification requires Windows")
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _configure_kernel32(kernel32)
+    probe_no_existing_bridge(
+        kernel32,
+        mapping_name=mapping_name,
+        server_mutex_name=srv_mutex_name,
+        request_mutex_name=req_mutex_name,
+        get_last_error=get_last_error,
+        set_last_error=set_last_error,
+    )
+    if popen_factory is None:
+        popen_factory = subprocess.Popen
+
+    with tempfile.TemporaryDirectory(prefix="ttd3d_parity_p169_") as tmp:
+        tmp_path = pathlib.Path(tmp).resolve()
+        cfg = tmp_path / f"ttd3d-{token}.cfg"
+        cfg.write_text(
+            "[difficulty]\nnumber_towns = 3\nterrain_type = 0\nquantity_sea_lakes = 1\n"
+            "[game_creation]\nmap_x = 7\nmap_y = 7\nstarting_year = 1970\n"
+            "[graphicsset]\nname = OpenGFX2 Classic\nshortname = 6f676678\n"
+            "[misc]\nsoundsset = NoSound\nmusicset = NoMusic\n"
+            "[gui]\nautosave = off\nautosave_on_exit = false\n",
+            encoding="utf-8",
+        )
+        stdout = (tmp_path / "stdout.log").open("wb")
+        stderr = (tmp_path / "stderr.log").open("wb")
+        proc = None
+        mapping = None
+        view = None
+        mutex = None
+        try:
+            proc = popen_factory(
+                [str(exe), "-d", "3", "-x", "-c", str(cfg), "-g", "-G", "13129393"],
+                cwd=str(exe.parent),
+                env={**os.environ, "TTD3D_BRIDGE_INSTANCE": token},
+                stdout=stdout,
+                stderr=stderr,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            deadline = clock() + 30.0
+            while mapping is None and clock() < deadline:
+                if proc.poll() is not None:
+                    raise ParityBridgeError(f"OpenTTD exited early: rc={proc.returncode}")
+                mapping = kernel32.OpenFileMappingW(FILE_MAP_ALL_ACCESS, False, mapping_name)
+                if not mapping:
+                    mapping = None
+                    sleep(0.1)
+            if mapping is None:
+                raise ParityBridgeError("Timed out waiting for shared memory mapping")
+
+            mutex = kernel32.OpenMutexW(SYNCHRONIZE | MUTEX_MODIFY_STATE, False, req_mutex_name)
+            if not mutex:
+                raise ParitySafetyError(f"Failed to open request mutex {req_mutex_name!r}")
+
+            view = kernel32.MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, 0)
+            if not view:
+                raise ParitySafetyError(f"Failed to map view of {mapping_name!r}")
+
+            state = (
+                view_to_state(view)
+                if view_to_state is not None
+                else ctypes.cast(view, ctypes.POINTER(_load_shared_state_type())).contents
+            )
+            hdr_deadline = clock() + 5.0
+            while (int(state.magic) != EXPECTED_MAGIC or int(state.version) != version) and clock() < hdr_deadline:
+                if proc.poll() is not None:
+                    raise ParityBridgeError(f"OpenTTD exited during header init: rc={proc.returncode}")
+                sleep(0.01)
+
+            epoch = validate_bridge_header(state, expected_version=version)
+            client = ParityBridgeClient(
+                state, kernel32, mutex, expected_epoch=epoch, proc=proc, clock=clock, sleep=sleep
+            )
+            client.send(REQ_INCREASE_LOAN, argument=1)
+            (lx, ly), (wx, wy) = find_live_sites(client)
+            phase_a = verify_phase_a_quotes_and_tram(client, x=lx, y=ly)
+            phase_b: list[dict[str, int]] = []
+
+            if mode == "all":
+                # Setup live entities for Phase B commands: station, rail depot + 2 trains, road depot + bus, airport.
+                before_stations = set(_list_station_ids(client))
+                client.send(REQ_BUILD_RAIL_STATION, x=lx, y=ly + 2, width=lx, height=ly + 2, argument=(1 << 1) | 0)
+                station_ids = sorted(set(_list_station_ids(client)) - before_stations)
+                station_id = station_ids[0] if station_ids else 0
+
+                client.send(REQ_BUILD_RAIL_DEPOT, x=lx, y=ly + 8, argument=1)
+                client.send(REQ_BUILD_SINGLE_RAIL, x=lx + 1, y=ly + 8, argument=pack_rail_arg(0, 0))
+                client.send(REQ_BUY_TRAIN, x=lx, y=ly + 8, argument=0xFFFFFFFF)
+                client.send(REQ_BUY_TRAIN, x=lx, y=ly + 8, argument=0xFFFFFFFF)
+                trains = _list_vehicle_ids(client, 0)
+                if len(trains) < 2:
+                    raise ParityBridgeError(f"Expected 2 bought trains, found {trains}")
+                client.send(REQ_INSERT_STATION_ORDER, x=trains[0], y=station_id, argument=0)
+
+                client.send(REQ_BUILD_ROAD_DEPOT, x=lx + 2, y=ly + 7, argument=0)
+                client.send(REQ_BUY_ROAD_VEHICLE, x=lx + 2, y=ly + 7, argument=0xFFFFFFFF)
+                road_vehs = _list_vehicle_ids(client, 1)
+                if not road_vehs:
+                    raise ParityBridgeError("Expected 1 bought road vehicle, found none")
+                client.send(REQ_START_STOP_VEHICLE, x=road_vehs[0])
+
+                before_air = set(_list_station_ids(client))
+                client.send(REQ_BUILD_AIRPORT, x=lx + 8, y=ly + 8, argument=0)
+                air_ids = sorted(set(_list_station_ids(client)) - before_air)
+                airport_station_id = air_ids[0] if air_ids else station_id
+
+                phase_b = verify_phase_b_p169_commands(
+                    client,
+                    x=lx,
+                    y=ly,
+                    water_x=wx,
+                    water_y=wy,
+                    station_id=station_id,
+                    depot_id=0,
+                    train1_id=trains[0],
+                    train2_id=trains[1],
+                    road_veh_id=road_vehs[0],
+                    airport_station_id=airport_station_id,
+                    depot_x=lx,
+                    depot_y=ly + 8,
+                )
+
+            client.send(REQ_CONFIRMED_QUIT, require_success=False)
+            rc = proc.wait(timeout=15.0)
+            if rc != 0:
+                raise ParityBridgeError(f"OpenTTD exited with non-zero code {rc}")
+            return {"phase_a": len(phase_a), "phase_b": len(phase_b), "version": version}
+        finally:
+            if view:
+                kernel32.UnmapViewOfFile(view)
+            if mutex:
+                kernel32.CloseHandle(mutex)
+            if mapping:
+                kernel32.CloseHandle(mapping)
+            if proc is not None and proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5.0)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5.0)
+            stdout.close()
+            stderr.close()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -542,22 +834,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--mode", choices=("phase-a", "all"), default="all")
     args = parser.parse_args(argv)
 
-    exe = validate_executable_path(args.openttd_exe)
-    version = VERSION_V168 if args.mode == "phase-a" else VERSION_V169
-    token = secrets.token_hex(16)
-    mapping_name, req_mutex_name, srv_mutex_name = private_names(token, version=version)
-
-    if sys.platform != "win32":
-        raise ParitySafetyError("Live bridge verification requires Windows")
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    probe_no_existing_bridge(
-        kernel32,
-        mapping_name=mapping_name,
-        server_mutex_name=srv_mutex_name,
-        request_mutex_name=req_mutex_name,
+    summary = run_live_session(exe_arg=args.openttd_exe, mode=args.mode)
+    print(
+        f"PASS: protocol={summary['version']} mode={args.mode} "
+        f"phase_a_ops={summary['phase_a']} phase_b_ops={summary['phase_b']}"
     )
-    print(f"READY: validated {exe} with private token={token} (protocol {version}, mode={args.mode})")
-    print("Note: live execution against dist\\Windows requires Wave 2 Shipping package publication.")
     return 0
 
 
