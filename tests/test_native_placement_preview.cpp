@@ -101,3 +101,17 @@ TEST_CASE("NativePlacementPreview handles reverse road/rail/station drags and ai
     CHECK(rp.arrow_dx == 0);
     CHECK(rp.arrow_dy == 1);
 }
+
+TEST_CASE("Shipping-safe procedural preview pad and arrow meshes have valid geometry", "[presentation_3d][preview]") {
+    const auto pad = BuildPreviewPadMesh();
+    REQUIRE(pad.positions.size() == 24);
+    REQUIRE(pad.indices.size() == 36);
+    CHECK(pad.normals.size() == pad.positions.size());
+    CHECK(pad.colors.size() == pad.positions.size());
+
+    const auto arrow = BuildPreviewArrowMesh();
+    REQUIRE(arrow.positions.size() > 30);
+    REQUIRE(arrow.indices.size() % 3 == 0);
+    CHECK(arrow.normals.size() == arrow.positions.size());
+    CHECK(arrow.colors.size() == arrow.positions.size());
+}

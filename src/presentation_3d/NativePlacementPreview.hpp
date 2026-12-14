@@ -1,6 +1,8 @@
 #pragma once
 
+#include "presentation_3d/PresentationTypes.hpp"
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <vector>
@@ -238,6 +240,71 @@ inline NativePlacementPreviewResult ComputeNativePlacementPreview(const NativePl
         out.color = NativePreviewColorKind::Selection;
     }
     return out;
+}
+
+/**
+ * Builds a Shipping-safe 100x100x100 cm unit box mesh ([-50..+50]) for tile
+ * hover pads and multi-tile footprint overlays without Engine BasicShapes.
+ */
+inline MeshData BuildPreviewPadMesh() {
+    MeshData m;
+    const Vec3f white{1.0f, 1.0f, 1.0f};
+    auto add_quad = [&](const Vec3f& a, const Vec3f& b, const Vec3f& c, const Vec3f& d, const Vec3f& n) {
+        const uint32_t base = static_cast<uint32_t>(m.positions.size());
+        m.positions.push_back(a); m.positions.push_back(b); m.positions.push_back(c); m.positions.push_back(d);
+        for (int i = 0; i < 4; ++i) {
+            m.normals.push_back(n);
+            m.colors.push_back(white);
+        }
+        m.uvs.push_back({0.0f, 0.0f}); m.uvs.push_back({1.0f, 0.0f});
+        m.uvs.push_back({1.0f, 1.0f}); m.uvs.push_back({0.0f, 1.0f});
+        m.indices.push_back(base + 0); m.indices.push_back(base + 1); m.indices.push_back(base + 2);
+        m.indices.push_back(base + 0); m.indices.push_back(base + 2); m.indices.push_back(base + 3);
+    };
+    constexpr float h = 50.0f;
+    add_quad({-h, -h,  h}, { h, -h,  h}, { h,  h,  h}, {-h,  h,  h}, { 0,  0,  1}); // +Z
+    add_quad({-h,  h, -h}, { h,  h, -h}, { h, -h, -h}, {-h, -h, -h}, { 0,  0, -1}); // -Z
+    add_quad({ h, -h, -h}, { h,  h, -h}, { h,  h,  h}, { h, -h,  h}, { 1,  0,  0}); // +X
+    add_quad({-h,  h, -h}, {-h, -h, -h}, {-h, -h,  h}, {-h,  h,  h}, {-1,  0,  0}); // -X
+    add_quad({-h,  h, -h}, { h,  h, -h}, { h,  h,  h}, {-h,  h,  h}, { 0,  1,  0}); // +Y
+    add_quad({ h, -h, -h}, {-h, -h, -h}, {-h, -h,  h}, { h, -h,  h}, { 0, -1,  0}); // -Y
+    return m;
+}
+
+/**
+ * Builds a Shipping-safe directional cone mesh pointing +Z (base Z=-50, tip Z=+50,
+ * radius 48 cm) so FRotator(-90, Yaw, 0) points cleanly along the connection edge.
+ */
+inline MeshData BuildPreviewArrowMesh() {
+    MeshData m;
+    const Vec3f white{1.0f, 1.0f, 1.0f};
+    constexpr int kSegs = 12;
+    constexpr float kRadius = 48.0f;
+    constexpr float kBaseZ = -50.0f;
+    constexpr float kTipZ = 50.0f;
+    constexpr float kTwoPi = 6.28318530717958647692f;
+
+    const Vec3f tip{0.0f, 0.0f, kTipZ};
+    const Vec3f base_center{0.0f, 0.0f, kBaseZ};
+    for (int i = 0; i < kSegs; ++i) {
+        const float a0 = (static_cast<float>(i) / kSegs) * kTwoPi;
+        const float a1 = (static_cast<float>(i + 1) / kSegs) * kTwoPi;
+        const Vec3f p0{std::cos(a0) * kRadius, std::sin(a0) * kRadius, kBaseZ};
+        const Vec3f p1{std::cos(a1) * kRadius, std::sin(a1) * kRadius, kBaseZ};
+        const float mid = (a0 + a1) * 0.5f;
+        const Vec3f side_n{std::cos(mid) * 0.9f, std::sin(mid) * 0.9f, 0.435f};
+
+        const uint32_t sbase = static_cast<uint32_t>(m.positions.size());
+        m.positions.push_back(p0); m.positions.push_back(p1); m.positions.push_back(tip);
+        for (int k = 0; k < 3; ++k) { m.normals.push_back(side_n); m.colors.push_back(white); m.uvs.push_back({0.5f, 0.5f}); }
+        m.indices.push_back(sbase + 0); m.indices.push_back(sbase + 1); m.indices.push_back(sbase + 2);
+
+        const uint32_t bbase = static_cast<uint32_t>(m.positions.size());
+        m.positions.push_back(base_center); m.positions.push_back(p1); m.positions.push_back(p0);
+        for (int k = 0; k < 3; ++k) { m.normals.push_back({0.0f, 0.0f, -1.0f}); m.colors.push_back(white); m.uvs.push_back({0.5f, 0.5f}); }
+        m.indices.push_back(bbase + 0); m.indices.push_back(bbase + 1); m.indices.push_back(bbase + 2);
+    }
+    return m;
 }
 
 } // namespace ttd3d::presentation
