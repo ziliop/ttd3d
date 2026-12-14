@@ -7,6 +7,7 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "InputCoreTypes.h"
+#include "presentation_3d/NativeCameraClearance.hpp"
 #include "presentation_3d/NativeStartupFraming.hpp"
 
 ATtdCameraPawn::ATtdCameraPawn()
@@ -126,6 +127,30 @@ void ATtdCameraPawn::Tick(float DeltaTime)
     if (PC->WasInputKeyJustPressed(EKeys::Home))
     {
         CenterOnWorldLocation(FVector(MapBoundX * 0.5f, MapBoundY * 0.5f, 0.0f));
+    }
+
+    // Terrain-Z floor clamp near steep hills / MinZoom (keeps bDoCollisionTest=false to avoid pop-in).
+    if (UWorld* World = GetWorld(); World && Camera && SpringArm)
+    {
+        const FVector EyeLoc = Camera->GetComponentLocation();
+        FHitResult GroundHit;
+        const FVector TraceStart(EyeLoc.X, EyeLoc.Y, EyeLoc.Z + 4000.0f);
+        const FVector TraceEnd(EyeLoc.X, EyeLoc.Y, -2000.0f);
+        if (World->LineTraceSingleByChannel(GroundHit, TraceStart, TraceEnd, ECC_Visibility))
+        {
+            FVector RootLoc = GetActorLocation();
+            const float SafeRootZ = static_cast<float>(ttd3d::presentation::ComputeTerrainSafeCameraRootZ(
+                0.0,
+                static_cast<double>(GroundHit.ImpactPoint.Z),
+                static_cast<double>(SpringArm->TargetArmLength),
+                static_cast<double>(SpringArm->GetRelativeRotation().Pitch),
+                260.0));
+            if (FMath::Abs(RootLoc.Z - SafeRootZ) > 1.0f)
+            {
+                RootLoc.Z = FMath::FInterpTo(RootLoc.Z, SafeRootZ, DeltaTime, 12.0f);
+                SetActorLocation(RootLoc);
+            }
+        }
     }
 }
 

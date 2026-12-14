@@ -5176,15 +5176,15 @@ void ATtdGameWorldActor::EnsureEnvironmentLighting()
     {
         ADirectionalLight* Sun = World->SpawnActor<ADirectionalLight>(
             FVector(0.0f, 0.0f, 5000.0f),
-            FRotator(-48.0f, 25.0f, 0.0f));
+            FRotator(-42.0f, 32.0f, 0.0f));
         if (Sun)
         {
             if (UDirectionalLightComponent* DirComp = Cast<UDirectionalLightComponent>(Sun->GetLightComponent()))
             {
-                DirComp->SetIntensity(3.4f);
-                DirComp->SetLightColor(FLinearColor(1.0f, 0.96f, 0.88f));
+                DirComp->SetIntensity(4.4f);
+                DirComp->SetLightColor(FLinearColor(1.0f, 0.95f, 0.86f));
                 DirComp->SetAtmosphereSunLight(true);
-                DirComp->DynamicShadowDistanceMovableLight = 35000.0f;
+                DirComp->DynamicShadowDistanceMovableLight = 45000.0f;
                 DirComp->DynamicShadowCascades = 4;
             }
         }
@@ -5202,8 +5202,8 @@ void ATtdGameWorldActor::EnsureEnvironmentLighting()
         if (Sky && Sky->GetLightComponent())
         {
             Sky->GetLightComponent()->bRealTimeCapture = true;
-            Sky->GetLightComponent()->SetIntensity(1.8f);
-            Sky->GetLightComponent()->LowerHemisphereColor = FLinearColor(0.35f, 0.38f, 0.34f);
+            Sky->GetLightComponent()->SetIntensity(0.95f);
+            Sky->GetLightComponent()->LowerHemisphereColor = FLinearColor(0.22f, 0.27f, 0.30f);
         }
     }
 
