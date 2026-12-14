@@ -4985,21 +4985,20 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeQuickAccessBar()
         .BorderBackgroundColor(FLinearColor(0.035f, 0.055f, 0.075f, 0.94f))
         .Padding(FMargin(6.0f, 4.0f))
         [
-            SNew(SWrapBox)
-            .UseAllottedSize(true)
-            + SWrapBox::Slot().Padding(2.0f)
+            SNew(SHorizontalBox)
+            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
             [ MakeCategoryBtn(TEXT("Rail"), TEXT("Open Rail construction tools (tracks, signals, stations, depots, buy trains)"), 0) ]
-            + SWrapBox::Slot().Padding(2.0f)
+            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
             [ MakeCategoryBtn(TEXT("Road"), TEXT("Open Road construction tools (roads, bus/truck stops, depots, buy road vehicles)"), 1, false) ]
-            + SWrapBox::Slot().Padding(2.0f)
+            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
             [ MakeCategoryBtn(TEXT("Tram"), TEXT("Open Tram construction tools (tram tracks, stops, depots, buy trams)"), 2, true) ]
-            + SWrapBox::Slot().Padding(2.0f)
+            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
             [ MakeCategoryBtn(TEXT("Ship"), TEXT("Open Ship & Waterway construction tools (docks, ship depots, canals, buy ships)"), 3) ]
-            + SWrapBox::Slot().Padding(2.0f)
+            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
             [ MakeCategoryBtn(TEXT("Air"), TEXT("Open Airport & Aircraft tools (airports/hangars, buy aircraft)"), 4) ]
-            + SWrapBox::Slot().Padding(2.0f)
+            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
             [ MakeCategoryBtn(TEXT("Terrain"), TEXT("Open Terrain & Landscape tools (raise, lower, level, demolish, signs)"), 5) ]
-            + SWrapBox::Slot().Padding(2.0f)
+            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
             [
                 SNew(SButton)
                 .ToolTipText(FText::FromString(TEXT("Demolish tiles or structures (drag area; Shift quotes cost)")))
@@ -5011,7 +5010,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeQuickAccessBar()
                 })
                 [ SNew(STextBlock).Text(FText::FromString(TEXT("Demolish"))) ]
             ]
-            + SWrapBox::Slot().Padding(2.0f)
+            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
             [
                 SNew(SButton)
                 .Visibility_Lambda([this]()
@@ -5031,17 +5030,17 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeQuickAccessBar()
                     }
                     return FReply::Handled();
                 })
-                [ SNew(STextBlock).Text(FText::FromString(TEXT("Cancel (Esc)"))) ]
+                [ SNew(STextBlock).Text(FText::FromString(TEXT("Cancel"))) ]
             ]
-            + SWrapBox::Slot().Padding(6.0f, 2.0f, 2.0f, 2.0f)
+            + SHorizontalBox::Slot().AutoWidth().Padding(8.0f, 2.0f, 2.0f, 2.0f)
             [ MakeFleetBtn(TEXT("Trains"), TEXT("Open Train fleet, orders, refit, and start/stop controls"), 0) ]
-            + SWrapBox::Slot().Padding(2.0f)
-            [ MakeFleetBtn(TEXT("Road/Tram Fleet"), TEXT("Open Road & Tram fleet, orders, refit, and start/stop controls"), 1) ]
-            + SWrapBox::Slot().Padding(2.0f)
+            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+            [ MakeFleetBtn(TEXT("Road/Tram"), TEXT("Open Road & Tram fleet, orders, refit, and start/stop controls"), 1) ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
             [ MakeFleetBtn(TEXT("Ships"), TEXT("Open Ship fleet, orders, refit, and start/stop controls"), 2) ]
-            + SWrapBox::Slot().Padding(2.0f)
-            [ MakeFleetBtn(TEXT("Aircraft"), TEXT("Open Aircraft fleet, orders, refit, and start/stop controls"), 3) ]
-            + SWrapBox::Slot().Padding(2.0f)
+            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+            [ MakeFleetBtn(TEXT("Air"), TEXT("Open Aircraft fleet, orders, refit, and start/stop controls"), 3) ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
             [
                 SNew(SButton)
                 .Visibility(this, &STtdHudWidget::GetNativeCompanyHudVisibility)
@@ -9962,10 +9961,10 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTitleLauncher()
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
                     [ SAssignNew(NativeTitleNewGameBox, SVerticalBox).Visibility_Lambda([this]() { return NativeTitlePage == ENativeTitlePage::NewGame ? EVisibility::Visible : EVisibility::Collapsed; })
                         + SVerticalBox::Slot().AutoHeight()[ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 14)).Text(FText::FromString(TEXT("New Game Settings"))) ]
-                        + SVerticalBox::Slot().AutoHeight()
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)
                         [
                             SNew(SBox)
-                            .MaxDesiredHeight_Lambda([this]() { return FMath::Clamp(CachedViewportSize.Y - 310.0f, 220.0f, 510.0f); })
+                            .MaxDesiredHeight_Lambda([this]() { return FMath::Clamp(CachedViewportSize.Y - 220.0f, 260.0f, 560.0f); })
                             [ SNew(SScrollBox).ScrollWhenFocusChanges(EScrollWhenFocusChanges::InstantScroll) + SScrollBox::Slot()[ BuildNativeNewGameSettingsWidget() ] ]
                         ]
                         + SVerticalBox::Slot().AutoHeight().Padding(2.0f)[ MakeButton(TEXT("Start New Game"), [this](ATtdPlayerController*) { StartNativeTitleNewGame(); }) ]
