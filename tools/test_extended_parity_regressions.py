@@ -340,6 +340,7 @@ class BridgeClient:
             self.state.request_y = y
             self.state.request_width = w
             self.state.request_height = h
+            self.state.request_station_id = 0xFFFFFFFF
             self.state.request_expected_map_generation = self.state.map_generation
             if filename is not None:
                 _write_request_filename(self.state, filename)
