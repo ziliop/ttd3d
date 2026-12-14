@@ -81,6 +81,7 @@ private:
     EVisibility GetNativeSaveLoadVisibility() const;
     EVisibility GetNativeFinancesVisibility() const;
     EVisibility GetNativeTrainListVisibility() const;
+    EVisibility GetNativeShipListVisibility() const;
     EVisibility GetNativeRoadVehListVisibility() const;
     EVisibility GetNativeMapOverviewVisibility() const;
     EVisibility GetNativeEntityDirectoryVisibility() const;
@@ -95,6 +96,9 @@ private:
     int32 NativeRoadEnginePage = 0;
     int32 NativeShipEnginePage = 0;
     int32 NativeAircraftEnginePage = 0;
+    int32 NativeTrainEngineSubFilter = 0; // 0 All, 1 Engines, 2 Wagons.
+    bool bShowNativeShipListWindow = false;
+    FVector2D CachedViewportSize = FVector2D(1280.0, 720.0);
     uint8 NativeCargoHistoryRange = 0; // 0 monthly, 1 quarterly, 2 yearly.
     uint64 NativeCargoHistoryVisibleCargoMask = MAX_uint64;
     uint8 NativeCargoHistoryVisibleSeriesMask = 0x03; // Production, transported.
@@ -205,7 +209,13 @@ private:
     TSharedRef<SWidget> BuildNativeNewGRFManagerPanel();
     TSharedRef<SWidget> BuildNativeGameMenuButton();
     TSharedRef<SWidget> BuildHighScoreButton();
+    TSharedRef<SWidget> BuildNativeQuickAccessBar();
+    TSharedRef<SWidget> BuildNativeDepotInspectionPanel();
     TSharedRef<SWidget> BuildNativeConstructionPalette();
+    void OpenNativeConstructionCategory(int32 CategoryIndex, bool bPreferTram = false);
+    void OpenNativeFleetPanel(uint8 VehicleType);
+    bool IsSelectedNativeDepotTram() const;
+    int32 GetActiveNativeDepotVehicleType() const;
     TSharedRef<SVerticalBox> BuildNativeFileRows();
     TSharedRef<SWidget> BuildNativeFileDialog();
     TSharedRef<SWidget> BuildNativeScenarioPreviewPanel();
