@@ -1314,6 +1314,54 @@ MeshData FacilityModels::BuildDockMesh() {
     return m;
 }
 
+MeshData FacilityModels::BuildShipDepotMesh() {
+    MeshData m;
+    const Vec3f pontoon_concrete{0.52f, 0.51f, 0.48f};
+    const Vec3f pontoon_timber{0.38f, 0.28f, 0.18f};
+    const Vec3f piling_col{0.24f, 0.20f, 0.15f};
+    const Vec3f steel_frame{0.22f, 0.28f, 0.36f};
+    const Vec3f roof_iron{0.58f, 0.26f, 0.18f};
+    const Vec3f skylight_col{0.62f, 0.78f, 0.90f};
+    const Vec3f hazard_yellow{0.92f, 0.74f, 0.14f};
+    const Vec3f hazard_dark{0.16f, 0.18f, 0.20f};
+
+    // Single-tile floating drydock/boathouse module along X ([-760..+760] x [-660..+660]).
+    // Two adjacent instances along the ship depot axis form a continuous 2-tile covered drydock
+    // with an unobstructed central water channel (|Y| <= 460 cm) for vessels.
+
+    // Twin floating side pontoons + fender walkways.
+    AppendBoxMinMax(m, {-760.0f, -660.0f, 0.0f}, {760.0f, -480.0f, 88.0f}, pontoon_concrete);
+    AppendBoxMinMax(m, {-760.0f,  480.0f, 0.0f}, {760.0f,  660.0f, 88.0f}, pontoon_concrete);
+    AppendBoxMinMax(m, {-750.0f, -490.0f, 76.0f}, {750.0f, -456.0f, 106.0f}, pontoon_timber);
+    AppendBoxMinMax(m, {-750.0f,  456.0f, 76.0f}, {750.0f,  490.0f, 106.0f}, pontoon_timber);
+
+    // Anchoring underwater pilings beneath both pontoons.
+    for (float px : {-640.0f, -210.0f, 210.0f, 640.0f}) {
+        AppendBoxMinMax(m, {px - 28.0f, -610.0f, -55.0f}, {px + 28.0f, -540.0f, 0.0f}, piling_col);
+        AppendBoxMinMax(m, {px - 28.0f,  540.0f, -55.0f}, {px + 28.0f,  610.0f, 0.0f}, piling_col);
+    }
+
+    // Steel portal columns and overhead gantry beams spanning the open slipway.
+    for (float px : {-620.0f, 0.0f, 620.0f}) {
+        AppendBoxMinMax(m, {px - 26.0f, -620.0f, 88.0f}, {px + 26.0f, -540.0f, 410.0f}, steel_frame);
+        AppendBoxMinMax(m, {px - 26.0f,  540.0f, 88.0f}, {px + 26.0f,  620.0f, 410.0f}, steel_frame);
+        AppendBoxMinMax(m, {px - 22.0f, -620.0f, 382.0f}, {px + 22.0f,  620.0f, 418.0f}, steel_frame);
+    }
+
+    // Corrugated harbor boathouse roof & skylight clerestory ridge.
+    AppendGableRoof(m, {0.0f, 0.0f, 418.0f}, 1520.0f, 1280.0f, 145.0f, true, roof_iron, steel_frame);
+    AppendBoxMinMax(m, {-520.0f, -90.0f, 548.0f}, {520.0f, 90.0f, 588.0f}, skylight_col);
+
+    // High-contrast slipway entrance bumper markers on both open ends so orientation reads from all angles.
+    for (float ex : {-730.0f, 730.0f}) {
+        AppendBoxMinMax(m, {ex - 24.0f, -640.0f, 88.0f}, {ex + 24.0f, -490.0f, 146.0f}, hazard_yellow);
+        AppendBoxMinMax(m, {ex - 24.0f,  490.0f, 88.0f}, {ex + 24.0f,  640.0f, 146.0f}, hazard_yellow);
+        AppendBoxMinMax(m, {ex - 26.0f, -642.0f, 146.0f}, {ex + 26.0f, -488.0f, 168.0f}, hazard_dark);
+        AppendBoxMinMax(m, {ex - 26.0f,  488.0f, 146.0f}, {ex + 26.0f,  642.0f, 168.0f}, hazard_dark);
+    }
+    return m;
+}
+
 MeshData FacilityModels::BuildAirportMesh(AirportArchetype archetype, MeshData* ground) {
     switch (archetype) {
         case AirportArchetype::SmallAirfield:       return BuildSmallAirfieldMesh(ground);

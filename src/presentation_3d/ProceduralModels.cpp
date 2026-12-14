@@ -1890,6 +1890,10 @@ MeshData ProceduralModels::BuildDepotMesh() {
     AppendBox(m, {0.0f, -235.0f, 37.0f}, {876.0f, 68.0f, 74.0f}, plinth_col);
     AppendBox(m, {0.0f,  235.0f, 37.0f}, {876.0f, 68.0f, 74.0f}, plinth_col);
     AppendBox(m, {-405.0f, 0.0f, 37.0f}, {68.0f, 410.0f, 74.0f}, plinth_col);
+    // High-contrast +X entrance roof fascia & ground threshold stripes so entrance direction reads from rear/high angles.
+    AppendBox(m, {442.0f, 0.0f, 424.0f}, {22.0f, 460.0f, 26.0f}, warning_col);
+    AppendBox(m, {460.0f, -210.0f, 12.0f}, {90.0f, 44.0f, 24.0f}, warning_col);
+    AppendBox(m, {460.0f,  210.0f, 12.0f}, {90.0f, 44.0f, 24.0f}, warning_col);
 
     // Main brick workshop side walls and closed -X rear wall above plinth.
     AppendBox(m, {0.0f, -235.0f, 247.0f}, {870.0f, 60.0f, 346.0f}, brick_col);

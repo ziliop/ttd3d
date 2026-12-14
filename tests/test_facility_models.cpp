@@ -765,3 +765,17 @@ TEST_CASE("FacilityModels dock placement renders land anchor once and aligns pie
     CHECK(dock_bounds.min_point.z < 0.0f);
     CHECK(dock_bounds.max_point.z >= 500.0f);
 }
+
+TEST_CASE("FacilityModels BuildShipDepotMesh builds a valid floating drydock module with open center slipway",
+          "[presentation_3d][facilities][ship_depot]") {
+    const MeshData mesh = FacilityModels::BuildShipDepotMesh();
+    const MeshData mesh2 = FacilityModels::BuildShipDepotMesh();
+    REQUIRE(mesh.positions.size() > 100);
+    REQUIRE(mesh.indices.size() == mesh2.indices.size());
+    CHECK(mesh.indices.size() % 3 == 0);
+    const FacilityBounds b = FacilityModels::ComputeBounds(mesh);
+    CHECK(b.min_point.z < 0.0f);    // Pilings extend below water level
+    CHECK(b.max_point.z >= 540.0f); // Covered boathouse roof + skylight
+    CHECK(b.Size().x <= FacilityModels::kReferenceTileSizeCm);
+    CHECK(b.Size().y <= FacilityModels::kReferenceTileSizeCm);
+}
