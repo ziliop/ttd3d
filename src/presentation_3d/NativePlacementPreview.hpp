@@ -307,4 +307,90 @@ inline MeshData BuildPreviewArrowMesh() {
     return m;
 }
 
+inline Vec3f NativePreviewColorToRgb(NativePreviewColorKind kind) noexcept {
+    switch (kind) {
+        case NativePreviewColorKind::Remove:           return {1.00f, 0.22f, 0.12f};
+        case NativePreviewColorKind::Quote:            return {1.00f, 0.82f, 0.12f};
+        case NativePreviewColorKind::ConfirmedValid:   return {0.15f, 0.98f, 0.40f};
+        case NativePreviewColorKind::ConfirmedInvalid: return {1.00f, 0.10f, 0.10f};
+        case NativePreviewColorKind::Selection:
+        default:                                       return {0.10f, 0.88f, 1.00f};
+    }
+}
+
+/**
+ * Appends a crisp, raised 3D tile selection frame (4 thick perimeter bars +
+ * corner posts) centered at (cx, cy, cz) so it is unmistakably visible on
+ * slopes, grass, water, and at all zoom distances with vertex-color shading.
+ */
+inline void AppendPreviewTileFrame(MeshData& m, float cx, float cy, float cz, float tile_size_cm, const Vec3f& col) {
+    auto add_box = [&](float x0, float y0, float z0, float x1, float y1, float z1, const Vec3f& c) {
+        auto add_quad = [&](const Vec3f& a, const Vec3f& b, const Vec3f& cc, const Vec3f& d, const Vec3f& n) {
+            const uint32_t base = static_cast<uint32_t>(m.positions.size());
+            m.positions.push_back(a); m.positions.push_back(b); m.positions.push_back(cc); m.positions.push_back(d);
+            for (int i = 0; i < 4; ++i) { m.normals.push_back(n); m.colors.push_back(c); }
+            m.uvs.push_back({0.0f, 0.0f}); m.uvs.push_back({1.0f, 0.0f});
+            m.uvs.push_back({1.0f, 1.0f}); m.uvs.push_back({0.0f, 1.0f});
+            m.indices.push_back(base + 0); m.indices.push_back(base + 1); m.indices.push_back(base + 2);
+            m.indices.push_back(base + 0); m.indices.push_back(base + 2); m.indices.push_back(base + 3);
+        };
+        add_quad({x0, y0, z1}, {x1, y0, z1}, {x1, y1, z1}, {x0, y1, z1}, { 0,  0,  1});
+        add_quad({x0, y1, z0}, {x1, y1, z0}, {x1, y0, z0}, {x0, y0, z0}, { 0,  0, -1});
+        add_quad({x1, y0, z0}, {x1, y1, z0}, {x1, y1, z1}, {x1, y0, z1}, { 1,  0,  0});
+        add_quad({x0, y1, z0}, {x0, y0, z0}, {x0, y0, z1}, {x0, y1, z1}, {-1,  0,  0});
+        add_quad({x0, y1, z0}, {x1, y1, z0}, {x1, y1, z1}, {x0, y1, z1}, { 0,  1,  0});
+        add_quad({x1, y0, z0}, {x0, y0, z0}, {x0, y0, z1}, {x1, y0, z1}, { 0, -1,  0});
+    };
+
+    const float half = tile_size_cm * 0.46f;
+    const float bar = tile_size_cm * 0.09f;
+    const float z0 = cz + 36.0f;
+    const float z1 = cz + 84.0f;
+    // Four perimeter bars forming a hollow bright frame.
+    add_box(cx - half, cy - half, z0, cx + half, cy - half + bar, z1, col);
+    add_box(cx - half, cy + half - bar, z0, cx + half, cy + half, z1, col);
+    add_box(cx - half, cy - half + bar, z0, cx - half + bar, cy + half - bar, z1, col);
+    add_box(cx + half - bar, cy - half + bar, z0, cx + half, cy + half - bar, z1, col);
+}
+
+/**
+ * Appends a bold yellow-gold 3D directional arrow (shaft + triangular head)
+ * at (cx, cy, cz + 120cm) pointing along (dx, dy) toward the connection edge.
+ */
+inline void AppendPreviewDirectionArrow(MeshData& m, float cx, float cy, float cz, float dx, float dy) {
+    const float len = std::sqrt(dx * dx + dy * dy);
+    if (len < 1e-4f) return;
+    const float fx = dx / len;
+    const float fy = dy / len;
+    const float rx = -fy;
+    const float ry = fx;
+    const Vec3f arrow_col{1.0f, 0.90f, 0.10f};
+    const float z0 = cz + 110.0f;
+    const float z1 = cz + 170.0f;
+
+    auto pt = [&](float along, float across, float z) -> Vec3f {
+        return {cx + fx * along + rx * across, cy + fy * along + ry * across, z};
+    };
+    auto add_tri = [&](const Vec3f& a, const Vec3f& b, const Vec3f& c, const Vec3f& n) {
+        const uint32_t base = static_cast<uint32_t>(m.positions.size());
+        m.positions.push_back(a); m.positions.push_back(b); m.positions.push_back(c);
+        for (int i = 0; i < 3; ++i) { m.normals.push_back(n); m.colors.push_back(arrow_col); m.uvs.push_back({0.5f, 0.5f}); }
+        m.indices.push_back(base + 0); m.indices.push_back(base + 1); m.indices.push_back(base + 2);
+    };
+    auto add_quad = [&](const Vec3f& a, const Vec3f& b, const Vec3f& c, const Vec3f& d, const Vec3f& n) {
+        add_tri(a, b, c, n);
+        add_tri(a, c, d, n);
+    };
+
+    // Shaft: from -160 to +280 along forward, width 150cm.
+    add_quad(pt(-160.0f, -75.0f, z1), pt(280.0f, -75.0f, z1), pt(280.0f, 75.0f, z1), pt(-160.0f, 75.0f, z1), {0, 0, 1});
+    add_quad(pt(-160.0f,  75.0f, z0), pt(280.0f,  75.0f, z0), pt(280.0f, -75.0f, z0), pt(-160.0f, -75.0f, z0), {0, 0, -1});
+    // Arrowhead triangle: base at +240 (width 420cm), tip at +620.
+    add_tri(pt(240.0f, -210.0f, z1), pt(620.0f, 0.0f, z1), pt(240.0f, 210.0f, z1), {0, 0, 1});
+    add_tri(pt(240.0f,  210.0f, z0), pt(620.0f, 0.0f, z0), pt(240.0f, -210.0f, z0), {0, 0, -1});
+    // Side walls of arrowhead so it reads solidly from low camera angles.
+    add_quad(pt(240.0f, -210.0f, z0), pt(620.0f, 0.0f, z0), pt(620.0f, 0.0f, z1), pt(240.0f, -210.0f, z1), {rx, ry, 0});
+    add_quad(pt(620.0f, 0.0f, z0), pt(240.0f, 210.0f, z0), pt(240.0f, 210.0f, z1), pt(620.0f, 0.0f, z1), {-rx, -ry, 0});
+}
+
 } // namespace ttd3d::presentation

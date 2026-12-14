@@ -114,4 +114,11 @@ TEST_CASE("Shipping-safe procedural preview pad and arrow meshes have valid geom
     REQUIRE(arrow.indices.size() % 3 == 0);
     CHECK(arrow.normals.size() == arrow.positions.size());
     CHECK(arrow.colors.size() == arrow.positions.size());
+
+    MeshData overlay;
+    AppendPreviewTileFrame(overlay, 1600.0f, 3200.0f, 200.0f, 1600.0f, NativePreviewColorToRgb(NativePreviewColorKind::Selection));
+    AppendPreviewDirectionArrow(overlay, 1600.0f, 3200.0f, 200.0f, 1.0f, 0.0f);
+    REQUIRE(overlay.positions.size() > 100);
+    REQUIRE(overlay.indices.size() % 3 == 0);
+    CHECK(overlay.colors.size() == overlay.positions.size());
 }

@@ -25,6 +25,7 @@
 #include <memory>
 #include <vector>
 
+#include "presentation_3d/NativePlacementPreview.hpp"
 #include "TtdGameWorldActor.generated.h"
 
 class UInstancedStaticMeshComponent;
@@ -61,6 +62,9 @@ public:
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
     TObjectPtr<UProceduralMeshComponent> ReservationMeshComponent;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UProceduralMeshComponent> NativePreviewMeshComponent;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
     TObjectPtr<UProceduralMeshComponent> RoadMeshComponent;
@@ -655,6 +659,10 @@ public:
     UStaticMesh* GetPreviewMeshForTool(uint8 ToolModeIndex) const;
     UStaticMesh* GetPreviewPadMesh();
     UStaticMesh* GetPreviewArrowMesh();
+    void UpdateNativePreviewOverlay(
+        const ttd3d::presentation::NativePlacementPreviewResult& Preview,
+        const ttd3d::sim::TileCoord& HoverTile,
+        bool bVisible);
 
     static UStaticMesh* BuildProceduralMeshForTest(UObject* Outer, const ttd3d::presentation::MeshData& Data, const ttd3d::presentation::MeshData* Ground = nullptr);
     UInstancedStaticMeshComponent* GetNativeTreeInstances(

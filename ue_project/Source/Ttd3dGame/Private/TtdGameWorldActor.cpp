@@ -668,6 +668,12 @@ ATtdGameWorldActor::ATtdGameWorldActor()
     ReservationMeshComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     ReservationMeshComponent->SetCanEverAffectNavigation(false);
 
+    NativePreviewMeshComponent = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("NativePreviewMesh"));
+    NativePreviewMeshComponent->SetupAttachment(RootComponent);
+    NativePreviewMeshComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    NativePreviewMeshComponent->SetCanEverAffectNavigation(false);
+    NativePreviewMeshComponent->SetCastShadow(false);
+
     RoadMeshComponent = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("RoadMesh"));
     RoadMeshComponent->SetupAttachment(RootComponent);
     RoadMeshComponent->bUseAsyncCooking = true;
@@ -5361,6 +5367,10 @@ void ATtdGameWorldActor::SetupProceduralVisuals()
     {
         ReservationMeshComponent->SetMaterial(0, CookedVertexColorMat);
     }
+    if (CookedVertexColorMat && NativePreviewMeshComponent)
+    {
+        NativePreviewMeshComponent->SetMaterial(0, CookedVertexColorMat);
+    }
     if (RoadMat && RoadMeshComponent)
     {
         RoadMeshComponent->SetMaterial(0, RoadMat);
@@ -9799,6 +9809,52 @@ UStaticMesh* ATtdGameWorldActor::GetPreviewArrowMesh()
         PreviewArrowMesh = BuildRuntimeStaticMesh(this, ttd3d::presentation::BuildPreviewArrowMesh(), GetGhostMaterial());
     }
     return PreviewArrowMesh.Get();
+}
+
+void ATtdGameWorldActor::UpdateNativePreviewOverlay(
+    const ttd3d::presentation::NativePlacementPreviewResult& Preview,
+    const ttd3d::sim::TileCoord& HoverTile,
+    bool bVisible)
+{
+    if (!NativePreviewMeshComponent) return;
+    if (!bVisible || Preview.tiles.empty())
+    {
+        NativePreviewMeshComponent->ClearAllMeshSections();
+        NativePreviewMeshComponent->SetVisibility(false);
+        return;
+    }
+
+    ttd3d::presentation::MeshData PreviewMesh;
+    const ttd3d::presentation::Vec3f Col = ttd3d::presentation::NativePreviewColorToRgb(Preview.color);
+    for (const ttd3d::presentation::NativePreviewTile& PT : Preview.tiles)
+    {
+        const FVector Center = TileToWorldCenter({PT.x, PT.y, 0});
+        ttd3d::presentation::AppendPreviewTileFrame(
+            PreviewMesh,
+            static_cast<float>(Center.X),
+            static_cast<float>(Center.Y),
+            static_cast<float>(Center.Z),
+            TileSize,
+            Col);
+    }
+    if (Preview.has_direction_arrow)
+    {
+        const FVector HoverCenter = TileToWorldCenter(HoverTile);
+        ttd3d::presentation::AppendPreviewDirectionArrow(
+            PreviewMesh,
+            static_cast<float>(HoverCenter.X),
+            static_cast<float>(HoverCenter.Y),
+            static_cast<float>(HoverCenter.Z),
+            static_cast<float>(Preview.arrow_dx),
+            static_cast<float>(Preview.arrow_dy));
+    }
+
+    UploadMeshToProcComp(NativePreviewMeshComponent, PreviewMesh, false);
+    if (CookedVertexColorMat)
+    {
+        NativePreviewMeshComponent->SetMaterial(0, CookedVertexColorMat);
+    }
+    NativePreviewMeshComponent->SetVisibility(true);
 }
 
 void ATtdGameWorldActor::SetToast(const FString& Msg)
