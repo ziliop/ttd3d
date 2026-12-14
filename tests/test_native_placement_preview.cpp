@@ -102,23 +102,40 @@ TEST_CASE("NativePlacementPreview handles reverse road/rail/station drags and ai
     CHECK(rp.arrow_dy == 1);
 }
 
-TEST_CASE("Shipping-safe procedural preview pad and arrow meshes have valid geometry", "[presentation_3d][preview]") {
+TEST_CASE("Shipping-safe procedural preview pad and arrow meshes have valid UE5 CW winding", "[presentation_3d][preview]") {
+    auto verify_ue5_cw_winding = [](const MeshData& mesh) {
+        REQUIRE(mesh.indices.size() >= 3);
+        REQUIRE(mesh.indices.size() % 3 == 0);
+        CHECK(mesh.normals.size() == mesh.positions.size());
+        CHECK(mesh.colors.size() == mesh.positions.size());
+        for (size_t i = 0; i < mesh.indices.size(); i += 3) {
+            const Vec3f& a = mesh.positions[mesh.indices[i + 0]];
+            const Vec3f& b = mesh.positions[mesh.indices[i + 1]];
+            const Vec3f& c = mesh.positions[mesh.indices[i + 2]];
+            const Vec3f& n = mesh.normals[mesh.indices[i + 0]];
+            const Vec3f e1{c.x - a.x, c.y - a.y, c.z - a.z};
+            const Vec3f e2{b.x - a.x, b.y - a.y, b.z - a.z};
+            const Vec3f cross{
+                e1.y * e2.z - e1.z * e2.y,
+                e1.z * e2.x - e1.x * e2.z,
+                e1.x * e2.y - e1.y * e2.x,
+            };
+            const float dot = cross.x * n.x + cross.y * n.y + cross.z * n.z;
+            CHECK(dot >= 0.0f);
+        }
+    };
+
     const auto pad = BuildPreviewPadMesh();
-    REQUIRE(pad.positions.size() == 24);
     REQUIRE(pad.indices.size() == 36);
-    CHECK(pad.normals.size() == pad.positions.size());
-    CHECK(pad.colors.size() == pad.positions.size());
+    verify_ue5_cw_winding(pad);
 
     const auto arrow = BuildPreviewArrowMesh();
     REQUIRE(arrow.positions.size() > 30);
-    REQUIRE(arrow.indices.size() % 3 == 0);
-    CHECK(arrow.normals.size() == arrow.positions.size());
-    CHECK(arrow.colors.size() == arrow.positions.size());
+    verify_ue5_cw_winding(arrow);
 
     MeshData overlay;
     AppendPreviewTileFrame(overlay, 1600.0f, 3200.0f, 200.0f, 1600.0f, NativePreviewColorToRgb(NativePreviewColorKind::Selection));
     AppendPreviewDirectionArrow(overlay, 1600.0f, 3200.0f, 200.0f, 1.0f, 0.0f);
     REQUIRE(overlay.positions.size() > 100);
-    REQUIRE(overlay.indices.size() % 3 == 0);
-    CHECK(overlay.colors.size() == overlay.positions.size());
+    verify_ue5_cw_winding(overlay);
 }

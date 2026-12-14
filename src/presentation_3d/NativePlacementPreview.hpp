@@ -242,6 +242,43 @@ inline NativePlacementPreviewResult ComputeNativePlacementPreview(const NativePl
     return out;
 }
 
+inline void AppendPreviewWoundTri(
+    MeshData& m, const Vec3f& a, const Vec3f& b, const Vec3f& c, const Vec3f& desired_n, const Vec3f& col)
+{
+    const Vec3f e1{c.x - a.x, c.y - a.y, c.z - a.z};
+    const Vec3f e2{b.x - a.x, b.y - a.y, b.z - a.z};
+    const Vec3f cross{
+        e1.y * e2.z - e1.z * e2.y,
+        e1.z * e2.x - e1.x * e2.z,
+        e1.x * e2.y - e1.y * e2.x,
+    };
+    const float dot = cross.x * desired_n.x + cross.y * desired_n.y + cross.z * desired_n.z;
+    const uint32_t base = static_cast<uint32_t>(m.positions.size());
+    m.positions.push_back(a);
+    if (dot >= 0.0f) {
+        m.positions.push_back(b);
+        m.positions.push_back(c);
+    } else {
+        m.positions.push_back(c);
+        m.positions.push_back(b);
+    }
+    for (int i = 0; i < 3; ++i) {
+        m.normals.push_back(desired_n);
+        m.colors.push_back(col);
+        m.uvs.push_back({0.5f, 0.5f});
+    }
+    m.indices.push_back(base + 0);
+    m.indices.push_back(base + 1);
+    m.indices.push_back(base + 2);
+}
+
+inline void AppendPreviewWoundQuad(
+    MeshData& m, const Vec3f& a, const Vec3f& b, const Vec3f& c, const Vec3f& d, const Vec3f& desired_n, const Vec3f& col)
+{
+    AppendPreviewWoundTri(m, a, b, c, desired_n, col);
+    AppendPreviewWoundTri(m, a, c, d, desired_n, col);
+}
+
 /**
  * Builds a Shipping-safe 100x100x100 cm unit box mesh ([-50..+50]) for tile
  * hover pads and multi-tile footprint overlays without Engine BasicShapes.
@@ -250,16 +287,7 @@ inline MeshData BuildPreviewPadMesh() {
     MeshData m;
     const Vec3f white{1.0f, 1.0f, 1.0f};
     auto add_quad = [&](const Vec3f& a, const Vec3f& b, const Vec3f& c, const Vec3f& d, const Vec3f& n) {
-        const uint32_t base = static_cast<uint32_t>(m.positions.size());
-        m.positions.push_back(a); m.positions.push_back(b); m.positions.push_back(c); m.positions.push_back(d);
-        for (int i = 0; i < 4; ++i) {
-            m.normals.push_back(n);
-            m.colors.push_back(white);
-        }
-        m.uvs.push_back({0.0f, 0.0f}); m.uvs.push_back({1.0f, 0.0f});
-        m.uvs.push_back({1.0f, 1.0f}); m.uvs.push_back({0.0f, 1.0f});
-        m.indices.push_back(base + 0); m.indices.push_back(base + 1); m.indices.push_back(base + 2);
-        m.indices.push_back(base + 0); m.indices.push_back(base + 2); m.indices.push_back(base + 3);
+        AppendPreviewWoundQuad(m, a, b, c, d, n, white);
     };
     constexpr float h = 50.0f;
     add_quad({-h, -h,  h}, { h, -h,  h}, { h,  h,  h}, {-h,  h,  h}, { 0,  0,  1}); // +Z
@@ -294,15 +322,8 @@ inline MeshData BuildPreviewArrowMesh() {
         const float mid = (a0 + a1) * 0.5f;
         const Vec3f side_n{std::cos(mid) * 0.9f, std::sin(mid) * 0.9f, 0.435f};
 
-        const uint32_t sbase = static_cast<uint32_t>(m.positions.size());
-        m.positions.push_back(p0); m.positions.push_back(p1); m.positions.push_back(tip);
-        for (int k = 0; k < 3; ++k) { m.normals.push_back(side_n); m.colors.push_back(white); m.uvs.push_back({0.5f, 0.5f}); }
-        m.indices.push_back(sbase + 0); m.indices.push_back(sbase + 1); m.indices.push_back(sbase + 2);
-
-        const uint32_t bbase = static_cast<uint32_t>(m.positions.size());
-        m.positions.push_back(base_center); m.positions.push_back(p1); m.positions.push_back(p0);
-        for (int k = 0; k < 3; ++k) { m.normals.push_back({0.0f, 0.0f, -1.0f}); m.colors.push_back(white); m.uvs.push_back({0.5f, 0.5f}); }
-        m.indices.push_back(bbase + 0); m.indices.push_back(bbase + 1); m.indices.push_back(bbase + 2);
+        AppendPreviewWoundTri(m, p0, p1, tip, side_n, white);
+        AppendPreviewWoundTri(m, base_center, p1, p0, {0.0f, 0.0f, -1.0f}, white);
     }
     return m;
 }
@@ -326,13 +347,7 @@ inline Vec3f NativePreviewColorToRgb(NativePreviewColorKind kind) noexcept {
 inline void AppendPreviewTileFrame(MeshData& m, float cx, float cy, float cz, float tile_size_cm, const Vec3f& col) {
     auto add_box = [&](float x0, float y0, float z0, float x1, float y1, float z1, const Vec3f& c) {
         auto add_quad = [&](const Vec3f& a, const Vec3f& b, const Vec3f& cc, const Vec3f& d, const Vec3f& n) {
-            const uint32_t base = static_cast<uint32_t>(m.positions.size());
-            m.positions.push_back(a); m.positions.push_back(b); m.positions.push_back(cc); m.positions.push_back(d);
-            for (int i = 0; i < 4; ++i) { m.normals.push_back(n); m.colors.push_back(c); }
-            m.uvs.push_back({0.0f, 0.0f}); m.uvs.push_back({1.0f, 0.0f});
-            m.uvs.push_back({1.0f, 1.0f}); m.uvs.push_back({0.0f, 1.0f});
-            m.indices.push_back(base + 0); m.indices.push_back(base + 1); m.indices.push_back(base + 2);
-            m.indices.push_back(base + 0); m.indices.push_back(base + 2); m.indices.push_back(base + 3);
+            AppendPreviewWoundQuad(m, a, b, cc, d, n, c);
         };
         add_quad({x0, y0, z1}, {x1, y0, z1}, {x1, y1, z1}, {x0, y1, z1}, { 0,  0,  1});
         add_quad({x0, y1, z0}, {x1, y1, z0}, {x1, y0, z0}, {x0, y0, z0}, { 0,  0, -1});
@@ -372,10 +387,7 @@ inline void AppendPreviewDirectionArrow(MeshData& m, float cx, float cy, float c
         return {cx + fx * along + rx * across, cy + fy * along + ry * across, z};
     };
     auto add_tri = [&](const Vec3f& a, const Vec3f& b, const Vec3f& c, const Vec3f& n) {
-        const uint32_t base = static_cast<uint32_t>(m.positions.size());
-        m.positions.push_back(a); m.positions.push_back(b); m.positions.push_back(c);
-        for (int i = 0; i < 3; ++i) { m.normals.push_back(n); m.colors.push_back(arrow_col); m.uvs.push_back({0.5f, 0.5f}); }
-        m.indices.push_back(base + 0); m.indices.push_back(base + 1); m.indices.push_back(base + 2);
+        AppendPreviewWoundTri(m, a, b, c, n, arrow_col);
     };
     auto add_quad = [&](const Vec3f& a, const Vec3f& b, const Vec3f& c, const Vec3f& d, const Vec3f& n) {
         add_tri(a, b, c, n);
