@@ -2175,6 +2175,7 @@ void ATtdPlayerController::UpdateHoverTile()
 
     auto hide_previews = [&]()
     {
+        if (WorldActor) WorldActor->UpdateNativePreviewOverlay({}, {}, false);
         if (HoverCursorMesh) HoverCursorMesh->SetVisibility(false);
         if (PlacementGhostMesh) PlacementGhostMesh->SetVisibility(false);
         if (FacingArrowMesh) FacingArrowMesh->SetVisibility(false);
@@ -2327,6 +2328,11 @@ void ATtdPlayerController::UpdateHoverTile()
                 }
             }
         }
+        // Render the authoritative 3D footprint frame + direction arrow directly on
+        // ATtdGameWorldActor's visible UProceduralMeshComponent (CookedVertexColorMat),
+        // avoiding APlayerController's default bHidden=true actor flag in Shipping.
+        WorldActor->UpdateNativePreviewOverlay(Preview, HoveredTile, true);
+
         FLinearColor PreviewColor(0.20f, 0.78f, 1.0f); // Selection (cyan)
         if (Preview.color == NativePreviewColorKind::Remove) PreviewColor = FLinearColor(0.95f, 0.25f, 0.15f);
         else if (Preview.color == NativePreviewColorKind::Quote) PreviewColor = FLinearColor(1.0f, 0.80f, 0.18f);
