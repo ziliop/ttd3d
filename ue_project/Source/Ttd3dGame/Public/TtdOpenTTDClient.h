@@ -383,7 +383,7 @@ public:
 	bool RequestCloneVehicle(uint32 VehicleId, bool bShareOrders);
 	bool RequestBuildRoadDepot(int32 X, int32 Y, uint8 Direction, uint8 RoadType = 0, bool bQuoteOnly = false);
 	bool RequestBuyRoadVehicle(int32 DepotX, int32 DepotY, uint32 EngineId = UINT32_MAX);
-	bool RequestBuildRoadStop(int32 X, int32 Y, bool bTruckStop, uint8 Direction, uint8 RoadType = 0, bool bQuoteOnly = false);
+	bool RequestBuildRoadStop(int32 X, int32 Y, bool bTruckStop, uint8 Direction, uint8 RoadType = 0, bool bQuoteOnly = false, bool bDriveThrough = false);
 	bool RequestBuildDock(int32 X, int32 Y, bool bQuoteOnly = false);
 	bool RequestBuildShipDepot(int32 X, int32 Y, uint8 Axis, bool bQuoteOnly = false);
 	bool RequestBuyShip(int32 DepotX, int32 DepotY, uint32 EngineId = UINT32_MAX);
