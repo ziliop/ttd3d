@@ -42,6 +42,7 @@
 #include "presentation_3d/NativeRoadSurface.hpp"
 #include "presentation_3d/NativeIndustryVisual.hpp"
 #include "presentation_3d/NativeRoadVehicleBody.hpp"
+#include "presentation_3d/NativePlacementPreview.hpp"
 #include "presentation_3d/NativeRailPath.hpp"
 #include "presentation_3d/NativeRailStationPresentation.hpp"
 #include "presentation_3d/NativeBridgeSpan.hpp"
@@ -9776,8 +9777,28 @@ UStaticMesh* ATtdGameWorldActor::GetPreviewMeshForTool(uint8 ToolModeIndex) cons
         case 18: return BusStopInstances ? BusStopInstances->GetStaticMesh() : nullptr;       // BusStop
         case 19: return TruckStopInstances ? TruckStopInstances->GetStaticMesh() : nullptr;   // TruckStop
         case 20: return HqInstances ? HqInstances->GetStaticMesh() : nullptr;                 // BuildHQ
+        case 22: return DockInstances ? DockInstances->GetStaticMesh() : nullptr;             // Dock
+        case 23: return ShipDepotInstances ? ShipDepotInstances->GetStaticMesh() : nullptr;   // ShipDepot
         default: return nullptr;
     }
+}
+
+UStaticMesh* ATtdGameWorldActor::GetPreviewPadMesh()
+{
+    if (!PreviewPadMesh)
+    {
+        PreviewPadMesh = BuildRuntimeStaticMesh(this, ttd3d::presentation::BuildPreviewPadMesh(), GetGhostMaterial());
+    }
+    return PreviewPadMesh.Get();
+}
+
+UStaticMesh* ATtdGameWorldActor::GetPreviewArrowMesh()
+{
+    if (!PreviewArrowMesh)
+    {
+        PreviewArrowMesh = BuildRuntimeStaticMesh(this, ttd3d::presentation::BuildPreviewArrowMesh(), GetGhostMaterial());
+    }
+    return PreviewArrowMesh.Get();
 }
 
 void ATtdGameWorldActor::SetToast(const FString& Msg)

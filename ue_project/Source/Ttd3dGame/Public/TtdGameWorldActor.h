@@ -653,6 +653,8 @@ public:
 
     UMaterialInterface* GetGhostMaterial() const;
     UStaticMesh* GetPreviewMeshForTool(uint8 ToolModeIndex) const;
+    UStaticMesh* GetPreviewPadMesh();
+    UStaticMesh* GetPreviewArrowMesh();
 
     static UStaticMesh* BuildProceduralMeshForTest(UObject* Outer, const ttd3d::presentation::MeshData& Data, const ttd3d::presentation::MeshData* Ground = nullptr);
     UInstancedStaticMeshComponent* GetNativeTreeInstances(
@@ -942,6 +944,12 @@ private:
 
     UPROPERTY()
     TObjectPtr<class UMaterialInterface> CookedVehicleMat;
+
+    UPROPERTY()
+    TObjectPtr<class UStaticMesh> PreviewPadMesh;
+
+    UPROPERTY()
+    TObjectPtr<class UStaticMesh> PreviewArrowMesh;
 
     UPROPERTY()
     TObjectPtr<class UMaterialInterface> CookedGhostMat;

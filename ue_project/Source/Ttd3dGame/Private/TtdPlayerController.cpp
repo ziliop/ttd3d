@@ -141,14 +141,14 @@ void ATtdPlayerController::BeginPlay()
     bShowMouseCursor = true;
     if (UWorld* World = GetWorld())
     {
-        UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
-        UStaticMesh* Cone = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cone.Cone"));
-        UMaterialInterface* GhostBase = LoadObject<UMaterialInterface>(
-            nullptr, TEXT("/Game/Materials/M_TtdGhost.M_TtdGhost"));
+        ATtdGameWorldActor* InitWorldActor = GetWorldActor();
+        UStaticMesh* Cube = InitWorldActor ? InitWorldActor->GetPreviewPadMesh() : nullptr;
+        UStaticMesh* Cone = InitWorldActor ? InitWorldActor->GetPreviewArrowMesh() : nullptr;
+        UMaterialInterface* GhostBase = InitWorldActor ? InitWorldActor->GetGhostMaterial() : nullptr;
         if (!GhostBase)
         {
             GhostBase = LoadObject<UMaterialInterface>(
-                nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+                nullptr, TEXT("/Game/Materials/M_TtdGhost.M_TtdGhost"));
         }
 
         HoverCursorMesh = NewObject<UStaticMeshComponent>(this, TEXT("HoverCursorMesh"));
@@ -2120,6 +2120,57 @@ void ATtdPlayerController::UpdateHoverTile()
     if (!WorldActor)
     {
         return;
+    }
+
+    // Lazily bind Shipping-safe procedural preview meshes & cooked ghost material
+    // in case WorldActor was not yet spawned during PlayerController::BeginPlay.
+    if (UStaticMesh* PadMesh = WorldActor->GetPreviewPadMesh())
+    {
+        if (HoverCursorMesh && !HoverCursorMesh->GetStaticMesh()) HoverCursorMesh->SetStaticMesh(PadMesh);
+        if (DragPreviewInstances && !DragPreviewInstances->GetStaticMesh()) DragPreviewInstances->SetStaticMesh(PadMesh);
+    }
+    if (UStaticMesh* ArrowMesh = WorldActor->GetPreviewArrowMesh())
+    {
+        if (FacingArrowMesh && !FacingArrowMesh->GetStaticMesh()) FacingArrowMesh->SetStaticMesh(ArrowMesh);
+    }
+    if (UMaterialInterface* GhostBase = WorldActor->GetGhostMaterial())
+    {
+        if (HoverCursorMesh && !HoverCursorMat)
+        {
+            HoverCursorMat = UMaterialInstanceDynamic::Create(GhostBase, this);
+            if (HoverCursorMat)
+            {
+                HoverCursorMat->SetScalarParameterValue(TEXT("GhostOpacity"), 0.55f);
+                HoverCursorMesh->SetMaterial(0, HoverCursorMat);
+            }
+        }
+        if (PlacementGhostMesh && !PlacementGhostMat)
+        {
+            PlacementGhostMat = UMaterialInstanceDynamic::Create(GhostBase, this);
+            if (PlacementGhostMat)
+            {
+                PlacementGhostMat->SetScalarParameterValue(TEXT("GhostOpacity"), 0.68f);
+            }
+        }
+        if (FacingArrowMesh && !FacingArrowMat)
+        {
+            FacingArrowMat = UMaterialInstanceDynamic::Create(GhostBase, this);
+            if (FacingArrowMat)
+            {
+                FacingArrowMat->SetVectorParameterValue(TEXT("GhostColor"), FLinearColor(1.0f, 0.85f, 0.15f, 1.0f));
+                FacingArrowMat->SetScalarParameterValue(TEXT("GhostOpacity"), 0.85f);
+                FacingArrowMesh->SetMaterial(0, FacingArrowMat);
+            }
+        }
+        if (DragPreviewInstances && !DragPreviewMat)
+        {
+            DragPreviewMat = UMaterialInstanceDynamic::Create(GhostBase, this);
+            if (DragPreviewMat)
+            {
+                DragPreviewMat->SetScalarParameterValue(TEXT("GhostOpacity"), 0.45f);
+                DragPreviewInstances->SetMaterial(0, DragPreviewMat);
+            }
+        }
     }
 
     auto hide_previews = [&]()
