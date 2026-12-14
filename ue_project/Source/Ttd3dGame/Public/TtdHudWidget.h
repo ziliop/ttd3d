@@ -329,6 +329,9 @@ private:
     TSharedPtr<class SEditableTextBox> NativePresidentNameBox;
     TSharedPtr<class SEditableTextBox> NativeRoadVehicleNameBox;
     TSharedPtr<class SEditableTextBox> NativeAircraftNameBox;
+    TSharedPtr<class SEditableTextBox> NativeStationNameBox;
+    TSharedPtr<class SEditableTextBox> NativeDepotNameBox;
+    int32 NativeOrderSourceVehicleId = -1;
     TSharedPtr<class SEditableTextBox> NativeAircraftTimetableBox;
     TSharedPtr<class SEditableTextBox> NativeBulkTimetableBoxes[4];
     bool bNativeAutofillPreserveWait[4] = { true, true, true, true };

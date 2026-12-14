@@ -220,4 +220,18 @@ inline const char* FormatNativeModeHint(NativeStatusHintKind kind, bool has_sele
     }
 }
 
+inline bool IsDepotRenameSupported(uint8_t depot_vehicle_type, uint32_t tile_entity_id) {
+    // Rail (0), Road/Tram (1), and Ship (2) depots use DepotID (uint16_t); Airports (3) use Station rename.
+    return depot_vehicle_type <= 2 && tile_entity_id <= UINT16_MAX;
+}
+
+inline bool CanCloneOrShareOrders(int32_t dest_vehicle_id, int32_t source_vehicle_id, uint8_t clone_mode) {
+    if (dest_vehicle_id < 0) return false;
+    if (clone_mode == 2) return true; // Unshare operates on dest vehicle alone.
+    if (clone_mode == 0 || clone_mode == 1) {
+        return source_vehicle_id >= 0 && source_vehicle_id != dest_vehicle_id;
+    }
+    return false;
+}
+
 } // namespace ttd3d::presentation
