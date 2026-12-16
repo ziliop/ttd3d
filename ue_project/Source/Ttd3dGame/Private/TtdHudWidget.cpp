@@ -5906,7 +5906,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeConstructionPalette()
                     + SWrapBox::Slot().Padding(1.0f)
                     [
                         SNew(SButton)
-                        .ToolTipText(FText::FromString(TEXT("Rotate depot entrance, station axis, or road stop facing (Shift+X)")))
+                        .ToolTipText(FText::FromString(TEXT("Rotate road/tram axis, rail track piece, ship depot axis, station, or depot/stop entrance (Shift+X)")))
                         .OnClicked_Lambda([this]() -> FReply
                         {
                             if (ATtdPlayerController* PC = OwnerController.Get()) PC->RotatePlacementFacing();
@@ -5915,7 +5915,27 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeConstructionPalette()
                         [ SNew(STextBlock).Text_Lambda([this]()
                             {
                                 const auto* PC = OwnerController.Get();
-                                return FText::FromString(FString::Printf(TEXT("Rotate (Shift+X): %s"), PC ? *PC->GetPlacementFacingName() : TEXT("—")));
+                                if (!PC) return FText::FromString(TEXT("Rotate (Shift+X)"));
+                                const ETtdToolMode M = PC->GetToolMode();
+                                if (M == ETtdToolMode::BuildRoad)
+                                {
+                                    return FText::FromString(PC->GetNativeRoadAxis() == 0
+                                        ? TEXT("Rotate (Shift+X): Axis X (NE-SW)")
+                                        : TEXT("Rotate (Shift+X): Axis Y (NW-SE)"));
+                                }
+                                if (M == ETtdToolMode::ShipDepot)
+                                {
+                                    return FText::FromString(PC->GetNativeShipDepotAxis() == 0
+                                        ? TEXT("Rotate (Shift+X): Axis X (2-tile)")
+                                        : TEXT("Rotate (Shift+X): Axis Y (2-tile)"));
+                                }
+                                if (M == ETtdToolMode::RailNS || M == ETtdToolMode::RailEW ||
+                                    M == ETtdToolMode::RailNE || M == ETtdToolMode::RailNW ||
+                                    M == ETtdToolMode::RailLeft || M == ETtdToolMode::RailRight)
+                                {
+                                    return FText::FromString(FString::Printf(TEXT("Rotate (Shift+X): %s"), *PC->GetToolModeName()));
+                                }
+                                return FText::FromString(FString::Printf(TEXT("Rotate (Shift+X): Facing %s"), *PC->GetPlacementFacingName()));
                             }) ]
                     ]
                     + SWrapBox::Slot().Padding(1.0f)
