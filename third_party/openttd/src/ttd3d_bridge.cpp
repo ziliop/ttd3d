@@ -1777,8 +1777,8 @@ void ProcessBuildRailDepotCommand(int32_t sequence) noexcept
 			const TileIndex exit_tile = TileAddByDiagDir(tile, depot_direction);
 			if (IsValidTile(exit_tile) && IsPlainRailTile(exit_tile)) {
 				const Track connect_track = DiagDirToAxis(depot_direction) == Axis::X ? Track::X : Track::Y;
-				Command<Commands::BuildSingleRail>::Post(static_cast<CommandCallback *>(nullptr), exit_tile,
-					RailType{static_cast<uint8_t>(rail_type_value)}, connect_track, false);
+				Command<Commands::BuildRailLong>::Post(static_cast<CommandCallback *>(nullptr), exit_tile, exit_tile,
+					RailType{static_cast<uint8_t>(rail_type_value)}, connect_track, false, false);
 			}
 		}
 		PostNativeCommand(sequence, estimate, [&](auto callback) {
