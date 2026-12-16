@@ -13,6 +13,7 @@ import pathlib
 import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 from types import SimpleNamespace
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -382,21 +383,58 @@ class ServiceAcceptanceRegressionTests(unittest.TestCase):
             holder["state"] = FakeSharedState(save_path=cfg.parent / "save" / "ttd3d_quick.sav")
             return proc
 
-        rc = sr.run_live_regressions(
-            sr.FIXED_OPENTTD_EXE,
-            require_exe_exists=False,
-            kernel32=kernel,
-            get_last_error=kernel.get_last_error,
-            set_last_error=kernel.set_last_error,
-            popen_factory=fake_popen,
-            view_to_state=lambda _v: holder["state"],
-            token_factory=lambda: "d" * 32,
-            sleep=lambda _s: None,
-            log=logs.append,
-        )
+        with patch.object(sr, "verify_wagon_purchase_consists"):
+            rc = sr.run_live_regressions(
+                sr.FIXED_OPENTTD_EXE,
+                require_exe_exists=False,
+                kernel32=kernel,
+                get_last_error=kernel.get_last_error,
+                set_last_error=kernel.set_last_error,
+                popen_factory=fake_popen,
+                view_to_state=lambda _v: holder["state"],
+                token_factory=lambda: "d" * 32,
+                sleep=lambda _s: None,
+                log=logs.append,
+            )
         self.assertEqual(rc, 0)
         self.assertTrue(all(n.endswith(".Test." + "d" * 32) for n in kernel.names))
         self.assertTrue(any("depot_checks" in line for line in logs))
+
+    def test_wagon_fixture_checks_vehicle_ids_and_consists(self) -> None:
+        class FixtureClient:
+            def __init__(self, broken: bool = False, truncated: bool = False) -> None:
+                self.state = SimpleNamespace(
+                    vehicles_truncated=int(truncated), vehicle_count=0, vehicles=[], local_company=0,
+                    engine_count=2, engines=[
+                        SimpleNamespace(id=1, vehicle_type=0, flags=1, purchase_cost=1),
+                        SimpleNamespace(id=2, vehicle_type=0, flags=0, purchase_cost=2),
+                    ],
+                )
+                self.stage = 0
+                self.broken = broken
+
+            def command(self, *_args, **_kwargs):
+                self.stage += 1
+
+            def request(self, *_args, **_kwargs):
+                rows = {
+                    0: [],
+                    1: [(90, 8, 90)],
+                    2: [(90, 0, 4), (4, 1, 4), (7, 2, 4)],
+                    3: [(90, 0, 4), (4, 1, 4), (7, 2, 4), (3, 0, 90 if self.broken else 4)],
+                    4: [(90, 0, 4), (4, 1, 4), (7, 2, 4), (3, 0, 4), (5, 1, 5)],
+                    5: [(90, 0, 4), (4, 1, 4), (7, 2, 4), (3, 0, 4), (5, 1, 5), (6, 8, 6)],
+                }[self.stage]
+                self.state.vehicles = [SimpleNamespace(id=i, vehicle_type=0, owner=0, role_flags=role,
+                                                       consist_head_id=head, next_vehicle_id=0xFFFF)
+                                       for i, role, head in rows]
+                self.state.vehicle_count = len(rows)
+
+        sr.verify_wagon_purchase_consists(FixtureClient(), 4, 5)
+        with self.assertRaisesRegex(sr.BridgeResponseError, "not attached to sole engine"):
+            sr.verify_wagon_purchase_consists(FixtureClient(broken=True), 4, 5)
+        with self.assertRaisesRegex(sr.BridgeResponseError, "truncated"):
+            sr.verify_wagon_purchase_consists(FixtureClient(truncated=True), 4, 5)
 
     def test_truncated_order_snapshot_rejected(self) -> None:
         st = FakeSharedState()
@@ -461,18 +499,25 @@ print("OPT_OK")
         self.assertIn("Command<Commands::BuildRoad>::Post(", body)
         self.assertIn("if (quote_only)", body)
 
-    def test_buy_wagon_auto_couples_onto_newest_depot_train(self) -> None:
-        bridge_cpp = REPO_ROOT / "third_party" / "openttd" / "src" / "ttd3d_bridge.cpp"
-        text = bridge_cpp.read_text(encoding="utf-8")
-        start = text.index("void OnCommandComplete(Commands command")
-        end = text.index("void CaptureMultiplayerChat(", start)
-        body = text[start:end]
-        self.assertIn("RequestKind::BuyTrain", body)
-        self.assertIn("IsFreeWagon()", body)
-        self.assertIn("IsStoppedInDepot()", body)
-        self.assertIn("Command<Commands::MoveRailVehicle>::Post(", body)
-        self.assertLess(body.index("MoveRailVehicle>::Post("), body.index("PublishCommandResponse(sequence)"))
-        self.assertIn("SetCommandErrorText(result)", body)
+    def test_buy_wagon_uses_created_id_and_waits_for_move(self) -> None:
+        source = (REPO_ROOT / "third_party/openttd/src/ttd3d_bridge.cpp").read_text(encoding="utf-8")
+        start = source.index("void OnTrainBuilt(Commands cmd")
+        end = source.index("void CaptureMultiplayerChat(", start)
+        body = source[start:end]
+        self.assertIn("RailVehicleType::Wagon", body)
+        self.assertIn("selection.AddFront(t->index.base())", body)
+        self.assertIn("!selection.ShouldMove()", body)
+        self.assertIn("VehicleID{selection.wagon}, last->index, false", body)
+        self.assertIn("pending_wagon_move = true", body)
+        self.assertIn("!posted && active_command_sequence == sequence", body)
+        self.assertNotIn("IsFreeWagon()", body)
+        network = source[source.index("void NetworkCommandComplete("):]
+        self.assertIn("wagon_move_source != source", network)
+        self.assertIn("wagon_move_destination != destination", network)
+        self.assertIn("Wagon purchased but coupling failed", source)
+        self.assertIn("VehicleID{created_vehicle_id}", network)
+        command = (REPO_ROOT / "third_party/openttd/src/command_func.h").read_text(encoding="utf-8")
+        self.assertIn("created_vehicle_id = std::get<1>(res).base()", command)
 
     def test_road_depot_connects_spur_to_adjacent_road(self) -> None:
         bridge_cpp = REPO_ROOT / "third_party" / "openttd" / "src" / "ttd3d_bridge.cpp"

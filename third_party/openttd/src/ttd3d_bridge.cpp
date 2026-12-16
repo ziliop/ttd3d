@@ -7,7 +7,9 @@
 #include "stdafx.h"
 
 #include "ttd3d_bridge.h"
+#include "train_cmd.h"
 #include "ttd3d_vehicle_service_request.h"
+#include "ttd3d_wagon_coupling.h"
 #include "ttd3d_bridge_protocol.h"
 #include "pbs.h"
 #include "misc/history_func.hpp"
@@ -60,7 +62,6 @@ extern void TTD3DSetScenarioEditorRandomLand(bool random_land);
 #include "settings_func.h"
 #include "settings_internal.h"
 #include "settings_table.h"
-#include "train_cmd.h"
 #include "train.h"
 #include "rail_map.h"
 #include "rail.h"
@@ -165,6 +166,7 @@ extern void TTD3DSetScenarioEditorRandomLand(bool random_land);
 extern std::string _config_file;
 
 namespace TTD3DBridge {
+void OnTrainBuilt(Commands, const CommandCost &, VehicleID, uint, uint16_t, CargoArray, TileIndex, EngineID, bool, CargoType, ClientID);
 namespace {
 
 HANDLE mapping_handle = nullptr;
@@ -175,6 +177,22 @@ uint32_t map_generation = 0;
 uint32_t map_sign_revision = 1;
 CompanyID map_sign_view_company = INVALID_OWNER;
 int32_t active_command_sequence = 0;
+bool pending_train_build = false;
+bool train_build_outcome_unknown = false;
+bool pending_wagon_move = false;
+bool wagon_move_network = false;
+bool wagon_move_outcome_unknown = false;
+int64_t wagon_purchase_cost = 0;
+uint32_t wagon_move_source = UINT32_MAX;
+uint32_t wagon_move_destination = UINT32_MAX;
+uint32_t wagon_move_epoch = 0;
+uint32_t wagon_move_generation = 0;
+uint8_t wagon_move_company = UINT8_MAX;
+uint32_t train_build_epoch = 0;
+uint32_t train_build_generation = 0;
+uint32_t train_build_tile = UINT32_MAX;
+uint16_t train_build_engine = UINT16_MAX;
+uint8_t train_build_company = UINT8_MAX;
 int32_t active_load_sequence = 0;
 
 PendingNetworkVehicleService pending_vehicle_service;
@@ -2237,10 +2255,19 @@ void ProcessBuyTrainCommand(int32_t sequence) noexcept
 			auto estimate_result = Command<Commands::BuildVehicle>::Do(
 				DoCommandFlag::QueryCost, depot, engine_id, true, INVALID_CARGO, ClientID::Invalid);
 			const CommandCost &estimate = ExtractCommandCost(estimate_result);
-			PostNativeCommand(sequence, estimate, [&](auto callback) {
-				return Command<Commands::BuildVehicle>::Post(
-					callback, depot, engine_id, true, INVALID_CARGO, ClientID::Invalid);
+			train_build_epoch = shared_state->server_epoch;
+			train_build_generation = map_generation;
+			train_build_tile = depot.base();
+			train_build_engine = engine_id.base();
+			train_build_company = _current_company.base();
+			pending_train_build = _networking;
+			train_build_outcome_unknown = false;
+			PostNativeCommand(sequence, estimate, [&](auto) {
+				return _networking
+					? Command<Commands::BuildVehicle>::Post(static_cast<CommandCallback *>(nullptr), depot, engine_id, true, INVALID_CARGO, ClientID::Invalid)
+					: Command<Commands::BuildVehicle>::Post(&TTD3DBridge::OnTrainBuilt, depot, engine_id, true, INVALID_CARGO, ClientID::Invalid);
 			});
+			if (active_command_sequence != sequence) pending_train_build = false;
 			return;
 		}
 	}
@@ -6196,34 +6223,59 @@ void OnCommandComplete(Commands command, const CommandCost &result, TileIndex ti
 			OnBridgeBuilt(geometry.end, geometry.start, geometry.transport, geometry.road_type);
 		}
 	}
-	if (kind == Ttd3dBridge::RequestKind::BuyTrain && command == Commands::BuildVehicle && result.Succeeded() &&
-			tile != INVALID_TILE && !_networking) {
-		/* Classic OpenTTD behaviour (CcBuildWagon): a wagon bought in a depot is coupled onto the newest
-		 * train stopped in that depot, instead of being left as a stranded free wagon. */
-		const Train *new_wagon = nullptr;
-		const Train *front = nullptr;
-		for (const Vehicle *v : VehiclesOnTile(tile)) {
-			if (v->type != VehicleType::Train || v->owner != _current_company) continue;
-			const Train *t = Train::From(v);
-			if (!t->IsStoppedInDepot()) continue;
-			if (t->IsFreeWagon()) {
-				if (new_wagon == nullptr || t->index > new_wagon->index) new_wagon = t;
-			} else if (t->IsFrontEngine()) {
-				if (front == nullptr || t->index > front->index) front = t;
-			}
-		}
-		if (new_wagon != nullptr && front != nullptr) {
-			const Train *last = front->Last();
-			Command<Commands::MoveRailVehicle>::Post(static_cast<CommandCallback *>(nullptr), last->tile,
-				new_wagon->index, last->index, false);
-		}
-	}
 	shared_state->command_result = result.Succeeded() ? 1u : 0u;
-	shared_state->command_cost = static_cast<int64_t>(result.GetCost());
+	const bool wagon_move_failed = pending_wagon_move && result.Failed();
+	pending_train_build = false;
+	shared_state->command_cost = pending_wagon_move ? wagon_purchase_cost : static_cast<int64_t>(result.GetCost());
+	pending_wagon_move = false;
 	shared_state->command_error = result.Failed() ? result.GetErrorMessage().base() : INVALID_STRING_ID.base();
 	shared_state->command_extra_error = result.Failed() ? result.GetExtraErrorMessage().base() : INVALID_STRING_ID.base();
 	SetCommandErrorText(result);
+	if (wagon_move_failed) CopyUtf8Text(shared_state->command_error_text, wagon_move_outcome_unknown
+		? "Wagon purchased; coupling could not be confirmed. Check the depot before buying again."
+		: "Wagon purchased but coupling failed; the wagon remains in the depot.");
+	wagon_move_outcome_unknown = false;
+	if (train_build_outcome_unknown) CopyUtf8Text(shared_state->command_error_text,
+		"Train purchase could not be confirmed. Check the depot before buying again.");
+	train_build_outcome_unknown = false;
 	PublishCommandResponse(sequence);
+}
+
+void OnTrainBuilt(Commands cmd, const CommandCost &result, VehicleID new_id, uint, uint16_t, CargoArray,
+		TileIndex tile, EngineID engine, bool, CargoType, ClientID)
+{
+	if (shared_state == nullptr || active_command_sequence == 0 ||
+			shared_state->request_kind != static_cast<uint32_t>(Ttd3dBridge::RequestKind::BuyTrain)) return;
+	pending_train_build = false;
+	if (result.Failed() || RailVehInfo(engine)->railveh_type != RailVehicleType::Wagon) {
+		OnCommandComplete(cmd, result, tile);
+		return;
+	}
+	WagonCouplingSelection selection{new_id.base()};
+	for (const Vehicle *v : VehiclesOnTile(tile)) {
+		if (v->type != VehicleType::Train) continue;
+		const Train *t = Train::From(v);
+		if (t->IsFrontEngine() && t->IsStoppedInDepot()) {
+			selection.AddFront(t->index.base());
+		}
+	}
+	if (!selection.ShouldMove()) { OnCommandComplete(cmd, result, tile); return; }
+	const Train *found = Train::Get(VehicleID{selection.front});
+	const int32_t sequence = active_command_sequence;
+	wagon_purchase_cost = static_cast<int64_t>(result.GetCost());
+	pending_wagon_move = true;
+	const Train *last = found->Last();
+	wagon_move_source = selection.wagon;
+	wagon_move_destination = last->index.base();
+	wagon_move_epoch = shared_state->server_epoch;
+	wagon_move_generation = map_generation;
+	wagon_move_company = _current_company.base();
+	wagon_move_network = _networking;
+	wagon_move_outcome_unknown = false;
+	const bool posted = _networking
+		? Command<Commands::MoveRailVehicle>::Post(static_cast<CommandCallback *>(nullptr), last->tile, VehicleID{selection.wagon}, last->index, false)
+		: Command<Commands::MoveRailVehicle>::Post(&TTD3DBridge::OnCommandComplete, last->tile, VehicleID{selection.wagon}, last->index, false);
+	if (!posted && active_command_sequence == sequence) OnCommandComplete(Commands::MoveRailVehicle, CMD_ERROR, tile);
 }
 
 void CaptureMultiplayerChat(uint32_t packed_colour, uint32_t duration, std::string_view message) noexcept
@@ -6317,10 +6369,19 @@ void OnMapSignPlaced(Commands cmd, const CommandCost &result, SignID id)
 	OnCommandComplete(cmd, result, INVALID_TILE);
 }
 
-void NetworkCommandComplete(Commands cmd, const CommandCost &result, TileIndex tile, uint32_t created_sign_id)
+void NetworkCommandComplete(Commands cmd, const CommandCost &result, TileIndex tile, uint32_t created_sign_id, uint32_t created_vehicle_id, uint16_t engine_id)
 {
 	if (shared_state == nullptr || active_command_sequence == 0 || pending_vehicle_service.sequence != 0) return;
 	const auto kind = static_cast<Ttd3dBridge::RequestKind>(shared_state->request_kind);
+	if (kind == Ttd3dBridge::RequestKind::BuyTrain) {
+		if (!pending_wagon_move && cmd == Commands::BuildVehicle && tile.base() == train_build_tile &&
+				engine_id == train_build_engine && _current_company.base() == train_build_company &&
+				train_build_epoch == shared_state->server_epoch && train_build_generation == map_generation &&
+				std::atomic_ref<int32_t>(shared_state->request_sequence).load(std::memory_order_acquire) == active_command_sequence) {
+			OnTrainBuilt(cmd, result, VehicleID{created_vehicle_id}, 0, 0, {}, tile, EngineID{engine_id}, true, INVALID_CARGO, ClientID::Invalid);
+		}
+		return;
+	}
 	if (kind == Ttd3dBridge::RequestKind::PlaceMapSign) {
 		if (cmd == Commands::PlaceSign) OnMapSignPlaced(cmd, result, SignID{static_cast<uint16_t>(created_sign_id)});
 		return;
@@ -6329,6 +6390,17 @@ void NetworkCommandComplete(Commands cmd, const CommandCost &result, TileIndex t
 	if (kind == Ttd3dBridge::RequestKind::RenameWaypoint && cmd != Commands::RenameWaypoint) return;
 	if (kind == Ttd3dBridge::RequestKind::BuildBridge && cmd != Commands::BuildBridge) return;
 	OnCommandComplete(cmd, result, tile);
+}
+
+void NetworkWagonMoveComplete(const CommandCost &result, uint32_t source, uint32_t destination, bool move_chain)
+{
+	if (!pending_wagon_move || shared_state == nullptr || active_command_sequence == 0) return;
+	if (shared_state->request_kind != static_cast<uint32_t>(Ttd3dBridge::RequestKind::BuyTrain) ||
+			std::atomic_ref<int32_t>(shared_state->request_sequence).load(std::memory_order_acquire) != active_command_sequence ||
+			wagon_move_epoch != shared_state->server_epoch || wagon_move_generation != map_generation ||
+			wagon_move_company != _current_company.base() || wagon_move_source != source ||
+			wagon_move_destination != destination || move_chain) return;
+	OnCommandComplete(Commands::MoveRailVehicle, result, INVALID_TILE);
 }
 
 void NetworkVehicleServiceComplete(const CommandCost &result, StringID err_message, uint32_t vehicle_id,
@@ -7011,6 +7083,16 @@ void ProcessRequest() noexcept
 {
 	if (!EnsureMapping()) return;
 	MaybeRefreshMultiplayerServerListing();
+	if (pending_train_build && (!_networking || train_build_epoch != shared_state->server_epoch ||
+			train_build_generation != map_generation || train_build_company != _local_company.base())) {
+		train_build_outcome_unknown = true;
+		OnCommandComplete(Commands::BuildVehicle, CMD_ERROR, INVALID_TILE);
+	}
+	if (pending_wagon_move && wagon_move_network && (!_networking || wagon_move_epoch != shared_state->server_epoch ||
+			wagon_move_generation != map_generation || wagon_move_company != _local_company.base())) {
+		wagon_move_outcome_unknown = true;
+		OnCommandComplete(Commands::MoveRailVehicle, CMD_ERROR, INVALID_TILE);
+	}
 	if (pending_vehicle_service.sequence != 0 && (!_networking ||
 			pending_vehicle_service.epoch != shared_state->server_epoch ||
 			pending_vehicle_service.generation != map_generation)) {
@@ -8591,10 +8673,12 @@ uint32_t GetMultiplayerAttemptId() noexcept { return 0; }
 void NotifyMultiplayerPasswordSubmitted() noexcept {}
 void NotifyMultiplayerServerSearchComplete(uint32_t, uint32_t, bool) noexcept {}
 void OnCommandComplete(Commands, const CommandCost &, TileIndex) {}
+void OnTrainBuilt(Commands, const CommandCost &, VehicleID, uint, uint16_t, CargoArray, TileIndex, EngineID, bool, CargoType, ClientID) {}
 void OnMapSignPlaced(Commands, const CommandCost &, SignID) {}
 void NotifyMapSignsChanged() noexcept {}
-void NetworkCommandComplete(Commands, const CommandCost &, TileIndex, uint32_t) {}
+void NetworkCommandComplete(Commands, const CommandCost &, TileIndex, uint32_t, uint32_t, uint16_t) {}
 void NetworkVehicleServiceComplete(const CommandCost &, StringID, uint32_t, uint16_t, bool, bool) {}
+void NetworkWagonMoveComplete(const CommandCost &, uint32_t, uint32_t, bool) {}
 void OnLoadComplete(bool, std::string_view, std::string_view) {}
 } // namespace TTD3DBridge
 
