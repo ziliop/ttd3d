@@ -100,6 +100,20 @@ TEST_CASE("NativePlacementPreview handles reverse road/rail/station drags and ai
     CHECK(rp.has_direction_arrow);
     CHECK(rp.arrow_dx == 0);
     CHECK(rp.arrow_dy == 1);
+
+    NativePlacementPreviewInput bridge{};
+    bridge.kind = NativePreviewKind::BridgeSpan;
+    bridge.dragging = true;
+    bridge.drag_start_x = 20;
+    bridge.drag_start_y = 20;
+    bridge.hover_x = 16;
+    bridge.hover_y = 21;
+    auto rb = ComputeNativePlacementPreview(bridge);
+    REQUIRE(rb.tiles.size() == 5); // 1-tile-wide span x=16..20 at y=20
+    CHECK(rb.has_direction_arrow);
+    CHECK(rb.arrow_dx == -1);
+    CHECK(rb.arrow_dy == 0);
+    CHECK(rb.in_bounds);
 }
 
 TEST_CASE("Shipping-safe procedural preview pad and arrow meshes have valid UE5 CW winding", "[presentation_3d][preview]") {

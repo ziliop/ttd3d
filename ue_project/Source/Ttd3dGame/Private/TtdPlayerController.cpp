@@ -2248,6 +2248,7 @@ void ATtdPlayerController::UpdateHoverTile()
             case ETtdToolMode::RailLeft: PreviewIn.kind = NativePreviewKind::RailPiece; PreviewIn.rail_piece_track = 4; break;
             case ETtdToolMode::RailRight: PreviewIn.kind = NativePreviewKind::RailPiece; PreviewIn.rail_piece_track = 5; break;
             case ETtdToolMode::AutoRail:
+            case ETtdToolMode::Signal:
                 PreviewIn.kind = NativePreviewKind::RailLine;
                 break;
             case ETtdToolMode::BuildRoad:
@@ -2272,6 +2273,10 @@ void ATtdPlayerController::UpdateHoverTile()
             case ETtdToolMode::BuildEditorObject:
                 PreviewIn.kind = NativePreviewKind::ObjectFootprint;
                 break;
+            case ETtdToolMode::BridgeRail:
+            case ETtdToolMode::BridgeRoad:
+                PreviewIn.kind = NativePreviewKind::BridgeSpan;
+                break;
             case ETtdToolMode::LevelLand:
             case ETtdToolMode::BuyLand:
             case ETtdToolMode::PlantTrees:
@@ -2281,9 +2286,6 @@ void ATtdPlayerController::UpdateHoverTile()
             case ETtdToolMode::BuildCanal:
             case ETtdToolMode::BuildSea:
             case ETtdToolMode::BuildRiver:
-            case ETtdToolMode::BridgeRail:
-            case ETtdToolMode::BridgeRoad:
-            case ETtdToolMode::Signal:
                 PreviewIn.kind = NativePreviewKind::AreaRect;
                 break;
             default:
@@ -2301,7 +2303,10 @@ void ATtdPlayerController::UpdateHoverTile()
             ToolMode == ETtdToolMode::AutoRail || ToolMode == ETtdToolMode::Depot ||
             ToolMode == ETtdToolMode::Station || ToolMode == ETtdToolMode::BuildRoad ||
             ToolMode == ETtdToolMode::RoadDepot || ToolMode == ETtdToolMode::BusStop ||
-            ToolMode == ETtdToolMode::TruckStop || ToolMode == ETtdToolMode::BuildAirport;
+            ToolMode == ETtdToolMode::TruckStop || ToolMode == ETtdToolMode::BuildAirport ||
+            ToolMode == ETtdToolMode::TunnelRail || ToolMode == ETtdToolMode::TunnelRoad ||
+            ToolMode == ETtdToolMode::FoundTown || ToolMode == ETtdToolMode::BuildIndustry ||
+            ToolMode == ETtdToolMode::BuildEditorObject;
         if (Preview.in_bounds && !PreviewIn.remove_mode && (bLandOnlyTool || ToolMode == ETtdToolMode::ShipDepot))
         {
             const auto& SnapTiles = WorldActor->GetNativeOpenTTDSnapshot().Tiles;

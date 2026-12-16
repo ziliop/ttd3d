@@ -274,15 +274,14 @@ void ATtdGameHud::DrawNativeTownViewportLabels(ATtdGameWorldActor* WorldActor,
         FBox2D DrawnBounds(ForceInit);
         if (SignVisibility == ETtdSceneVisibility::Translucent)
         {
-            const float X = Candidate.ScreenPosition.X - TextW * 0.5f;
-            const float Y = Candidate.ScreenPosition.Y - TextH * 0.5f;
-            DrawText(Candidate.Entry->Label, Candidate.Entry->TextColor, X, Y, Font, 1.0f, false);
-            DrawnBounds = FBox2D(FVector2D(X, Y), FVector2D(X + TextW, Y + TextH));
+            DrawPillSign(Candidate.Entry->WorldPosition, Candidate.Entry->Label,
+                FLinearColor(0.06f, 0.08f, 0.12f, 0.58f), Candidate.Entry->FrameColor.CopyWithNewOpacity(0.65f),
+                Candidate.Entry->TextColor, &DrawnBounds);
         }
         else
         {
             DrawPillSign(Candidate.Entry->WorldPosition, Candidate.Entry->Label,
-                Candidate.Entry->FrameColor, Candidate.Entry->FrameColor.CopyWithNewOpacity(0.95f),
+                FLinearColor(0.06f, 0.08f, 0.12f, 0.86f), Candidate.Entry->FrameColor.CopyWithNewOpacity(0.95f),
                 Candidate.Entry->TextColor, &DrawnBounds);
         }
         if (!DrawnBounds.bIsValid) continue;
