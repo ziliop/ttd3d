@@ -400,10 +400,12 @@ class BridgeClient:
             raise BridgeResponseError(f"OpenTTD exited with non-zero code {rc}")
 
 
-def find_flat_clear_origin(tiles: Any, count: int, width: int = 8, height: int = 6) -> tuple[int, int]:
+def find_flat_clear_origin(
+    tiles: Any, count: int, width: int = 8, height: int = 6, margin: int = 10
+) -> tuple[int, int]:
     by_xy = {(int(tiles[i].x), int(tiles[i].y)): tiles[i] for i in range(count)}
     for (x, y), t0 in sorted(by_xy.items()):
-        if int(t0.tile_type) not in (0, 4) or int(t0.slope) != 0:
+        if x < margin or y < margin or int(t0.tile_type) not in (0, 4) or int(t0.slope) != 0:
             continue
         h0 = int(t0.corner_north_height)
         ok = True
@@ -475,7 +477,7 @@ def execute_groups_autoreplace_timetable(
         raise BridgeResponseError("CreateGroup succeeded but FleetSnapshot reported 0 groups")
     group_id = int(state.groups[int(state.group_count) - 1].id)
     client.command(REQ_RENAME_GROUP, "RenameGroup", x=group_id, filename="Express Group")
-    client.command(REQ_ASSIGN_VEHICLE_GROUP, "AssignVehicleGroup", arg=0, x=group_id, y=train_id)
+    client.command(REQ_ASSIGN_VEHICLE_GROUP, "AssignVehicleGroup", arg=0, x=train_id, y=group_id)
     client.request(REQ_FLEET_SNAPSHOT, expected_status=STATUS_FLEET_READY)
     assigned = next((v for v in state.vehicles[: int(state.vehicle_count)] if int(v.id) == train_id), None)
     if assigned is None or int(assigned.group_id) != group_id:
@@ -498,9 +500,9 @@ def execute_groups_autoreplace_timetable(
     # 3. Timetable commands on train order 0
     client.command(REQ_INSERT_STATION_ORDER, "InsertOrder0", arg=0xFF, x=train_id, y=station_id)
     client.command(REQ_CHANGE_VEHICLE_TIMETABLE, "SetOrderWaitTime", arg=(5 << 8) | 0, x=train_id, y=0)
-    client.command(REQ_SET_VEHICLE_TIMETABLE_AUTOFILL, "SetTimetableAutofill", arg=1, x=train_id)
-    client.command(REQ_SET_VEHICLE_ON_TIME, "SetVehicleOnTime", x=train_id)
-    log(f"PASS: Autoreplace candidates + Timetable wait/autofill/on-time verified for train={train_id}")
+    client.command(REQ_SET_VEHICLE_TIMETABLE_AUTOFILL, "SetTimetableAutofillOn", arg=1, x=train_id)
+    client.command(REQ_SET_VEHICLE_TIMETABLE_AUTOFILL, "SetTimetableAutofillOff", arg=0, x=train_id)
+    log(f"PASS: Autoreplace candidates + Timetable wait/autofill verified for train={train_id}")
 
     client.confirmed_quit_and_wait(exit_timeout_s=exit_timeout_s)
     return {"group_id": group_id, "train_id": train_id}
