@@ -3775,16 +3775,10 @@ void ATtdPlayerController::HandleLeftReleased()
     {
         if (WorldActor->IsNativeOpenTTDViewActive())
         {
-            const int32 Dx = HoveredTile.x - DragStartTile.x;
-            const int32 Dy = HoveredTile.y - DragStartTile.y;
-            uint8 NativeTrack = 0;
-            if (Dy == 0) NativeTrack = 0; // Track::X
-            else if (Dx == 0) NativeTrack = 1; // Track::Y
-            else if (Dx > 0 && Dy > 0) NativeTrack = 3; // Track::Lower
-            else if (Dx < 0 && Dy < 0) NativeTrack = 2; // Track::Upper
-            else if (Dx > 0 && Dy < 0) NativeTrack = 4; // Track::Left
-            else NativeTrack = 5; // Track::Right
-            WorldActor->RequestNativeRailLine(DragStartTile, HoveredTile, NativeTrack, bRemoveMode, SelectedNativeRailType, DragModifiers.bShift);
+            const auto Resolved = ttd3d::presentation::ResolveNativeAutoRailDrag(
+                DragStartTile.x, DragStartTile.y, HoveredTile.x, HoveredTile.y);
+            const ttd3d::sim::TileCoord SnappedEnd{Resolved.end_x, Resolved.end_y, 0};
+            WorldActor->RequestNativeRailLine(DragStartTile, SnappedEnd, Resolved.track, bRemoveMode, SelectedNativeRailType, DragModifiers.bShift);
         }
         else
         {

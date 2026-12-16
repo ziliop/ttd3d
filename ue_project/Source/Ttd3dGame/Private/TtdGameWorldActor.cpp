@@ -7351,11 +7351,16 @@ void ATtdGameWorldActor::SyncNativeOpenTTDVehicles()
         // direct native (x, y) -> Unreal (X, Y) mapping, and seat ships at their
         // scaled midship waterline on the authoritative Vehicle.z water surface.
         const float Yaw = ttd3d::presentation::NativeDirectionToUnrealYawDegrees(Vehicle.direction);
+        // Road vehicle tires touch local Z = 0, so seat them directly on the asphalt surface (+8 cm)
+        // instead of floating at the +45 cm default offset.
+        const float VehicleZ = Vehicle.vehicle_type == ttd3d::presentation::kNativeVehicleTypeRoad
+            ? (ttd3d::presentation::NativeVehicleSurfaceZCm(Vehicle.z, HeightStep) + 8.0f)
+            : ttd3d::presentation::NativeVehicleWorldZCm(
+                Vehicle.vehicle_type, Vehicle.z, HeightStep, VehicleInstanceScale);
         const FVector Position(
             ttd3d::presentation::NativeVehicleWorldXYCm(Vehicle.x, TileSize),
             ttd3d::presentation::NativeVehicleWorldXYCm(Vehicle.y, TileSize),
-            ttd3d::presentation::NativeVehicleWorldZCm(
-                Vehicle.vehicle_type, Vehicle.z, HeightStep, VehicleInstanceScale));
+            VehicleZ);
         const FQuat TargetRotation = FRotator(0.0f, Yaw, 0.0f).Quaternion();
         FVector StartLocation = Position;
         FQuat StartRotation = TargetRotation;

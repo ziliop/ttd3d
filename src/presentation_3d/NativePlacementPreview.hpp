@@ -116,6 +116,64 @@ constexpr void NativeDiagDirectionDelta(uint8_t diag_dir, int32_t& out_dx, int32
     return static_cast<uint8_t>(preferred_axis & 1u);
 }
 
+struct NativeAutoRailDragResolution {
+    uint8_t track = 0;            // OpenTTD Track: 0=X, 1=Y, 2=Upper, 3=Lower, 4=Left, 5=Right
+    int32_t end_x = 0;
+    int32_t end_y = 0;
+    int32_t arrow_dx = 1;
+    int32_t arrow_dy = 0;
+};
+
+/**
+ * Resolves an AutoRail drag from (start_x, start_y) to (hover_x, hover_y) into an
+ * exact OpenTTD Track and snapped end tile guaranteed to satisfy rail_cmd.cpp ValidateAutoDrag.
+ * - Straight X (|dx| >= 2*|dy|): Track::X (0), snapped to dy = 0
+ * - Straight Y (|dy| >= 2*|dx|): Track::Y (1), snapped to dx = 0
+ * - Same-sign diagonal (+X,+Y or -X,-Y): Track::Left (4) / Track::Right (5)
+ * - Opposite-sign diagonal (-X,+Y or +X,-Y): Track::Upper (2) / Track::Lower (3)
+ */
+[[nodiscard]] constexpr NativeAutoRailDragResolution ResolveNativeAutoRailDrag(
+    int32_t start_x, int32_t start_y, int32_t hover_x, int32_t hover_y) noexcept
+{
+    const int32_t dx = hover_x - start_x;
+    const int32_t dy = hover_y - start_y;
+    const int32_t adx = dx >= 0 ? dx : -dx;
+    const int32_t ady = dy >= 0 ? dy : -dy;
+    const int32_t sx = dx > 0 ? 1 : (dx < 0 ? -1 : 0);
+    const int32_t sy = dy > 0 ? 1 : (dy < 0 ? -1 : 0);
+
+    if (adx == 0 && ady == 0) {
+        return {0u, start_x, start_y, 1, 0};
+    }
+    if (adx >= ady * 2) {
+        return {0u, hover_x, start_y, sx, 0};
+    }
+    if (ady >= adx * 2) {
+        return {1u, start_x, hover_y, 0, sy};
+    }
+
+    const int32_t steps = adx < ady ? adx : ady;
+    if ((dx > 0 && dy > 0) || (dx < 0 && dy < 0)) {
+        // Same-sign diagonal: OpenTTD Track::Left (4) & Track::Right (5)
+        if (adx > ady) {
+            return {dx > 0 ? 4u : 5u, start_x + sx * (steps + 1), start_y + sy * steps, sx, sy};
+        }
+        if (ady > adx) {
+            return {dx > 0 ? 5u : 4u, start_x + sx * steps, start_y + sy * (steps + 1), sx, sy};
+        }
+        return {4u, hover_x, hover_y, sx, sy};
+    }
+
+    // Opposite-sign diagonal (-X,+Y or +X,-Y): OpenTTD Track::Upper (2) & Track::Lower (3)
+    if (adx > ady) {
+        return {dx < 0 ? 2u : 3u, start_x + sx * (steps + 1), start_y + sy * steps, sx, sy};
+    }
+    if (ady > adx) {
+        return {dx < 0 ? 3u : 2u, start_x + sx * steps, start_y + sy * (steps + 1), sx, sy};
+    }
+    return {2u, hover_x, hover_y, sx, sy};
+}
+
 inline NativePlacementPreviewResult ComputeNativePlacementPreview(const NativePlacementPreviewInput& in) {
     NativePlacementPreviewResult out;
     if (in.kind == NativePreviewKind::None) {
@@ -143,13 +201,14 @@ inline NativePlacementPreviewResult ComputeNativePlacementPreview(const NativePl
         case NativePreviewKind::RailPiece:
             out.tiles.push_back({in.hover_x, in.hover_y});
             out.has_direction_arrow = true;
+            out.bidirectional_arrow = true;
             switch (in.rail_piece_track) {
-                case 0: out.arrow_dx = 1; out.arrow_dy = 0; break;   // Track::X
-                case 1: out.arrow_dx = 0; out.arrow_dy = 1; break;   // Track::Y
-                case 2: out.arrow_dx = 1; out.arrow_dy = -1; break;  // Track::Upper
-                case 3: out.arrow_dx = 1; out.arrow_dy = 1; break;   // Track::Lower
-                case 4: out.arrow_dx = -1; out.arrow_dy = 1; break;  // Track::Left
-                case 5: out.arrow_dx = 1; out.arrow_dy = -1; break;  // Track::Right
+                case 0: out.arrow_dx = 1; out.arrow_dy = 0; break;   // Track::X (NE-SW)
+                case 1: out.arrow_dx = 0; out.arrow_dy = 1; break;   // Track::Y (NW-SE)
+                case 2: out.arrow_dx = 1; out.arrow_dy = -1; break;  // Track::Upper (NE-NW)
+                case 3: out.arrow_dx = 1; out.arrow_dy = -1; break;  // Track::Lower (SW-SE)
+                case 4: out.arrow_dx = 1; out.arrow_dy = 1; break;   // Track::Left (SW-NW)
+                case 5: out.arrow_dx = 1; out.arrow_dy = 1; break;   // Track::Right (NE-SE)
                 default: out.arrow_dx = 1; out.arrow_dy = 0; break;
             }
             break;
@@ -208,27 +267,33 @@ inline NativePlacementPreviewResult ComputeNativePlacementPreview(const NativePl
             if (!in.dragging) {
                 out.tiles.push_back({in.hover_x, in.hover_y});
             } else {
-                const int32_t dx = in.hover_x - in.drag_start_x;
-                const int32_t dy = in.hover_y - in.drag_start_y;
-                const int32_t steps = std::max(std::abs(dx), std::abs(dy));
-                const int32_t sx = dx > 0 ? 1 : (dx < 0 ? -1 : 0);
-                const int32_t sy = dy > 0 ? 1 : (dy < 0 ? -1 : 0);
-                if (steps == 0) {
-                    out.tiles.push_back({in.drag_start_x, in.drag_start_y});
-                } else if (dx == 0 || dy == 0) {
-                    add_rect(in.drag_start_x, in.drag_start_y, in.hover_x, in.hover_y);
+                const auto resolved = ResolveNativeAutoRailDrag(
+                    in.drag_start_x, in.drag_start_y, in.hover_x, in.hover_y);
+                out.has_direction_arrow = true;
+                out.arrow_dx = resolved.arrow_dx;
+                out.arrow_dy = resolved.arrow_dy;
+                if (resolved.track == 0u || resolved.track == 1u) {
+                    add_rect(in.drag_start_x, in.drag_start_y, resolved.end_x, resolved.end_y);
                 } else {
-                    // Diagonal AutoRail drag: step along both axes (clamped to max preview count).
-                    const int32_t count = std::min(steps, 128);
+                    // Exact OpenTTD diagonal stair-stepped tiles from start to snapped end.
                     int32_t cx = in.drag_start_x;
                     int32_t cy = in.drag_start_y;
+                    const int32_t sx = resolved.end_x > cx ? 1 : (resolved.end_x < cx ? -1 : 0);
+                    const int32_t sy = resolved.end_y > cy ? 1 : (resolved.end_y < cy ? -1 : 0);
+                    bool step_x_first = (resolved.track == 2u && sx < 0) ||
+                                        (resolved.track == 3u && sx > 0) ||
+                                        (resolved.track == 4u && sx > 0) ||
+                                        (resolved.track == 5u && sx < 0);
                     out.tiles.push_back({cx, cy});
-                    for (int32_t i = 0; i < count; ++i) {
-                        if (std::abs(in.hover_x - cx) >= std::abs(in.hover_y - cy)) {
+                    for (int32_t i = 0; i < 256 && (cx != resolved.end_x || cy != resolved.end_y); ++i) {
+                        if (step_x_first && cx != resolved.end_x) {
                             cx += sx;
-                        } else {
+                        } else if (cy != resolved.end_y) {
                             cy += sy;
+                        } else if (cx != resolved.end_x) {
+                            cx += sx;
                         }
+                        step_x_first = !step_x_first;
                         out.tiles.push_back({cx, cy});
                     }
                 }

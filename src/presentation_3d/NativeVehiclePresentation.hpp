@@ -190,7 +190,7 @@ struct SmoothVehiclePose {
     SmoothVehiclePose pose{};
     pose.z = start_z + dz * t;
 
-    if (!use_curved_path || dist < 10.0f || dist > max_curve_distance_cm || abs_yaw_delta < 5.0f || abs_yaw_delta > 150.0f) {
+    if (!use_curved_path || dist < 10.0f || dist > max_curve_distance_cm || abs_yaw_delta < 5.0f || abs_yaw_delta > 105.0f) {
         pose.x = start_x + dx * t;
         pose.y = start_y + dy * t;
         pose.yaw_deg = start_yaw_deg + yaw_delta * t;
@@ -201,7 +201,7 @@ struct SmoothVehiclePose {
     constexpr float kRadToDeg = 180.0f / 3.14159265358979323846f;
     const float s_rad = start_yaw_deg * kDegToRad;
     const float e_rad = target_yaw_deg * kDegToRad;
-    const float tangent_len = dist * 0.95f;
+    const float tangent_len = dist * 0.55f;
     const float m0x = std::cos(s_rad) * tangent_len;
     const float m0y = std::sin(s_rad) * tangent_len;
     const float m1x = std::cos(e_rad) * tangent_len;
