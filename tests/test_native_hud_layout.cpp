@@ -178,3 +178,10 @@ TEST_CASE("Protocol-169 depot rename and order clone/share guards validate input
     // Unknown clone mode rejected.
     REQUIRE_FALSE(CanCloneOrShareOrders(10, 5, 3));
 }
+
+TEST_CASE("NativeReliabilityToPercent scales OpenTTD 0..65535 reliability to 0..100%", "[hud][reliability]") {
+    REQUIRE(NativeReliabilityToPercent(0) == 0);
+    REQUIRE(NativeReliabilityToPercent(32768) == 50);
+    REQUIRE(NativeReliabilityToPercent(56400) == 86); // Previously displayed as 564% via /100
+    REQUIRE(NativeReliabilityToPercent(65535) == 100);
+}
