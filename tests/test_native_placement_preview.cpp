@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "presentation_3d/NativeDiagDirection.hpp"
 #include "presentation_3d/NativePlacementPreview.hpp"
 
 using namespace ttd3d::presentation;
@@ -63,8 +64,8 @@ TEST_CASE("NativePlacementPreview handles reverse road/rail/station drags and ai
     road.drag_start_x = 15;
     road.drag_start_y = 20;
     road.hover_x = 12;
-    road.hover_y = 28;
-    road.road_axis = 0; // X-constrained
+    road.hover_y = 21;
+    road.road_axis = 0; // Dominant X drag (|dx|=3 > |dy|=1)
     auto rr = ComputeNativePlacementPreview(road);
     REQUIRE(rr.tiles.size() == 4); // x=12..15 at y=20
     CHECK(rr.tiles.front().x == 12);
@@ -152,4 +153,75 @@ TEST_CASE("Shipping-safe procedural preview pad and arrow meshes have valid UE5 
     AppendPreviewDirectionArrow(overlay, 1600.0f, 3200.0f, 200.0f, 1.0f, 0.0f);
     REQUIRE(overlay.positions.size() > 100);
     verify_ue5_cw_winding(overlay);
+}
+
+TEST_CASE("Road drag axis inference and rotated single-tile road preview", "[presentation_3d][preview]") {
+    using namespace ttd3d::presentation;
+
+    // Single-tile click respects preferred_axis (0 = X, 1 = Y).
+    CHECK(ResolveNativeRoadDragAxis(10, 10, 10, 10, 0) == 0);
+    CHECK(ResolveNativeRoadDragAxis(10, 10, 10, 10, 1) == 1);
+
+    // Dominant Y drag overrides preferred_axis=0 so players can drag bends/junctions naturally.
+    CHECK(ResolveNativeRoadDragAxis(10, 10, 11, 15, 0) == 1);
+    // Dominant X drag overrides preferred_axis=1.
+    CHECK(ResolveNativeRoadDragAxis(10, 10, 16, 11, 1) == 0);
+    // Exact diagonal tie falls back to preferred_axis.
+    CHECK(ResolveNativeRoadDragAxis(10, 10, 13, 13, 0) == 0);
+    CHECK(ResolveNativeRoadDragAxis(10, 10, 13, 13, 1) == 1);
+
+    NativePlacementPreviewInput in{};
+    in.kind = NativePreviewKind::RoadLine;
+    in.map_width = 64;
+    in.map_height = 64;
+    in.hover_x = 10;
+    in.hover_y = 14;
+    in.drag_start_x = 10;
+    in.drag_start_y = 10;
+    in.dragging = true;
+    in.road_axis = 0; // preferred X, but dragging along Y
+    const auto res = ComputeNativePlacementPreview(in);
+    CHECK(res.tiles.size() == 5);
+    CHECK(res.arrow_dx == 0);
+    CHECK(res.arrow_dy == 1);
+}
+
+TEST_CASE("All four OpenTTD DiagDirections align preview arrow, tile delta, and Unreal yaw", "[presentation_3d][preview]") {
+    using namespace ttd3d::presentation;
+
+    struct Expected {
+        uint8_t diag_dir;
+        int32_t dx;
+        int32_t dy;
+        float yaw_deg;
+    };
+    const Expected cases[] = {
+        {kNativeDiagDirNE, -1,  0, 180.0f},
+        {kNativeDiagDirSE,  0,  1,  90.0f},
+        {kNativeDiagDirSW,  1,  0,   0.0f},
+        {kNativeDiagDirNW,  0, -1, 270.0f},
+    };
+    for (const auto& c : cases) {
+        int32_t pdx = 0, pdy = 0;
+        NativeDiagDirectionDelta(c.diag_dir, pdx, pdy);
+        CHECK(pdx == c.dx);
+        CHECK(pdy == c.dy);
+
+        const auto delta = NativeDiagDirectionToTileDelta(c.diag_dir);
+        CHECK(delta.dx == c.dx);
+        CHECK(delta.dy == c.dy);
+        CHECK(NativeDiagDirectionToUnrealYawDegrees(c.diag_dir) == c.yaw_deg);
+
+        NativePlacementPreviewInput in{};
+        in.kind = NativePreviewKind::DirectionalFacility;
+        in.map_width = 64;
+        in.map_height = 64;
+        in.hover_x = 20;
+        in.hover_y = 20;
+        in.depot_diag_dir = c.diag_dir;
+        const auto res = ComputeNativePlacementPreview(in);
+        CHECK(res.has_direction_arrow);
+        CHECK(res.arrow_dx == c.dx);
+        CHECK(res.arrow_dy == c.dy);
+    }
 }
