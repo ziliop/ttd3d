@@ -7280,9 +7280,9 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeAirportPicker()
                         }
                         return FReply::Handled();
                     }) [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA) return FText::FromString(TEXT("Layout")); const auto* Airport = WA->GetNativeOpenTTDSnapshot().Airports.FindByPredicate([PC](const auto& Entry) { return Entry.type == PC->SelectedNativeAirportType; }); return FText::FromString(Airport && Airport->layout_count ? FString::Printf(TEXT("Layout %u/%u"), PC->SelectedNativeAirportLayout + 1, Airport->layout_count) : TEXT("Layout unavailable")); }) ] ]
-                + SHorizontalBox::Slot().AutoWidth().Padding(8.0f, 4.0f)
-                [ SNew(STextBlock).Text(FText::FromString(TEXT("Click a clear site to place"))) ]
             ]
+            + SVerticalBox::Slot().AutoHeight().Padding(2.0f, 3.0f, 2.0f, 0.0f)
+            [ SNew(STextBlock).AutoWrapText(true).Text(FText::FromString(TEXT("Click a clear site to place"))) ]
         ];
 }
 
