@@ -5272,8 +5272,6 @@ void ATtdGameWorldActor::EnsureEnvironmentLighting()
 
 void ATtdGameWorldActor::SetupProceduralVisuals()
 {
-    UMaterialInterface* BaseMat = LoadObject<UMaterialInterface>(
-        nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
     UMaterialInterface* VertexColorMat = CookedVertexColorMat.Get();
     if (!VertexColorMat)
     {
@@ -5285,6 +5283,7 @@ void ATtdGameWorldActor::SetupProceduralVisuals()
         VertexColorMat = LoadObject<UMaterialInterface>(
             nullptr, TEXT("/Engine/EngineDebugMaterials/VertexColorMaterial.VertexColorMaterial"));
     }
+    UMaterialInterface* BaseMat = VertexColorMat;
 
     UMaterialInterface* TerrainMat = CookedTerrainMat.Get();
     if (!TerrainMat)
@@ -5302,9 +5301,7 @@ void ATtdGameWorldActor::SetupProceduralVisuals()
     const bool bUsingWaterFallback = WaterMat == nullptr;
     if (!WaterMat) WaterMat = TerrainMat;
 
-    UMaterialInterface* FoliageMat = LoadObject<UMaterialInterface>(
-        nullptr, TEXT("/Engine/EngineDebugMaterials/VertexColorMaterial.VertexColorMaterial"));
-    if (!FoliageMat) FoliageMat = VertexColorMat;
+    UMaterialInterface* FoliageMat = VertexColorMat;
 
     UMaterialInterface* RoadMat = CookedRoadMat.Get();
     if (!RoadMat)
@@ -5341,7 +5338,44 @@ void ATtdGameWorldActor::SetupProceduralVisuals()
         *MaterialName(BuildingMat), bUsingBuildingFallback ? TEXT("yes") : TEXT("no"),
         *MaterialName(VehicleMat), *MaterialName(VertexColorMat));
 
-    UStaticMesh* CubeMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+    UStaticMesh* CubeMesh = nullptr;
+    {
+        ttd3d::presentation::MeshData CrateData;
+        const ttd3d::presentation::Vec3f CrateColor{0.86f, 0.62f, 0.20f};
+        auto AddFace = [&](ttd3d::presentation::Vec3f A, ttd3d::presentation::Vec3f B,
+                           ttd3d::presentation::Vec3f C, ttd3d::presentation::Vec3f D,
+                           ttd3d::presentation::Vec3f N)
+        {
+            const uint32_t Base = static_cast<uint32_t>(CrateData.positions.size());
+            CrateData.positions.push_back(A);
+            CrateData.positions.push_back(B);
+            CrateData.positions.push_back(C);
+            CrateData.positions.push_back(D);
+            for (int32 i = 0; i < 4; ++i)
+            {
+                CrateData.normals.push_back(N);
+                CrateData.colors.push_back(CrateColor);
+            }
+            CrateData.uvs.push_back({0.0f, 0.0f});
+            CrateData.uvs.push_back({1.0f, 0.0f});
+            CrateData.uvs.push_back({1.0f, 1.0f});
+            CrateData.uvs.push_back({0.0f, 1.0f});
+            CrateData.indices.push_back(Base + 0);
+            CrateData.indices.push_back(Base + 1);
+            CrateData.indices.push_back(Base + 2);
+            CrateData.indices.push_back(Base + 0);
+            CrateData.indices.push_back(Base + 2);
+            CrateData.indices.push_back(Base + 3);
+        };
+        constexpr float H = 50.0f;
+        AddFace({-H, -H,  H}, {-H,  H,  H}, { H,  H,  H}, { H, -H,  H}, { 0,  0,  1}); // +Z
+        AddFace({-H, -H, -H}, { H, -H, -H}, { H,  H, -H}, {-H,  H, -H}, { 0,  0, -1}); // -Z
+        AddFace({ H, -H, -H}, { H, -H,  H}, { H,  H,  H}, { H,  H, -H}, { 1,  0,  0}); // +X
+        AddFace({-H, -H, -H}, {-H,  H, -H}, {-H,  H,  H}, {-H, -H,  H}, {-1,  0,  0}); // -X
+        AddFace({-H,  H, -H}, { H,  H, -H}, { H,  H,  H}, {-H,  H,  H}, { 0,  1,  0}); // +Y
+        AddFace({-H, -H, -H}, {-H, -H,  H}, { H, -H,  H}, { H, -H, -H}, { 0, -1,  0}); // -Y
+        CubeMesh = BuildRuntimeStaticMesh(this, CrateData, VertexColorMat);
+    }
 
     if (TerrainMat && TerrainMeshComponent)
     {
@@ -5520,9 +5554,9 @@ void ATtdGameWorldActor::SetupProceduralVisuals()
     if (StationPropInstances && CubeMesh)
     {
         StationPropInstances->SetStaticMesh(CubeMesh);
-        if (UMaterialInstanceDynamic* PropMat = CreateColoredMaterial(this, BaseMat, FLinearColor(0.86f, 0.62f, 0.20f)))
+        if (VertexColorMat)
         {
-            StationPropInstances->SetMaterial(0, PropMat);
+            StationPropInstances->SetMaterial(0, VertexColorMat);
         }
     }
 }
