@@ -1235,7 +1235,7 @@ FString ATtdPlayerController::GetActiveModeStatusText() const
     }
     else if (ToolMode == ETtdToolMode::BuildRoad)
     {
-        ModeText += NativeRoadAxis == 0 ? TEXT(" | Axis: X") : TEXT(" | Axis: Y");
+        ModeText += NativeRoadAxis == 0 ? TEXT(" | Axis: X (NE-SW)") : TEXT(" | Axis: Y (NW-SE)");
     }
     return ModeText;
 }
@@ -2098,6 +2098,17 @@ void ATtdPlayerController::RotatePlacementFacing()
         case Direction::S: PlacementFacing = Direction::W; break;
         case Direction::W: PlacementFacing = Direction::N; break;
         default:           PlacementFacing = Direction::E; break;
+    }
+    NativeRoadAxis ^= 1;
+    switch (ToolMode)
+    {
+        case ETtdToolMode::RailNS:    ToolMode = ETtdToolMode::RailEW; break;
+        case ETtdToolMode::RailEW:    ToolMode = ETtdToolMode::RailNE; break;
+        case ETtdToolMode::RailNE:    ToolMode = ETtdToolMode::RailNW; break;
+        case ETtdToolMode::RailNW:    ToolMode = ETtdToolMode::RailLeft; break;
+        case ETtdToolMode::RailLeft:  ToolMode = ETtdToolMode::RailRight; break;
+        case ETtdToolMode::RailRight: ToolMode = ETtdToolMode::RailNS; break;
+        default: break;
     }
 }
 
@@ -3811,11 +3822,13 @@ void ATtdPlayerController::HandleLeftReleased()
     {
         if (WorldActor->IsNativeOpenTTDViewActive())
         {
+            const uint8 EffectiveAxis = ttd3d::presentation::ResolveNativeRoadDragAxis(
+                DragStartTile.x, DragStartTile.y, HoveredTile.x, HoveredTile.y, NativeRoadAxis);
             ttd3d::sim::TileCoord RoadEnd = HoveredTile;
-            if (NativeRoadAxis == 0) RoadEnd.y = DragStartTile.y;
+            if (EffectiveAxis == 0) RoadEnd.y = DragStartTile.y;
             else RoadEnd.x = DragStartTile.x;
             const bool bQuoteOnly = DragModifiers.bShift;
-            WorldActor->RequestNativeRoad(DragStartTile, RoadEnd, NativeRoadAxis, bRemoveMode, SelectedNativeRoadType, bQuoteOnly);
+            WorldActor->RequestNativeRoad(DragStartTile, RoadEnd, EffectiveAxis, bRemoveMode, SelectedNativeRoadType, bQuoteOnly);
         }
         else
         {

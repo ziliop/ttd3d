@@ -93,6 +93,27 @@ constexpr void NativeDiagDirectionDelta(uint8_t diag_dir, int32_t& out_dx, int32
     }
 }
 
+/**
+ * Resolves the effective OpenTTD road/tram Axis (0 = Axis::X, 1 = Axis::Y) for a
+ * click or drag from (start_x, start_y) to (end_x, end_y):
+ * - Dominant X drag (|dx| > |dy|) -> 0 (Axis::X)
+ * - Dominant Y drag (|dy| > |dx|) -> 1 (Axis::Y)
+ * - Single-tile click or exact diagonal tie -> preferred_axis & 1
+ */
+[[nodiscard]] constexpr uint8_t ResolveNativeRoadDragAxis(
+    int32_t start_x, int32_t start_y, int32_t end_x, int32_t end_y, uint8_t preferred_axis) noexcept
+{
+    const int32_t dx = end_x >= start_x ? (end_x - start_x) : (start_x - end_x);
+    const int32_t dy = end_y >= start_y ? (end_y - start_y) : (start_y - end_y);
+    if (dx > dy) {
+        return 0u;
+    }
+    if (dy > dx) {
+        return 1u;
+    }
+    return static_cast<uint8_t>(preferred_axis & 1u);
+}
+
 inline NativePlacementPreviewResult ComputeNativePlacementPreview(const NativePlacementPreviewInput& in) {
     NativePlacementPreviewResult out;
     if (in.kind == NativePreviewKind::None) {
@@ -164,14 +185,17 @@ inline NativePlacementPreviewResult ComputeNativePlacementPreview(const NativePl
         }
 
         case NativePreviewKind::RoadLine: {
+            const uint8_t effective_axis = in.dragging
+                ? ResolveNativeRoadDragAxis(in.drag_start_x, in.drag_start_y, in.hover_x, in.hover_y, in.road_axis)
+                : static_cast<uint8_t>(in.road_axis & 1u);
             out.has_direction_arrow = true;
-            out.arrow_dx = in.road_axis == 0 ? 1 : 0;
-            out.arrow_dy = in.road_axis == 0 ? 0 : 1;
+            out.arrow_dx = effective_axis == 0 ? 1 : 0;
+            out.arrow_dy = effective_axis == 0 ? 0 : 1;
             if (!in.dragging) {
                 out.tiles.push_back({in.hover_x, in.hover_y});
             } else {
-                const int32_t end_x = in.road_axis == 0 ? in.hover_x : in.drag_start_x;
-                const int32_t end_y = in.road_axis == 0 ? in.drag_start_y : in.hover_y;
+                const int32_t end_x = effective_axis == 0 ? in.hover_x : in.drag_start_x;
+                const int32_t end_y = effective_axis == 0 ? in.drag_start_y : in.hover_y;
                 add_rect(in.drag_start_x, in.drag_start_y, end_x, end_y);
             }
             break;
