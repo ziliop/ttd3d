@@ -461,6 +461,19 @@ print("OPT_OK")
         self.assertIn("Command<Commands::BuildRoad>::Post(", body)
         self.assertIn("if (quote_only)", body)
 
+    def test_buy_wagon_auto_couples_onto_newest_depot_train(self) -> None:
+        bridge_cpp = REPO_ROOT / "third_party" / "openttd" / "src" / "ttd3d_bridge.cpp"
+        text = bridge_cpp.read_text(encoding="utf-8")
+        start = text.index("void OnCommandComplete(Commands command")
+        end = text.index("void CaptureMultiplayerChat(", start)
+        body = text[start:end]
+        self.assertIn("RequestKind::BuyTrain", body)
+        self.assertIn("IsFreeWagon()", body)
+        self.assertIn("IsStoppedInDepot()", body)
+        self.assertIn("Command<Commands::MoveRailVehicle>::Post(", body)
+        self.assertLess(body.index("MoveRailVehicle>::Post("), body.index("PublishCommandResponse(sequence)"))
+        self.assertIn("SetCommandErrorText(result)", body)
+
     def test_road_depot_connects_spur_to_adjacent_road(self) -> None:
         bridge_cpp = REPO_ROOT / "third_party" / "openttd" / "src" / "ttd3d_bridge.cpp"
         text = bridge_cpp.read_text(encoding="utf-8")
