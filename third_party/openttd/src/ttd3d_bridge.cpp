@@ -6196,6 +6196,28 @@ void OnCommandComplete(Commands command, const CommandCost &result, TileIndex ti
 			OnBridgeBuilt(geometry.end, geometry.start, geometry.transport, geometry.road_type);
 		}
 	}
+	if (kind == Ttd3dBridge::RequestKind::BuyTrain && command == Commands::BuildVehicle && result.Succeeded() &&
+			tile != INVALID_TILE && !_networking) {
+		/* Classic OpenTTD behaviour (CcBuildWagon): a wagon bought in a depot is coupled onto the newest
+		 * train stopped in that depot, instead of being left as a stranded free wagon. */
+		const Train *new_wagon = nullptr;
+		const Train *front = nullptr;
+		for (const Vehicle *v : VehiclesOnTile(tile)) {
+			if (v->type != VehicleType::Train || v->owner != _current_company) continue;
+			const Train *t = Train::From(v);
+			if (!t->IsStoppedInDepot()) continue;
+			if (t->IsFreeWagon()) {
+				if (new_wagon == nullptr || t->index > new_wagon->index) new_wagon = t;
+			} else if (t->IsFrontEngine()) {
+				if (front == nullptr || t->index > front->index) front = t;
+			}
+		}
+		if (new_wagon != nullptr && front != nullptr) {
+			const Train *last = front->Last();
+			Command<Commands::MoveRailVehicle>::Post(static_cast<CommandCallback *>(nullptr), last->tile,
+				new_wagon->index, last->index, false);
+		}
+	}
 	shared_state->command_result = result.Succeeded() ? 1u : 0u;
 	shared_state->command_cost = static_cast<int64_t>(result.GetCost());
 	shared_state->command_error = result.Failed() ? result.GetErrorMessage().base() : INVALID_STRING_ID.base();
