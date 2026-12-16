@@ -1691,6 +1691,29 @@ void ProcessSingleRoadCommand(int32_t sequence) noexcept
 		const TileIndex end_tile = TileXY(static_cast<uint32_t>(end_x), static_cast<uint32_t>(end_y));
 		const Axis axis = axis_value == 0 ? Axis::X : Axis::Y;
 		const RoadType road_type = static_cast<RoadType>(road_type_value);
+		if (start_tile == end_tile) {
+			const RoadBits pieces = (axis == Axis::X) ? ROAD_X : ROAD_Y;
+			const CommandCost estimate = Command<Commands::BuildRoad>::Do(
+				DoCommandFlag::QueryCost, start_tile, pieces, road_type,
+				DisallowedRoadDirections{}, TownID::Invalid());
+			if (quote_only) {
+				shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
+				shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
+				if (estimate.Failed()) {
+					shared_state->command_error = estimate.GetErrorMessage().base();
+					shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
+				}
+				SetCommandErrorText(estimate);
+				PublishCommandResponse(sequence);
+				return;
+			}
+			PostNativeCommand(sequence, estimate, [&](auto callback) {
+				return Command<Commands::BuildRoad>::Post(
+					callback, start_tile, pieces, road_type,
+					DisallowedRoadDirections{}, TownID::Invalid());
+			});
+			return;
+		}
 		auto estimate_result = Command<Commands::BuildRoadLong>::Do(
 			DoCommandFlag::QueryCost, end_tile, start_tile, road_type, axis,
 			DisallowedRoadDirections{}, false, false, false);
