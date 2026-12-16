@@ -9999,7 +9999,17 @@ void ATtdGameWorldActor::SetToast(const FString& Msg)
     NativeSubmissionToast = {};
     LastToastMessage = Msg;
     bLastToastIsNativeConnectionStatus = false;
-    bLastToastIsNativeError = false;
+    // Preserve an active native error banner for at least 6 seconds so background
+    // "Sent request..." / refresh toasts never clobber an OpenTTD build/purchase failure.
+    if (bLastToastIsNativeError)
+    {
+        const double Now = FPlatformTime::Seconds();
+        if (Now - NativeErrorBannerTimestampSeconds >= 6.0)
+        {
+            bLastToastIsNativeError = false;
+            NativeErrorBannerMessage.Reset();
+        }
+    }
 }
 
 void ATtdGameWorldActor::SetNativeErrorToast(const FString& Msg)
@@ -10007,6 +10017,8 @@ void ATtdGameWorldActor::SetNativeErrorToast(const FString& Msg)
     bNativeGenerationToastPending = false;
     NativeSubmissionToast = {};
     LastToastMessage = Msg;
+    NativeErrorBannerMessage = Msg;
+    NativeErrorBannerTimestampSeconds = FPlatformTime::Seconds();
     bLastToastIsNativeConnectionStatus = false;
     bLastToastIsNativeError = !Msg.IsEmpty();
 }
@@ -10017,13 +10029,17 @@ void ATtdGameWorldActor::SetNativeConnectionToast(const FString& Msg)
     NativeSubmissionToast = {};
     LastToastMessage = Msg;
     bLastToastIsNativeConnectionStatus = true;
-    bLastToastIsNativeError = false;
 }
 
 bool ATtdGameWorldActor::DismissNativeErrorPresentation()
 {
     if (!HasActiveNativeErrorPresentation()) return false;
-    LastToastMessage.Reset();
+    if (LastToastMessage == NativeErrorBannerMessage)
+    {
+        LastToastMessage.Reset();
+    }
+    NativeErrorBannerMessage.Reset();
+    NativeErrorBannerTimestampSeconds = 0.0;
     bLastToastIsNativeError = false;
     return true;
 }

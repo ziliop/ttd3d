@@ -652,7 +652,9 @@ public:
     void SetToast(const FString& Msg);
     void SetNativeErrorToast(const FString& Msg);
     void SetNativeConnectionToast(const FString& Msg);
-    bool HasActiveNativeErrorPresentation() const { return bLastToastIsNativeError && !LastToastMessage.IsEmpty(); }
+    UFUNCTION(BlueprintCallable, Category = "TTD|Native")
+    FString GetNativeErrorMessage() const { return NativeErrorBannerMessage; }
+    bool HasActiveNativeErrorPresentation() const { return bLastToastIsNativeError && !NativeErrorBannerMessage.IsEmpty(); }
     bool DismissNativeErrorPresentation();
 
     UMaterialInterface* GetGhostMaterial() const;
@@ -1024,6 +1026,8 @@ private:
     TSet<FIntPoint> TruckStopTiles;
     FTtdNativePauseFeedback NativeSubmissionToast;
     FString LastToastMessage = TEXT("Welcome to TTD3D! Right-drag to pan, Wheel to zoom, A=AutoRail, Q/W/E=Land.");
+    FString NativeErrorBannerMessage;
+    double NativeErrorBannerTimestampSeconds = 0.0;
     uint32 PendingNewGameSessionEpoch = 0;
     uint32 PendingNewGamePreviousMapGeneration = 0;
     bool bNativeGenerationToastPending = false;
