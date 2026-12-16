@@ -592,15 +592,28 @@ def execute_rail_loop(
     wagon = next((v for v in state.vehicles[:state.vehicle_count]
                   if v.vehicle_type == 0 and v.role_flags & 8 and v.owner == state.local_company
                   and v.cargo_type == 0 and v.cargo_capacity), None)
-    if wagon is None:
-        raise BridgeResponseError("No free passenger coach")
-    wagon_id = int(wagon.id)
     expected_passengers = int(coach.capacity)
-    if expected_passengers <= 0 or int(wagon.cargo_capacity) != expected_passengers:
-        raise BridgeResponseError(
-            f"Passenger coach capacity mismatch: wagon={int(wagon.cargo_capacity)}, engine={expected_passengers}"
-        )
-    client.command(33, "Attach coach", arg=1, x=wagon_id, y=train_id)
+    wagon_id = None
+    if expected_passengers <= 0:
+        raise BridgeResponseError(f"Passenger coach has invalid capacity {expected_passengers}")
+    if wagon is None:
+        # The bridge auto-couples a wagon bought in a depot onto the newest stopped
+        # train (stock CcBuildWagon behaviour), so no free wagon must remain.
+        coupled = next((v for v in state.vehicles[:state.vehicle_count]
+                        if v.vehicle_type == 0 and int(v.id) != train_id
+                        and int(v.consist_head_id) == train_id and int(v.cargo_type) == 0
+                        and int(v.cargo_capacity) == expected_passengers), None)
+        if coupled is None:
+            raise BridgeResponseError("Bought passenger coach neither free nor coupled to the train")
+        wagon_id = int(coupled.id)
+        log(f"INFO: passenger coach {wagon_id} auto-coupled by bridge (no stranded free wagon)")
+    else:
+        wagon_id = int(wagon.id)
+        if int(wagon.cargo_capacity) != expected_passengers:
+            raise BridgeResponseError(
+                f"Passenger coach capacity mismatch: wagon={int(wagon.cargo_capacity)}, engine={expected_passengers}"
+            )
+        client.command(33, "Attach coach", arg=1, x=wagon_id, y=train_id)
     client.request(REQ_FLEET_SNAPSHOT, expected_status=STATUS_FLEET_READY)
     detail = next((d for d in state.vehicle_details[:state.vehicle_detail_count] if int(d.id) == train_id), None)
     if detail is None or int(detail.cargo_capacity_by_type[0]) != expected_passengers:
@@ -630,11 +643,10 @@ def execute_rail_loop(
     alt_subtype = int(alt_refit.subtype)
     client.command(REQ_REFIT_VEHICLE, "RefitTrainAlt", arg=alt_subtype, x=train_id, y=alt_cargo)
     client.request(REQ_FLEET_SNAPSHOT, expected_status=STATUS_FLEET_READY)
-    refitted_wagon = next((v for v in state.vehicles[:state.vehicle_count] if int(v.id) == wagon_id), None)
+    refitted_wagon = None if wagon_id is None else next((v for v in state.vehicles[:state.vehicle_count] if int(v.id) == wagon_id), None)
     refitted_detail = next((d for d in state.vehicle_details[:state.vehicle_detail_count] if int(d.id) == train_id), None)
     if (
-        refitted_wagon is None
-        or int(refitted_wagon.cargo_type) != alt_cargo
+        (wagon_id is not None and (refitted_wagon is None or int(refitted_wagon.cargo_type) != alt_cargo))
         or refitted_detail is None
         or int(refitted_detail.cargo_capacity_by_type[0]) != 0
         or int(refitted_detail.cargo_capacity_by_type[alt_cargo]) <= 0
@@ -644,11 +656,10 @@ def execute_rail_loop(
         )
     client.command(REQ_REFIT_VEHICLE, "RefitTrainPassengers", arg=0, x=train_id, y=0)
     client.request(REQ_FLEET_SNAPSHOT, expected_status=STATUS_FLEET_READY)
-    restored_wagon = next((v for v in state.vehicles[:state.vehicle_count] if int(v.id) == wagon_id), None)
+    restored_wagon = None if wagon_id is None else next((v for v in state.vehicles[:state.vehicle_count] if int(v.id) == wagon_id), None)
     restored_detail = next((d for d in state.vehicle_details[:state.vehicle_detail_count] if int(d.id) == train_id), None)
     if (
-        restored_wagon is None
-        or int(restored_wagon.cargo_type) != 0
+        (wagon_id is not None and (restored_wagon is None or int(restored_wagon.cargo_type) != 0))
         or restored_detail is None
         or int(restored_detail.cargo_capacity_by_type[0]) != expected_passengers
     ):
