@@ -31,7 +31,8 @@ void NetworkSendCommand(Commands cmd, StringID err_message, CommandCallback *cal
 bool IsNetworkRegisteredCallback(CommandCallback *callback);
 namespace TTD3DBridge {
 /** Notify the bridge after an owned network command has executed locally. */
-void NetworkCommandComplete(Commands cmd, const CommandCost &result, TileIndex tile, uint32_t created_sign_id);
+void NetworkCommandComplete(Commands cmd, const CommandCost &result, TileIndex tile, uint32_t created_sign_id, uint32_t created_vehicle_id, uint16_t engine_id);
+void NetworkWagonMoveComplete(const CommandCost &result, uint32_t source, uint32_t destination, bool move_chain);
 void NetworkVehicleServiceComplete(const CommandCost &result, StringID err_message, uint32_t vehicle_id,
 		uint16_t interval, bool custom, bool percent);
 }
@@ -370,10 +371,19 @@ protected:
 			if constexpr (Tcmd == Commands::ChangeServiceInterval) {
 				TTD3DBridge::NetworkVehicleServiceComplete(ExtractCommandCost(res), err_message, std::get<0>(args).base(),
 						std::get<1>(args), std::get<2>(args), std::get<3>(args));
+			} else if constexpr (Tcmd == Commands::MoveRailVehicle) {
+				TTD3DBridge::NetworkWagonMoveComplete(ExtractCommandCost(res), std::get<0>(args).base(), std::get<1>(args).base(), std::get<2>(args));
+				TTD3DBridge::NetworkCommandComplete(Tcmd, ExtractCommandCost(res), tile, UINT32_MAX, UINT32_MAX, UINT16_MAX);
 			} else {
 				uint32_t created_sign_id = UINT32_MAX;
 				if constexpr (Tcmd == Commands::PlaceSign) created_sign_id = std::get<1>(res).base();
-				TTD3DBridge::NetworkCommandComplete(Tcmd, ExtractCommandCost(res), tile, created_sign_id);
+				uint32_t created_vehicle_id = UINT32_MAX;
+				uint16_t engine_id = UINT16_MAX;
+				if constexpr (Tcmd == Commands::BuildVehicle) {
+					created_vehicle_id = std::get<1>(res).base();
+					engine_id = std::get<1>(args).base();
+				}
+				TTD3DBridge::NetworkCommandComplete(Tcmd, ExtractCommandCost(res), tile, created_sign_id, created_vehicle_id, engine_id);
 			}
 		}
 

@@ -2,6 +2,7 @@
 
 #include "presentation_3d/NativeDiagDirection.hpp"
 #include "presentation_3d/NativePlacementPreview.hpp"
+#include "presentation_3d/NativeRailPath.hpp"
 
 using namespace ttd3d::presentation;
 
@@ -98,9 +99,14 @@ TEST_CASE("NativePlacementPreview handles reverse road/rail/station drags and ai
     rail_piece.hover_y = 10;
     rail_piece.rail_piece_track = 1; // Track::Y
     auto rp = ComputeNativePlacementPreview(rail_piece);
-    CHECK(rp.has_direction_arrow);
-    CHECK(rp.arrow_dx == 0);
-    CHECK(rp.arrow_dy == 1);
+    CHECK_FALSE(rp.has_direction_arrow);
+    REQUIRE(rp.tiles.size() == 1);
+    CHECK(rp.tiles[0].track_bit == 1); // The rail ribbon shows Track::Y, which has no travel direction.
+    const auto& path = kNativeRailPaths[rp.tiles[0].track_bit];
+    CHECK(path.start.x == 0.5f);
+    CHECK(path.start.y == 0.0f);
+    CHECK(path.end.x == 0.5f);
+    CHECK(path.end.y == 1.0f);
 
     NativePlacementPreviewInput bridge{};
     bridge.kind = NativePreviewKind::BridgeSpan;

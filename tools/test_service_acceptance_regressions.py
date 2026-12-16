@@ -452,6 +452,62 @@ def find_flat_clear_origin(tiles: Any, count: int, width: int = 12, height: int 
     raise BridgeResponseError(f"Could not find a {width}x{height} flat clear/tree patch")
 
 
+def verify_wagon_purchase_consists(client: BridgeClient, depot_x: int, depot_y: int) -> None:
+    """Check native vehicle identities after each wagon and engine purchase."""
+    state = client.state
+
+    def snapshot() -> dict[int, tuple[int, int, int]]:
+        client.request(REQ_FLEET_SNAPSHOT, expected_status=STATUS_FLEET_READY)
+        if int(state.vehicles_truncated):
+            raise BridgeResponseError("Wagon regression fleet snapshot is truncated")
+        return {
+            int(v.id): (int(v.role_flags), int(v.consist_head_id), int(v.next_vehicle_id))
+            for v in state.vehicles[:int(state.vehicle_count)]
+            if int(v.vehicle_type) == 0 and int(v.owner) == int(state.local_company)
+        }
+
+    def buy_one(engine_id: int, label: str, before: dict[int, tuple[int, int, int]], *, locomotive: bool = False) -> tuple[int, dict[int, tuple[int, int, int]]]:
+        client.command(REQ_BUY_TRAIN, label, arg=engine_id, x=depot_x, y=depot_y)
+        after = snapshot()
+        new_ids = set(after) - set(before)
+        candidates = {vehicle_id for vehicle_id in new_ids if after[vehicle_id][0] & 0x01} if locomotive else new_ids
+        if len(candidates) != 1:
+            raise BridgeResponseError(f"{label}: expected one {'front engine' if locomotive else 'wagon'}, got {sorted(candidates)} (new IDs {sorted(new_ids)})")
+        return candidates.pop(), after
+
+    before = snapshot()
+    wagons = sorted((e for e in state.engines[:int(state.engine_count)]
+                     if int(e.vehicle_type) == 0 and int(e.flags) & 1),
+                    key=lambda e: (int(e.purchase_cost), int(e.id)))
+    engines = sorted((e for e in state.engines[:int(state.engine_count)]
+                      if int(e.vehicle_type) == 0 and not (int(e.flags) & 1)),
+                     key=lambda e: (int(e.purchase_cost), int(e.id)))
+    if not wagons or not engines:
+        raise BridgeResponseError("Wagon regression requires a buildable wagon and engine")
+    wagon_type, engine_type = int(wagons[0].id), int(engines[0].id)
+    free_id, after_free = buy_one(wagon_type, "BuyFreeWagon", before)
+    if not (after_free[free_id][0] & 0x08):
+        raise BridgeResponseError(f"First wagon {free_id} was not free: {after_free[free_id]}")
+
+    engine_id, after_engine = buy_one(engine_type, "BuyEngineAfterWagon", after_free, locomotive=True)
+    # Stock BuildVehicle normalizes free wagons onto a newly bought engine.
+    if after_engine[free_id][1] != engine_id:
+        raise BridgeResponseError(f"Preexisting wagon {free_id} not normalized onto new engine {engine_id}: {after_engine[free_id]}")
+    new_wagon, after_attached = buy_one(wagon_type, "BuyWagonWithOneEngine", after_engine)
+    if (after_attached[new_wagon][0] & 0x08) or after_attached[new_wagon][1] != engine_id:
+        raise BridgeResponseError(f"New wagon {new_wagon} not attached to sole engine {engine_id}: {after_attached[new_wagon]}")
+    if after_attached[free_id][1] != engine_id:
+        raise BridgeResponseError("Previously purchased wagon moved out of its original consist")
+
+    second_engine, after_two = buy_one(engine_type, "BuySecondEngine", after_attached, locomotive=True)
+    second_wagon, after_ambiguous = buy_one(wagon_type, "BuyWagonWithTwoEngines", after_two)
+    if not (after_ambiguous[second_wagon][0] & 0x08):
+        raise BridgeResponseError(f"Wagon {second_wagon} attached despite engines {engine_id} and {second_engine}")
+    for wagon in (free_id, new_wagon):
+        if after_ambiguous[wagon][1] != engine_id:
+            raise BridgeResponseError(f"Existing wagon {wagon} changed consist after later purchases")
+
+
 def execute_service_acceptance_regressions(
     client: BridgeClient,
     *,
@@ -517,6 +573,8 @@ def execute_service_acceptance_regressions(
         )
         counts["depot_checks"] += 3
     log("PASS: Placed Rail, Road, and Tram depots across all 4 entrance directions (NE/SE/SW/NW)")
+    verify_wagon_purchase_consists(client, ox + 3, oy)
+    log("PASS: Wagon purchases preserved vehicle identities and native depot coupling rules")
 
     # Ship depot: BOTH Axis::X (0) and Axis::Y (1) on canal tiles, plus invalid land rejection
     client.command(REQ_BUILD_CANAL_LINE, "CanalX", arg=0, x=ox + 5, y=oy, w=ox + 6, h=oy)
