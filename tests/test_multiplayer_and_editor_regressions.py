@@ -174,8 +174,8 @@ class FakeSharedState:
             self.command_error = 0
         elif kind == me.REQ_ASSIGN_VEHICLE_GROUP:
             for v in self.vehicles:
-                if v.id == y:
-                    v.group_id = x
+                if v.id == x:
+                    v.group_id = y
             self.status = me.STATUS_COMMAND_COMPLETE
             self.command_result = 1
             self.command_error = 0
