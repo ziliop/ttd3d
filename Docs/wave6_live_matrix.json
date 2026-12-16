@@ -1,0 +1,137 @@
+{
+  "executable": "D:\\Projects\\ttd3d\\dist\\Windows\\OpenTTD\\openttd.exe",
+  "total": 16,
+  "passed": 16,
+  "failed": 0,
+  "all_passed": true,
+  "results": [
+    {
+      "suite": "gate2_rail_loop",
+      "mode": "normal",
+      "returncode": 0,
+      "stray_procs": 0,
+      "elapsed_s": 7.15,
+      "passed": true
+    },
+    {
+      "suite": "gate3_road_tram_loop",
+      "mode": "normal",
+      "returncode": 0,
+      "stray_procs": 0,
+      "elapsed_s": 9.21,
+      "passed": true
+    },
+    {
+      "suite": "gate3_ship_air_loop",
+      "mode": "normal",
+      "returncode": 0,
+      "stray_procs": 0,
+      "elapsed_s": 11.38,
+      "passed": true
+    },
+    {
+      "suite": "parity_p169_commands",
+      "mode": "normal",
+      "returncode": 0,
+      "stray_procs": 0,
+      "elapsed_s": 4.42,
+      "passed": true
+    },
+    {
+      "suite": "service_acceptance_regressions",
+      "mode": "normal",
+      "returncode": 0,
+      "stray_procs": 0,
+      "elapsed_s": 4.73,
+      "passed": true
+    },
+    {
+      "suite": "extended_parity_regressions",
+      "mode": "normal",
+      "returncode": 0,
+      "stray_procs": 0,
+      "elapsed_s": 8.35,
+      "passed": true
+    },
+    {
+      "suite": "multiplayer_and_editor_regressions",
+      "mode": "normal",
+      "returncode": 0,
+      "stray_procs": 0,
+      "elapsed_s": 6.69,
+      "passed": true
+    },
+    {
+      "suite": "bridge_smoke_v169",
+      "mode": "normal",
+      "returncode": 0,
+      "stray_procs": 0,
+      "elapsed_s": 7.19,
+      "passed": true
+    },
+    {
+      "suite": "gate2_rail_loop",
+      "mode": "opt",
+      "returncode": 0,
+      "stray_procs": 0,
+      "elapsed_s": 5.65,
+      "passed": true
+    },
+    {
+      "suite": "gate3_road_tram_loop",
+      "mode": "opt",
+      "returncode": 0,
+      "stray_procs": 0,
+      "elapsed_s": 9.31,
+      "passed": true
+    },
+    {
+      "suite": "gate3_ship_air_loop",
+      "mode": "opt",
+      "returncode": 0,
+      "stray_procs": 0,
+      "elapsed_s": 10.74,
+      "passed": true
+    },
+    {
+      "suite": "parity_p169_commands",
+      "mode": "opt",
+      "returncode": 0,
+      "stray_procs": 0,
+      "elapsed_s": 4.12,
+      "passed": true
+    },
+    {
+      "suite": "service_acceptance_regressions",
+      "mode": "opt",
+      "returncode": 0,
+      "stray_procs": 0,
+      "elapsed_s": 4.58,
+      "passed": true
+    },
+    {
+      "suite": "extended_parity_regressions",
+      "mode": "opt",
+      "returncode": 0,
+      "stray_procs": 0,
+      "elapsed_s": 8.5,
+      "passed": true
+    },
+    {
+      "suite": "multiplayer_and_editor_regressions",
+      "mode": "opt",
+      "returncode": 0,
+      "stray_procs": 0,
+      "elapsed_s": 6.98,
+      "passed": true
+    },
+    {
+      "suite": "bridge_smoke_v169",
+      "mode": "opt",
+      "returncode": 0,
+      "stray_procs": 0,
+      "elapsed_s": 7.09,
+      "passed": true
+    }
+  ]
+}
