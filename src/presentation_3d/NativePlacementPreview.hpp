@@ -329,6 +329,17 @@ inline NativePlacementPreviewResult ComputeNativePlacementPreview(const NativePl
         }
 
         case NativePreviewKind::RailStation:
+            if (!in.dragging) {
+                out.tiles.push_back({in.hover_x, in.hover_y});
+            } else {
+                add_rect(in.drag_start_x, in.drag_start_y, in.hover_x, in.hover_y);
+            }
+            out.has_direction_arrow = true;
+            out.bidirectional_arrow = true;
+            out.arrow_dx = (in.ship_depot_axis & 1u) == 0u ? 1 : 0;
+            out.arrow_dy = (in.ship_depot_axis & 1u) == 0u ? 0 : 1;
+            break;
+
         case NativePreviewKind::AreaRect:
             if (!in.dragging) {
                 out.tiles.push_back({in.hover_x, in.hover_y});

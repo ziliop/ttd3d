@@ -5923,6 +5923,12 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeConstructionPalette()
                                         ? TEXT("Rotate (Shift+X): Axis X (NE-SW)")
                                         : TEXT("Rotate (Shift+X): Axis Y (NW-SE)"));
                                 }
+                                if (M == ETtdToolMode::Station)
+                                {
+                                    return FText::FromString(PC->GetNativeShipDepotAxis() == 0
+                                        ? TEXT("Rotate (Shift+X): Platforms Axis X (NE-SW)")
+                                        : TEXT("Rotate (Shift+X): Platforms Axis Y (NW-SE)"));
+                                }
                                 if (M == ETtdToolMode::ShipDepot)
                                 {
                                     return FText::FromString(PC->GetNativeShipDepotAxis() == 0

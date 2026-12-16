@@ -1238,6 +1238,12 @@ FString ATtdPlayerController::GetActiveModeStatusText() const
             }
         }
     }
+    else if (ToolMode == ETtdToolMode::Station)
+    {
+        ModeText += GetNativeShipDepotAxis() == 0
+            ? TEXT(" | Platforms: Axis X (NE-SW)")
+            : TEXT(" | Platforms: Axis Y (NW-SE)");
+    }
     else if (ToolMode == ETtdToolMode::ShipDepot)
     {
         ModeText += GetNativeShipDepotAxis() == 0 ? TEXT(" | Axis: X (2 tiles)") : TEXT(" | Axis: Y (2 tiles)");
@@ -3814,7 +3820,8 @@ void ATtdPlayerController::HandleLeftReleased()
     {
         const int32 Dx = FMath::Abs(HoveredTile.x - DragStartTile.x);
         const int32 Dy = FMath::Abs(HoveredTile.y - DragStartTile.y);
-        const uint8 Axis = Dx >= Dy ? 0 : 1;
+        // Honor explicit Rotate (Shift+X) platform orientation (0 = Axis X / NE-SW, 1 = Axis Y / NW-SE).
+        const uint8 Axis = GetNativeShipDepotAxis();
         const int32 MinX = FMath::Min(DragStartTile.x, HoveredTile.x);
         const int32 MaxX = FMath::Max(DragStartTile.x, HoveredTile.x);
         const int32 MinY = FMath::Min(DragStartTile.y, HoveredTile.y);
