@@ -525,11 +525,18 @@ void AppendNativeRailTrack(
         Centerline.Add(WorldPoint(Path.Point(T)));
     }
 
-    // Ballast bed, sampled through the centerline so curves and slope changes
-    // remain continuous from one native tile to the next.
+    // Ballast bed, sampled through the centerline with a small +/-65cm end miter
+    // overlap so 45-degree straight-to-diagonal junctions close cleanly with no V-gap.
+    const FVector2D StartTangent = TangentAt(0.0f);
+    const FVector2D EndTangent = TangentAt(1.0f);
+    constexpr float EndMiterCm = 65.0f;
+    const FVector StartExt(StartTangent.X * EndMiterCm, StartTangent.Y * EndMiterCm, 0.0f);
+    const FVector EndExt(EndTangent.X * EndMiterCm, EndTangent.Y * EndMiterCm, 0.0f);
     for (int32 Segment = 1; Segment < Centerline.Num(); ++Segment)
     {
-        AppendNativeRibbon(Mesh, Centerline[Segment - 1], Centerline[Segment], Width, Color, UVScale);
+        const FVector A = (Segment == 1) ? (Centerline[0] - StartExt) : Centerline[Segment - 1];
+        const FVector B = (Segment == Centerline.Num() - 1) ? (Centerline[Segment] + EndExt) : Centerline[Segment];
+        AppendNativeRibbon(Mesh, A, B, Width, Color, UVScale);
     }
 
     const FLinearColor SleeperColor(0.20f, 0.11f, 0.05f, 1.0f);
@@ -562,6 +569,8 @@ void AppendNativeRailTrack(
             const FVector2D Side1(-TangentAt(T1).Y, TangentAt(T1).X);
             FVector RailStart = Centerline[Segment - 1] + FVector(Side0.X * RailOffset, Side0.Y * RailOffset, 24.0f);
             FVector RailEnd = Centerline[Segment] + FVector(Side1.X * RailOffset, Side1.Y * RailOffset, 24.0f);
+            if (Segment == 1) RailStart -= StartExt * 0.55f;
+            if (Segment == Centerline.Num() - 1) RailEnd += EndExt * 0.55f;
             AppendNativeRibbon(Mesh, RailStart, RailEnd, 22.0f, RailColor, UVScale);
         }
     }
@@ -6841,6 +6850,22 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
         {
             const float DepotYaw = ttd3d::presentation::NativeDiagDirectionToUnrealYawDegrees(Tile.reserved);
             DepotInstances->AddInstance(FTransform(FRotator(0.0f, DepotYaw, 0.0f), Transform.GetLocation(), FVector::OneVector), false);
+            // Extend a short 3D rail lead track from the depot doorway to the tile exit edge
+            // so the depot visually connects seamlessly into adjacent tracks.
+            int32 ExitDx = 0, ExitDy = 0;
+            ttd3d::presentation::NativeDiagDirectionDelta(Tile.reserved, ExitDx, ExitDy);
+            const FVector LeadStart(Center.X, Center.Y, Center.Z + RailHeight);
+            const FVector LeadEnd(
+                Center.X + static_cast<float>(ExitDx) * (TileSize * 0.52f),
+                Center.Y + static_cast<float>(ExitDy) * (TileSize * 0.52f),
+                Center.Z + RailHeight);
+            const FVector LeadAcross(-static_cast<float>(ExitDy), static_cast<float>(ExitDx), 0.0f);
+            AppendNativeRibbon(NativeTrackMesh, LeadStart, LeadEnd, 270.0f, FLinearColor(0.24f, 0.22f, 0.20f, 1.0f), WorldUVScale);
+            for (float RailSide : {-60.0f, 60.0f})
+            {
+                const FVector Off = LeadAcross * RailSide + FVector(0.0f, 0.0f, 24.0f);
+                AppendNativeRibbon(NativeTrackMesh, LeadStart + Off, LeadEnd + Off, 22.0f, FLinearColor(0.84f, 0.87f, 0.90f, 1.0f), WorldUVScale);
+            }
         }
         if ((Tile.feature_flags & 0x10) != 0 && RoadDepotInstances)
         {
@@ -9917,7 +9942,10 @@ void ATtdGameWorldActor::UpdateNativePreviewOverlay(
     }
     if (Preview.has_direction_arrow)
     {
-        const FVector HoverCenter = TileToWorldCenter(HoverTile);
+        const FVector HoverCenter = TileToWorldCenter(HoverTile) + FVector(
+            Preview.arrow_offset_x * TileSizeCm,
+            Preview.arrow_offset_y * TileSizeCm,
+            0.0f);
         ttd3d::presentation::AppendPreviewDirectionArrow(
             PreviewMesh,
             static_cast<float>(HoverCenter.X),

@@ -2262,12 +2262,12 @@ void ATtdPlayerController::UpdateHoverTile()
 
         switch (ToolMode)
         {
-            case ETtdToolMode::RailNS: PreviewIn.kind = NativePreviewKind::RailPiece; PreviewIn.rail_piece_track = 0; break;
-            case ETtdToolMode::RailEW: PreviewIn.kind = NativePreviewKind::RailPiece; PreviewIn.rail_piece_track = 1; break;
-            case ETtdToolMode::RailNE: PreviewIn.kind = NativePreviewKind::RailPiece; PreviewIn.rail_piece_track = 2; break;
-            case ETtdToolMode::RailNW: PreviewIn.kind = NativePreviewKind::RailPiece; PreviewIn.rail_piece_track = 3; break;
-            case ETtdToolMode::RailLeft: PreviewIn.kind = NativePreviewKind::RailPiece; PreviewIn.rail_piece_track = 4; break;
-            case ETtdToolMode::RailRight: PreviewIn.kind = NativePreviewKind::RailPiece; PreviewIn.rail_piece_track = 5; break;
+            case ETtdToolMode::RailNS: PreviewIn.kind = bDraggingTool ? NativePreviewKind::RailLine : NativePreviewKind::RailPiece; PreviewIn.rail_piece_track = 0; break;
+            case ETtdToolMode::RailEW: PreviewIn.kind = bDraggingTool ? NativePreviewKind::RailLine : NativePreviewKind::RailPiece; PreviewIn.rail_piece_track = 1; break;
+            case ETtdToolMode::RailNE: PreviewIn.kind = bDraggingTool ? NativePreviewKind::RailLine : NativePreviewKind::RailPiece; PreviewIn.rail_piece_track = 2; break;
+            case ETtdToolMode::RailNW: PreviewIn.kind = bDraggingTool ? NativePreviewKind::RailLine : NativePreviewKind::RailPiece; PreviewIn.rail_piece_track = 3; break;
+            case ETtdToolMode::RailLeft: PreviewIn.kind = bDraggingTool ? NativePreviewKind::RailLine : NativePreviewKind::RailPiece; PreviewIn.rail_piece_track = 4; break;
+            case ETtdToolMode::RailRight: PreviewIn.kind = bDraggingTool ? NativePreviewKind::RailLine : NativePreviewKind::RailPiece; PreviewIn.rail_piece_track = 5; break;
             case ETtdToolMode::AutoRail:
             case ETtdToolMode::Signal:
                 PreviewIn.kind = NativePreviewKind::RailLine;
@@ -3492,25 +3492,15 @@ void ATtdPlayerController::HandleLeftPressed()
             return;
         }
 
-        uint8 NativeTrack = 0xFF;
-        switch (ToolMode)
+        if (ToolMode == ETtdToolMode::RailNS || ToolMode == ETtdToolMode::RailEW ||
+            ToolMode == ETtdToolMode::RailNE || ToolMode == ETtdToolMode::RailNW ||
+            ToolMode == ETtdToolMode::RailLeft || ToolMode == ETtdToolMode::RailRight)
         {
-            case ETtdToolMode::RailNS: NativeTrack = 0; break; // OpenTTD Track::X
-            case ETtdToolMode::RailEW: NativeTrack = 1; break; // OpenTTD Track::Y
-            case ETtdToolMode::RailNE: NativeTrack = 2; break; // OpenTTD Track::Upper
-            case ETtdToolMode::RailNW: NativeTrack = 3; break; // OpenTTD Track::Lower
-            case ETtdToolMode::RailLeft: NativeTrack = 4; break; // OpenTTD Track::Left
-            case ETtdToolMode::RailRight: NativeTrack = 5; break; // OpenTTD Track::Right
-            default: break;
+            bDraggingTool = true;
+            DragStartTile = HoveredTile;
+            return;
         }
-        if (NativeTrack != 0xFF)
-        {
-            WorldActor->RequestNativeRail(HoveredTile, NativeTrack, bRemoveMode, SelectedNativeRailType, bPressShift);
-        }
-        else
-        {
-            SelectedDescription = TEXT("This tool is not connected to the native OpenTTD command adapter yet.");
-        }
+        SelectedDescription = TEXT("This tool is not connected to the native OpenTTD command adapter yet.");
         return;
     }
 
@@ -3771,14 +3761,36 @@ void ATtdPlayerController::HandleLeftReleased()
         else
             WorldActor->RequestNativeRoadConversion(DragStartTile, HoveredTile, SelectedNativeRoadType, bDiagonal);
     }
-    else if (ToolMode == ETtdToolMode::AutoRail)
+    else if (ToolMode == ETtdToolMode::AutoRail ||
+             (WorldActor->IsNativeOpenTTDViewActive() &&
+              (ToolMode == ETtdToolMode::RailNS || ToolMode == ETtdToolMode::RailEW ||
+               ToolMode == ETtdToolMode::RailNE || ToolMode == ETtdToolMode::RailNW ||
+               ToolMode == ETtdToolMode::RailLeft || ToolMode == ETtdToolMode::RailRight)))
     {
         if (WorldActor->IsNativeOpenTTDViewActive())
         {
-            const auto Resolved = ttd3d::presentation::ResolveNativeAutoRailDrag(
-                DragStartTile.x, DragStartTile.y, HoveredTile.x, HoveredTile.y);
-            const ttd3d::sim::TileCoord SnappedEnd{Resolved.end_x, Resolved.end_y, 0};
-            WorldActor->RequestNativeRailLine(DragStartTile, SnappedEnd, Resolved.track, bRemoveMode, SelectedNativeRailType, DragModifiers.bShift);
+            if (DragStartTile.x == HoveredTile.x && DragStartTile.y == HoveredTile.y && ToolMode != ETtdToolMode::AutoRail)
+            {
+                uint8 SingleTrack = 0;
+                switch (ToolMode)
+                {
+                    case ETtdToolMode::RailNS: SingleTrack = 0; break;
+                    case ETtdToolMode::RailEW: SingleTrack = 1; break;
+                    case ETtdToolMode::RailNE: SingleTrack = 2; break;
+                    case ETtdToolMode::RailNW: SingleTrack = 3; break;
+                    case ETtdToolMode::RailLeft: SingleTrack = 4; break;
+                    case ETtdToolMode::RailRight: SingleTrack = 5; break;
+                    default: break;
+                }
+                WorldActor->RequestNativeRail(HoveredTile, SingleTrack, bRemoveMode, SelectedNativeRailType, DragModifiers.bShift);
+            }
+            else
+            {
+                const auto Resolved = ttd3d::presentation::ResolveNativeAutoRailDrag(
+                    DragStartTile.x, DragStartTile.y, HoveredTile.x, HoveredTile.y);
+                const ttd3d::sim::TileCoord SnappedEnd{Resolved.end_x, Resolved.end_y, 0};
+                WorldActor->RequestNativeRailLine(DragStartTile, SnappedEnd, Resolved.track, bRemoveMode, SelectedNativeRailType, DragModifiers.bShift);
+            }
         }
         else
         {

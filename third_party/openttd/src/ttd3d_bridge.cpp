@@ -1771,6 +1771,16 @@ void ProcessBuildRailDepotCommand(int32_t sequence) noexcept
 			PublishCommandResponse(sequence);
 			return;
 		}
+		if (estimate.Succeeded()) {
+			/* Best effort: if a plain rail tile already lies directly in front of the
+			 * depot entrance, add the connecting X or Y track bit so the depot connects. */
+			const TileIndex exit_tile = TileAddByDiagDir(tile, depot_direction);
+			if (IsValidTile(exit_tile) && IsPlainRailTile(exit_tile)) {
+				const Track connect_track = DiagDirToAxis(depot_direction) == Axis::X ? Track::X : Track::Y;
+				Command<Commands::BuildSingleRail>::Post(static_cast<CommandCallback *>(nullptr), exit_tile,
+					RailType{static_cast<uint8_t>(rail_type_value)}, connect_track, false);
+			}
+		}
 		PostNativeCommand(sequence, estimate, [&](auto callback) {
 			return Command<Commands::BuildRailDepot>::Post(callback, tile, RailType{static_cast<uint8_t>(rail_type_value)}, depot_direction);
 		});

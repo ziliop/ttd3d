@@ -64,6 +64,8 @@ struct NativePlacementPreviewResult {
     bool bidirectional_arrow = false;
     int32_t arrow_dx = 0;          // Connection edge unit X (-1, 0, +1)
     int32_t arrow_dy = 0;          // Connection edge unit Y (-1, 0, +1)
+    float arrow_offset_x = 0.0f;   // Tile-fraction offset (-0.5..+0.5) from hover tile center
+    float arrow_offset_y = 0.0f;   // Tile-fraction offset (-0.5..+0.5) from hover tile center
     bool in_bounds = true;
     NativePreviewColorKind color = NativePreviewColorKind::Selection;
 };
@@ -205,10 +207,10 @@ inline NativePlacementPreviewResult ComputeNativePlacementPreview(const NativePl
             switch (in.rail_piece_track) {
                 case 0: out.arrow_dx = 1; out.arrow_dy = 0; break;   // Track::X (NE-SW)
                 case 1: out.arrow_dx = 0; out.arrow_dy = 1; break;   // Track::Y (NW-SE)
-                case 2: out.arrow_dx = 1; out.arrow_dy = -1; break;  // Track::Upper (NE-NW)
-                case 3: out.arrow_dx = 1; out.arrow_dy = -1; break;  // Track::Lower (SW-SE)
-                case 4: out.arrow_dx = 1; out.arrow_dy = 1; break;   // Track::Left (SW-NW)
-                case 5: out.arrow_dx = 1; out.arrow_dy = 1; break;   // Track::Right (NE-SE)
+                case 2: out.arrow_dx = 1; out.arrow_dy = -1; out.arrow_offset_x = -0.25f; out.arrow_offset_y = -0.25f; break; // Track::Upper (NE-NW)
+                case 3: out.arrow_dx = 1; out.arrow_dy = -1; out.arrow_offset_x =  0.25f; out.arrow_offset_y =  0.25f; break; // Track::Lower (SW-SE)
+                case 4: out.arrow_dx = 1; out.arrow_dy = 1;  out.arrow_offset_x =  0.25f; out.arrow_offset_y = -0.25f; break; // Track::Left (SW-NW)
+                case 5: out.arrow_dx = 1; out.arrow_dy = 1;  out.arrow_offset_x = -0.25f; out.arrow_offset_y =  0.25f; break; // Track::Right (NE-SE)
                 default: out.arrow_dx = 1; out.arrow_dy = 0; break;
             }
             break;

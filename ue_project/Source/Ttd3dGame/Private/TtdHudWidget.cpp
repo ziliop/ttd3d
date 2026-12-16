@@ -5666,15 +5666,15 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeConstructionPalette()
     {
         auto& Tools = Categories[0];
         Tools->AddSlot().AutoHeight().Padding(0.0f, 2.0f) [ BuildNativeRailTypePicker() ];
+        AddTool(Tools, TEXT("Autorail (drag straight & diagonal)"), ETtdToolMode::AutoRail, TEXT("Drag to build straight or 45-deg diagonal rail lines automatically; hold Shift to quote"));
         AddTool(Tools, TEXT("Place rail depot"), ETtdToolMode::Depot, TEXT("Place a train depot; rotate entrance with Shift+X or Rotate button"));
         AddTool(Tools, TEXT("Buy train / wagon"), ETtdToolMode::BuyTrain, TEXT("Choose a locomotive or wagon, then click your rail depot (or inspect a depot first)"));
-        AddTool(Tools, TEXT("Autorail (drag)"), ETtdToolMode::AutoRail, TEXT("Drag to build straight or diagonal rail tracks automatically; hold Shift to quote"));
-        AddTool(Tools, TEXT("Rail: X / North-South"), ETtdToolMode::RailNS);
-        AddTool(Tools, TEXT("Rail: Y / East-West"), ETtdToolMode::RailEW);
-        AddTool(Tools, TEXT("Rail: Upper diagonal"), ETtdToolMode::RailNE);
-        AddTool(Tools, TEXT("Rail: Lower diagonal"), ETtdToolMode::RailNW);
-        AddTool(Tools, TEXT("Rail: Left curve"), ETtdToolMode::RailLeft);
-        AddTool(Tools, TEXT("Rail: Right curve"), ETtdToolMode::RailRight);
+        AddTool(Tools, TEXT("Rail: X / NE-SW (click or drag)"), ETtdToolMode::RailNS);
+        AddTool(Tools, TEXT("Rail: Y / NW-SE (click or drag)"), ETtdToolMode::RailEW);
+        AddTool(Tools, TEXT("Rail: N-S Upper diag (click or drag)"), ETtdToolMode::RailNE);
+        AddTool(Tools, TEXT("Rail: N-S Lower diag (click or drag)"), ETtdToolMode::RailNW);
+        AddTool(Tools, TEXT("Rail: E-W Left diag (click or drag)"), ETtdToolMode::RailLeft);
+        AddTool(Tools, TEXT("Rail: E-W Right diag (click or drag)"), ETtdToolMode::RailRight);
         AddTool(Tools, TEXT("Rail station (drag)"), ETtdToolMode::Station, TEXT("Drag to place a rail station; Shift+X rotates platform axis; Shift quotes"));
         AddTool(Tools, TEXT("Signal / cycle type"), ETtdToolMode::Signal, TEXT("Place or cycle rail signals along tracks; R toggles remove"));
         AddTool(Tools, TEXT("Rail waypoint (drag)"), ETtdToolMode::Waypoint, TEXT("Drag across parallel straight rail tiles to place a waypoint; Shift quotes"));
