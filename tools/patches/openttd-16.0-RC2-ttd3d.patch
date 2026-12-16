@@ -1718,10 +1718,9 @@ index 2a2af7cd54f5b219e6de842fbda38df2e52a9b61..8de9eb1c93fd65a7ab228a6f57761564
  #endif /* STATION_GUI_H */
 diff --git a/src/ttd3d_bridge.cpp b/src/ttd3d_bridge.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..503e2c7ba512c9b14da17bdf48a806ef2f694c30
 --- /dev/null
 +++ b/src/ttd3d_bridge.cpp
-@@ -0,0 +1,8510 @@
+@@ -0,0 +1,8533 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -3415,6 +3414,29 @@ index 0000000000000000000000000000000000000000..503e2c7ba512c9b14da17bdf48a806ef
 +		const TileIndex end_tile = TileXY(static_cast<uint32_t>(end_x), static_cast<uint32_t>(end_y));
 +		const Axis axis = axis_value == 0 ? Axis::X : Axis::Y;
 +		const RoadType road_type = static_cast<RoadType>(road_type_value);
++		if (start_tile == end_tile) {
++			const RoadBits pieces = (axis == Axis::X) ? ROAD_X : ROAD_Y;
++			const CommandCost estimate = Command<Commands::BuildRoad>::Do(
++				DoCommandFlag::QueryCost, start_tile, pieces, road_type,
++				DisallowedRoadDirections{}, TownID::Invalid());
++			if (quote_only) {
++				shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
++				shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
++				if (estimate.Failed()) {
++					shared_state->command_error = estimate.GetErrorMessage().base();
++					shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
++				}
++				SetCommandErrorText(estimate);
++				PublishCommandResponse(sequence);
++				return;
++			}
++			PostNativeCommand(sequence, estimate, [&](auto callback) {
++				return Command<Commands::BuildRoad>::Post(
++					callback, start_tile, pieces, road_type,
++					DisallowedRoadDirections{}, TownID::Invalid());
++			});
++			return;
++		}
 +		auto estimate_result = Command<Commands::BuildRoadLong>::Do(
 +			DoCommandFlag::QueryCost, end_tile, start_tile, road_type, axis,
 +			DisallowedRoadDirections{}, false, false, false);

@@ -449,6 +449,18 @@ print("OPT_OK")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("OPT_OK", proc.stdout)
 
+    def test_single_tile_road_command_uses_full_road_bits(self) -> None:
+        bridge_cpp = REPO_ROOT / "third_party" / "openttd" / "src" / "ttd3d_bridge.cpp"
+        text = bridge_cpp.read_text(encoding="utf-8")
+        start = text.index("void ProcessSingleRoadCommand(")
+        end = text.index("void ProcessBuildRailDepotCommand(", start)
+        body = text[start:end]
+        self.assertIn("if (start_tile == end_tile)", body)
+        self.assertIn("(axis == Axis::X) ? ROAD_X : ROAD_Y", body)
+        self.assertIn("Command<Commands::BuildRoad>::Do(", body)
+        self.assertIn("Command<Commands::BuildRoad>::Post(", body)
+        self.assertIn("if (quote_only)", body)
+
 
 if __name__ == "__main__":
     unittest.main()
