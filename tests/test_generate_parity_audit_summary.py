@@ -21,9 +21,9 @@ class ParityAuditSummaryTests(unittest.TestCase):
             ROOT / "Docs" / "NON_COMMAND_COVERAGE_LEDGER.csv",
         )
         self.assertEqual(summary["command_total"], 146)
-        self.assertEqual(summary["command_named_requests"], 71)
-        self.assertEqual(summary["command_missing_requests"], 64)
-        self.assertEqual(summary["command_unverified_requests"], 11)
+        self.assertEqual(summary["command_named_requests"], 78)
+        self.assertEqual(summary["command_missing_requests"], 62)
+        self.assertEqual(summary["command_unverified_requests"], 6)
         self.assertEqual(summary["command_verified"], 0)
         self.assertGreaterEqual(summary["non_command_total"], 30)
         self.assertEqual(summary["unowned_commands"], [])
