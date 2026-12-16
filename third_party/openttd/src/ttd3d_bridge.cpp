@@ -2361,6 +2361,17 @@ void ProcessBuildRoadDepotCommand(int32_t sequence) noexcept
 			PublishCommandResponse(sequence);
 			return;
 		}
+		if (estimate.Succeeded()) {
+			/* Best effort: if a road of the same type already lies in front of the depot
+			 * entrance, add the spur bit facing the depot so it connects automatically. */
+			const TileIndex exit_tile = TileAddByDiagDir(tile, depot_direction);
+			const RoadTramType rtt = GetRoadTramType(road_type);
+			if (IsValidTile(exit_tile) && MayHaveRoad(exit_tile) && GetRoadBits(exit_tile, rtt) != RoadBits{}) {
+				const RoadBits spur = DiagDirToRoadBits(ReverseDiagDir(depot_direction));
+				Command<Commands::BuildRoad>::Post(static_cast<CommandCallback *>(nullptr), exit_tile, spur, road_type,
+					DisallowedRoadDirections{}, TownID::Invalid());
+			}
+		}
 		PostNativeCommand(sequence, estimate, [&](auto callback) {
 			return Command<Commands::BuildRoadDepot>::Post(callback, tile, road_type, depot_direction);
 		});
