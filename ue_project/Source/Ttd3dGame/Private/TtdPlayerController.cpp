@@ -1223,10 +1223,19 @@ FString ATtdPlayerController::GetActiveModeStatusText() const
     if (ToolMode == ETtdToolMode::Depot || ToolMode == ETtdToolMode::RoadDepot ||
         ToolMode == ETtdToolMode::BusStop || ToolMode == ETtdToolMode::TruckStop)
     {
-        ModeText += FString::Printf(TEXT(" | Facing: %s"), *GetPlacementFacingName());
-        if (ToolMode == ETtdToolMode::BusStop || ToolMode == ETtdToolMode::TruckStop)
+        if ((ToolMode == ETtdToolMode::BusStop || ToolMode == ETtdToolMode::TruckStop) && bNativeDriveThroughRoadStop)
         {
-            ModeText += bNativeDriveThroughRoadStop ? TEXT(" (Drive-Through)") : TEXT(" (Bay)");
+            ModeText += (GetNativeDepotDirection() & 1u) == 0u
+                ? TEXT(" (Drive-Through) | Axis: X (NE-SW)")
+                : TEXT(" (Drive-Through) | Axis: Y (NW-SE)");
+        }
+        else
+        {
+            ModeText += FString::Printf(TEXT(" | Facing: %s"), *GetPlacementFacingName());
+            if (ToolMode == ETtdToolMode::BusStop || ToolMode == ETtdToolMode::TruckStop)
+            {
+                ModeText += TEXT(" (Bay)");
+            }
         }
     }
     else if (ToolMode == ETtdToolMode::ShipDepot)
@@ -2243,6 +2252,7 @@ void ATtdPlayerController::UpdateHoverTile()
         PreviewIn.dragging = bDraggingTool;
         PreviewIn.remove_mode = bRemoveMode || ToolMode == ETtdToolMode::Dynamite;
         PreviewIn.shift_quote = IsInputKeyDown(EKeys::LeftShift) || IsInputKeyDown(EKeys::RightShift);
+        PreviewIn.bidirectional = (ToolMode == ETtdToolMode::BusStop || ToolMode == ETtdToolMode::TruckStop) && bNativeDriveThroughRoadStop;
         PreviewIn.depot_diag_dir = GetNativeDepotDirection();
         PreviewIn.road_axis = NativeRoadAxis;
         PreviewIn.ship_depot_axis = GetNativeShipDepotAxis();

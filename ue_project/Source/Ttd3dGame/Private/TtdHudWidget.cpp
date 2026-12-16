@@ -5935,6 +5935,12 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeConstructionPalette()
                                 {
                                     return FText::FromString(FString::Printf(TEXT("Rotate (Shift+X): %s"), *PC->GetToolModeName()));
                                 }
+                                if ((M == ETtdToolMode::BusStop || M == ETtdToolMode::TruckStop) && PC->bNativeDriveThroughRoadStop)
+                                {
+                                    return FText::FromString((PC->GetNativeDepotDirection() & 1u) == 0u
+                                        ? TEXT("Rotate (Shift+X): Pass-Through Axis X (NE-SW)")
+                                        : TEXT("Rotate (Shift+X): Pass-Through Axis Y (NW-SE)"));
+                                }
                                 return FText::FromString(FString::Printf(TEXT("Rotate (Shift+X): Facing %s"), *PC->GetPlacementFacingName()));
                             }) ]
                     ]

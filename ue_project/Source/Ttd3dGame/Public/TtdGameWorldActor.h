@@ -718,10 +718,13 @@ private:
     {
         UInstancedStaticMeshComponent* Component = nullptr;
         int32 InstanceIndex = INDEX_NONE;
+        uint8 VehicleType = 0;
         FVector StartLocation = FVector::ZeroVector;
         FVector TargetLocation = FVector::ZeroVector;
         FQuat StartRotation = FQuat::Identity;
         FQuat TargetRotation = FQuat::Identity;
+        float StartYawDeg = 0.0f;
+        float TargetYawDeg = 0.0f;
     };
 
     bool QueueNativeAction(TFunction<bool()>&& Submit, const FString& SuccessMessage,

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 
 namespace ttd3d::presentation {
@@ -138,6 +139,96 @@ static_assert(NativeDirectionToUnrealYawStep(7u) == 6u);  // NW: delta ( 0, -1) 
     float ship_local_waterline_z_cm = kShipMeshWaterlineZCm) noexcept {
     return NativeVehicleSurfaceZCm(native_z_pixels, height_step_cm) +
            NativeVehicleVerticalOffsetCm(vehicle_type, instance_scale, ship_local_waterline_z_cm);
+}
+
+/**
+ * Converts an authoritative OpenTTD sub-tile coordinate (16 units per tile, 0..15
+ * inside a tile with tile center at 7.5) to Unreal world cm. Adding +0.5 centers
+ * OpenTTD's road lanes (6 and 9) symmetrically at +/-150 cm around the 800 cm
+ * tile centerline inside the +/-250 cm road carriageway.
+ */
+[[nodiscard]] constexpr float NativeVehicleWorldXYCm(
+    int32_t native_subtile_coord,
+    float tile_size_cm) noexcept {
+    return (static_cast<float>(native_subtile_coord) + 0.5f) * (tile_size_cm / 16.0f);
+}
+
+struct SmoothVehiclePose {
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    float yaw_deg = 0.0f;
+};
+
+[[nodiscard]] inline float ShortestAngleDeltaDeg(float from_deg, float to_deg) noexcept {
+    float delta = to_deg - from_deg;
+    while (delta > 180.0f) delta -= 360.0f;
+    while (delta < -180.0f) delta += 360.0f;
+    return delta;
+}
+
+/**
+ * Evaluates a smooth position and heading between two authoritative native vehicle
+ * snapshots. For curved road/rail transitions where the heading changes across a
+ * bend, uses a Cubic Hermite curve aligned to the start/target headings so vehicles
+ * follow the road curve instead of cutting diagonally across the inside corner.
+ */
+[[nodiscard]] inline SmoothVehiclePose EvaluateSmoothNativeVehiclePose(
+    float start_x, float start_y, float start_z, float start_yaw_deg,
+    float target_x, float target_y, float target_z, float target_yaw_deg,
+    float alpha,
+    bool use_curved_path,
+    float max_curve_distance_cm = 6400.0f) noexcept {
+    const float t = alpha < 0.0f ? 0.0f : (alpha > 1.0f ? 1.0f : alpha);
+    const float dx = target_x - start_x;
+    const float dy = target_y - start_y;
+    const float dz = target_z - start_z;
+    const float dist = std::sqrt(dx * dx + dy * dy);
+    const float yaw_delta = ShortestAngleDeltaDeg(start_yaw_deg, target_yaw_deg);
+    const float abs_yaw_delta = yaw_delta < 0.0f ? -yaw_delta : yaw_delta;
+
+    SmoothVehiclePose pose{};
+    pose.z = start_z + dz * t;
+
+    if (!use_curved_path || dist < 10.0f || dist > max_curve_distance_cm || abs_yaw_delta < 5.0f || abs_yaw_delta > 150.0f) {
+        pose.x = start_x + dx * t;
+        pose.y = start_y + dy * t;
+        pose.yaw_deg = start_yaw_deg + yaw_delta * t;
+        return pose;
+    }
+
+    constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+    constexpr float kRadToDeg = 180.0f / 3.14159265358979323846f;
+    const float s_rad = start_yaw_deg * kDegToRad;
+    const float e_rad = target_yaw_deg * kDegToRad;
+    const float tangent_len = dist * 0.95f;
+    const float m0x = std::cos(s_rad) * tangent_len;
+    const float m0y = std::sin(s_rad) * tangent_len;
+    const float m1x = std::cos(e_rad) * tangent_len;
+    const float m1y = std::sin(e_rad) * tangent_len;
+
+    const float t2 = t * t;
+    const float t3 = t2 * t;
+    const float h00 = 2.0f * t3 - 3.0f * t2 + 1.0f;
+    const float h10 = t3 - 2.0f * t2 + t;
+    const float h01 = -2.0f * t3 + 3.0f * t2;
+    const float h11 = t3 - t2;
+
+    pose.x = h00 * start_x + h10 * m0x + h01 * target_x + h11 * m1x;
+    pose.y = h00 * start_y + h10 * m0y + h01 * target_y + h11 * m1y;
+
+    const float dh00 = 6.0f * t2 - 6.0f * t;
+    const float dh10 = 3.0f * t2 - 4.0f * t + 1.0f;
+    const float dh01 = -6.0f * t2 + 6.0f * t;
+    const float dh11 = 3.0f * t2 - 2.0f * t;
+    const float vx = dh00 * start_x + dh10 * m0x + dh01 * target_x + dh11 * m1x;
+    const float vy = dh00 * start_y + dh10 * m0y + dh01 * target_y + dh11 * m1y;
+    if ((vx * vx + vy * vy) > 1.0f) {
+        pose.yaw_deg = std::atan2(vy, vx) * kRadToDeg;
+    } else {
+        pose.yaw_deg = start_yaw_deg + yaw_delta * t;
+    }
+    return pose;
 }
 
 }  // namespace ttd3d::presentation

@@ -46,6 +46,7 @@ struct NativePlacementPreviewInput {
     bool dragging = false;
     bool remove_mode = false;
     bool shift_quote = false;
+    bool bidirectional = false;    // True for drive-through stops (bidirectional along axis)
     uint8_t depot_diag_dir = 2;    // OpenTTD DiagDirection: 0=-X(NE), 1=+Y(SE), 2=+X(SW), 3=-Y(NW)
     uint8_t rail_piece_track = 0;  // OpenTTD Track: 0=X, 1=Y, 2=Upper, 3=Lower, 4=Left, 5=Right
     uint8_t road_axis = 0;         // 0=X, 1=Y
@@ -60,6 +61,7 @@ struct NativePlacementPreviewInput {
 struct NativePlacementPreviewResult {
     std::vector<NativePreviewTile> tiles;
     bool has_direction_arrow = false;
+    bool bidirectional_arrow = false;
     int32_t arrow_dx = 0;          // Connection edge unit X (-1, 0, +1)
     int32_t arrow_dy = 0;          // Connection edge unit Y (-1, 0, +1)
     bool in_bounds = true;
@@ -155,6 +157,7 @@ inline NativePlacementPreviewResult ComputeNativePlacementPreview(const NativePl
         case NativePreviewKind::DirectionalFacility:
             out.tiles.push_back({in.hover_x, in.hover_y});
             out.has_direction_arrow = true;
+            out.bidirectional_arrow = in.bidirectional;
             NativeDiagDirectionDelta(in.depot_diag_dir, out.arrow_dx, out.arrow_dy);
             break;
 

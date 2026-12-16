@@ -2654,6 +2654,31 @@ void ProcessBuildRoadStopCommand(int32_t sequence) noexcept
 			if (estimate.Failed()) { shared_state->command_error = estimate.GetErrorMessage().base(); shared_state->command_extra_error = estimate.GetExtraErrorMessage().base(); }
 			SetCommandErrorText(estimate); PublishCommandResponse(sequence); return;
 		}
+		if (estimate.Succeeded()) {
+			/* Best effort: if a normal road of the same type already lies beside the stop
+			 * entrance (bay stop) or either axis end (drive-through stop), add the facing
+			 * spur bit so the stop connects automatically. */
+			const RoadTramType rtt = GetRoadTramType(road_type);
+			auto connect_exit = [&](DiagDirection dir) {
+				const TileIndex exit_tile = TileAddByDiagDir(tile, dir);
+				if (IsValidTile(exit_tile) && IsNormalRoadTile(exit_tile) && GetRoadBits(exit_tile, rtt) != RoadBits{}) {
+					const RoadBits spur = DiagDirToRoadBits(ReverseDiagDir(dir));
+					Command<Commands::BuildRoad>::Post(static_cast<CommandCallback *>(nullptr), exit_tile, spur, road_type,
+						DisallowedRoadDirections{}, TownID::Invalid());
+				}
+			};
+			if (is_drive_through) {
+				if (DiagDirToAxis(entrance) == Axis::X) {
+					connect_exit(DiagDirection::NE);
+					connect_exit(DiagDirection::SW);
+				} else {
+					connect_exit(DiagDirection::SE);
+					connect_exit(DiagDirection::NW);
+				}
+			} else {
+				connect_exit(entrance);
+			}
+		}
 		PostNativeCommand(sequence, estimate, [&](auto callback) {
 			return Command<Commands::BuildRoadStop>::Post(callback, tile, 1, 1, stop_type, is_drive_through, entrance,
 				road_type, ROADSTOP_CLASS_DFLT, 0, StationID::Invalid(), false);

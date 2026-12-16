@@ -7266,8 +7266,15 @@ void ATtdGameWorldActor::SyncNativeOpenTTDVehicles()
     const float PreviousAlpha = NativeVehicleInterpolationDuration > 0.0f
         ? FMath::Clamp(NativeVehicleInterpolationElapsed / NativeVehicleInterpolationDuration, 0.0f, 1.0f)
         : 1.0f;
-    NativeVehicleInterpolationDuration = NativeVehiclePresentations.IsEmpty()
-        ? 1.0f : FMath::Clamp(NativeVehicleInterpolationElapsed, 0.2f, 2.5f);
+    if (NativeVehiclePresentations.IsEmpty())
+    {
+        NativeVehicleInterpolationDuration = 0.25f;
+    }
+    else
+    {
+        const float MeasuredCadence = FMath::Clamp(NativeVehicleInterpolationElapsed, 0.04f, 1.25f);
+        NativeVehicleInterpolationDuration = FMath::Lerp(NativeVehicleInterpolationDuration, MeasuredCadence, 0.35f);
+    }
     NativeVehicleInterpolationElapsed = 0.0f;
 
     for (UInstancedStaticMeshComponent* Component : VehicleComponents)
@@ -7345,26 +7352,44 @@ void ATtdGameWorldActor::SyncNativeOpenTTDVehicles()
         // scaled midship waterline on the authoritative Vehicle.z water surface.
         const float Yaw = ttd3d::presentation::NativeDirectionToUnrealYawDegrees(Vehicle.direction);
         const FVector Position(
-            static_cast<float>(Vehicle.x) * (TileSize / 16.0f),
-            static_cast<float>(Vehicle.y) * (TileSize / 16.0f),
+            ttd3d::presentation::NativeVehicleWorldXYCm(Vehicle.x, TileSize),
+            ttd3d::presentation::NativeVehicleWorldXYCm(Vehicle.y, TileSize),
             ttd3d::presentation::NativeVehicleWorldZCm(
                 Vehicle.vehicle_type, Vehicle.z, HeightStep, VehicleInstanceScale));
         const FQuat TargetRotation = FRotator(0.0f, Yaw, 0.0f).Quaternion();
         FVector StartLocation = Position;
         FQuat StartRotation = TargetRotation;
+        float StartYawDeg = Yaw;
         if (const FNativeVehiclePresentation* Previous = NativeVehiclePresentations.Find(Vehicle.id))
         {
-            StartLocation = FMath::Lerp(Previous->StartLocation, Previous->TargetLocation, PreviousAlpha);
-            StartRotation = FQuat::Slerp(Previous->StartRotation, Previous->TargetRotation, PreviousAlpha).GetNormalized();
+            const bool bUseCurve = (Previous->VehicleType == 0 || Previous->VehicleType == 1);
+            const auto PrevPose = ttd3d::presentation::EvaluateSmoothNativeVehiclePose(
+                static_cast<float>(Previous->StartLocation.X),
+                static_cast<float>(Previous->StartLocation.Y),
+                static_cast<float>(Previous->StartLocation.Z),
+                Previous->StartYawDeg,
+                static_cast<float>(Previous->TargetLocation.X),
+                static_cast<float>(Previous->TargetLocation.Y),
+                static_cast<float>(Previous->TargetLocation.Z),
+                Previous->TargetYawDeg,
+                PreviousAlpha,
+                bUseCurve,
+                TileSize * 4.0f);
+            StartLocation = FVector(PrevPose.x, PrevPose.y, PrevPose.z);
+            StartYawDeg = PrevPose.yaw_deg;
+            StartRotation = FRotator(0.0f, StartYawDeg, 0.0f).Quaternion();
         }
         const int32 InstanceIndex = Component->AddInstance(FTransform(StartRotation, StartLocation, VehicleScale), false);
         FNativeVehiclePresentation& Presentation = NextPresentations.Add(Vehicle.id);
         Presentation.Component = Component;
         Presentation.InstanceIndex = InstanceIndex;
+        Presentation.VehicleType = Vehicle.vehicle_type;
         Presentation.StartLocation = StartLocation;
         Presentation.TargetLocation = Position;
         Presentation.StartRotation = StartRotation;
         Presentation.TargetRotation = TargetRotation;
+        Presentation.StartYawDeg = StartYawDeg;
+        Presentation.TargetYawDeg = Yaw;
     }
     NativeVehiclePresentations = MoveTemp(NextPresentations);
     for (UInstancedStaticMeshComponent* Component : VehicleComponents)
@@ -7382,12 +7407,26 @@ void ATtdGameWorldActor::UpdateNativeVehiclePresentation(float DeltaTime)
     const float Alpha = FMath::Clamp(NativeVehicleInterpolationElapsed / NativeVehicleInterpolationDuration, 0.0f, 1.0f);
     if (Alpha >= 1.0f) return;
     TSet<UInstancedStaticMeshComponent*> DirtyComponents;
+    const float TileSize = TrainController.Config().tile_size_cm;
     for (const TPair<uint32, FNativeVehiclePresentation>& Pair : NativeVehiclePresentations)
     {
         const FNativeVehiclePresentation& Presentation = Pair.Value;
         if (!Presentation.Component || Presentation.InstanceIndex == INDEX_NONE) continue;
-        const FVector Location = FMath::Lerp(Presentation.StartLocation, Presentation.TargetLocation, Alpha);
-        const FQuat Rotation = FQuat::Slerp(Presentation.StartRotation, Presentation.TargetRotation, Alpha).GetNormalized();
+        const bool bUseCurve = (Presentation.VehicleType == 0 || Presentation.VehicleType == 1);
+        const auto Pose = ttd3d::presentation::EvaluateSmoothNativeVehiclePose(
+            static_cast<float>(Presentation.StartLocation.X),
+            static_cast<float>(Presentation.StartLocation.Y),
+            static_cast<float>(Presentation.StartLocation.Z),
+            Presentation.StartYawDeg,
+            static_cast<float>(Presentation.TargetLocation.X),
+            static_cast<float>(Presentation.TargetLocation.Y),
+            static_cast<float>(Presentation.TargetLocation.Z),
+            Presentation.TargetYawDeg,
+            Alpha,
+            bUseCurve,
+            TileSize * 4.0f);
+        const FVector Location(Pose.x, Pose.y, Pose.z);
+        const FQuat Rotation = FRotator(0.0f, Pose.yaw_deg, 0.0f).Quaternion();
         Presentation.Component->UpdateInstanceTransform(Presentation.InstanceIndex,
             FTransform(Rotation, Location, FVector(ttd3d::presentation::kNativeVehicleInstanceScale)), false, false, true);
         DirtyComponents.Add(Presentation.Component);
@@ -9882,6 +9921,16 @@ void ATtdGameWorldActor::UpdateNativePreviewOverlay(
             static_cast<float>(HoverCenter.Z),
             static_cast<float>(Preview.arrow_dx),
             static_cast<float>(Preview.arrow_dy));
+        if (Preview.bidirectional_arrow)
+        {
+            ttd3d::presentation::AppendPreviewDirectionArrow(
+                PreviewMesh,
+                static_cast<float>(HoverCenter.X),
+                static_cast<float>(HoverCenter.Y),
+                static_cast<float>(HoverCenter.Z),
+                static_cast<float>(-Preview.arrow_dx),
+                static_cast<float>(-Preview.arrow_dy));
+        }
     }
 
     UploadMeshToProcComp(NativePreviewMeshComponent, PreviewMesh, false);
