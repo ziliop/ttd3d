@@ -2263,6 +2263,12 @@ void ATtdPlayerController::UpdateHoverTile()
         PreviewIn.road_axis = NativeRoadAxis;
         PreviewIn.ship_depot_axis = GetNativeShipDepotAxis();
         PreviewIn.airport_type = SelectedNativeAirportType;
+        PreviewIn.start_local_u = static_cast<float>(DragStartLocalUV.X);
+        PreviewIn.start_local_v = static_cast<float>(DragStartLocalUV.Y);
+        if (ToolMode == ETtdToolMode::RailNE) PreviewIn.preferred_diag_track = 2;
+        else if (ToolMode == ETtdToolMode::RailNW) PreviewIn.preferred_diag_track = 3;
+        else if (ToolMode == ETtdToolMode::RailLeft) PreviewIn.preferred_diag_track = 4;
+        else if (ToolMode == ETtdToolMode::RailRight) PreviewIn.preferred_diag_track = 5;
         PreviewIn.map_width = WorldActor->GetNativeOpenTTDMapWidth() > 0 ? WorldActor->GetNativeOpenTTDMapWidth() : 256;
         PreviewIn.map_height = WorldActor->GetNativeOpenTTDMapHeight() > 0 ? WorldActor->GetNativeOpenTTDMapHeight() : 256;
 
@@ -3504,6 +3510,10 @@ void ATtdPlayerController::HandleLeftPressed()
         {
             bDraggingTool = true;
             DragStartTile = HoveredTile;
+            const FVector TileCenter = WorldActor->TileToWorldCenter(HoveredTile);
+            const float TileSize = 1600.0f;
+            DragStartLocalUV.X = FMath::Clamp((HoveredWorldPoint.X - (TileCenter.X - TileSize * 0.5f)) / TileSize, 0.0f, 1.0f);
+            DragStartLocalUV.Y = FMath::Clamp((HoveredWorldPoint.Y - (TileCenter.Y - TileSize * 0.5f)) / TileSize, 0.0f, 1.0f);
             return;
         }
         SelectedDescription = TEXT("This tool is not connected to the native OpenTTD command adapter yet.");
@@ -3520,6 +3530,10 @@ void ATtdPlayerController::HandleLeftPressed()
     {
         bDraggingTool = true;
         DragStartTile = HoveredTile;
+        const FVector TileCenter = WorldActor->TileToWorldCenter(HoveredTile);
+        const float TileSize = 1600.0f;
+        DragStartLocalUV.X = FMath::Clamp((HoveredWorldPoint.X - (TileCenter.X - TileSize * 0.5f)) / TileSize, 0.0f, 1.0f);
+        DragStartLocalUV.Y = FMath::Clamp((HoveredWorldPoint.Y - (TileCenter.Y - TileSize * 0.5f)) / TileSize, 0.0f, 1.0f);
         return;
     }
 
@@ -3792,8 +3806,14 @@ void ATtdPlayerController::HandleLeftReleased()
             }
             else
             {
+                uint8 PrefTrack = 0xFF;
+                if (ToolMode == ETtdToolMode::RailNE) PrefTrack = 2;
+                else if (ToolMode == ETtdToolMode::RailNW) PrefTrack = 3;
+                else if (ToolMode == ETtdToolMode::RailLeft) PrefTrack = 4;
+                else if (ToolMode == ETtdToolMode::RailRight) PrefTrack = 5;
                 const auto Resolved = ttd3d::presentation::ResolveNativeAutoRailDrag(
-                    DragStartTile.x, DragStartTile.y, HoveredTile.x, HoveredTile.y);
+                    DragStartTile.x, DragStartTile.y, HoveredTile.x, HoveredTile.y,
+                    static_cast<float>(DragStartLocalUV.X), static_cast<float>(DragStartLocalUV.Y), PrefTrack);
                 const ttd3d::sim::TileCoord SnappedEnd{Resolved.end_x, Resolved.end_y, 0};
                 WorldActor->RequestNativeRailLine(DragStartTile, SnappedEnd, Resolved.track, bRemoveMode, SelectedNativeRailType, DragModifiers.bShift);
             }

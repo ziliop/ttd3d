@@ -9930,17 +9930,35 @@ void ATtdGameWorldActor::UpdateNativePreviewOverlay(
 
     ttd3d::presentation::MeshData PreviewMesh;
     const ttd3d::presentation::Vec3f Col = ttd3d::presentation::NativePreviewColorToRgb(Preview.color);
+    const FLinearColor PreviewLinear(Col.x, Col.y, Col.z, 1.0f);
     const float TileSizeCm = TrainController.Config().tile_size_cm;
+    const float PreviewUVScale = 1.0f / TileSizeCm;
     for (const ttd3d::presentation::NativePreviewTile& PT : Preview.tiles)
     {
         const FVector Center = TileToWorldCenter({PT.x, PT.y, 0});
-        ttd3d::presentation::AppendPreviewTileFrame(
-            PreviewMesh,
-            static_cast<float>(Center.X),
-            static_cast<float>(Center.Y),
-            static_cast<float>(Center.Z),
-            TileSizeCm,
-            Col);
+        if (PT.track_bit < 6u)
+        {
+            // Classic OpenTTD Autorail highlight: render a glowing 3D rail ribbon directly
+            // along the exact kNativeRailPaths[track_bit] chord (straight or half-tile 45-deg
+            // diagonal) so the highlighted line matches the exact built track cell-by-cell.
+            const auto& Path = ttd3d::presentation::kNativeRailPaths[PT.track_bit];
+            const float OriginX = static_cast<float>(PT.x) * TileSizeCm;
+            const float OriginY = static_cast<float>(PT.y) * TileSizeCm;
+            const float BaseZ = static_cast<float>(Center.Z) + 52.0f;
+            const FVector P0(OriginX + Path.start.x * TileSizeCm, OriginY + Path.start.y * TileSizeCm, BaseZ);
+            const FVector P1(OriginX + Path.end.x * TileSizeCm, OriginY + Path.end.y * TileSizeCm, BaseZ);
+            AppendNativeRibbon(PreviewMesh, P0, P1, 260.0f, PreviewLinear, PreviewUVScale);
+        }
+        else
+        {
+            ttd3d::presentation::AppendPreviewTileFrame(
+                PreviewMesh,
+                static_cast<float>(Center.X),
+                static_cast<float>(Center.Y),
+                static_cast<float>(Center.Z),
+                TileSizeCm,
+                Col);
+        }
     }
     if (Preview.has_direction_arrow)
     {

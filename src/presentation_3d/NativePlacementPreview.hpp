@@ -35,6 +35,7 @@ enum class NativePreviewColorKind : uint8_t {
 struct NativePreviewTile {
     int32_t x = 0;
     int32_t y = 0;
+    uint8_t track_bit = 0xFF;  // 0..5 for exact OpenTTD rail track highlight; 0xFF = full tile frame
 };
 
 struct NativePlacementPreviewInput {
@@ -49,6 +50,9 @@ struct NativePlacementPreviewInput {
     bool bidirectional = false;    // True for drive-through stops (bidirectional along axis)
     uint8_t depot_diag_dir = 2;    // OpenTTD DiagDirection: 0=-X(NE), 1=+Y(SE), 2=+X(SW), 3=-Y(NW)
     uint8_t rail_piece_track = 0;  // OpenTTD Track: 0=X, 1=Y, 2=Upper, 3=Lower, 4=Left, 5=Right
+    float start_local_u = 0.5f;    // Sub-tile X fraction (0..1) inside drag start tile
+    float start_local_v = 0.5f;    // Sub-tile Y fraction (0..1) inside drag start tile
+    uint8_t preferred_diag_track = 0xFF; // Optional explicit track (2/3/4/5) when dragging a specific rail tool
     uint8_t road_axis = 0;         // 0=X, 1=Y
     uint8_t ship_depot_axis = 0;   // 0=X (2 tiles along X), 1=Y (2 tiles along Y)
     uint8_t airport_type = 0;      // OpenTTD AirportTypes
@@ -135,7 +139,9 @@ struct NativeAutoRailDragResolution {
  * - Opposite-sign diagonal (-X,+Y or +X,-Y): Track::Upper (2) / Track::Lower (3)
  */
 [[nodiscard]] constexpr NativeAutoRailDragResolution ResolveNativeAutoRailDrag(
-    int32_t start_x, int32_t start_y, int32_t hover_x, int32_t hover_y) noexcept
+    int32_t start_x, int32_t start_y, int32_t hover_x, int32_t hover_y,
+    float start_local_u = 0.5f, float start_local_v = 0.5f,
+    uint8_t preferred_diag_track = 0xFF) noexcept
 {
     const int32_t dx = hover_x - start_x;
     const int32_t dy = hover_y - start_y;
@@ -163,7 +169,9 @@ struct NativeAutoRailDragResolution {
         if (ady > adx) {
             return {dx > 0 ? 5u : 4u, start_x + sx * steps, start_y + sy * (steps + 1), sx, sy};
         }
-        return {4u, hover_x, hover_y, sx, sy};
+        uint8_t tie_track = (start_local_u - start_local_v) >= 0.0f ? 4u : 5u;
+        if (preferred_diag_track == 4u || preferred_diag_track == 5u) tie_track = preferred_diag_track;
+        return {tie_track, hover_x, hover_y, sx, sy};
     }
 
     // Opposite-sign diagonal (-X,+Y or +X,-Y): OpenTTD Track::Upper (2) & Track::Lower (3)
@@ -173,7 +181,9 @@ struct NativeAutoRailDragResolution {
     if (ady > adx) {
         return {dx < 0 ? 3u : 2u, start_x + sx * steps, start_y + sy * (steps + 1), sx, sy};
     }
-    return {2u, hover_x, hover_y, sx, sy};
+    uint8_t tie_track = (start_local_u + start_local_v) >= 1.0f ? 3u : 2u;
+    if (preferred_diag_track == 2u || preferred_diag_track == 3u) tie_track = preferred_diag_track;
+    return {tie_track, hover_x, hover_y, sx, sy};
 }
 
 inline NativePlacementPreviewResult ComputeNativePlacementPreview(const NativePlacementPreviewInput& in) {
@@ -201,18 +211,8 @@ inline NativePlacementPreviewResult ComputeNativePlacementPreview(const NativePl
             break;
 
         case NativePreviewKind::RailPiece:
-            out.tiles.push_back({in.hover_x, in.hover_y});
-            out.has_direction_arrow = true;
-            out.bidirectional_arrow = true;
-            switch (in.rail_piece_track) {
-                case 0: out.arrow_dx = 1; out.arrow_dy = 0; break;   // Track::X (NE-SW)
-                case 1: out.arrow_dx = 0; out.arrow_dy = 1; break;   // Track::Y (NW-SE)
-                case 2: out.arrow_dx = 1; out.arrow_dy = -1; out.arrow_offset_x = -0.25f; out.arrow_offset_y = -0.25f; break; // Track::Upper (NE-NW)
-                case 3: out.arrow_dx = 1; out.arrow_dy = -1; out.arrow_offset_x =  0.25f; out.arrow_offset_y =  0.25f; break; // Track::Lower (SW-SE)
-                case 4: out.arrow_dx = 1; out.arrow_dy = 1;  out.arrow_offset_x =  0.25f; out.arrow_offset_y = -0.25f; break; // Track::Left (SW-NW)
-                case 5: out.arrow_dx = 1; out.arrow_dy = 1;  out.arrow_offset_x = -0.25f; out.arrow_offset_y =  0.25f; break; // Track::Right (NE-SE)
-                default: out.arrow_dx = 1; out.arrow_dy = 0; break;
-            }
+            out.tiles.push_back({in.hover_x, in.hover_y, static_cast<uint8_t>(in.rail_piece_track < 6u ? in.rail_piece_track : 0u)});
+            out.has_direction_arrow = false;
             break;
 
         case NativePreviewKind::DirectionalFacility:
@@ -267,37 +267,45 @@ inline NativePlacementPreviewResult ComputeNativePlacementPreview(const NativePl
 
         case NativePreviewKind::RailLine: {
             if (!in.dragging) {
-                out.tiles.push_back({in.hover_x, in.hover_y});
+                // Single hover tile before drag starts: show full-tile cursor frame.
+                out.tiles.push_back({in.hover_x, in.hover_y, 0xFF});
             } else {
                 const auto resolved = ResolveNativeAutoRailDrag(
-                    in.drag_start_x, in.drag_start_y, in.hover_x, in.hover_y);
-                out.has_direction_arrow = true;
-                out.arrow_dx = resolved.arrow_dx;
-                out.arrow_dy = resolved.arrow_dy;
-                if (resolved.track == 0u || resolved.track == 1u) {
-                    add_rect(in.drag_start_x, in.drag_start_y, resolved.end_x, resolved.end_y);
-                } else {
-                    // Exact OpenTTD diagonal stair-stepped tiles from start to snapped end.
-                    int32_t cx = in.drag_start_x;
-                    int32_t cy = in.drag_start_y;
-                    const int32_t sx = resolved.end_x > cx ? 1 : (resolved.end_x < cx ? -1 : 0);
-                    const int32_t sy = resolved.end_y > cy ? 1 : (resolved.end_y < cy ? -1 : 0);
-                    bool step_x_first = (resolved.track == 2u && sx < 0) ||
-                                        (resolved.track == 3u && sx > 0) ||
-                                        (resolved.track == 4u && sx > 0) ||
-                                        (resolved.track == 5u && sx < 0);
-                    out.tiles.push_back({cx, cy});
-                    for (int32_t i = 0; i < 256 && (cx != resolved.end_x || cy != resolved.end_y); ++i) {
-                        if (step_x_first && cx != resolved.end_x) {
-                            cx += sx;
-                        } else if (cy != resolved.end_y) {
-                            cy += sy;
-                        } else if (cx != resolved.end_x) {
-                            cx += sx;
-                        }
-                        step_x_first = !step_x_first;
-                        out.tiles.push_back({cx, cy});
-                    }
+                    in.drag_start_x, in.drag_start_y, in.hover_x, in.hover_y,
+                    in.start_local_u, in.start_local_v, in.preferred_diag_track);
+                // Exact OpenTTD rail_cmd.cpp _trackdelta + ValidateAutoDrag tile-by-tile walk
+                // so highlighted track ribbons match OpenTTD's built tracks 100%.
+                static constexpr int32_t kTrackDeltaX[16] = {
+                    -1,  0, -1,  0,  1,  0, 0, 0,
+                     1,  0,  0,  1,  0, -1, 0, 0
+                };
+                static constexpr int32_t kTrackDeltaY[16] = {
+                     0,  1,  0,  1,  0,  1, 0, 0,
+                     0, -1, -1,  0, -1,  0, 0, 0
+                };
+                uint8_t td = resolved.track;
+                const int32_t ddx = resolved.end_x - in.drag_start_x;
+                const int32_t ddy = resolved.end_y - in.drag_start_y;
+                const bool is_straight = (td == 0u || td == 1u);
+                int32_t trdx = kTrackDeltaX[td];
+                int32_t trdy = kTrackDeltaY[td];
+                if (!is_straight) {
+                    const uint8_t od = td ^ 1u;
+                    trdx += kTrackDeltaX[od];
+                    trdy += kTrackDeltaY[od];
+                }
+                if ((trdx <= 0 && ddx > 0) || (trdx >= 0 && ddx < 0) ||
+                    (trdy <= 0 && ddy > 0) || (trdy >= 0 && ddy < 0)) {
+                    td ^= 8u;
+                }
+                int32_t cx = in.drag_start_x;
+                int32_t cy = in.drag_start_y;
+                for (int32_t i = 0; i < 256; ++i) {
+                    out.tiles.push_back({cx, cy, static_cast<uint8_t>(td & 7u)});
+                    if (cx == resolved.end_x && cy == resolved.end_y) break;
+                    cx += kTrackDeltaX[td];
+                    cy += kTrackDeltaY[td];
+                    if (!is_straight) td ^= 1u;
                 }
             }
             break;

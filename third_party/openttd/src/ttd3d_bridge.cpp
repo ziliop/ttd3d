@@ -5796,7 +5796,7 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 				const StationType station_type = GetStationType(tile);
 				out.station_type = static_cast<uint8_t>(station_type);
 				has_waypoint_tiles |= IsWaypointLabelStationType(station_type);
-				if (IsRailWaypointTile(tile)) {
+				if (HasStationRail(tile)) {
 					out.rail_track_bits = static_cast<uint8_t>(1u << to_underlying(GetRailStationAxis(tile)));
 					out.rail_type = static_cast<uint8_t>(GetRailType(tile));
 				}

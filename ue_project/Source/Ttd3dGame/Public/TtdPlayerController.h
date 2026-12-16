@@ -362,6 +362,7 @@ private:
     bool bConversionQuoteRoad = false;
     bool bConversionQuoteDiagonal = false;
     ttd3d::sim::TileCoord DragStartTile{};
+    FVector2D DragStartLocalUV = FVector2D(0.5f, 0.5f);
     FVector2D RightPressMousePos = FVector2D::ZeroVector;
     FString SelectedDescription = TEXT("Click any Station, Depot, or Train to open its window.");
 
