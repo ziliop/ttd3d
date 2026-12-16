@@ -5084,7 +5084,8 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeErrorBanner()
                         const auto* PC = OwnerController.Get();
                         const auto* WA = PC ? PC->GetWorldActor() : nullptr;
                         if (!WA || !WA->HasActiveNativeErrorPresentation()) return FText::GetEmpty();
-                        return FText::FromString(FString::Printf(TEXT("Action failed: %s"), *WA->GetLastToastMessage()));
+                        const FString Msg = WA->GetNativeErrorMessage();
+                        return FText::FromString(FString::Printf(TEXT("Action failed: %s"), Msg.IsEmpty() ? *WA->GetLastToastMessage() : *Msg));
                     })
                 ]
                 + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
@@ -10301,7 +10302,7 @@ void STtdHudWidget::Tick(const FGeometry& AllottedGeometry, double InCurrentTime
         {
             if (WA->HasActiveNativeErrorPresentation())
             {
-                const FString CurrentErr = WA->GetLastToastMessage();
+                const FString CurrentErr = WA->GetNativeErrorMessage();
                 if (CurrentErr != LastObservedNativeErrorText)
                 {
                     LastObservedNativeErrorText = CurrentErr;
