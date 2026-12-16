@@ -99,6 +99,8 @@ private:
     int32 NativeTrainEngineSubFilter = 0; // 0 All, 1 Engines, 2 Wagons.
     bool bShowNativeShipListWindow = false;
     FVector2D CachedViewportSize = FVector2D(1280.0, 720.0);
+    FString LastObservedNativeErrorText;
+    double NativeErrorBannerDismissAt = 0.0;
     uint8 NativeCargoHistoryRange = 0; // 0 monthly, 1 quarterly, 2 yearly.
     uint64 NativeCargoHistoryVisibleCargoMask = MAX_uint64;
     uint8 NativeCargoHistoryVisibleSeriesMask = 0x03; // Production, transported.
@@ -210,6 +212,7 @@ private:
     TSharedRef<SWidget> BuildNativeGameMenuButton();
     TSharedRef<SWidget> BuildHighScoreButton();
     TSharedRef<SWidget> BuildNativeQuickAccessBar();
+    TSharedRef<SWidget> BuildNativeErrorBanner();
     TSharedRef<SWidget> BuildNativeDepotInspectionPanel();
     TSharedRef<SWidget> BuildNativeConstructionPalette();
     void OpenNativeConstructionCategory(int32 CategoryIndex, bool bPreferTram = false);

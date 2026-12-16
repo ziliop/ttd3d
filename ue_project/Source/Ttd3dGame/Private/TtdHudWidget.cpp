@@ -4260,6 +4260,8 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
         [ BuildNativeEntityDirectoryWidget() ]
         + SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(8.0f, 58.0f, 0.0f, 0.0f)
         [ BuildNativeConstructionPalette() ]
+        + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Top).Padding(0.0f, 56.0f, 0.0f, 0.0f)
+        [ BuildNativeErrorBanner() ]
         ]
         + SOverlay::Slot()
         [ BuildQuitConfirmationWidget() ]
@@ -5052,6 +5054,58 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeQuickAccessBar()
         ];
 }
 
+TSharedRef<SWidget> STtdHudWidget::BuildNativeErrorBanner()
+{
+    const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("GenericWhiteBox");
+    return SNew(SBox)
+        .MaxDesiredWidth_Lambda([this]() { return FMath::Clamp(CachedViewportSize.X - 48.0f, 320.0f, 680.0f); })
+        [
+            SNew(SBorder)
+            .Visibility_Lambda([this]()
+            {
+                const auto* PC = OwnerController.Get();
+                const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                return PC && WA && PC->IsNativeOpenTTDViewportMode() && WA->HasActiveNativeErrorPresentation()
+                    ? EVisibility::Visible : EVisibility::Collapsed;
+            })
+            .BorderImage(WhiteBrush)
+            .BorderBackgroundColor(FLinearColor(0.58f, 0.08f, 0.08f, 0.96f))
+            .Padding(FMargin(12.0f, 8.0f))
+            [
+                SNew(SHorizontalBox)
+                + SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center).Padding(0.0f, 0.0f, 10.0f, 0.0f)
+                [
+                    SNew(STextBlock)
+                    .AutoWrapText(true)
+                    .Font(FCoreStyle::GetDefaultFontStyle("Bold", 13))
+                    .ColorAndOpacity(FLinearColor(1.0f, 0.96f, 0.96f))
+                    .Text_Lambda([this]()
+                    {
+                        const auto* PC = OwnerController.Get();
+                        const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                        if (!WA || !WA->HasActiveNativeErrorPresentation()) return FText::GetEmpty();
+                        return FText::FromString(FString::Printf(TEXT("Action failed: %s"), *WA->GetLastToastMessage()));
+                    })
+                ]
+                + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+                [
+                    SNew(SButton)
+                    .ToolTipText(FText::FromString(TEXT("Dismiss error message (Space)")))
+                    .OnClicked_Lambda([this]() -> FReply
+                    {
+                        if (auto* PC = OwnerController.Get())
+                            if (auto* WA = PC->GetWorldActor())
+                                WA->DismissNativeErrorPresentation();
+                        LastObservedNativeErrorText.Empty();
+                        NativeErrorBannerDismissAt = 0.0;
+                        return FReply::Handled();
+                    })
+                    [ SNew(STextBlock).Text(FText::FromString(TEXT("×"))) ]
+                ]
+            ]
+        ];
+}
+
 TSharedRef<SWidget> STtdHudWidget::BuildNativeDepotInspectionPanel()
 {
     const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("GenericWhiteBox");
@@ -5133,10 +5187,30 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeDepotInspectionPanel()
                     CollectDepotVehicles(VType, Vehicles);
                     if (!WA || !Vehicles.IsValidIndex(Row)) return FText::GetEmpty();
                     const auto* V = Vehicles[Row];
-                    const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([V](const auto& X) { return X.id == V->id; });
+                    const auto& Snap = WA->GetNativeOpenTTDSnapshot();
+                    const auto* D = Snap.VehicleDetails.FindByPredicate([V](const auto& X) { return X.id == V->id; });
                     const uint16 OrderCount = D ? D->manual_order_count : 0;
-                    const TCHAR* Kind = VType == 0 ? ((V->role_flags & 0x08) ? TEXT("Wagon") : TEXT("Train")) : VType == 1 ? TEXT("Road/Tram") : VType == 2 ? TEXT("Ship") : TEXT("Aircraft");
-                    return FText::FromString(FString::Printf(TEXT("%s #%u (%u orders)"), Kind, V->id, OrderCount));
+                    if (VType == 0)
+                    {
+                        if (V->role_flags & 0x08)
+                        {
+                            return FText::FromString(FString::Printf(TEXT("Free wagon #%u (%u cap)"), V->id, V->cargo_capacity));
+                        }
+                        int32 WagonCount = 0;
+                        uint32 TotalCapacity = V->cargo_capacity;
+                        for (const auto& Part : Snap.Vehicles)
+                        {
+                            if (Part.vehicle_type == 0 && Part.id != V->id && Part.consist_head_id == V->id && (Part.role_flags & 0x08) == 0)
+                            {
+                                ++WagonCount;
+                                TotalCapacity += Part.cargo_capacity;
+                            }
+                        }
+                        return FText::FromString(FString::Printf(TEXT("Train #%u (%d %s, %u cap, %u orders)"),
+                            V->id, WagonCount, WagonCount == 1 ? TEXT("wagon") : TEXT("wagons"), TotalCapacity, OrderCount));
+                    }
+                    const TCHAR* Kind = VType == 1 ? TEXT("Road/Tram") : VType == 2 ? TEXT("Ship") : TEXT("Aircraft");
+                    return FText::FromString(FString::Printf(TEXT("%s #%u (%u cap, %u orders)"), Kind, V->id, V->cargo_capacity, OrderCount));
                 })
             ]
             + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
@@ -5382,9 +5456,9 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeDepotInspectionPanel()
                     CollectCompatibleEngines(VType, Engines);
                     if (PC->bHasSelectedNativeDepot && PC->SelectedNativeDepotVehicleType == static_cast<uint8>(VType))
                     {
-                        return FText::FromString(FString::Printf(
-                            TEXT("%d compatible vehicles. Click one to buy directly into this depot."),
-                            Engines.Num()));
+                        return FText::FromString(VType == 0
+                            ? FString::Printf(TEXT("%d compatible engines/wagons. Buy a locomotive first, then click wagons to attach them automatically."), Engines.Num())
+                            : FString::Printf(TEXT("%d compatible vehicles. Click one to buy directly into this depot."), Engines.Num()));
                     }
                     return FText::FromString(FString::Printf(
                         TEXT("%d available. Select a vehicle below, then click your depot on the map (or click a depot first)."),
@@ -10220,6 +10294,32 @@ void STtdHudWidget::Tick(const FGeometry& AllottedGeometry, double InCurrentTime
     if (LocalSize.X >= 320.0 && LocalSize.Y >= 240.0)
     {
         CachedViewportSize = LocalSize;
+    }
+    if (ATtdPlayerController* PC = OwnerController.Get())
+    {
+        if (ATtdGameWorldActor* WA = PC->GetWorldActor())
+        {
+            if (WA->HasActiveNativeErrorPresentation())
+            {
+                const FString CurrentErr = WA->GetLastToastMessage();
+                if (CurrentErr != LastObservedNativeErrorText)
+                {
+                    LastObservedNativeErrorText = CurrentErr;
+                    NativeErrorBannerDismissAt = InCurrentTime + 6.0;
+                }
+                else if (NativeErrorBannerDismissAt > 0.0 && InCurrentTime >= NativeErrorBannerDismissAt)
+                {
+                    WA->DismissNativeErrorPresentation();
+                    LastObservedNativeErrorText.Empty();
+                    NativeErrorBannerDismissAt = 0.0;
+                }
+            }
+            else
+            {
+                LastObservedNativeErrorText.Empty();
+                NativeErrorBannerDismissAt = 0.0;
+            }
+        }
     }
     UpdateNativeMapSignWidgets();
 
