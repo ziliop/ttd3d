@@ -234,4 +234,10 @@ inline bool CanCloneOrShareOrders(int32_t dest_vehicle_id, int32_t source_vehicl
     return false;
 }
 
+inline uint32_t NativeReliabilityToPercent(uint16_t raw_reliability) {
+    // Matches OpenTTD ToPercent16: (raw * 101) >> 16, clamped to [0, 100].
+    const uint32_t pct = (static_cast<uint32_t>(raw_reliability) * 101u) >> 16u;
+    return pct > 100u ? 100u : pct;
+}
+
 } // namespace ttd3d::presentation
