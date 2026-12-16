@@ -461,6 +461,17 @@ print("OPT_OK")
         self.assertIn("Command<Commands::BuildRoad>::Post(", body)
         self.assertIn("if (quote_only)", body)
 
+    def test_road_depot_connects_spur_to_adjacent_road(self) -> None:
+        bridge_cpp = REPO_ROOT / "third_party" / "openttd" / "src" / "ttd3d_bridge.cpp"
+        text = bridge_cpp.read_text(encoding="utf-8")
+        start = text.index("void ProcessBuildRoadDepotCommand(")
+        end = text.index("void ProcessBuildRailWaypointCommand(", start)
+        body = text[start:end]
+        self.assertIn("TileAddByDiagDir(tile, depot_direction)", body)
+        self.assertIn("DiagDirToRoadBits(ReverseDiagDir(depot_direction))", body)
+        self.assertIn("Command<Commands::BuildRoad>::Post(", body)
+        self.assertLess(body.index("Commands::BuildRoad>::Post("), body.index("Commands::BuildRoadDepot>::Post("))
+
 
 if __name__ == "__main__":
     unittest.main()
