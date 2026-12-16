@@ -6854,17 +6854,19 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
             // so the depot visually connects seamlessly into adjacent tracks.
             int32 ExitDx = 0, ExitDy = 0;
             ttd3d::presentation::NativeDiagDirectionDelta(Tile.reserved, ExitDx, ExitDy);
-            const FVector LeadStart(Center.X, Center.Y, Center.Z + RailHeight);
+            const FVector DepotLoc = Transform.GetLocation();
+            const float LeadUVScale = 1.0f / TileSize;
+            const FVector LeadStart(DepotLoc.X, DepotLoc.Y, DepotLoc.Z + 18.0f);
             const FVector LeadEnd(
-                Center.X + static_cast<float>(ExitDx) * (TileSize * 0.52f),
-                Center.Y + static_cast<float>(ExitDy) * (TileSize * 0.52f),
-                Center.Z + RailHeight);
+                DepotLoc.X + static_cast<float>(ExitDx) * (TileSize * 0.52f),
+                DepotLoc.Y + static_cast<float>(ExitDy) * (TileSize * 0.52f),
+                DepotLoc.Z + 18.0f);
             const FVector LeadAcross(-static_cast<float>(ExitDy), static_cast<float>(ExitDx), 0.0f);
-            AppendNativeRibbon(NativeTrackMesh, LeadStart, LeadEnd, 270.0f, FLinearColor(0.24f, 0.22f, 0.20f, 1.0f), WorldUVScale);
+            AppendNativeRibbon(NativeTrackMesh, LeadStart, LeadEnd, 270.0f, FLinearColor(0.24f, 0.22f, 0.20f, 1.0f), LeadUVScale);
             for (float RailSide : {-60.0f, 60.0f})
             {
                 const FVector Off = LeadAcross * RailSide + FVector(0.0f, 0.0f, 24.0f);
-                AppendNativeRibbon(NativeTrackMesh, LeadStart + Off, LeadEnd + Off, 22.0f, FLinearColor(0.84f, 0.87f, 0.90f, 1.0f), WorldUVScale);
+                AppendNativeRibbon(NativeTrackMesh, LeadStart + Off, LeadEnd + Off, 22.0f, FLinearColor(0.84f, 0.87f, 0.90f, 1.0f), LeadUVScale);
             }
         }
         if ((Tile.feature_flags & 0x10) != 0 && RoadDepotInstances)
