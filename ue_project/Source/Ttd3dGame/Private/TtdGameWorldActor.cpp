@@ -367,17 +367,16 @@ FLinearColor NativeTileColor(const Ttd3dBridge::TileRecord& Tile)
             const float GroundWear = static_cast<float>(Density) * 0.008f;
             return FLinearColor(0.22f + Variation - GroundWear, 0.42f + Variation - GroundWear, 0.17f + Variation - GroundWear, 1.0f); // Grass
         }
-        case 1: return FLinearColor(0.30f, 0.34f, 0.34f, 1.0f); // Rail
-        case 2: return FLinearColor(0.26f, 0.28f, 0.29f, 1.0f); // Road / crossing
-        // House geometry is rendered separately. Tinting the entire native
-        // house tile as bare earth creates a visible square plot around each
-        // building, unlike OpenTTD's ground/building composition. Keep the
-        // underlying terrain continuous and let the building footprint carry
-        // the visual distinction.
+        // Rail ballast/sleepers and road carriageways/curbs are rendered as 3D
+        // geometry on top of the terrain. Keep the underlying terrain continuous
+        // grass/ground (matching houses) so diagonal rails and roads do not create
+        // solid grey square tile staircases.
+        case 1:
+        case 2:
         case 3:
             if ((Tile.feature_flags & Ttd3dBridge::SurfaceRainforest) != 0)
                 return FLinearColor(0.12f + Variation, 0.32f + Variation, 0.16f + Variation, 1.0f);
-            return FLinearColor(0.22f + Variation, 0.42f + Variation, 0.17f + Variation, 1.0f); // Match surrounding grass; the house mesh carries the distinction.
+            return FLinearColor(0.22f + Variation, 0.42f + Variation, 0.17f + Variation, 1.0f);
         case 4: return FLinearColor(0.12f, 0.31f, 0.12f, 1.0f); // Trees
         case 5: return FLinearColor(0.40f, 0.39f, 0.35f, 1.0f); // Station
         case 6:

@@ -23,13 +23,15 @@ struct NativeRailPath {
 
 // TrackBits in OpenTTD order: X, Y, Upper, Lower, Left, Right.
 // Both track and wire rendering sample these same centerlines.
+// OpenTTD Upper/Lower/Left/Right are straight 45-degree diagonal chords connecting
+// adjacent tile edge midpoints so consecutive diagonal tiles join seamlessly at 45 deg.
 inline constexpr std::array<NativeRailPath, 6> kNativeRailPaths{{
     {{0.0f, 0.5f}, {0.5f, 0.5f}, {1.0f, 0.5f}},
     {{0.5f, 0.0f}, {0.5f, 0.5f}, {0.5f, 1.0f}},
-    {{0.0f, 0.5f}, {0.0f, 0.0f}, {0.5f, 0.0f}},
-    {{0.5f, 1.0f}, {1.0f, 1.0f}, {1.0f, 0.5f}},
-    {{1.0f, 0.5f}, {1.0f, 0.0f}, {0.5f, 0.0f}},
-    {{0.0f, 0.5f}, {0.0f, 1.0f}, {0.5f, 1.0f}},
+    {{0.0f, 0.5f}, {0.25f, 0.25f}, {0.5f, 0.0f}},
+    {{0.5f, 1.0f}, {0.75f, 0.75f}, {1.0f, 0.5f}},
+    {{1.0f, 0.5f}, {0.75f, 0.25f}, {0.5f, 0.0f}},
+    {{0.0f, 0.5f}, {0.25f, 0.75f}, {0.5f, 1.0f}},
 }};
 
 [[nodiscard]] constexpr float SampleNativeRailPathZ(
