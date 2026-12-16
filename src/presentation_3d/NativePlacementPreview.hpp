@@ -19,6 +19,7 @@ enum class NativePreviewKind : uint8_t {
     DirectionalFacility,
     ShipDepot,
     Airport,
+    BridgeSpan,
     AreaRect,
     ObjectFootprint,
 };
@@ -203,6 +204,31 @@ inline NativePlacementPreviewResult ComputeNativePlacementPreview(const NativePl
                         }
                         out.tiles.push_back({cx, cy});
                     }
+                }
+            }
+            break;
+        }
+
+        case NativePreviewKind::BridgeSpan: {
+            if (!in.dragging) {
+                out.tiles.push_back({in.hover_x, in.hover_y});
+            } else {
+                const int32_t dx = in.hover_x - in.drag_start_x;
+                const int32_t dy = in.hover_y - in.drag_start_y;
+                if (std::abs(dx) >= std::abs(dy)) {
+                    add_rect(in.drag_start_x, in.drag_start_y, in.hover_x, in.drag_start_y);
+                    out.has_direction_arrow = (dx != 0);
+                    out.arrow_dx = dx > 0 ? 1 : (dx < 0 ? -1 : 0);
+                    out.arrow_dy = 0;
+                } else {
+                    add_rect(in.drag_start_x, in.drag_start_y, in.drag_start_x, in.hover_y);
+                    out.has_direction_arrow = (dy != 0);
+                    out.arrow_dx = 0;
+                    out.arrow_dy = dy > 0 ? 1 : (dy < 0 ? -1 : 0);
+                }
+                // OpenTTD bridges require a straight axis-aligned span of at least 2 tiles.
+                if (out.tiles.size() < 2) {
+                    out.in_bounds = false;
                 }
             }
             break;
