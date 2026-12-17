@@ -5448,6 +5448,34 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeDepotInspectionPanel()
             ]
             + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
             [
+                SNew(STextBlock).AutoWrapText(true)
+                .ColorAndOpacity(FSlateColor(FLinearColor(1.0f, 0.65f, 0.18f)))
+                .Text_Lambda([this]() -> FText
+                {
+                    const auto* PC = OwnerController.Get();
+                    const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                    if (!PC || !WA || !PC->bHasSelectedNativeDepot || PC->SelectedNativeDepotVehicleType != 1) return FText::GetEmpty();
+                    const auto& Tiles = WA->GetNativeOpenTTDSnapshot().Tiles;
+                    const auto* Depot = Tiles.FindByPredicate([PC](const Ttd3dBridge::TileRecord& T) {
+                        return T.x == PC->SelectedNativeDepotTile.x && T.y == PC->SelectedNativeDepotTile.y;
+                    });
+                    if (!Depot || (Depot->feature_flags & 0x10u) == 0 || Depot->reserved >= 4) return FText::GetEmpty();
+                    static constexpr int32 Dx[] = {-1, 0, 1, 0};
+                    static constexpr int32 Dy[] = {0, 1, 0, -1};
+                    const uint8 Direction = Depot->reserved;
+                    const auto* Exit = Tiles.FindByPredicate([&](const Ttd3dBridge::TileRecord& T) {
+                        return T.x == Depot->x + Dx[Direction] && T.y == Depot->y + Dy[Direction];
+                    });
+                    // Only normal road tiles have the combined road/tram edge bits here.
+                    // An absent snapshot tile or a special tile cannot prove disconnection.
+                    if (!Exit || Exit->tile_type != 2 || (Exit->feature_flags & 0x14u) != 0) return FText::GetEmpty();
+                    const uint8 EntranceBit = static_cast<uint8>(1u << (3u ^ ((Direction + 2u) & 3u)));
+                    if ((Exit->road_bits & EntranceBit) != 0) return FText::GetEmpty();
+                    return FText::FromString(TEXT("Depot entrance is not connected to the adjacent road. Build a connection before starting service."));
+                })
+            ]
+            + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+            [
                 SNew(STextBlock).AutoWrapText(true).Text_Lambda([this, CollectCompatibleEngines]()
                 {
                     const auto* PC = OwnerController.Get();
