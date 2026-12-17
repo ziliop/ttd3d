@@ -1,4 +1,11 @@
-"""Tiered regression runner and JSON evidence reporter (#225 / I04)."""
+"""Tiered regression runner and fail-closed release qualification (#225 / #292).
+
+A tier execution outcome (checks_passed) is not release qualification.
+promotion_allowed is true only when every required gate has passed
+evidence bound to this exact source commit and protocol. Missing,
+skipped, failed, errored, timed-out, malformed, or mismatched evidence
+blocks promotion. The default remains fail-closed.
+"""
 
 from __future__ import annotations
 
@@ -11,6 +18,22 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass
+
+
+# Required release gates. A narrow tier success is not qualification.
+REQUIRED_GATES = (
+    "verify_openttd_integration_patch",
+    "test_verify_windows_package",
+    "grok_dispatch_node_tests",
+    "portable_ctest_suite",
+    "bridge_smoke_dedicated",
+    "bridge_smoke_singleplayer",
+    "editor_automation",
+    "packaged_desktop",
+    "visual_comparison",
+)
+PASSING_STATUS = "passed"
+BLOCKING_STATUSES = {"failed", "skipped", "errored", "timed_out", "timeout"}
 
 
 @dataclass
@@ -63,13 +86,7 @@ def run_checks(checks: list[CheckSpec]) -> dict:
         })
     # #225 requires every tier on the same candidate. A successful
     # selection (including all currently supported checks) is only a subset.
-    required = {
-        "verify_openttd_integration_patch", "test_verify_windows_package",
-        "grok_dispatch_node_tests", "portable_ctest_suite",
-        "bridge_smoke_dedicated", "bridge_smoke_singleplayer",
-        "editor_automation", "packaged_desktop", "visual_comparison",
-    }
-    missing = sorted(required.difference(chk.name for chk in checks))
+    missing = sorted(set(REQUIRED_GATES).difference(chk.name for chk in checks))
     return {
         "passed": passed,
         "failed": failed,
@@ -80,6 +97,70 @@ def run_checks(checks: list[CheckSpec]) -> dict:
         "promotion_allowed": False,
         "promotion_blockers": missing + ["integrated_candidate_evidence_required"],
         "results": results,
+    }
+
+
+
+def evaluate_qualification(source_commit: str, protocol: int, evidence: list | None) -> dict:
+    """Fail-closed release qualification.
+
+    A tier's own execution outcome is separate. Qualification is true only
+    when every required gate has a passed evidence record bound to this
+    exact source commit and protocol. Missing, skipped, failed, errored,
+    timed-out, malformed, or mismatched records block promotion.
+    This function does not invent evidence.
+    """
+    blockers: list[str] = []
+    if not isinstance(source_commit, str) or not source_commit.strip():
+        blockers.append("malformed_candidate_commit")
+    if not isinstance(protocol, int):
+        blockers.append("malformed_candidate_protocol")
+    if evidence is None:
+        blockers.append("integrated_candidate_evidence_required")
+        evidence = []
+    if not isinstance(evidence, list):
+        blockers.append("malformed_evidence")
+        evidence = []
+
+    by_name: dict[str, dict] = {}
+    for index, record in enumerate(evidence):
+        if not isinstance(record, dict):
+            blockers.append(f"malformed_evidence[{index}]")
+            continue
+        name = record.get("name")
+        status = record.get("status")
+        commit = record.get("source_commit")
+        proto = record.get("bridge_protocol")
+        if not isinstance(name, str) or not name or name not in REQUIRED_GATES:
+            blockers.append(f"malformed_evidence[{index}].name")
+            continue
+        if name in by_name:
+            blockers.append(f"duplicate_evidence:{name}")
+        by_name[name] = record
+        if status != PASSING_STATUS:
+            blockers.append(f"{name}:{status or 'missing_status'}")
+            continue
+        if not isinstance(commit, str) or commit != source_commit:
+            blockers.append(f"{name}:source_commit_mismatch")
+        if proto != protocol:
+            blockers.append(f"{name}:protocol_mismatch")
+
+    for gate in REQUIRED_GATES:
+        if gate not in by_name:
+            blockers.append(f"missing:{gate}")
+
+    # Deduplicate while preserving order.
+    seen = set()
+    unique = []
+    for item in blockers:
+        if item not in seen:
+            seen.add(item)
+            unique.append(item)
+    return {
+        "promotion_allowed": not unique,
+        "promotion_blockers": unique,
+        "required_gates": list(REQUIRED_GATES),
+        "evidence_count": len(evidence) if isinstance(evidence, list) else 0,
     }
 
 
@@ -127,23 +208,51 @@ def build_default_checks(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Run tiered TTD3D regression suites and emit evidence JSON.")
+    parser = argparse.ArgumentParser(
+        description="Run tiered TTD3D regression suites and emit fail-closed evidence JSON. "
+        "A passing tier is not promotion. Qualification requires matching required-gate evidence."
+    )
     parser.add_argument("--tier", choices=("portable", "native", "all"), default="portable")
     parser.add_argument("--build-dir", type=pathlib.Path, default=None)
     parser.add_argument("--openttd-exe", type=pathlib.Path, default=None)
     parser.add_argument("--report", type=pathlib.Path, default=None)
+    parser.add_argument(
+        "--evidence", type=pathlib.Path, default=None,
+        help="JSON list of required-gate evidence records. Qualification stays false without a complete matching set.",
+    )
     args = parser.parse_args(argv)
 
     root = pathlib.Path(__file__).resolve().parent.parent
     checks = build_default_checks(root, args.tier, args.build_dir, args.openttd_exe)
     summary = run_checks(checks)
     header = root / "src" / "ttd3d_bridge_protocol.h"
+    source_commit = read_git_head(root)
+    protocol = read_protocol_version(header)
+    evidence = None
+    if args.evidence is not None:
+        try:
+            evidence = json.loads(args.evidence.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            evidence = "malformed"
+    qualification = evaluate_qualification(
+        source_commit, protocol, None if evidence == "malformed" else evidence,
+    )
+    if evidence == "malformed":
+        qualification["promotion_blockers"] = ["malformed_evidence"] + qualification["promotion_blockers"]
+        qualification["promotion_allowed"] = False
+    # Executed failures also block, even if evidence claims otherwise.
+    if summary["failed"]:
+        qualification["promotion_allowed"] = False
+        qualification["promotion_blockers"] = ["executed_check_failed"] + qualification["promotion_blockers"]
     report = {
-        "source_commit": read_git_head(root),
-        "bridge_protocol": read_protocol_version(header),
+        "source_commit": source_commit,
+        "bridge_protocol": protocol,
         "protocol_sha256": hashlib.sha256(header.read_bytes()).hexdigest(),
         "tier": args.tier,
         **summary,
+        "promotion_allowed": qualification["promotion_allowed"],
+        "promotion_blockers": qualification["promotion_blockers"],
+        "qualification": qualification,
     }
     if args.report is not None:
         args.report.parent.mkdir(parents=True, exist_ok=True)
