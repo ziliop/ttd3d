@@ -352,4 +352,5 @@ private:
     bool bNativeAutofillPreserveWait[4] = { true, true, true, true };
     bool bNativeOnTimeApplyToGroup[4] = { false, false, false, false };
     TSharedPtr<class SEditableTextBox> NativeTimetableStartDateBoxes[4];
+    int32 NativeFleetDetailTab = 0; // 0 = Orders, 1 = Cargo & Service, 2 = Clone & Replace
 };

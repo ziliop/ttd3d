@@ -1744,10 +1744,10 @@ index 35fdb0533e4845689788a92a9373db5404a85c96..79c83b2b7f7f5d07fc21f3ba6449e477
  #endif /* TRAIN_CMD_H */
 diff --git a/src/ttd3d_bridge.cpp b/src/ttd3d_bridge.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..4d1afd6fc6c06a6dd4e3f685eb762a6ac6b4aefb
+index 0000000000000000000000000000000000000000..7121bb53fcc1155c5f98e1020374c9f7cd2df3a1
 --- /dev/null
 +++ b/src/ttd3d_bridge.cpp
-@@ -0,0 +1,8793 @@
+@@ -0,0 +1,8795 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -7630,6 +7630,7 @@ index 0000000000000000000000000000000000000000..4d1afd6fc6c06a6dd4e3f685eb762a6a
 +				out.entity_id = GetDepotIndex(tile).base();
 +			}
 +			if (IsShipDepotTile(tile)) {
++				out.reserved |= static_cast<uint8_t>(to_underlying(GetShipDepotAxis(tile)) << 5);
 +				out.entity_id = GetDepotIndex(tile).base();
 +			}
 +			if (tile_type == TileType::TunnelBridge) {
@@ -7769,6 +7770,7 @@ index 0000000000000000000000000000000000000000..4d1afd6fc6c06a6dd4e3f685eb762a6a
 +	const int32_t max_x = x + static_cast<int32_t>(width);
 +	const int32_t max_y = y + static_cast<int32_t>(height);
 +	for (Vehicle *vehicle : Vehicle::Iterate()) {
++		if (vehicle->type == VehicleType::Aircraft && !vehicle->IsPrimaryVehicle()) continue;
 +		const int32_t tile_x = vehicle->x_pos / static_cast<int32_t>(TILE_SIZE);
 +		const int32_t tile_y = vehicle->y_pos / static_cast<int32_t>(TILE_SIZE);
 +		if (!fleet_only && (tile_x < x || tile_x >= max_x || tile_y < y || tile_y >= max_y)) continue;
