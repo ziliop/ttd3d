@@ -349,6 +349,9 @@ private:
     uint8 NativeRoadAxis = 0;
     uint8 NativeSignalType = 0;
     uint8 NativeSignalVariant = 0;
+    ttd3d::sim::TileCoord DockPreviewHover{-1, -1, 0};
+    float DockPreviewElapsed = 0.0f;
+    float DockPreviewRetry = 0.0f;
     float WaypointQuoteElapsed = 0.0f;
     float WaypointQuoteRetry = 0.0f;
     ttd3d::sim::TileCoord WaypointQuoteTile{};

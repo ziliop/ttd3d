@@ -210,6 +210,7 @@ struct FTtdOpenTTDCommandResult
 	uint8 NativeWaterClass = 1; // WaterClass: Sea=0, Canal=1, River=2.
 	uint32 VehicleId = UINT32_MAX;
 	uint32 TargetEntityId = UINT32_MAX;
+	uint32 DockQuoteFootprint = Ttd3dBridge::DOCK_QUOTE_NONE;
 	uint32 MapGeneration = 0;
 	TtdNativeVehicleService::FTarget ServiceTarget;
 	uint32 MapSignRevision = 0;

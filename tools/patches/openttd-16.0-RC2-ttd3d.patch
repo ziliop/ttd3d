@@ -1744,10 +1744,10 @@ index 35fdb0533e4845689788a92a9373db5404a85c96..79c83b2b7f7f5d07fc21f3ba6449e477
  #endif /* TRAIN_CMD_H */
 diff --git a/src/ttd3d_bridge.cpp b/src/ttd3d_bridge.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..fa235aaa4b73653d126bac112f51616305af4246
+index 0000000000000000000000000000000000000000..4d1afd6fc6c06a6dd4e3f685eb762a6ac6b4aefb
 --- /dev/null
 +++ b/src/ttd3d_bridge.cpp
-@@ -0,0 +1,8786 @@
+@@ -0,0 +1,8793 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -1814,6 +1814,7 @@ index 0000000000000000000000000000000000000000..fa235aaa4b73653d126bac112f516163
 +#include "settings_table.h"
 +#include "train.h"
 +#include "rail_map.h"
++#include "slope_func.h"
 +#include "rail.h"
 +#include "road_cmd.h"
 +#include "road_map.h"
@@ -4319,6 +4320,7 @@ index 0000000000000000000000000000000000000000..fa235aaa4b73653d126bac112f516163
 +
 +void ProcessShipCommand(int32_t sequence, Ttd3dBridge::RequestKind kind) noexcept
 +{
++	shared_state->command_sign_id = Ttd3dBridge::DOCK_QUOTE_NONE;
 +	const int32_t x = shared_state->request_x;
 +	const int32_t y = shared_state->request_y;
 +	const uint32_t argument = shared_state->request_argument;
@@ -4346,6 +4348,11 @@ index 0000000000000000000000000000000000000000..fa235aaa4b73653d126bac112f516163
 +			}
 +		}
 +		if (quote_only) {
++			if (estimate.Succeeded()) {
++				const DiagDirection direction = ReverseDiagDir(GetInclinedSlopeDirection(GetTileSlope(target_tile)));
++				shared_state->command_sign_id = Ttd3dBridge::DOCK_QUOTE_VALID | TileX(target_tile) | (TileY(target_tile) << Ttd3dBridge::DOCK_QUOTE_Y_SHIFT) |
++					(static_cast<uint32_t>(direction) << Ttd3dBridge::DOCK_QUOTE_DIRECTION_SHIFT);
++			}
 +			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
 +			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
 +			if (estimate.Failed()) {
@@ -10624,10 +10631,10 @@ index 0000000000000000000000000000000000000000..88efe28992bec3200db8b90bd6e42d94
 +#endif // TTD3D_BRIDGE_H
 diff --git a/src/ttd3d_bridge_protocol.h b/src/ttd3d_bridge_protocol.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..821e2204b180a5002db5750bde399b1e7b55a205
+index 0000000000000000000000000000000000000000..d38689cad5519ad50fe808f8fa83ce8a0da8d086
 --- /dev/null
 +++ b/src/ttd3d_bridge_protocol.h
-@@ -0,0 +1,1615 @@
+@@ -0,0 +1,1622 @@
 +/*
 + * TTD3D/OpenTTD local snapshot protocol.
 + * This header is included by both the OpenTTD process and the Unreal client.
@@ -11801,6 +11808,13 @@ index 0000000000000000000000000000000000000000..821e2204b180a5002db5750bde399b1e
 +inline constexpr uint32_t MAX_MAP_SIGN_PAGE_RECORDS = 512;
 +inline constexpr uint32_t MAX_MAP_SIGN_NAME_BYTES = 128;
 +inline constexpr uint32_t MAP_SIGN_NONE = UINT32_MAX;
++// BuildDock quote reuses command_sign_id: shore X/Y are 12 bits each,
++// followed by the native water-facing DiagDirection. NONE means no footprint.
++inline constexpr uint32_t DOCK_QUOTE_NONE = UINT32_MAX;
++inline constexpr uint32_t DOCK_QUOTE_VALID = 1u << 30;
++inline constexpr uint32_t DOCK_QUOTE_COORD_MASK = 0xFFFu;
++inline constexpr uint32_t DOCK_QUOTE_Y_SHIFT = 12u;
++inline constexpr uint32_t DOCK_QUOTE_DIRECTION_SHIFT = 24u;
 +inline constexpr uint8_t MAP_SIGN_EDITABLE = 1u << 0;
 +inline constexpr uint8_t MAP_SIGN_DEFAULT_NAME = 1u << 1;
 +inline constexpr uint8_t MAP_SIGN_DEITY = 1u << 2;
@@ -12150,7 +12164,7 @@ index 0000000000000000000000000000000000000000..821e2204b180a5002db5750bde399b1e
 +	uint32_t sign_revision; // Nonzero version of the native sign directory associated with this response.
 +	uint32_t sign_count;
 +	uint32_t sign_next_cursor; // Next ordered directory offset, or MAP_SIGN_NONE.
-+	uint32_t command_sign_id; // Native ID returned by PlaceMapSign, or MAP_SIGN_NONE.
++	uint32_t command_sign_id; // PlaceMapSign ID, or packed BuildDock quote footprint; see DOCK_QUOTE_*.
 +	MapSignRecord signs[MAX_MAP_SIGN_PAGE_RECORDS];
 +	NativeSignPresentationRecord native_sign_presentation;
 +	WaypointDetailRecord waypoint_detail;

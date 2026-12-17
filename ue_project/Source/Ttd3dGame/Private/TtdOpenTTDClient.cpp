@@ -3366,6 +3366,11 @@ bool FTtdOpenTTDClient::TryConsumeCommand(FTtdOpenTTDCommandResult& OutResult)
 	OutResult.bSucceeded = SharedState->command_result != 0;
 	OutResult.Sequence = OutstandingSequence;
 	OutResult.Kind = OutstandingKind;
+	if (OutstandingKind == Ttd3dBridge::RequestKind::BuildDock &&
+			(SharedState->request_argument & Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY) != 0) {
+		OutResult.DockQuoteFootprint = SharedState->command_sign_id;
+		OutResult.MapGeneration = SharedState->map_generation;
+	}
 	if (OutstandingKind == Ttd3dBridge::RequestKind::ChangeServiceInterval)
 	{
 		OutResult.ServiceTarget = OutstandingVehicleService;

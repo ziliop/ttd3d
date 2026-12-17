@@ -1,4 +1,5 @@
 #pragma once
+#include "TtdNativeDockPreview.h"
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
@@ -447,6 +448,9 @@ public:
     bool RequestNativeBuyRoadVehicle(ttd3d::sim::TileCoord DepotTile, uint32 EngineId = UINT32_MAX);
     bool RequestNativeRoadStop(ttd3d::sim::TileCoord Tile, bool bTruckStop, uint8 Direction, uint8 RoadType = 0, bool bQuoteOnly = false, bool bDriveThrough = false);
     bool RequestNativeDock(ttd3d::sim::TileCoord Tile, bool bQuoteOnly = false);
+    bool RequestNativeDockPreview(ttd3d::sim::TileCoord Tile);
+    const FTtdNativeDockPreview& GetNativeDockPreview() const { return NativeDockPreview; }
+    void InvalidateNativeDockPreview() { NativeDockPreview.Invalidate(); }
     bool RequestNativeShipDepot(ttd3d::sim::TileCoord Tile, uint8 Axis, bool bQuoteOnly = false);
     bool RequestNativeBuyShip(ttd3d::sim::TileCoord Tile, uint32 EngineId = UINT32_MAX);
     bool RequestNativeAirport(ttd3d::sim::TileCoord Tile, uint8 AirportType = 0, uint8 Layout = 0, bool bQuoteOnly = false);
@@ -903,6 +907,7 @@ private:
     FTtdNativeFastForwardRequestState NativeFastForwardRequestState;
     FTtdNativeFastForwardTabHold NativeFastForwardTabHold;
     FTtdNativeFastForwardReleaseFence NativeFastForwardReleaseFence;
+    FTtdNativeDockPreview NativeDockPreview;
     ttd3d::sim::TileCoord NativeWaypointPreviewTile{};
     uint8 NativeWaypointPreviewAxis = 0;
     uint8 NativeWaypointPreviewTrackCount = 0;

@@ -1615,6 +1615,14 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
     FTtdOpenTTDCommandResult CommandResult;
     if (NativeOpenTTDClient->TryConsumeCommand(CommandResult))
     {
+        if (NativeDockPreview.Sequence != 0 && CommandResult.Sequence == NativeDockPreview.Sequence &&
+            CommandResult.Kind == Ttd3dBridge::RequestKind::BuildDock)
+        {
+            NativeDockPreview.Complete(CommandResult.Sequence, CommandResult.MapGeneration,
+                GetNativeOpenTTDServerEpoch(), CommandResult.bSucceeded, CommandResult.DockQuoteFootprint,
+                GetNativeOpenTTDMapWidth(), GetNativeOpenTTDMapHeight(), CommandResult.Cost);
+            return;
+        }
         // Command replies have no authoritative changed-tile bounds. Keep the
         // old geometry visible while refreshing the bounded neighborhood.
         if (ttd3d::presentation::NeedsTerrainRefresh(CommandResult.Kind, CommandResult.bSucceeded, CommandResult.bQuoteOnly))
@@ -2299,10 +2307,14 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
     Ttd3dBridge::RequestKind TimedOutKind = Ttd3dBridge::RequestKind::None;
     int32 TimedOutSequence = 0;
     uint32 TimedOutServerEpoch = 0;
-    if (NativeOpenTTDClient->TryConsumeTimedOutCommand(TimedOutKind, TimedOutSequence, TimedOutServerEpoch) &&
-        TimedOutKind == Ttd3dBridge::RequestKind::SetFastForward)
+    if (NativeOpenTTDClient->TryConsumeTimedOutCommand(TimedOutKind, TimedOutSequence, TimedOutServerEpoch))
     {
-        NativeFastForwardRequestState.Timeout(TimedOutSequence, TimedOutServerEpoch);
+        if (TimedOutKind == Ttd3dBridge::RequestKind::SetFastForward)
+            NativeFastForwardRequestState.Timeout(TimedOutSequence, TimedOutServerEpoch);
+        if (TimedOutKind == Ttd3dBridge::RequestKind::BuildDock && TimedOutSequence == NativeDockPreview.Sequence) {
+            NativeDockPreview.Sequence = 0;
+            NativeDockPreview.Invalidate();
+        }
     }
 
     // TryConsumeCommand runs first, so an authoritative response clears the
@@ -5000,6 +5012,16 @@ bool ATtdGameWorldActor::RequestNativeRoadConversion(ttd3d::sim::TileCoord Start
     return SubmitOrQueueNativeAction([this, Start, End, RoadType, bDiagonal]() {
         return NativeOpenTTDClient && NativeOpenTTDClient->RequestConvertRoadArea(Start.x, Start.y, End.x, End.y, RoadType, bDiagonal);
     }, TEXT("Sent native road/tram conversion request."), TEXT("OpenTTD is busy or rejected the road conversion area."));
+}
+
+bool ATtdGameWorldActor::RequestNativeDockPreview(ttd3d::sim::TileCoord Tile)
+{
+    if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient || NativeOpenTTDClient->HasOutstandingRequest() ||
+        !PendingNativeActions.IsEmpty() || NativeOpenTTDSnapshot.MapGeneration == 0 || GetNativeOpenTTDServerEpoch() == 0) return false;
+    if (!NativeOpenTTDClient->RequestBuildDock(Tile.x, Tile.y, true)) return false;
+    NativeDockPreview.Begin(NativeOpenTTDClient->GetOutstandingSequence(), Tile.x, Tile.y,
+        NativeOpenTTDSnapshot.MapGeneration, GetNativeOpenTTDServerEpoch());
+    return true;
 }
 
 bool ATtdGameWorldActor::RequestNativeConversionPreview(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, bool bRoad, uint8 Type, bool bDiagonal)

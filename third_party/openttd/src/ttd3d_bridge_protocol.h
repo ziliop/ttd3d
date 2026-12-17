@@ -1171,6 +1171,13 @@ inline constexpr uint32_t MAX_PRESIDENT_NAME_BYTES = 128;
 inline constexpr uint32_t MAX_MAP_SIGN_PAGE_RECORDS = 512;
 inline constexpr uint32_t MAX_MAP_SIGN_NAME_BYTES = 128;
 inline constexpr uint32_t MAP_SIGN_NONE = UINT32_MAX;
+// BuildDock quote reuses command_sign_id: shore X/Y are 12 bits each,
+// followed by the native water-facing DiagDirection. NONE means no footprint.
+inline constexpr uint32_t DOCK_QUOTE_NONE = UINT32_MAX;
+inline constexpr uint32_t DOCK_QUOTE_VALID = 1u << 30;
+inline constexpr uint32_t DOCK_QUOTE_COORD_MASK = 0xFFFu;
+inline constexpr uint32_t DOCK_QUOTE_Y_SHIFT = 12u;
+inline constexpr uint32_t DOCK_QUOTE_DIRECTION_SHIFT = 24u;
 inline constexpr uint8_t MAP_SIGN_EDITABLE = 1u << 0;
 inline constexpr uint8_t MAP_SIGN_DEFAULT_NAME = 1u << 1;
 inline constexpr uint8_t MAP_SIGN_DEITY = 1u << 2;
@@ -1520,7 +1527,7 @@ struct SharedState {
 	uint32_t sign_revision; // Nonzero version of the native sign directory associated with this response.
 	uint32_t sign_count;
 	uint32_t sign_next_cursor; // Next ordered directory offset, or MAP_SIGN_NONE.
-	uint32_t command_sign_id; // Native ID returned by PlaceMapSign, or MAP_SIGN_NONE.
+	uint32_t command_sign_id; // PlaceMapSign ID, or packed BuildDock quote footprint; see DOCK_QUOTE_*.
 	MapSignRecord signs[MAX_MAP_SIGN_PAGE_RECORDS];
 	NativeSignPresentationRecord native_sign_presentation;
 	WaypointDetailRecord waypoint_detail;

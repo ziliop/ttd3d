@@ -64,6 +64,7 @@ extern void TTD3DSetScenarioEditorRandomLand(bool random_land);
 #include "settings_table.h"
 #include "train.h"
 #include "rail_map.h"
+#include "slope_func.h"
 #include "rail.h"
 #include "road_cmd.h"
 #include "road_map.h"
@@ -2569,6 +2570,7 @@ void ProcessBuyRoadVehicleCommand(int32_t sequence) noexcept
 
 void ProcessShipCommand(int32_t sequence, Ttd3dBridge::RequestKind kind) noexcept
 {
+	shared_state->command_sign_id = Ttd3dBridge::DOCK_QUOTE_NONE;
 	const int32_t x = shared_state->request_x;
 	const int32_t y = shared_state->request_y;
 	const uint32_t argument = shared_state->request_argument;
@@ -2596,6 +2598,11 @@ void ProcessShipCommand(int32_t sequence, Ttd3dBridge::RequestKind kind) noexcep
 			}
 		}
 		if (quote_only) {
+			if (estimate.Succeeded()) {
+				const DiagDirection direction = ReverseDiagDir(GetInclinedSlopeDirection(GetTileSlope(target_tile)));
+				shared_state->command_sign_id = Ttd3dBridge::DOCK_QUOTE_VALID | TileX(target_tile) | (TileY(target_tile) << Ttd3dBridge::DOCK_QUOTE_Y_SHIFT) |
+					(static_cast<uint32_t>(direction) << Ttd3dBridge::DOCK_QUOTE_DIRECTION_SHIFT);
+			}
 			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
 			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
 			if (estimate.Failed()) {

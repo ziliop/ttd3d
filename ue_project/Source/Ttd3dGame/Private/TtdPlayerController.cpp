@@ -517,6 +517,28 @@ void ATtdPlayerController::PlayerTick(float DeltaTime)
     }
 
     UpdateHoverTile();
+    if (ATtdGameWorldActor* DockActor = GetWorldActor())
+    {
+        if (ToolMode == ETtdToolMode::Dock && !bRemoveMode && bHasHoverTile && DockActor->IsNativeOpenTTDViewActive())
+        {
+            const auto& Preview = DockActor->GetNativeDockPreview();
+            if (DockPreviewHover.x != HoveredTile.x || DockPreviewHover.y != HoveredTile.y) {
+                DockPreviewHover = HoveredTile; DockPreviewElapsed = DockPreviewRetry = 0.0f;
+            }
+            if (!Preview.Matches(HoveredTile.x, HoveredTile.y, DockActor->GetNativeOpenTTDSnapshot().MapGeneration,
+                    DockActor->GetNativeOpenTTDServerEpoch()))
+            {
+                DockActor->InvalidateNativeDockPreview();
+                DockPreviewElapsed += DeltaTime;
+                DockPreviewRetry -= DeltaTime;
+                if (DockPreviewElapsed >= 0.3f && DockPreviewRetry <= 0.0f) {
+                    DockActor->RequestNativeDockPreview(HoveredTile);
+                    DockPreviewRetry = 0.2f;
+                }
+            }
+        }
+        else { DockActor->InvalidateNativeDockPreview(); DockPreviewElapsed = DockPreviewRetry = 0.0f; }
+    }
     if (ToolMode == ETtdToolMode::Waypoint && bDraggingTool && !bRemoveMode && bHasHoverTile)
     {
         ATtdGameWorldActor* Actor = GetWorldActor();
@@ -1143,6 +1165,8 @@ void ATtdPlayerController::SetToolMode(ETtdToolMode Mode)
 {
     if (Mode != ToolMode)
     {
+        if (ATtdGameWorldActor* Actor = GetWorldActor()) Actor->InvalidateNativeDockPreview();
+        DockPreviewElapsed = DockPreviewRetry = 0.0f;
         CancelNativeRailStationJoinPicker();
         CancelNativeBridgeChooser();
         const bool bIsBuyTool = Mode == ETtdToolMode::BuyTrain || Mode == ETtdToolMode::BuyRoadVehicle ||
@@ -1331,6 +1355,8 @@ void ATtdPlayerController::CloseAllWindows()
     OpenNativeIndustryId = -1;
     bShowNativeTownAuthoritySection = false;
     bDraggingTool = false;
+    if (ATtdGameWorldActor* Actor = GetWorldActor()) Actor->InvalidateNativeDockPreview();
+    DockPreviewElapsed = DockPreviewRetry = 0.0f;
     ToolMode = ETtdToolMode::Inspect;
 }
 
@@ -1738,7 +1764,19 @@ FString ATtdPlayerController::GetEstimatedToolCostText() const
             return FString::Printf(TEXT("Airport type %u, layout %u | Shift-click quotes without building"), SelectedNativeAirportType, SelectedNativeAirportLayout);
         if (ToolMode == ETtdToolMode::Depot) return TEXT("Train depot | Shift-click quotes without building");
         if (ToolMode == ETtdToolMode::RoadDepot) return TEXT("Road depot | Shift-release quotes without building");
-        if (ToolMode == ETtdToolMode::Dock) return TEXT("Dock | Shift-click quotes without building");
+        if (ToolMode == ETtdToolMode::Dock) {
+            const ATtdGameWorldActor* DockActor = GetWorldActor();
+            if (DockActor && bHasHoverTile) {
+                const auto& Dock = DockActor->GetNativeDockPreview();
+                if (Dock.Matches(HoveredTile.x, HoveredTile.y, DockActor->GetNativeOpenTTDSnapshot().MapGeneration,
+                        DockActor->GetNativeOpenTTDServerEpoch())) {
+                    if (Dock.Pending) return TEXT("Dock | Waiting for OpenTTD quote...");
+                    if (Dock.Resolved && Dock.Valid) return FString::Printf(TEXT("Dock | OpenTTD quote: %lld | Shift-click quotes only"), Dock.Cost);
+                    if (Dock.Resolved) return TEXT("Dock | OpenTTD rejected this location");
+                }
+            }
+            return TEXT("Dock | Waiting for OpenTTD footprint");
+        }
         if (ToolMode == ETtdToolMode::ShipDepot) return TEXT("Ship depot | Shift-click quotes without building");
         if (ToolMode == ETtdToolMode::BusStop || ToolMode == ETtdToolMode::TruckStop)
             return TEXT("Road stop | Shift-click quotes without building");
@@ -2248,7 +2286,7 @@ void ATtdPlayerController::UpdateHoverTile()
     HoveredWorldPoint = HitPos;
     bHasHoverTile = true;
 
-    const FVector Center = WorldActor->TileToWorldCenter(HoveredTile);
+    FVector Center = WorldActor->TileToWorldCenter(HoveredTile);
     if (WorldActor->IsNativeOpenTTDViewActive())
     {
         using namespace ttd3d::presentation;
@@ -2360,29 +2398,6 @@ void ATtdPlayerController::UpdateHoverTile()
                         });
                     return (It != End && It->x == X && It->y == Y) ? It : nullptr;
                 };
-                if (ToolMode == ETtdToolMode::Dock)
-                {
-                    if (const Ttd3dBridge::TileRecord* Here = FindSnapTile(HoveredTile.x, HoveredTile.y))
-                    {
-                        const bool bSlopedLand = (Here->tile_type != 6) && (Here->slope != 0);
-                        bool bTouchesWater = false;
-                        if (bSlopedLand)
-                        {
-                            static constexpr int32 Offsets[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } };
-                            for (const auto& Off : Offsets)
-                            {
-                                if (const Ttd3dBridge::TileRecord* Adj = FindSnapTile(HoveredTile.x + Off[0], HoveredTile.y + Off[1]))
-                                {
-                                    if (Adj->tile_type == 6) { bTouchesWater = true; break; }
-                                }
-                            }
-                        }
-                        Preview.color = (bSlopedLand && bTouchesWater)
-                            ? NativePreviewColorKind::ConfirmedValid
-                            : NativePreviewColorKind::ConfirmedInvalid;
-                    }
-                }
-                else
                 {
                     for (const NativePreviewTile& PT : Preview.tiles)
                     {
@@ -2395,6 +2410,22 @@ void ATtdPlayerController::UpdateHoverTile()
                             break;
                         }
                     }
+                }
+            }
+        }
+        if (ToolMode == ETtdToolMode::Dock && !PreviewIn.remove_mode)
+        {
+            const auto& Dock = WorldActor->GetNativeDockPreview();
+            Preview.color = NativePreviewColorKind::Selection;
+            if (Dock.Matches(HoveredTile.x, HoveredTile.y, WorldActor->GetNativeOpenTTDSnapshot().MapGeneration,
+                    WorldActor->GetNativeOpenTTDServerEpoch()) && Dock.Resolved)
+            {
+                Preview.color = Dock.Valid ? NativePreviewColorKind::ConfirmedValid : NativePreviewColorKind::ConfirmedInvalid;
+                if (Dock.Valid) {
+                    Preview.tiles.clear();
+                    Preview.tiles.push_back({Dock.ShoreX, Dock.ShoreY});
+                    Preview.tiles.push_back({Dock.WaterX, Dock.WaterY});
+                    Center = WorldActor->TileToWorldCenter({Dock.ShoreX, Dock.ShoreY, 0});
                 }
             }
         }
@@ -3486,7 +3517,7 @@ void ATtdPlayerController::HandleLeftPressed()
             return;
         }
         if (ToolMode == ETtdToolMode::RoadDepot) { WorldActor->RequestNativeRoadDepot(HoveredTile, GetNativeDepotDirection(), SelectedNativeRoadType, bPressShift); return; }
-        if (ToolMode == ETtdToolMode::Dock) { WorldActor->RequestNativeDock(HoveredTile, bPressShift); return; }
+        if (ToolMode == ETtdToolMode::Dock) { WorldActor->InvalidateNativeDockPreview(); WorldActor->RequestNativeDock(HoveredTile, bPressShift); return; }
         if (ToolMode == ETtdToolMode::ShipDepot) { WorldActor->RequestNativeShipDepot(HoveredTile, GetNativeShipDepotAxis(), bPressShift); return; }
         if (ToolMode == ETtdToolMode::BuyShip)
         {
@@ -3687,6 +3718,7 @@ void ATtdPlayerController::HandleLeftPressed()
             WorldActor->BuildTruckStopAtTile(HoveredTile);
             break;
         case ETtdToolMode::Dock:
+            WorldActor->InvalidateNativeDockPreview();
             WorldActor->RequestNativeDock(HoveredTile, bPressShift);
             break;
         case ETtdToolMode::BuildLock:
