@@ -42,13 +42,20 @@ struct NativeHudLayoutMetrics {
     float depot_panel_max_height = 460.0f;
     float depot_vehicles_max_height = 120.0f;
     float depot_engines_max_height = 200.0f;
+    float fleet_list_max_height = 160.0f;
+    float aircraft_panel_max_width = 410.0f;
+    float top_bar_max_width = 800.0f;
 
     NativeHudRect top_bar_rect() const {
-        return {margin, margin * 0.67f, left_panel_max_width + right_dock_max_width, top_bar_height};
+        return {margin, margin * 0.67f, top_bar_max_width, top_bar_height};
     }
 
     NativeHudRect left_panel_rect() const {
         return {margin, left_panel_top, left_panel_max_width, left_panel_max_height};
+    }
+
+    NativeHudRect aircraft_panel_rect() const {
+        return {margin, left_panel_top, aircraft_panel_max_width, left_panel_max_height};
     }
 
     NativeHudRect right_dock_rect(float viewport_width) const {
@@ -106,7 +113,48 @@ inline NativeHudLayoutMetrics ComputeNativeHudLayout(float viewport_width, float
     m.depot_panel_max_height = std::min(m.right_dock_max_height, m.compact ? 460.0f : 560.0f);
     m.depot_vehicles_max_height = std::max(72.0f, std::floor(m.depot_panel_max_height * 0.24f));
     m.depot_engines_max_height = std::max(120.0f, std::floor(m.depot_panel_max_height * 0.42f));
+    m.fleet_list_max_height = std::clamp(std::floor(available_vertical * 0.28f), 96.0f, 220.0f);
+    m.aircraft_panel_max_width = std::min(
+        m.compact ? 460.0f : 560.0f,
+        std::max(m.left_panel_max_width, std::floor(usable_width - m.right_dock_max_width)));
+    m.top_bar_max_width = std::max(320.0f, w - m.margin * 2.0f);
     return m;
+}
+
+enum class NativeDepotDockFocus : uint8_t {
+    Auto = 0,
+    Depot = 1,
+    Fleet = 2
+};
+
+/// Resolves which right-dock panel has foreground focus when Depot and Fleet could otherwise
+/// stack vertically and clip below the viewport at 1280x720 or smaller.
+inline NativeDepotDockFocus ResolveNativeDepotDockFocus(
+    bool has_depot,
+    bool has_right_fleet,
+    NativeDepotDockFocus preferred) {
+    if (has_depot && has_right_fleet) {
+        return preferred == NativeDepotDockFocus::Fleet
+            ? NativeDepotDockFocus::Fleet
+            : NativeDepotDockFocus::Depot;
+    }
+    if (has_depot) return NativeDepotDockFocus::Depot;
+    if (has_right_fleet) return NativeDepotDockFocus::Fleet;
+    return NativeDepotDockFocus::Auto;
+}
+
+inline bool ShouldShowRightDockDepot(
+    bool has_depot,
+    bool has_right_fleet,
+    NativeDepotDockFocus preferred) {
+    return ResolveNativeDepotDockFocus(has_depot, has_right_fleet, preferred) == NativeDepotDockFocus::Depot;
+}
+
+inline bool ShouldShowRightDockFleet(
+    bool has_depot,
+    bool has_right_fleet,
+    NativeDepotDockFocus preferred) {
+    return ResolveNativeDepotDockFocus(has_depot, has_right_fleet, preferred) == NativeDepotDockFocus::Fleet;
 }
 
 inline bool IsTileMatchingSelectedDepot(const Ttd3dBridge::TileRecord& tile, uint8_t vehicle_type) {
