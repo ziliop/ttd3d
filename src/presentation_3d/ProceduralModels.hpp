@@ -69,6 +69,8 @@ public:
     [[nodiscard]] static MeshData BuildDeadTreeMesh(uint32_t variant = 0);
     [[nodiscard]] static MeshData BuildBusStopMesh(MeshData* ground = nullptr);
     [[nodiscard]] static MeshData BuildTruckStopMesh(MeshData* ground = nullptr);
+    [[nodiscard]] static MeshData BuildDriveThroughBusStopMesh(MeshData* ground = nullptr);
+    [[nodiscard]] static MeshData BuildDriveThroughTruckStopMesh(MeshData* ground = nullptr);
 };
 
 }  // namespace ttd3d::presentation
