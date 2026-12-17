@@ -5694,92 +5694,162 @@ MeshData ProceduralModels::BuildNativeTreeMesh(NativeTreeFamily family, uint32_t
     }
 }
 
+namespace {
+
+/// Appends a closed sloped slab along X with planar end caps (used for arched/mono-pitch
+/// stop canopies and standing-seam roof ribs without coplanar overlap).
+void AppendSlopedSlabX(
+    MeshData& mesh,
+    float x_min,
+    float x_max,
+    float y0,
+    float z0_bot,
+    float z0_top,
+    float y1,
+    float z1_bot,
+    float z1_top,
+    const Vec3f& color) {
+    AppendHexahedron(mesh, {{
+        {x_min, y0, z0_bot},
+        {x_min, y1, z1_bot},
+        {x_min, y1, z1_top},
+        {x_min, y0, z0_top},
+        {x_max, y0, z0_bot},
+        {x_max, y1, z1_bot},
+        {x_max, y1, z1_top},
+        {x_max, y0, z0_top},
+    }}, color);
+}
+
+}  // namespace
+
 MeshData ProceduralModels::BuildBusStopMesh(MeshData* ground) {
     MeshData m;
     MeshData& surface = ground ? *ground : m;
 
     const Vec3f pad_col{0.72f, 0.73f, 0.70f};
-    const Vec3f curb_col{0.82f, 0.82f, 0.78f};
+    const Vec3f joint_col{0.58f, 0.59f, 0.57f};
+    const Vec3f curb_col{0.84f, 0.84f, 0.80f};
     const Vec3f tactile_col{0.92f, 0.76f, 0.16f};
-    const Vec3f frame_col{0.20f, 0.24f, 0.29f};
-    const Vec3f glass_col{0.44f, 0.68f, 0.86f};
-    const Vec3f roof_col{0.17f, 0.44f, 0.78f};
-    const Vec3f roof_cap_col{0.26f, 0.52f, 0.84f};
+    const Vec3f frame_col{0.19f, 0.23f, 0.28f};
+    const Vec3f steel_trim{0.34f, 0.39f, 0.45f};
+    const Vec3f glass_col{0.42f, 0.68f, 0.86f};
+    const Vec3f roof_col{0.16f, 0.43f, 0.78f};
+    const Vec3f roof_cap_col{0.25f, 0.52f, 0.85f};
     const Vec3f wood_col{0.66f, 0.43f, 0.22f};
-    const Vec3f board_col{0.92f, 0.91f, 0.86f};
+    const Vec3f board_col{0.93f, 0.92f, 0.87f};
     const Vec3f lamp_col{0.96f, 0.94f, 0.80f};
+    const Vec3f led_amber{0.98f, 0.64f, 0.12f};
+    const Vec3f dark_screen{0.10f, 0.12f, 0.15f};
 
-    // Ground platform slab (exact baseline footprint 420x220, Z in [0, 24]) + boarding curb & tactile strip.
+    // 1. Ground platform slab (exact baseline footprint 420x220, Z in [0, 24]) with stepped curb,
+    //    tactile boarding strip, rear border, and non-overlapping paving joints (stopped at Y = 74).
     AppendBox(surface, {0.0f, 0.0f, 11.0f}, {420.0f, 220.0f, 22.0f}, pad_col);
-    AppendBox(surface, {0.0f, 104.0f, 23.0f}, {420.0f, 12.0f, 2.0f}, curb_col);
-    AppendBox(surface, {0.0f,  86.0f, 23.0f}, {396.0f, 16.0f, 2.0f}, tactile_col);
-    AppendBox(surface, {-105.0f, 0.0f, 22.5f}, {4.0f, 212.0f, 1.0f}, {0.58f, 0.59f, 0.57f});
-    AppendBox(surface, { 105.0f, 0.0f, 22.5f}, {4.0f, 212.0f, 1.0f}, {0.58f, 0.59f, 0.57f});
+    AppendBox(surface, {0.0f, 103.0f, 23.0f}, {420.0f, 14.0f, 2.0f}, curb_col);
+    AppendBox(surface, {0.0f,  84.0f, 23.0f}, {396.0f, 16.0f, 2.0f}, tactile_col);
+    AppendBox(surface, {0.0f, -106.0f, 22.6f}, {416.0f, 8.0f, 1.2f}, curb_col);
+    for (float jx : {-105.0f, 0.0f, 105.0f}) {
+        AppendBox(surface, {jx, -14.0f, 22.5f}, {4.0f, 176.0f, 1.0f}, joint_col);
+    }
 
-    // Steel shelter stanchions & base plates (open toward +Y boarding edge).
+    // 2. Clean non-coplanar steel shelter frame (open toward +Y boarding edge; side posts at Y = -76, +32
+    //    extend cleanly into the arched roof ribs above them with zero air gap).
     for (float sx : {-140.0f, 140.0f}) {
         for (float sy : {-76.0f, 32.0f}) {
-            AppendBox(m, {sx, sy, 27.0f}, {16.0f, 16.0f, 6.0f}, frame_col);
-            AppendBox(m, {sx, sy, 120.0f}, {12.0f, 12.0f, 184.0f}, frame_col);
+            const float post_h = (sy > 0.0f) ? 189.0f : 179.0f;
+            AppendBox(m, {sx, sy, 26.5f}, {18.0f, 18.0f, 5.0f}, steel_trim);
+            AppendBox(m, {sx, sy, 29.0f + post_h * 0.5f}, {12.0f, 12.0f, post_h}, frame_col);
         }
-        // Side lower kickrail, mid safety bar, and top transom rail.
-        AppendBox(m, {sx, -22.0f, 40.0f}, {10.0f, 96.0f, 12.0f}, frame_col);
-        AppendBox(m, {sx, -22.0f, 108.0f}, {10.0f, 96.0f, 6.0f}, frame_col);
-        AppendBox(m, {sx, -22.0f, 202.0f}, {12.0f, 108.0f, 12.0f}, frame_col);
-        // Side glazed windscreen.
-        AppendBox(m, {sx, -22.0f, 122.0f}, {5.0f, 92.0f, 148.0f}, glass_col);
+        // Side kickrail, mid safety bar, and top transom spanning cleanly between posts (Y in [-70, 26]).
+        AppendBox(m, {sx, -22.0f, 40.0f}, {8.0f, 96.0f, 10.0f}, frame_col);
+        AppendBox(m, {sx, -22.0f, 108.0f}, {8.0f, 96.0f, 6.0f}, steel_trim);
+        AppendBox(m, {sx, -22.0f, 196.0f}, {9.0f, 96.0f, 10.0f}, frame_col);
+        // Side glazed windscreen tucked cleanly into kickrail and transom (Z in [45, 191]).
+        AppendBox(m, {sx, -22.0f, 118.0f}, {4.0f, 96.0f, 146.0f}, glass_col);
     }
 
-    // Intermediate back mullions, back kickrail, and back top transom.
+    // Intermediate back mullions (with base plates), back kickrail, and back top transom (X in [-134, 134]).
     for (float mx : {-46.0f, 46.0f}) {
-        AppendBox(m, {mx, -76.0f, 120.0f}, {10.0f, 10.0f, 180.0f}, frame_col);
+        AppendBox(m, {mx, -76.0f, 26.5f}, {14.0f, 14.0f, 5.0f}, steel_trim);
+        AppendBox(m, {mx, -76.0f, 116.5f}, {10.0f, 10.0f, 175.0f}, frame_col);
     }
-    AppendBox(m, {0.0f, -76.0f, 40.0f}, {276.0f, 10.0f, 12.0f}, frame_col);
-    AppendBox(m, {0.0f, -76.0f, 202.0f}, {288.0f, 12.0f, 12.0f}, frame_col);
+    AppendBox(m, {0.0f, -76.0f, 40.0f}, {268.0f, 8.0f, 10.0f}, frame_col);
+    AppendBox(m, {0.0f, -76.0f, 196.0f}, {268.0f, 9.0f, 10.0f}, frame_col);
 
-    // Three framed glazed back windscreen panels.
+    // Three framed glazed back windscreen panels tucked cleanly into mullions and rails.
     for (float gx : {-93.0f, 0.0f, 93.0f}) {
-        AppendBox(m, {gx, -76.0f, 122.0f}, {80.0f, 5.0f, 148.0f}, glass_col);
+        AppendBox(m, {gx, -76.0f, 118.0f}, {84.0f, 4.0f, 146.0f}, glass_col);
     }
 
-    // Passenger shelter cantilevered canopy with fascia, accent trim, roof ribs, and under-canopy lamp.
-    AppendBox(m, {0.0f, -14.0f, 215.0f}, {324.0f, 156.0f, 16.0f}, roof_col);
-    AppendBox(m, {0.0f, -14.0f, 226.0f}, {304.0f, 138.0f, 8.0f}, roof_cap_col);
-    AppendBox(m, {0.0f,  65.0f, 215.0f}, {324.0f, 4.0f, 6.0f}, tactile_col);
-    for (float rx : {-108.0f, 0.0f, 108.0f}) {
-        AppendBox(m, {rx, -14.0f, 231.0f}, {10.0f, 136.0f, 5.0f}, frame_col);
+    // 3. Arched 3-segment cantilevered transit shelter canopy (all vertices over Y >= 40 stay Z >= 202
+    //    to preserve the unobstructed boarding corridor Z <= 200).
+    //    Arch profile along Y: rear (-96, Z 202..212) -> rear-mid (-42, Z 220..230) -> crown (16, Z 224..234) -> front (74, Z 214..224).
+    AppendSlopedSlabX(m, -166.0f, 166.0f, -96.0f, 202.0f, 212.0f, -42.0f, 220.0f, 230.0f, roof_col);
+    AppendSlopedSlabX(m, -166.0f, 166.0f, -42.0f, 220.0f, 230.0f,  16.0f, 224.0f, 234.0f, roof_cap_col);
+    AppendSlopedSlabX(m, -166.0f, 166.0f,  16.0f, 224.0f, 234.0f,  74.0f, 214.0f, 224.0f, roof_col);
+    // Front fascia trim (non-coplanar X = +-167) + rear rainwater gutter
+    AppendBox(m, {0.0f,  76.0f, 219.0f}, {334.0f, 4.0f, 9.0f}, tactile_col);
+    AppendBox(m, {0.0f, -98.0f, 206.0f}, {334.0f, 6.0f, 8.0f}, frame_col);
+    // 4 steel arch roof ribs / cantilever brackets connecting posts & mullions up into the arched canopy
+    for (float rx : {-140.0f, -46.0f, 46.0f, 140.0f}) {
+        AppendSlopedSlabX(m, rx - 4.5f, rx + 4.5f, -82.0f, 202.0f, 208.0f, -42.0f, 214.0f, 222.0f, frame_col);
+        AppendSlopedSlabX(m, rx - 4.5f, rx + 4.5f, -42.0f, 214.0f, 222.0f,  16.0f, 218.0f, 226.0f, frame_col);
+        AppendSlopedSlabX(m, rx - 4.5f, rx + 4.5f,  16.0f, 218.0f, 226.0f,  66.0f, 210.0f, 216.0f, frame_col);
     }
-    AppendBox(m, {0.0f, -14.0f, 205.0f}, {176.0f, 16.0f, 5.0f}, lamp_col);
+    // Under-canopy warm LED light bar & suspended digital next-bus arrival display (Z in [203, 216])
+    AppendBox(m, {0.0f, -12.0f, 220.0f}, {176.0f, 14.0f, 5.0f}, lamp_col);
+    AppendBox(m, {0.0f,  48.0f, 210.0f}, {124.0f, 10.0f, 14.0f}, frame_col);
+    AppendBox(m, {0.0f,  53.5f, 210.0f}, {114.0f,  2.0f, 10.0f}, dark_screen);
+    AppendBox(m, {-14.0f, 54.8f, 212.5f}, {72.0f,  1.6f,  2.5f}, led_amber);
+    AppendBox(m, {-24.0f, 54.8f, 207.5f}, {52.0f,  1.6f,  2.5f}, led_amber);
 
-    // Slatted wooden passenger bench with legs, backrest, and armrests.
-    for (float lx : {-84.0f, -16.0f, 52.0f}) {
-        AppendBox(m, {lx, -44.0f, 39.0f}, {8.0f, 34.0f, 30.0f}, frame_col);
+    // 4. Slatted wooden passenger bench with grounded legs, reclined backrest uprights, and armrests
+    //    (X in [-98, 54], staying 10 cm clear of the route map kiosk frame at X >= 64).
+    for (float lx : {-86.0f, -22.0f, 42.0f}) {
+        AppendBox(m, {lx, -44.0f, 39.0f}, {8.0f, 32.0f, 30.0f}, frame_col);
+        // Contoured reclined backrest support struts from seat frame up to top backrest slat
+        AppendIndustryStrut(m, {lx, -56.0f, 52.0f}, {lx, -64.0f, 97.0f}, 3.5f, frame_col);
     }
     for (float by : {-54.0f, -42.0f, -30.0f}) {
-        AppendBox(m, {-16.0f, by, 56.0f}, {168.0f, 9.0f, 6.0f}, wood_col);
+        AppendBox(m, {-22.0f, by, 56.0f}, {152.0f, 9.0f, 5.5f}, wood_col);
     }
-    AppendBox(m, {-16.0f, -62.0f, 80.0f}, {168.0f, 6.0f, 10.0f}, wood_col);
-    AppendBox(m, {-16.0f, -62.0f, 94.0f}, {168.0f, 6.0f, 10.0f}, wood_col);
-    AppendBox(m, {-98.0f, -44.0f, 70.0f}, {6.0f, 32.0f, 22.0f}, frame_col);
-    AppendBox(m, { 66.0f, -44.0f, 70.0f}, {6.0f, 32.0f, 22.0f}, frame_col);
+    AppendBox(m, {-22.0f, -60.5f, 79.0f}, {152.0f, 5.5f, 9.5f}, wood_col);
+    AppendBox(m, {-22.0f, -63.0f, 93.0f}, {152.0f, 5.5f, 9.5f}, wood_col);
+    for (float ax : {-96.0f, 52.0f}) {
+        AppendBox(m, {ax, -44.0f, 67.0f}, {5.0f, 30.0f, 22.0f}, frame_col);
+        AppendBox(m, {ax, -44.0f, 79.0f}, {6.5f, 32.0f, 4.0f}, steel_trim);
+    }
 
-    // Timetable / route map display case mounted inside the right back bay.
-    AppendBox(m, {93.0f, -68.0f, 132.0f}, {56.0f, 10.0f, 76.0f}, frame_col);
-    AppendBox(m, {93.0f, -63.0f, 132.0f}, {46.0f, 4.0f, 64.0f}, board_col);
-    AppendBox(m, {93.0f, -60.5f, 154.0f}, {42.0f, 2.0f, 10.0f}, roof_col);
-    AppendBox(m, {93.0f, -60.5f, 132.0f}, {38.0f, 2.0f, 5.0f}, frame_col);
-    AppendBox(m, {93.0f, -60.5f, 118.0f}, {32.0f, 2.0f, 5.0f}, frame_col);
+    // 5. Standoff-mounted backlit route map / timetable kiosk inside the right back bay (zero air gap).
+    AppendBox(m, {93.0f, -72.0f, 154.0f}, {44.0f, 8.0f, 6.0f}, frame_col);
+    AppendBox(m, {93.0f, -72.0f, 110.0f}, {44.0f, 8.0f, 6.0f}, frame_col);
+    AppendBox(m, {93.0f, -66.0f, 132.0f}, {58.0f, 8.0f, 78.0f}, frame_col);
+    AppendBox(m, {93.0f, -61.5f, 132.0f}, {48.0f, 3.0f, 66.0f}, board_col);
+    AppendBox(m, {93.0f, -59.5f, 154.0f}, {44.0f, 2.0f, 10.0f}, roof_col);
+    AppendBox(m, {93.0f, -59.5f, 134.0f}, {38.0f, 2.0f, 5.0f}, frame_col);
+    AppendBox(m, {93.0f, -59.5f, 120.0f}, {34.0f, 2.0f, 5.0f}, tactile_col);
+    AppendBox(m, {93.0f, -59.5f, 108.0f}, {30.0f, 2.0f, 4.0f}, frame_col);
 
-    // Roadside passenger waste bin outside the left shelter end.
-    AppendCylinderZ(m, {-172.0f, -28.0f, 24.0f}, 16.0f, 18.0f, 66.0f, 8, frame_col);
-    AppendCylinderZ(m, {-172.0f, -28.0f, 90.0f}, 19.0f, 15.0f, 10.0f, 8, roof_col);
+    // 6. Roadside passenger waste bin (left end) + reflective-collared curb safety bollards
+    //    (placed at X = -168 and X = +148, strictly outside [-130, 130] boarding corridor).
+    AppendCylinderZ(m, {-172.0f, -28.0f, 24.0f}, 15.0f, 17.0f, 66.0f, 8, frame_col);
+    AppendCylinderZ(m, {-172.0f, -28.0f, 90.0f}, 18.0f, 14.0f, 10.0f, 8, roof_col);
+    for (float bx : {-168.0f, 148.0f}) {
+        AppendCylinderZ(m, {bx, 72.0f, 24.0f}, 6.0f, 5.5f, 74.0f, 6, frame_col);
+        AppendCylinderZ(m, {bx, 72.0f, 80.0f}, 6.3f, 6.3f, 10.0f, 6, tactile_col);
+    }
 
-    // Tall transit bus stop sign totem / flag at +X, +Y boarding corner.
-    AppendCylinderZ(m, {178.0f, 64.0f, 24.0f}, 15.0f, 12.0f, 14.0f, 8, frame_col);
-    AppendCylinderZ(m, {178.0f, 64.0f, 38.0f}, 9.0f, 8.0f, 244.0f, 8, frame_col);
-    AppendBox(m, {178.0f, 64.0f, 256.0f}, {16.0f, 60.0f, 60.0f}, roof_col);
-    AppendBox(m, {178.0f, 64.0f, 256.0f}, {19.0f, 44.0f, 22.0f}, tactile_col);
-    AppendBox(m, {178.0f, 64.0f, 206.0f}, {14.0f, 42.0f, 30.0f}, board_col);
+    // 7. Tall transit bus stop sign totem / flag at +X, +Y boarding corner (slim pole stays strictly inside sign box).
+    AppendCylinderZ(m, {178.0f, 64.0f, 24.0f}, 13.0f, 10.0f, 14.0f, 8, frame_col);
+    AppendCylinderZ(m, {178.0f, 64.0f, 38.0f}, 6.0f, 5.5f, 246.0f, 8, steel_trim);
+    // Double-sided transit flag box with yellow header bar & stylized bus-front pictogram
+    AppendBox(m, {178.0f, 64.0f, 258.0f}, {16.0f, 58.0f, 58.0f}, roof_col);
+    AppendBox(m, {178.0f, 64.0f, 277.0f}, {18.0f, 50.0f, 12.0f}, tactile_col);
+    AppendBox(m, {178.0f, 64.0f, 252.0f}, {18.0f, 30.0f, 28.0f}, board_col);
+    AppendBox(m, {178.0f, 64.0f, 257.0f}, {19.5f, 22.0f, 11.0f}, frame_col);
+    // Lower timetable case mounted around slim pole (thickness 16 cm > 12 cm pole diameter)
+    AppendBox(m, {178.0f, 64.0f, 198.0f}, {16.0f, 40.0f, 34.0f}, frame_col);
+    AppendBox(m, {178.0f, 64.0f, 198.0f}, {18.0f, 32.0f, 26.0f}, board_col);
 
     return m;
 }
@@ -5792,6 +5862,7 @@ MeshData ProceduralModels::BuildTruckStopMesh(MeshData* ground) {
     const Vec3f bay_wear_col{0.52f, 0.52f, 0.50f};
     const Vec3f hazard_col{0.92f, 0.74f, 0.16f};
     const Vec3f dock_col{0.54f, 0.52f, 0.48f};
+    const Vec3f plinth_col{0.44f, 0.43f, 0.41f};
     const Vec3f rubber_col{0.14f, 0.15f, 0.17f};
     const Vec3f wall_col{0.78f, 0.62f, 0.34f};
     const Vec3f wall_trim_col{0.62f, 0.48f, 0.26f};
@@ -5805,90 +5876,151 @@ MeshData ProceduralModels::BuildTruckStopMesh(MeshData* ground) {
     const Vec3f drum_rust{0.72f, 0.34f, 0.18f};
     const Vec3f lamp_col{0.96f, 0.92f, 0.74f};
 
-    // Concrete loading apron (exact baseline footprint 560x440, Z in [0, 28]) + bay markings.
+    // 1. Concrete loading apron (exact baseline footprint 560x440, Z in [0, 28]) + bay lines,
+    //    tire-wear pads, and flush wheel-guide rails (strictly Z <= 28 so Z >= 29 lane stays clear).
     AppendBox(surface, {0.0f, 0.0f, 13.0f}, {560.0f, 440.0f, 26.0f}, pad_col);
-    for (float bx : {-186.0f, 0.0f, 186.0f}) {
+    for (float bx : {-208.0f, -40.0f, 128.0f}) {
         AppendBox(surface, {bx, 92.0f, 27.0f}, {10.0f, 212.0f, 2.0f}, hazard_col);
     }
     AppendBox(surface, {0.0f, 206.0f, 27.0f}, {520.0f, 10.0f, 2.0f}, hazard_col);
-    AppendBox(surface, {-93.0f, 92.0f, 26.6f}, {132.0f, 176.0f, 1.2f}, bay_wear_col);
-    AppendBox(surface, { 93.0f, 92.0f, 26.6f}, {132.0f, 176.0f, 1.2f}, bay_wear_col);
+    AppendBox(surface, {-124.0f, 92.0f, 26.6f}, {132.0f, 176.0f, 1.2f}, bay_wear_col);
+    AppendBox(surface, {  44.0f, 92.0f, 26.6f}, {132.0f, 176.0f, 1.2f}, bay_wear_col);
+    // Flush steel wheel-guide bars along bay edges (Z in [26, 28])
+    for (float gx : {-192.0f, -56.0f, 112.0f}) {
+        AppendBox(surface, {gx, 46.0f, 27.0f}, {6.0f, 118.0f, 2.0f}, steel_col);
+    }
 
-    // Raised concrete freight loading dock on -Y side (leaves Y >= -20 completely clear for trucks).
+    // 2. Raised concrete freight loading dock on -Y side (Y in [-210, -30], Z in [28, 118];
+    //    all dock hardware stays Y <= -20.5 so Y >= -19 truck lane stays completely clear).
     AppendBox(m, {0.0f, -120.0f, 73.0f}, {504.0f, 180.0f, 90.0f}, dock_col);
-    // Yellow safety coping along front dock lip.
-    AppendBox(m, {0.0f, -31.0f, 113.0f}, {506.0f, 10.0f, 10.0f}, hazard_col);
-    // Heavy black rubber dock bumpers (stay <= Y = -21 so Y >= -20 stays clear).
-    for (float bx : {-176.0f, -54.0f, 54.0f, 176.0f}) {
-        AppendBox(m, {bx, -25.5f, 88.0f}, {22.0f, 9.0f, 44.0f}, rubber_col);
+    // Yellow safety coping raised slightly above dock top (Z in [109, 119.2], zero Z-fighting)
+    AppendBox(m, {0.0f, -31.0f, 114.1f}, {506.0f, 9.0f, 10.2f}, hazard_col);
+    // Aligned Bay 1 (X = -124) and Bay 2 (X = +44): heavy rubber dock bumpers & steel dock levelers
+    for (float bx : {-184.0f, -64.0f, -16.0f, 104.0f}) {
+        AppendBox(m, {bx, -25.5f, 86.0f}, {20.0f, 9.0f, 44.0f}, rubber_col);
     }
-    // Steel dock leveler plates flush on the loading bays.
-    AppendBox(m, {-115.0f, -44.0f, 119.5f}, {84.0f, 28.0f, 3.0f}, steel_col);
-    AppendBox(m, { 115.0f, -44.0f, 119.5f}, {84.0f, 28.0f, 3.0f}, steel_col);
+    AppendBox(m, {-124.0f, -45.0f, 119.5f}, {86.0f, 28.0f, 3.0f}, steel_col);
+    AppendBox(m, {  44.0f, -45.0f, 119.5f}, {86.0f, 28.0f, 3.0f}, steel_col);
+    // Dock-corner safety bollards at Y = -25 (r = 4.5 -> Y <= -20.5 < -19)
+    for (float bx : {-244.0f, 244.0f}) {
+        AppendCylinderZ(m, {bx, -25.0f, 28.0f}, 4.5f, 4.5f, 78.0f, 6, hazard_col);
+    }
 
-    // Side steel access stairs at +X end of the dock (within X <= 278, Y in [-106, -46]).
-    for (int step = 0; step < 4; ++step) {
-        const float sz = 38.0f + static_cast<float>(step) * 22.0f;
-        const float sy = -48.0f - static_cast<float>(step) * 16.0f;
-        AppendBox(m, {265.0f, sy, sz}, {24.0f, 16.0f, 14.0f}, steel_col);
+    // 3. Connected steel access stairs at +X end of the dock (X in [253, 277], Y in [-106, -38])
+    //    with sloped stringers, 5 solid treads, top landing, handrail posts, and sloped handrail.
+    for (float sx : {254.0f, 274.0f}) {
+        AppendIndustryStrut(m, {sx, -38.0f, 30.0f}, {sx, -104.0f, 116.0f}, 3.5f, steel_col);
     }
-    AppendBox(m, {275.0f, -76.0f, 106.0f}, {4.0f, 64.0f, 6.0f}, hazard_col);
+    for (int step = 0; step < 5; ++step) {
+        const float sz = 36.0f + static_cast<float>(step) * 18.0f;
+        const float sy = -42.0f - static_cast<float>(step) * 14.0f;
+        AppendBox(m, {264.0f, sy, sz}, {22.0f, 16.0f, 6.0f}, steel_col);
+    }
+    AppendBox(m, {264.0f, -110.0f, 115.0f}, {24.0f, 22.0f, 6.0f}, steel_col);
+    AppendBox(m, {275.0f, -40.0f, 56.0f}, {4.0f, 4.0f, 54.0f}, steel_col);
+    AppendBox(m, {275.0f, -106.0f, 134.0f}, {4.0f, 4.0f, 48.0f}, steel_col);
+    AppendIndustryStrut(m, {275.0f, -40.0f, 82.0f}, {275.0f, -106.0f, 157.0f}, 2.8f, hazard_col);
 
-    // Freight shed / dispatch office at rear of the dock (Y in [-208, -112], Z in [118, 276]).
-    AppendBox(m, {0.0f, -160.0f, 197.0f}, {492.0f, 96.0f, 158.0f}, wall_col);
-    // Exterior structural pilasters.
-    for (float px : {-242.0f, -22.0f, 22.0f, 242.0f}) {
-        AppendBox(m, {px, -110.0f, 197.0f}, {16.0f, 8.0f, 158.0f}, wall_trim_col);
+    // 4. Freight warehouse & dispatch office at rear of the dock (Y in [-208, -112], Z in [118, 294]
+    //    rising cleanly into the mono-pitch canopy underside with zero air gap).
+    AppendBox(m, {0.0f, -160.0f, 206.0f}, {492.0f, 96.0f, 176.0f}, wall_col);
+    // Concrete dado plinth along base of warehouse walls
+    AppendBox(m, {0.0f, -160.0f, 128.0f}, {496.0f, 100.0f, 20.0f}, plinth_col);
+    // Non-coplanar structural pilasters (Z in [138, 286], proud of +Y wall)
+    for (float px : {-242.0f, -40.0f, 124.0f, 242.0f}) {
+        AppendBox(m, {px, -110.0f, 212.0f}, {14.0f, 8.0f, 148.0f}, wall_trim_col);
     }
-    // Two framed rolling-shutter freight bay doors facing +Y onto the dock.
-    for (float dx : {-130.0f, 84.0f}) {
-        AppendBox(m, {dx, -111.0f, 188.0f}, {116.0f, 8.0f, 134.0f}, steel_col);
-        AppendBox(m, {dx, -109.0f, 186.0f}, {102.0f, 6.0f, 122.0f}, shutter_col);
-        for (float rz : {150.0f, 174.0f, 198.0f, 222.0f}) {
-            AppendBox(m, {dx, -105.5f, rz}, {100.0f, 3.0f, 4.0f}, steel_col);
+    // Vertical corrugated cladding ribs on rear -Y facade (placed clear of both clerestory windows)
+    for (float rx : {-212.0f, -40.0f, 124.0f, 212.0f}) {
+        AppendBox(m, {rx, -209.5f, 214.0f}, {8.0f, 3.0f, 148.0f}, wall_trim_col);
+    }
+    for (float cx : {-124.0f, 44.0f}) {
+        AppendBox(m, {cx, -209.0f, 260.0f}, {92.0f, 4.0f, 24.0f}, steel_col);
+        AppendBox(m, {cx, -210.2f, 260.0f}, {82.0f, 2.5f, 16.0f}, glass_col);
+    }
+
+    // Two aligned rolling-shutter freight bay doors (X = -124 and X = +44) seated flush on Z = 118
+    // with black rubber dock shelter seals (side pads stop at Z = 247 under top pad) and hazard headers.
+    for (float dx : {-124.0f, 44.0f}) {
+        // Rubber dock shelter cushions (left/right side pads + top header pad, zero corner overlap)
+        AppendBox(m, {dx - 58.0f, -108.0f, 182.5f}, {10.0f, 12.0f, 129.0f}, rubber_col);
+        AppendBox(m, {dx + 58.0f, -108.0f, 182.5f}, {10.0f, 12.0f, 129.0f}, rubber_col);
+        AppendBox(m, {dx, -108.0f, 252.0f}, {126.0f, 12.0f, 10.0f}, rubber_col);
+        // Steel rolling shutter recessed cleanly inside shelter cushions
+        AppendBox(m, {dx, -110.0f, 182.0f}, {104.0f, 6.0f, 128.0f}, shutter_col);
+        for (float rz : {150.0f, 182.0f, 214.0f}) {
+            AppendBox(m, {dx, -106.5f, rz}, {100.0f, 2.5f, 4.0f}, steel_col);
         }
-        AppendBox(m, {dx, -106.0f, 252.0f}, {116.0f, 6.0f, 8.0f}, hazard_col);
+        // Non-coplanar hazard stripe header above dock shelter
+        AppendBox(m, {dx, -107.0f, 261.0f}, {122.0f, 6.0f, 7.0f}, hazard_col);
     }
-    // Dispatch clerk office window on right end of freight shed.
-    AppendBox(m, {196.0f, -111.0f, 200.0f}, {58.0f, 8.0f, 54.0f}, steel_col);
-    AppendBox(m, {196.0f, -108.5f, 200.0f}, {46.0f, 5.0f, 42.0f}, glass_col);
-    AppendBox(m, {196.0f, -105.5f, 200.0f}, {4.0f, 4.0f, 44.0f}, steel_col);
 
-    // Cantilevered industrial loading canopy (columns anchored on dock; zero columns in truck lane!).
+    // Dispatch clerk office on right end of freight shed (X in [132, 236]): personnel door + clerk window
+    AppendBox(m, {154.0f, -110.5f, 168.0f}, {36.0f, 6.0f, 100.0f}, steel_col);
+    AppendBox(m, {154.0f, -108.0f, 196.0f}, {22.0f, 3.0f, 28.0f}, glass_col);
+    AppendBox(m, {206.0f, -110.5f, 196.0f}, {52.0f, 6.0f, 52.0f}, steel_col);
+    AppendBox(m, {206.0f, -108.0f, 196.0f}, {42.0f, 3.5f, 40.0f}, glass_col);
+    AppendBox(m, {206.0f, -106.0f, 196.0f}, {3.5f, 3.0f, 42.0f}, steel_col);
+
+    // 5. Mono-pitch cantilevered steel loading canopy (columns set cleanly behind coping at Y = -44;
+    //    all overhanging members crossing Y > -19 stay strictly Z >= 250.5 to clear 248 cm truck corridor).
     for (float cx : {-232.0f, 232.0f}) {
-        AppendBox(m, {cx, -38.0f, 197.0f}, {18.0f, 18.0f, 158.0f}, steel_col);
-        // High cantilevered roof support beams above Z=258 cm (well above 215 cm trucks).
-        AppendBox(m, {cx, 12.0f, 268.0f}, {14.0f, 108.0f, 16.0f}, steel_col);
-        AppendBox(m, {cx, -10.0f, 256.0f}, {12.0f, 56.0f, 12.0f}, steel_col);
+        AppendBox(m, {cx, -44.0f, 121.0f}, {24.0f, 24.0f, 6.0f}, plinth_col);
+        AppendBox(m, {cx, -44.0f, 200.0f}, {16.0f, 16.0f, 164.0f}, steel_col);
+        // Forward knee brace from column top out to overhanging rafter (all vertices Z >= 250.5 > 248)
+        AppendIndustryStrut(m, {cx, -38.0f, 255.0f}, {cx, 28.0f, 276.0f}, 4.5f, steel_col);
+        // Rear brace back into warehouse wall
+        AppendIndustryStrut(m, {cx, -50.0f, 252.0f}, {cx, -110.0f, 284.0f}, 4.5f, steel_col);
     }
-    // Corrugated steel canopy roof deck + raised roof ribs + safety fascia band + bay floodlights.
-    AppendBox(m, {0.0f, -74.0f, 286.0f}, {536.0f, 284.0f, 18.0f}, canopy_col);
-    for (int r = -3; r <= 3; ++r) {
-        const float rx = static_cast<float>(r) * 76.0f;
-        AppendBox(m, {rx, -74.0f, 298.0f}, {14.0f, 276.0f, 8.0f}, steel_col);
+    // 3 sloped cantilever steel rafters supporting the mono-pitch canopy
+    for (float cx : {-232.0f, -40.0f, 232.0f}) {
+        AppendSlopedSlabX(m, cx - 6.0f, cx + 6.0f, -112.0f, 280.0f, 292.0f, 68.0f, 266.0f, 278.0f, steel_col);
     }
-    AppendBox(m, {0.0f, 69.0f, 286.0f}, {536.0f, 4.0f, 8.0f}, hazard_col);
-    AppendBox(m, {-115.0f, 10.0f, 274.0f}, {92.0f, 14.0f, 6.0f}, lamp_col);
-    AppendBox(m, { 115.0f, 10.0f, 274.0f}, {92.0f, 14.0f, 6.0f}, lamp_col);
+    // Mono-pitch roof deck (rear Y = -216, Z 294..308 -> front Y = +72, Z 274..288) + standing-seam ribs
+    AppendSlopedSlabX(m, -268.0f, 268.0f, -216.0f, 294.0f, 308.0f, 72.0f, 274.0f, 288.0f, canopy_col);
+    for (float rx : {-220.0f, -110.0f, 0.0f, 110.0f, 220.0f}) {
+        AppendSlopedSlabX(m, rx - 6.0f, rx + 6.0f, -212.0f, 307.0f, 313.0f, 68.0f, 287.0f, 293.0f, steel_col);
+    }
+    // Non-coplanar safety fascia on front edge + dual under-canopy bay floodlights seated flush into roof
+    AppendBox(m, {0.0f, 73.5f, 281.0f}, {538.0f, 3.5f, 10.0f}, hazard_col);
+    AppendBox(m, {-124.0f, 16.0f, 275.5f}, {84.0f, 14.0f, 6.0f}, lamp_col);
+    AppendBox(m, {  44.0f, 16.0f, 275.5f}, {84.0f, 14.0f, 6.0f}, lamp_col);
+    // Dual industrial roof extractor vents on rear roof (max_z = 323 <= 325)
+    for (float vx : {-124.0f, 124.0f}) {
+        AppendCylinderZ(m, {vx, -168.0f, 302.0f}, 16.0f, 16.0f, 14.0f, 8, steel_col);
+        AppendCylinderZ(m, {vx, -168.0f, 316.0f}, 21.0f, 12.0f, 7.0f, 8, canopy_col);
+    }
 
-    // Freight handling props on the raised dock: pallets, battened crates, cargo drums, pallet jack.
-    // Left bay: timber pallet + large shipping crate + stacked smaller crate.
-    AppendBox(m, {-156.0f, -72.0f, 123.0f}, {82.0f, 68.0f, 10.0f}, crate_trim_col);
-    AppendBox(m, {-156.0f, -72.0f, 162.0f}, {74.0f, 62.0f, 68.0f}, crate_col);
-    AppendBox(m, {-156.0f, -72.0f, 193.0f}, {78.0f, 66.0f, 8.0f}, crate_trim_col);
-    AppendBox(m, {-162.0f, -74.0f, 214.0f}, {48.0f, 42.0f, 34.0f}, crate_col);
+    // 6. Grounded freight handling props on the raised dock (Z = 118):
+    //    Left bay: slatted timber pallet + iron-banded shipping crate + stacked crate
+    //    (X in [-214, -150], Y in [-98, -46]: clear of left column plinth X <= -220 and Bay 1 shelter Y <= -102).
+    AppendBox(m, {-182.0f, -72.0f, 122.0f}, {64.0f, 52.0f, 8.0f}, crate_trim_col);
+    AppendBox(m, {-182.0f, -72.0f, 157.0f}, {56.0f, 46.0f, 62.0f}, crate_col);
+    AppendBox(m, {-182.0f, -72.0f, 185.0f}, {60.0f, 50.0f, 7.0f}, crate_trim_col);
+    AppendBox(m, {-186.0f, -74.0f, 204.0f}, {40.0f, 36.0f, 32.0f}, crate_col);
 
-    // Center bay: trio of cylindrical steel cargo drums.
-    AppendCylinderZ(m, { 14.0f, -68.0f, 118.0f}, 17.0f, 17.0f, 58.0f, 10, drum_blue);
-    AppendCylinderZ(m, { 50.0f, -72.0f, 118.0f}, 17.0f, 17.0f, 58.0f, 10, drum_rust);
-    AppendCylinderZ(m, { 30.0f, -96.0f, 118.0f}, 17.0f, 17.0f, 58.0f, 10, drum_blue);
+    // Center bay: trio of non-overlapping cylindrical steel cargo drums (center dist >= 36.05 > 2*17.5,
+    // clear of dado plinth Y <= -110 and Bay 1/2 dock shelter cushions) with raised steel chime rim rings.
+    const std::array<std::pair<Vec2f, Vec3f>, 3> kDrums = {{
+        {{-58.0f, -58.0f}, drum_blue},
+        {{-18.0f, -58.0f}, drum_rust},
+        {{-38.0f, -88.0f}, drum_blue},
+    }};
+    for (const auto& d : kDrums) {
+        AppendCylinderZ(m, {d.first.x, d.first.y, 118.0f}, 16.5f, 16.5f, 56.0f, 8, d.second);
+        AppendCylinderZ(m, {d.first.x, d.first.y, 173.0f}, 17.5f, 17.5f, 4.0f, 8, steel_col);
+    }
 
-    // Right bay: palletized freight box + compact yellow pallet jack silhouette.
-    AppendBox(m, {158.0f, -74.0f, 123.0f}, {74.0f, 62.0f, 10.0f}, crate_trim_col);
-    AppendBox(m, {158.0f, -74.0f, 152.0f}, {66.0f, 54.0f, 48.0f}, drum_blue);
-    AppendBox(m, {-58.0f, -64.0f, 124.0f}, {38.0f, 10.0f, 8.0f}, hazard_col);
-    AppendBox(m, {-58.0f, -80.0f, 124.0f}, {38.0f, 10.0f, 8.0f}, hazard_col);
-    AppendBox(m, {-76.0f, -72.0f, 146.0f}, {10.0f, 24.0f, 48.0f}, steel_col);
+    // Right bay: palletized cargo box + grounded yellow pallet jack (wheels Z [118, 122], mast Z [122, 150]).
+    AppendBox(m, {186.0f, -72.0f, 122.0f}, {68.0f, 58.0f, 8.0f}, crate_trim_col);
+    AppendBox(m, {186.0f, -72.0f, 148.0f}, {60.0f, 50.0f, 44.0f}, drum_blue);
+    // Grounded pallet jack at X = 116..154, Y = -72
+    AppendBox(m, {136.0f, -64.0f, 122.0f}, {38.0f, 8.0f, 5.0f}, hazard_col);
+    AppendBox(m, {136.0f, -80.0f, 122.0f}, {38.0f, 8.0f, 5.0f}, hazard_col);
+    AppendBox(m, {118.0f, -72.0f, 120.0f}, {10.0f, 20.0f, 4.0f}, rubber_col);
+    AppendBox(m, {118.0f, -72.0f, 136.0f}, {10.0f, 22.0f, 28.0f}, hazard_col);
+    AppendIndustryStrut(m, {116.0f, -72.0f, 148.0f}, {104.0f, -72.0f, 178.0f}, 2.2f, steel_col);
+    AppendBox(m, {104.0f, -72.0f, 179.0f}, {5.0f, 18.0f, 4.0f}, rubber_col);
 
     return m;
 }

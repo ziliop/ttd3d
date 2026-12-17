@@ -1,6 +1,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include "presentation_3d/NativeDiagDirection.hpp"
 #include "presentation_3d/ProceduralModels.hpp"
 #include "presentation_3d/TerrainMeshBuilder.hpp"
 #include "presentation_3d/TrackMeshBuilder.hpp"
@@ -2074,14 +2075,43 @@ TEST_CASE("Road facility procedural models preserve ground split, footprints, ve
         CHECK(count_tris_overlapping_box(bus_above, {160.0f, 30.0f, 230.0f}, {198.0f, 98.0f, 290.0f}) > 0u);
 
         bool has_shelter_glazing = false;
+        bool has_arched_canopy_slope = false;
+        bool has_led_arrival_display = false;
+        bool has_bench_backrest_uprights = false;
+        size_t paving_joint_tactile_overlap = 0u;
         for (size_t i = 0; i < bus_above.positions.size(); ++i) {
             const Vec3f& p = bus_above.positions[i];
+            const Vec3f& n = bus_above.normals[i];
             const Vec3f& c = bus_above.colors[i];
             if (c.z > c.x + 0.20f && p.z > 60.0f && p.z < 190.0f) {
                 has_shelter_glazing = true;
             }
+            if (p.z > 202.0f && std::abs(n.y) > 0.10f && n.z > 0.80f) {
+                has_arched_canopy_slope = true;
+            }
+            if (p.y > 40.0f && p.z > 202.0f && p.z < 220.0f && c.x > 0.90f && c.y > 0.55f && c.z < 0.25f) {
+                has_led_arrival_display = true;
+            }
+            if (p.y < -55.0f && p.z >= 50.0f && p.z <= 100.0f && std::abs(n.y) > 0.10f && std::abs(n.z) > 0.10f) {
+                has_bench_backrest_uprights = true;
+            }
+        }
+        for (size_t i = 0; i < bus_ground.positions.size(); ++i) {
+            const Vec3f& p = bus_ground.positions[i];
+            const Vec3f& c = bus_ground.colors[i];
+            const bool is_joint_grey = (std::abs(c.x - 0.58f) < 0.03f && std::abs(c.y - 0.59f) < 0.03f);
+            if (is_joint_grey && p.z > 22.1f && p.y > 75.5f && p.y < 92.5f) {
+                ++paving_joint_tactile_overlap;
+            }
         }
         CHECK(has_shelter_glazing);
+        CHECK(has_arched_canopy_slope);
+        CHECK(has_led_arrival_display);
+        CHECK(has_bench_backrest_uprights);
+        CHECK(paving_joint_tactile_overlap == 0u);
+        // Curb-end safety bollards exist outside the [-130, 130] open boarding zone.
+        CHECK(count_tris_overlapping_box(bus_above, {-176.0f, 64.0f, 30.0f}, {-160.0f, 80.0f, 95.0f}) > 0u);
+        CHECK(count_tris_overlapping_box(bus_above, { 140.0f, 64.0f, 30.0f}, { 156.0f, 80.0f, 95.0f}) > 0u);
     }
 
     SECTION("Truck stop has valid split ground, unobstructed +Y loading lane, raised dock, canopy, and freight props") {
@@ -2124,14 +2154,114 @@ TEST_CASE("Road facility procedural models preserve ground split, footprints, ve
         CHECK(count_tris_overlapping_box(truck_above, {-240.0f, -200.0f, 40.0f}, {240.0f, -35.0f, 118.0f}) > 0u);
 
         bool has_cylindrical_cargo_drums = false;
+        bool has_sloped_canopy = false;
+        bool has_raised_dock_coping = false;
+        bool has_rear_clerestory_glazing = false;
+        bool has_roof_extractors = false;
         for (size_t i = 0; i < truck_above.positions.size(); ++i) {
             const Vec3f& p = truck_above.positions[i];
             const Vec3f& n = truck_above.normals[i];
+            const Vec3f& c = truck_above.colors[i];
             if (p.z > 120.0f && p.z < 180.0f && p.y < -40.0f && std::abs(n.x) > 0.25f && std::abs(n.y) > 0.25f) {
                 has_cylindrical_cargo_drums = true;
             }
+            if (p.z > 270.0f && n.y > 0.04f && n.z > 0.95f) {
+                has_sloped_canopy = true;
+            }
+            if (p.y > -36.0f && p.y < -25.0f && p.z > 118.5f && c.x > 0.85f && c.y > 0.68f && c.z < 0.25f) {
+                has_raised_dock_coping = true;
+            }
+            if (p.y < -208.0f && p.z > 245.0f && c.z > c.x + 0.20f) {
+                has_rear_clerestory_glazing = true;
+            }
+            if (p.z > 312.0f && p.y < -140.0f) {
+                has_roof_extractors = true;
+            }
         }
         CHECK(has_cylindrical_cargo_drums);
+        CHECK(has_sloped_canopy);
+        CHECK(has_raised_dock_coping);
+        CHECK(has_rear_clerestory_glazing);
+        CHECK(has_roof_extractors);
+        // Connected +X stair stringers, dock shelter seals, corner bollards, and grounded pallet jack wheels.
+        CHECK(count_tris_overlapping_box(truck_above, {250.0f, -104.0f, 30.0f}, {278.0f, -38.0f, 115.0f}) > 0u);
+        CHECK(count_tris_overlapping_box(truck_above, {-186.0f, -115.0f, 130.0f}, {-60.0f, -100.0f, 255.0f}) > 0u);
+        CHECK(count_tris_overlapping_box(truck_above, {-250.0f, -30.0f, 32.0f}, {-238.0f, -20.0f, 102.0f}) > 0u);
+        CHECK(count_tris_overlapping_box(truck_above, { 238.0f, -30.0f, 32.0f}, { 250.0f, -20.0f, 102.0f}) > 0u);
+        CHECK(count_tris_overlapping_box(truck_above, {112.0f, -82.0f, 118.0f}, {124.0f, -62.0f, 122.5f}) > 0u);
+    }
+
+    SECTION("Bus and truck stops preserve validity, tile bounds, ground split, and open travel lanes across all 4 native DiagDirections") {
+        auto rotate_mesh_yaw = [](const MeshData& src, float yaw_deg) {
+            constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+            const float rad = yaw_deg * kDegToRad;
+            const float c = std::cos(rad);
+            const float s = std::sin(rad);
+            MeshData dst = src;
+            for (size_t i = 0; i < dst.positions.size(); ++i) {
+                const Vec3f p = src.positions[i];
+                const Vec3f n = src.normals[i];
+                dst.positions[i] = {c * p.x - s * p.y, s * p.x + c * p.y, p.z};
+                dst.normals[i] = {c * n.x - s * n.y, s * n.x + c * n.y, n.z};
+            }
+            return dst;
+        };
+        auto rotate_box_yaw = [](const Vec3f& bmin, const Vec3f& bmax, float yaw_deg) {
+            constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+            const float rad = yaw_deg * kDegToRad;
+            const float c = std::cos(rad);
+            const float s = std::sin(rad);
+            Vec3f rmin{1e9f, 1e9f, bmin.z};
+            Vec3f rmax{-1e9f, -1e9f, bmax.z};
+            for (float x : {bmin.x, bmax.x}) {
+                for (float y : {bmin.y, bmax.y}) {
+                    const float rx = c * x - s * y;
+                    const float ry = s * x + c * y;
+                    rmin.x = std::min(rmin.x, rx);
+                    rmax.x = std::max(rmax.x, rx);
+                    rmin.y = std::min(rmin.y, ry);
+                    rmax.y = std::max(rmax.y, ry);
+                }
+            }
+            return std::pair<Vec3f, Vec3f>{rmin, rmax};
+        };
+
+        for (uint8_t dir = 0u; dir < kNativeDiagDirCount; ++dir) {
+            const float yaw = NativeDiagDirectionToUnrealYawDegrees(dir);
+
+            const MeshData r_bus_above = rotate_mesh_yaw(bus_above, yaw);
+            const MeshData r_bus_ground = rotate_mesh_yaw(bus_ground, yaw);
+            REQUIRE(CountInvalidVesselVertices(r_bus_above) == 0u);
+            REQUIRE(CountInvalidVesselVertices(r_bus_ground) == 0u);
+            const Bounds bgb = compute_bounds(r_bus_ground);
+            const Bounds bab = compute_bounds(r_bus_above);
+            CHECK(bgb.min_z == Approx(0.0f).margin(1e-2f));
+            CHECK(bgb.max_z == Approx(24.0f).margin(1e-2f));
+            CHECK(bab.min_z >= 23.0f);
+            CHECK(bgb.min_x >= -800.0f);
+            CHECK(bgb.max_x <= 800.0f);
+            CHECK(bgb.min_y >= -800.0f);
+            CHECK(bgb.max_y <= 800.0f);
+            const auto bus_corridor = rotate_box_yaw({-130.0f, 40.0f, 25.0f}, {130.0f, 110.0f, 200.0f}, yaw);
+            CHECK(count_tris_overlapping_box(r_bus_above, bus_corridor.first, bus_corridor.second) == 0u);
+
+            const MeshData r_truck_above = rotate_mesh_yaw(truck_above, yaw);
+            const MeshData r_truck_ground = rotate_mesh_yaw(truck_ground, yaw);
+            REQUIRE(CountInvalidVesselVertices(r_truck_above) == 0u);
+            REQUIRE(CountInvalidVesselVertices(r_truck_ground) == 0u);
+            const Bounds tgb = compute_bounds(r_truck_ground);
+            const Bounds tab = compute_bounds(r_truck_above);
+            CHECK(tgb.min_z == Approx(0.0f).margin(1e-2f));
+            CHECK(tgb.max_z == Approx(28.0f).margin(1e-2f));
+            CHECK(tab.min_z >= 27.0f);
+            CHECK(tgb.min_x >= -800.0f);
+            CHECK(tgb.max_x <= 800.0f);
+            CHECK(tgb.min_y >= -800.0f);
+            CHECK(tgb.max_y <= 800.0f);
+            const auto truck_lane = rotate_box_yaw({-280.0f, -19.0f, 29.0f}, {280.0f, 220.0f, 248.0f}, yaw);
+            CHECK(count_tris_overlapping_box(r_truck_above, truck_lane.first, truck_lane.second) == 0u);
+            CHECK(count_tris_overlapping_box(r_truck_ground, truck_lane.first, truck_lane.second) == 0u);
+        }
     }
 
     SECTION("Road depot, bus stop, and truck stop have distinctive silhouettes") {
