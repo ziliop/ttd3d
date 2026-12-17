@@ -71,7 +71,7 @@ def _write_report(directory, name, commit=COMMIT, protocol=170, failed=0, total=
         "passed": total - failed,
         "failed": failed,
         "total": total,
-        "results": [{"name": name, "passed": failed == 0, "status": "passed" if failed == 0 else "failed"}],
+        "results": [{"name": name, "passed": failed == 0, "status": "passed" if failed == 0 else "failed"}] * (total - failed if failed == 0 else 1),
     }), encoding="utf-8")
     return path
 
@@ -85,6 +85,8 @@ def _full_evidence(directory, commit=COMMIT, protocol=170):
         records.append({
             "name": gate,
             "status": "passed",
+            "source_commit": commit,
+            "bridge_protocol": protocol,
             "artifact": str(path),
             "sha256": rrt._sha256_file(path),
         })
@@ -112,6 +114,8 @@ def _full_evidence(directory, commit=COMMIT, protocol=170):
     records.append({
         "name": "packaged_desktop",
         "status": "passed",
+        "source_commit": commit,
+        "bridge_protocol": protocol,
         "artifact": str(package),
         "sha256": rrt._sha256_file(manifest_path),
     })
@@ -261,6 +265,34 @@ class QualificationTests(unittest.TestCase):
             result = rrt.evaluate_qualification(COMMIT, 170, evidence)
             self.assertFalse(result["promotion_allowed"])
             self.assertTrue(any("unsafe" in b for b in result["promotion_blockers"]))
+
+
+    def test_omitted_wrapper_identity_and_reused_report_block(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            evidence = _full_evidence(tmp)
+            del evidence[0]["source_commit"]
+            del evidence[0]["bridge_protocol"]
+            omitted = rrt.evaluate_qualification(COMMIT, 170, evidence)
+            self.assertFalse(omitted["promotion_allowed"])
+            self.assertTrue(any("wrapper_commit_mismatch" in b for b in omitted["promotion_blockers"]))
+            evidence = _full_evidence(tmp)
+            evidence[1]["artifact"] = evidence[0]["artifact"]
+            evidence[1]["sha256"] = evidence[0]["sha256"]
+            reused = rrt.evaluate_qualification(COMMIT, 170, evidence)
+            self.assertFalse(reused["promotion_allowed"])
+            self.assertTrue(any("gate_mismatch" in b for b in reused["promotion_blockers"]))
+
+    def test_skipped_count_and_empty_unreal_item_block(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            skipped = pathlib.Path(tmp) / "skipped.json"
+            skipped.write_text(json.dumps({"name": "editor_automation", "passed": 0, "failed": 0, "skipped": 100, "total": 100, "results": []}), encoding="utf-8")
+            empty = pathlib.Path(tmp) / "empty.json"
+            empty.write_text(json.dumps({"name": "editor_automation", "succeeded": 1, "failed": 0, "skipped": 0, "tests": [{}]}), encoding="utf-8")
+            for path, marker in ((skipped, "skipped"), (empty, "failed_items")):
+                evidence = [{"name": "editor_automation", "status": "passed", "source_commit": COMMIT, "bridge_protocol": 170, "artifact": str(path), "sha256": rrt._sha256_file(path)}]
+                result = rrt.evaluate_qualification(COMMIT, 170, evidence)
+                self.assertFalse(result["promotion_allowed"])
+                self.assertTrue(any(marker in b for b in result["promotion_blockers"]), result["promotion_blockers"])
 
 if __name__ == "__main__":
     unittest.main()

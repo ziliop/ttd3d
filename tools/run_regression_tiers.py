@@ -179,7 +179,14 @@ def evaluate_qualification(
         if name in by_name:
             blockers.append(f"duplicate_evidence:{name}")
         by_name[name] = record
-        # Status alone never qualifies.
+        # Wrapper identity is mandatory for every gate, even when the report
+        # itself has no internal identity. Status alone never qualifies.
+        wrapper_commit = record.get("source_commit")
+        wrapper_protocol = record.get("bridge_protocol")
+        if not valid_commit(wrapper_commit) or wrapper_commit != source_commit:
+            blockers.append(f"{name}:wrapper_commit_mismatch")
+        if type(wrapper_protocol) is not int or wrapper_protocol != protocol:
+            blockers.append(f"{name}:wrapper_protocol_mismatch")
         if record.get("status") != PASSING_STATUS:
             blockers.append(f"{name}:{record.get('status') or 'missing_status'}")
             continue
@@ -235,21 +242,22 @@ def evaluate_qualification(
 def _adapt_gate_report(name: str, report: dict, source_commit: str, protocol: int) -> list[str]:
     """Accept only known report formats with a nonempty successful run.
 
-    A claimed boolean is not evidence. Contradictory counts, skipped items,
-    zero tests, failed items and unsupported formats fail closed.
+    Wrapper identity is checked separately and is always mandatory. A report
+    with no internal identity is allowed only when the wrapper is bound.
+    Gate kind must match the requested gate so one report cannot qualify all.
     """
     blockers: list[str] = []
-    # Independent candidate binding on the report, when present.
+    report_gate = report.get("name") or report.get("gate")
+    if report_gate != name:
+        blockers.append(f"{name}:gate_mismatch")
     if "source_commit" in report and report.get("source_commit") != source_commit:
         blockers.append(f"{name}:source_commit_mismatch")
     if "bridge_protocol" in report:
         if type(report.get("bridge_protocol")) is not int or report.get("bridge_protocol") != protocol:
             blockers.append(f"{name}:protocol_mismatch")
 
-    # Unreal automation index.json: numeric counts, not a boolean.
-    if "succeeded" in report or "tests" in report and "state" in str(report.get("tests")):
+    if "succeeded" in report or ("tests" in report and isinstance(report.get("tests"), list)):
         return blockers + _adapt_unreal_index(name, report)
-    # Runner / ctest style: integer passed/failed/total.
     if "failed" in report and "total" in report:
         return blockers + _adapt_count_report(name, report)
     blockers.append(f"{name}:unsupported_report_format")
@@ -260,26 +268,31 @@ def _adapt_count_report(name: str, report: dict) -> list[str]:
     failed = report.get("failed")
     total = report.get("total")
     passed = report.get("passed")
-    if type(failed) is not int or type(total) is not int:
+    skipped = report.get("skipped", report.get("notRun", 0))
+    errored = report.get("errored", 0)
+    if type(passed) is not int or type(failed) is not int or type(total) is not int:
         return [f"{name}:unsupported_report_format"]
-    if total <= 0:
-        return [f"{name}:zero_tests"]
-    if failed != 0:
+    if type(skipped) is not int or type(errored) is not int:
+        return [f"{name}:unsupported_report_format"]
+    if failed != 0 or errored != 0:
         return [f"{name}:failed_items"]
-    if type(passed) is int and passed + failed != total:
+    if skipped != 0:
+        return [f"{name}:skipped"]
+    if total <= 0 or passed <= 0:
+        return [f"{name}:zero_tests"]
+    if passed + failed + skipped + errored != total:
         return [f"{name}:contradictory_counts"]
-    if type(passed) is bool:
-        return [f"{name}:claimed_boolean"]
     results = report.get("results")
-    if isinstance(results, list):
-        if not results:
-            return [f"{name}:zero_tests"]
-        for item in results:
-            if not isinstance(item, dict):
-                return [f"{name}:failed_items"]
-            status = str(item.get("status", "")).lower()
-            if item.get("passed") is False or status in ("failed", "skipped", "error", "timed_out"):
-                return [f"{name}:failed_items" if status != "skipped" else f"{name}:skipped"]
+    if not isinstance(results, list) or not results or len(results) != passed:
+        return [f"{name}:contradictory_counts"]
+    for item in results:
+        if not isinstance(item, dict):
+            return [f"{name}:failed_items"]
+        status = str(item.get("status", "")).lower()
+        if item.get("passed") is not True or status != "passed":
+            return [f"{name}:failed_items" if status != "skipped" else f"{name}:skipped"]
+        if item.get("name") != name and item.get("gate") != name:
+            return [f"{name}:gate_mismatch"]
     return []
 
 
@@ -287,24 +300,25 @@ def _adapt_unreal_index(name: str, report: dict) -> list[str]:
     succeeded = report.get("succeeded")
     failed = report.get("failed")
     skipped = report.get("skipped", report.get("notRun", 0))
-    if type(succeeded) is not int or type(failed) is not int:
+    if type(succeeded) is not int or type(failed) is not int or type(skipped) is not int:
         return [f"{name}:unsupported_report_format"]
     if succeeded <= 0:
         return [f"{name}:zero_tests"]
     if failed != 0:
         return [f"{name}:failed_items"]
-    if type(skipped) is int and skipped != 0:
+    if skipped != 0:
         return [f"{name}:skipped"]
     tests = report.get("tests")
-    if isinstance(tests, list):
-        if not tests:
-            return [f"{name}:zero_tests"]
-        for item in tests:
-            if not isinstance(item, dict):
-                return [f"{name}:failed_items"]
-            state = str(item.get("state", item.get("result", ""))).lower()
-            if state and state not in ("success", "passed"):
-                return [f"{name}:failed_items"]
+    if not isinstance(tests, list) or len(tests) != succeeded:
+        return [f"{name}:contradictory_counts"]
+    for item in tests:
+        if not isinstance(item, dict) or not item:
+            return [f"{name}:failed_items"]
+        state = item.get("state", item.get("result"))
+        if not isinstance(state, str) or state.lower() not in ("success", "passed"):
+            return [f"{name}:failed_items"]
+        if item.get("test") != name and item.get("name") != name:
+            return [f"{name}:gate_mismatch"]
     return []
 
 
