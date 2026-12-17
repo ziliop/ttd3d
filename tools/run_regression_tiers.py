@@ -239,6 +239,16 @@ def evaluate_qualification(
     }
 
 
+RUNNER_GATES = {
+    "verify_openttd_integration_patch",
+    "test_verify_windows_package",
+    "grok_dispatch_node_tests",
+    "portable_ctest_suite",
+    "bridge_smoke_dedicated",
+    "bridge_smoke_singleplayer",
+}
+
+
 def _adapt_gate_report(name: str, report: dict, source_commit: str, protocol: int, report_format) -> list[str]:
     """Select an adapter from the wrapper report_format.
 
@@ -252,11 +262,15 @@ def _adapt_gate_report(name: str, report: dict, source_commit: str, protocol: in
     if "bridge_protocol" in report:
         if type(report.get("bridge_protocol")) is not int or report.get("bridge_protocol") != protocol:
             blockers.append(f"{name}:protocol_mismatch")
+    if name == "visual_comparison":
+        return blockers + [f"{name}:unsupported_report_format"]
     if report_format == "unreal_index":
         if name != "editor_automation":
             return blockers + [f"{name}:format_not_permitted"]
         return blockers + _adapt_unreal_index(name, report)
     if report_format == "runner_checks":
+        if name not in RUNNER_GATES:
+            return blockers + [f"{name}:format_not_permitted"]
         return blockers + _adapt_runner_checks(name, report)
     blockers.append(f"{name}:unsupported_report_format")
     return blockers
@@ -269,6 +283,11 @@ def _adapt_runner_checks(name: str, report: dict) -> list[str]:
     passed = report.get("passed")
     if type(passed) is not int or type(failed) is not int or type(total) is not int:
         return [f"{name}:unsupported_report_format"]
+    for key in ("skipped", "notRun", "not_run"):
+        if key in report and type(report[key]) is not int:
+            return [f"{name}:unsupported_report_format"]
+        if type(report.get(key)) is int and report[key] != 0:
+            return [f"{name}:skipped"]
     if failed != 0:
         return [f"{name}:failed_items"]
     if total <= 0 or passed <= 0:
@@ -278,13 +297,19 @@ def _adapt_runner_checks(name: str, report: dict) -> list[str]:
     results = report.get("results")
     if not isinstance(results, list) or len(results) != total:
         return [f"{name}:contradictory_counts"]
+    found = False
     for item in results:
         if not isinstance(item, dict):
             return [f"{name}:failed_items"]
+        status = str(item.get("status", "")).lower()
+        if status in ("skipped", "not_run", "notrun"):
+            return [f"{name}:skipped"]
         if item.get("passed") is not True or item.get("returncode") != 0:
             return [f"{name}:failed_items"]
-        if not isinstance(item.get("name"), str) or not item["name"]:
-            return [f"{name}:failed_items"]
+        if item.get("name") == name:
+            found = True
+    if not found:
+        return [f"{name}:missing_requested_check"]
     return []
 
 

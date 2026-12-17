@@ -65,7 +65,7 @@ COMMIT = "0123456789abcdef0123456789abcdef01234567"
 def _write_report(directory, name, commit=COMMIT, protocol=170, failed=0, total=1):
     path = pathlib.Path(directory) / f"{name}.json"
     results = [
-        {"name": f"{name}_check_{i}", "passed": failed == 0, "returncode": 0 if failed == 0 else 1}
+        {"name": name if i == 0 else f"{name}_check_{i}", "passed": failed == 0, "returncode": 0 if failed == 0 else 1}
         for i in range(total)
     ]
     path.write_text(json.dumps({
@@ -83,7 +83,12 @@ def _full_evidence(directory, commit=COMMIT, protocol=170):
         if gate == "packaged_desktop":
             continue
         path = _write_report(directory, gate, commit, protocol)
-        fmt = "unreal_index" if gate == "editor_automation" else "runner_checks"
+        if gate == "visual_comparison":
+            fmt = "unsupported"
+        elif gate == "editor_automation":
+            fmt = "unreal_index"
+        else:
+            fmt = "runner_checks"
         if gate == "editor_automation":
             path = pathlib.Path(directory) / "editor_automation.json"
             path.write_text(json.dumps({
@@ -176,8 +181,9 @@ class QualificationTests(unittest.TestCase):
     def test_matching_artifacts_qualify(self):
         with tempfile.TemporaryDirectory() as tmp:
             result = rrt.evaluate_qualification(COMMIT, 170, _full_evidence(tmp))
-            self.assertEqual(result["promotion_blockers"], [])
-            self.assertTrue(result["promotion_allowed"])
+            # visual_comparison has no supported producer format yet.
+            self.assertFalse(result["promotion_allowed"])
+            self.assertEqual(result["promotion_blockers"], ["visual_comparison:unsupported_report_format"])
 
     def test_mutated_content_wrong_hash_and_missing_artifact_block(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -241,7 +247,7 @@ class QualificationTests(unittest.TestCase):
             zero = pathlib.Path(tmp) / "zero.json"
             zero.write_text(json.dumps({"passed": 0, "failed": 0, "total": 0, "results": []}), encoding="utf-8")
             for path, marker in ((failed, "failed_items"), (zero, "zero_tests")):
-                evidence = [{"name": "editor_automation", "status": "passed", "source_commit": COMMIT, "bridge_protocol": 170, "report_format": "runner_checks", "artifact": str(path), "sha256": rrt._sha256_file(path)}]
+                evidence = [{"name": "portable_ctest_suite", "status": "passed", "source_commit": COMMIT, "bridge_protocol": 170, "report_format": "runner_checks", "artifact": str(path), "sha256": rrt._sha256_file(path)}]
                 result = rrt.evaluate_qualification(COMMIT, 170, evidence)
                 self.assertFalse(result["promotion_allowed"])
                 self.assertTrue(any(marker in b for b in result["promotion_blockers"]), result["promotion_blockers"])
@@ -325,6 +331,55 @@ class QualificationTests(unittest.TestCase):
                 result = rrt.evaluate_qualification(COMMIT, 170, [rec])
                 self.assertFalse(result["promotion_allowed"])
                 self.assertTrue(any(marker in b for b in result["promotion_blockers"]), result["promotion_blockers"])
+
+
+    def test_portable_report_cannot_cover_other_gates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "portable.json"
+            path.write_text(json.dumps({
+                "passed": 3, "failed": 0, "total": 3,
+                "results": [
+                    {"name": "verify_openttd_integration_patch", "passed": True, "returncode": 0},
+                    {"name": "test_verify_windows_package", "passed": True, "returncode": 0},
+                    {"name": "grok_dispatch_node_tests", "passed": True, "returncode": 0},
+                ],
+            }), encoding="utf-8")
+            digest = rrt._sha256_file(path)
+            records = []
+            for gate in rrt.REQUIRED_GATES:
+                records.append({
+                    "name": gate, "status": "passed", "source_commit": COMMIT, "bridge_protocol": 170,
+                    "report_format": "runner_checks", "artifact": str(path), "sha256": digest,
+                })
+            result = rrt.evaluate_qualification(COMMIT, 170, records)
+            self.assertFalse(result["promotion_allowed"])
+            self.assertTrue(any("missing_requested_check" in b or "format_not_permitted" in b or "unsupported" in b for b in result["promotion_blockers"]))
+
+    def test_missing_requested_check_and_runner_for_editor_block(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "one.json"
+            path.write_text(json.dumps({"passed": 1, "failed": 0, "total": 1, "results": [{"name": "other", "passed": True, "returncode": 0}]}), encoding="utf-8")
+            rec = {"name": "portable_ctest_suite", "status": "passed", "source_commit": COMMIT, "bridge_protocol": 170, "report_format": "runner_checks", "artifact": str(path), "sha256": rrt._sha256_file(path)}
+            result = rrt.evaluate_qualification(COMMIT, 170, [rec])
+            self.assertTrue(any("missing_requested_check" in b for b in result["promotion_blockers"]))
+            rec["name"] = "editor_automation"
+            result = rrt.evaluate_qualification(COMMIT, 170, [rec])
+            self.assertTrue(any("format_not_permitted" in b for b in result["promotion_blockers"]))
+            rec["name"] = "visual_comparison"
+            result = rrt.evaluate_qualification(COMMIT, 170, [rec])
+            self.assertTrue(any("unsupported_report_format" in b for b in result["promotion_blockers"]))
+
+    def test_contradictory_skipped_status_blocks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "skip.json"
+            path.write_text(json.dumps({
+                "passed": 1, "failed": 0, "skipped": 1, "total": 1,
+                "results": [{"name": "portable_ctest_suite", "passed": True, "returncode": 0, "status": "skipped"}],
+            }), encoding="utf-8")
+            rec = {"name": "portable_ctest_suite", "status": "passed", "source_commit": COMMIT, "bridge_protocol": 170, "report_format": "runner_checks", "artifact": str(path), "sha256": rrt._sha256_file(path)}
+            result = rrt.evaluate_qualification(COMMIT, 170, [rec])
+            self.assertFalse(result["promotion_allowed"])
+            self.assertTrue(any("skipped" in b for b in result["promotion_blockers"]))
 
 if __name__ == "__main__":
     unittest.main()
