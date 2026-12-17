@@ -362,7 +362,7 @@ public:
 	bool RequestQueryRailConversionCost(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 RailType, bool bDiagonal);
 	bool RequestQueryRoadConversionCost(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 RoadType, bool bDiagonal);
 	bool RequestTerraform(int32 X, int32 Y, uint8 Slope, bool bRaise);
-	bool RequestLevelLand(int32 StartX, int32 StartY, int32 EndX, int32 EndY, bool bDiagonal);
+	bool RequestLevelLand(int32 StartX, int32 StartY, int32 EndX, int32 EndY, bool bDiagonal, bool bQuoteOnly);
 	bool RequestBuyLandArea(int32 StartX, int32 StartY, int32 EndX, int32 EndY, bool bDiagonal, bool bQuoteOnly = false);
 	bool RequestPlantTreeArea(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 TreeType, bool bDiagonal, bool bQuoteOnly = false);
 	bool RequestBuildWaterLine(int32 StartX, int32 StartY, int32 EndX, int32 EndY, uint8 WaterKind, bool bDiagonal, bool bQuoteOnly = false);

@@ -345,6 +345,7 @@ enum class RequestKind : uint32_t {
 	MassStartStop = 155,
 	DepotMassSell = 156,
 	BuildObjectArea = 157,
+	EstimateLevelLand = 158, // Additive query-only request; older helpers reject it.
 };
 
 enum class TownCatchmentHighlight : uint8_t {

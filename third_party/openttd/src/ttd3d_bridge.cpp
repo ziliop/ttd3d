@@ -8550,7 +8550,7 @@ void ProcessRequest() noexcept
 		} else {
 			PublishCommandResponse(request_sequence);
 		}
-	} else if (kind == Ttd3dBridge::RequestKind::LevelLand) {
+	} else if (kind == Ttd3dBridge::RequestKind::LevelLand || kind == Ttd3dBridge::RequestKind::EstimateLevelLand) {
 		const int32_t start_x = shared_state->request_x;
 		const int32_t start_y = shared_state->request_y;
 		const int32_t end_x = static_cast<int32_t>(shared_state->request_width);
@@ -8560,7 +8560,7 @@ void ProcessRequest() noexcept
 		shared_state->command_error = INVALID_STRING_ID.base();
 		shared_state->command_extra_error = INVALID_STRING_ID.base();
 		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
-		if (_networking) {
+		if (_networking && kind != Ttd3dBridge::RequestKind::EstimateLevelLand) {
 			shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
 			PublishCommandResponse(request_sequence);
 		} else if (start_x >= 0 && start_y >= 0 && end_x >= 0 && end_y >= 0 &&
@@ -8569,8 +8569,23 @@ void ProcessRequest() noexcept
 			const TileIndex start_tile = TileXY(static_cast<uint32_t>(start_x), static_cast<uint32_t>(start_y));
 			const TileIndex end_tile = TileXY(static_cast<uint32_t>(end_x), static_cast<uint32_t>(end_y));
 			const bool diagonal = shared_state->request_argument != 0;
-			const CommandCost estimate = std::get<0>(Command<Commands::LevelLand>::Do(
-				DoCommandFlag::QueryCost, end_tile, start_tile, diagonal, LevelMode::Level));
+			const CommandCost estimate = [&]() {
+				if (kind != Ttd3dBridge::RequestKind::EstimateLevelLand) return std::get<0>(Command<Commands::LevelLand>::Do(
+					DoCommandFlag::QueryCost, end_tile, start_tile, diagonal, LevelMode::Level));
+				Backup<CompanyID> company(_current_company, _local_company);
+				const CommandCost cost = std::get<0>(Command<Commands::LevelLand>::Do(
+					DoCommandFlag::QueryCost, end_tile, start_tile, diagonal, LevelMode::Level));
+				company.Restore();
+				return cost;
+			}();
+			if (kind == Ttd3dBridge::RequestKind::EstimateLevelLand) {
+				shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
+				shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
+				if (estimate.Failed()) { shared_state->command_error = estimate.GetErrorMessage().base(); shared_state->command_extra_error = estimate.GetExtraErrorMessage().base(); }
+				SetCommandErrorText(estimate);
+				PublishCommandResponse(request_sequence);
+				return;
+			}
 			PostNativeCommand(request_sequence, estimate, [&](auto callback) {
 				return Command<Commands::LevelLand>::Post(callback, end_tile, start_tile, diagonal, LevelMode::Level);
 			});

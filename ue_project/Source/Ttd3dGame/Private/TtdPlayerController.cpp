@@ -1718,7 +1718,7 @@ FString ATtdPlayerController::GetEstimatedToolCostText() const
                     Platforms, Platforms == 1 ? TEXT("") : TEXT("s"), Length);
             }
             if (ToolMode == ETtdToolMode::LevelLand)
-                return FString::Printf(TEXT("Level %d tiles | OpenTTD validates terrain and cost"), (Dx + 1) * (Dy + 1));
+                return FString::Printf(TEXT("Level %d tiles | Shift-release estimates cost without changing terrain"), (Dx + 1) * (Dy + 1));
             if (ToolMode == ETtdToolMode::BuildRoad)
                 return TEXT("Drag to build | Shift-release requests OpenTTD's quote only");
             if (ToolMode == ETtdToolMode::BridgeRail || ToolMode == ETtdToolMode::BridgeRoad)
@@ -1748,6 +1748,8 @@ FString ATtdPlayerController::GetEstimatedToolCostText() const
             return FString::Printf(TEXT("OpenTTD validates industry placement | %s"), *GetNativeIndustryLayoutLabel());
         if (ToolMode == ETtdToolMode::BuildEditorObject)
             return FString::Printf(TEXT("OpenTTD validates native object footprint and view | %s"), *GetNativeEditorObjectLabel());
+        if (ToolMode == ETtdToolMode::LevelLand)
+            return TEXT("Drag to level land | Shift-release estimates cost without changing terrain");
         if (ToolMode == ETtdToolMode::RailNS || ToolMode == ETtdToolMode::RailNE || ToolMode == ETtdToolMode::RailEW ||
             ToolMode == ETtdToolMode::RailNW || ToolMode == ETtdToolMode::RailLeft || ToolMode == ETtdToolMode::RailRight)
             return TEXT("Click to build | Shift-click requests OpenTTD's quote only");
@@ -3490,7 +3492,8 @@ void ATtdPlayerController::HandleLeftPressed()
             return;
         }
 
-        if (ToolMode == ETtdToolMode::BuildRoad || ToolMode == ETtdToolMode::BridgeRail || ToolMode == ETtdToolMode::BridgeRoad ||
+        if (ToolMode == ETtdToolMode::LevelLand || ToolMode == ETtdToolMode::BuildRoad || ToolMode == ETtdToolMode::BridgeRail || ToolMode == ETtdToolMode::BridgeRoad ||
+            ToolMode == ETtdToolMode::BuyLand || ToolMode == ETtdToolMode::BuildCanal || ToolMode == ETtdToolMode::BuildSea || ToolMode == ETtdToolMode::BuildRiver ||
             ToolMode == ETtdToolMode::ConvertRail || ToolMode == ETtdToolMode::ConvertRoad)
         {
 			bDraggingTool = true;
@@ -3881,7 +3884,7 @@ void ATtdPlayerController::HandleLeftReleased()
     else if (ToolMode == ETtdToolMode::LevelLand)
     {
         const bool bDiagonal = IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl);
-        WorldActor->LevelLandArea(DragStartTile, HoveredTile, bDiagonal);
+        WorldActor->LevelLandArea(DragStartTile, HoveredTile, bDiagonal, DragModifiers.bShift);
     }
     else if (ToolMode == ETtdToolMode::BuyLand && WorldActor->IsNativeOpenTTDViewActive())
     {

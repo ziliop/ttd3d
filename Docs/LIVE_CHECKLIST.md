@@ -4,7 +4,20 @@
 > **Authoritative contract**: `Docs/AGY_END_TO_END.md` and `#134#issuecomment-7694319403`
 > **Rule**: Source review, automated tests, IPC/simulation tests, and packaged desktop player evidence are strictly separated. **None substitutes for another.** Any IPC-only pass without mouse+keyboard packaged UI proof is explicitly marked **BLOCKED / OPEN**.
 
-## 1. Current Baseline & Durable Checkpoint
+## Codex verified recovery checkpoint — 17 December 2026
+
+Installed Shipping candidate is `b2d910c06dac8a97ea0f46e48cef0af36aa3363a`, protocol 169, at the fixed Windows runtime. Native helper SHA256 is `2C58E508684AB87D27912C5ACA05A2DC0845329FE916428AF949ADEFA431630E`. Code branch `codex/depot-terrain-ux` includes later test-only smoke fixes. The original package is preserved at `D:\Projects\ttd3d\dist\.codex-backup-8f0d322-depot-terrain`.
+
+- Editor and Shipping build/cook/stage/Pak passed. Unreal automation report records 19 succeeded, zero failed or skipped (`D:\Temp\ttd3d-depot-terrain-build\automation3\index.json`).
+- Native Level Land, Buy Land and canal/sea/river drag entry paths are enabled. Query-only Level Land request158 safely estimates without changing the old request53 semantics. Native full normal/optimized smoke, dedicated quote checks and legacy-helper non-mutation rejection passed. Hosted quote assertion passed, but a later hosted ownership assertion failed and needs diagnosis.
+- Packaged UI loaded the private saved depot-recovery game using the load browser. Its depot window displayed the missing adjacent road connection. Removing the road, leveling two terrain corners (cost539) and rebuilding both road axes cleared the warning. The recovered bus entered native loading at both tiles105,75 and105,79. Passive observations captured positive current-year profit35 through76 during a30-second sample. All construction and repair commands were ordinary Agent Desktop inputs.
+- UI F5/F9 changed generation7 to9 and restored order destinations0,1 with positive profit111 afterward. Continued simulation between observations means this is not a bit-exact financial snapshot comparison. The test is a saved-world recovery journey. A complete fresh-world construction/purchase/service journey on this exact Shipping candidate remains open, as do other mode journeys.
+- Evidence and private saves are under `D:\Temp\ttd3d-depot-terrain-live`. The preliminary disconnected fixture remains under `D:\Temp\ttd3d-ui-service-dec17`. Read-only shared-memory samples corroborate the UI and do not issue commands.
+- Dedicated real client/server wagon fixture passed normal/optimized, including purchase cost, invalid-ID retry and zero/one/two-locomotive consist identities. Commit `f33e5ff` is on `codex/wagon-network-regression`. Deterministic in-flight disconnect is untested.
+- Antigravity completed bounded vanilla bus/truck geometry work in draft PR290, `af8df13`. Its reported portable189-test pass awaits coordinator review and live visual qualification. The CLI could not attach the old GUI conversation, so the isolated assignment ran in conversation `0556c92a-a94a-4385-8721-7c5017fd490c`.
+
+The original A–I scope and remaining feature issues stay open. Historical rows below retain their original build attribution and require reconciliation before acceptance.
+## 1. Historical Baseline & Durable Checkpoint
 
 | Field | Verified Value |
 |---|---|
