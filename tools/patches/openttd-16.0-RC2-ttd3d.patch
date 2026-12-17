@@ -1744,10 +1744,10 @@ index 35fdb0533e4845689788a92a9373db5404a85c96..79c83b2b7f7f5d07fc21f3ba6449e477
  #endif /* TRAIN_CMD_H */
 diff --git a/src/ttd3d_bridge.cpp b/src/ttd3d_bridge.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..8995079cd2843ea5c4ac18c5a7127f47ae156ada
+index 0000000000000000000000000000000000000000..3a0766160f6bba70f8d0bf3c5434b610ddfa14bb
 --- /dev/null
 +++ b/src/ttd3d_bridge.cpp
-@@ -0,0 +1,8685 @@
+@@ -0,0 +1,8700 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -10300,7 +10300,7 @@ index 0000000000000000000000000000000000000000..8995079cd2843ea5c4ac18c5a7127f47
 +		} else {
 +			PublishCommandResponse(request_sequence);
 +		}
-+	} else if (kind == Ttd3dBridge::RequestKind::LevelLand) {
++	} else if (kind == Ttd3dBridge::RequestKind::LevelLand || kind == Ttd3dBridge::RequestKind::EstimateLevelLand) {
 +		const int32_t start_x = shared_state->request_x;
 +		const int32_t start_y = shared_state->request_y;
 +		const int32_t end_x = static_cast<int32_t>(shared_state->request_width);
@@ -10310,7 +10310,7 @@ index 0000000000000000000000000000000000000000..8995079cd2843ea5c4ac18c5a7127f47
 +		shared_state->command_error = INVALID_STRING_ID.base();
 +		shared_state->command_extra_error = INVALID_STRING_ID.base();
 +		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
-+		if (_networking) {
++		if (_networking && kind != Ttd3dBridge::RequestKind::EstimateLevelLand) {
 +			shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
 +			PublishCommandResponse(request_sequence);
 +		} else if (start_x >= 0 && start_y >= 0 && end_x >= 0 && end_y >= 0 &&
@@ -10319,8 +10319,23 @@ index 0000000000000000000000000000000000000000..8995079cd2843ea5c4ac18c5a7127f47
 +			const TileIndex start_tile = TileXY(static_cast<uint32_t>(start_x), static_cast<uint32_t>(start_y));
 +			const TileIndex end_tile = TileXY(static_cast<uint32_t>(end_x), static_cast<uint32_t>(end_y));
 +			const bool diagonal = shared_state->request_argument != 0;
-+			const CommandCost estimate = std::get<0>(Command<Commands::LevelLand>::Do(
-+				DoCommandFlag::QueryCost, end_tile, start_tile, diagonal, LevelMode::Level));
++			const CommandCost estimate = [&]() {
++				if (kind != Ttd3dBridge::RequestKind::EstimateLevelLand) return std::get<0>(Command<Commands::LevelLand>::Do(
++					DoCommandFlag::QueryCost, end_tile, start_tile, diagonal, LevelMode::Level));
++				Backup<CompanyID> company(_current_company, _local_company);
++				const CommandCost cost = std::get<0>(Command<Commands::LevelLand>::Do(
++					DoCommandFlag::QueryCost, end_tile, start_tile, diagonal, LevelMode::Level));
++				company.Restore();
++				return cost;
++			}();
++			if (kind == Ttd3dBridge::RequestKind::EstimateLevelLand) {
++				shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
++				shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
++				if (estimate.Failed()) { shared_state->command_error = estimate.GetErrorMessage().base(); shared_state->command_extra_error = estimate.GetExtraErrorMessage().base(); }
++				SetCommandErrorText(estimate);
++				PublishCommandResponse(request_sequence);
++				return;
++			}
 +			PostNativeCommand(request_sequence, estimate, [&](auto callback) {
 +				return Command<Commands::LevelLand>::Post(callback, end_tile, start_tile, diagonal, LevelMode::Level);
 +			});
@@ -10523,10 +10538,10 @@ index 0000000000000000000000000000000000000000..88efe28992bec3200db8b90bd6e42d94
 +#endif // TTD3D_BRIDGE_H
 diff --git a/src/ttd3d_bridge_protocol.h b/src/ttd3d_bridge_protocol.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..f471cc30cfe93499fec328a4c353407be9c481dd
+index 0000000000000000000000000000000000000000..3a9f9ba10fe79d5785d817aa291e5b9b95f89ab0
 --- /dev/null
 +++ b/src/ttd3d_bridge_protocol.h
-@@ -0,0 +1,1609 @@
+@@ -0,0 +1,1610 @@
 +/*
 + * TTD3D/OpenTTD local snapshot protocol.
 + * This header is included by both the OpenTTD process and the Unreal client.
@@ -10874,6 +10889,7 @@ index 0000000000000000000000000000000000000000..f471cc30cfe93499fec328a4c353407b
 +	MassStartStop = 155,
 +	DepotMassSell = 156,
 +	BuildObjectArea = 157,
++	EstimateLevelLand = 158, // Additive query-only request; older helpers reject it.
 +};
 +
 +enum class TownCatchmentHighlight : uint8_t {

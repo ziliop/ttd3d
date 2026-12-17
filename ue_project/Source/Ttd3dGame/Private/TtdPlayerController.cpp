@@ -1718,7 +1718,7 @@ FString ATtdPlayerController::GetEstimatedToolCostText() const
                     Platforms, Platforms == 1 ? TEXT("") : TEXT("s"), Length);
             }
             if (ToolMode == ETtdToolMode::LevelLand)
-                return FString::Printf(TEXT("Level %d tiles | OpenTTD validates terrain and cost"), (Dx + 1) * (Dy + 1));
+                return FString::Printf(TEXT("Level %d tiles | Shift-release estimates cost without changing terrain"), (Dx + 1) * (Dy + 1));
             if (ToolMode == ETtdToolMode::BuildRoad)
                 return TEXT("Drag to build | Shift-release requests OpenTTD's quote only");
             if (ToolMode == ETtdToolMode::BridgeRail || ToolMode == ETtdToolMode::BridgeRoad)
@@ -1748,6 +1748,8 @@ FString ATtdPlayerController::GetEstimatedToolCostText() const
             return FString::Printf(TEXT("OpenTTD validates industry placement | %s"), *GetNativeIndustryLayoutLabel());
         if (ToolMode == ETtdToolMode::BuildEditorObject)
             return FString::Printf(TEXT("OpenTTD validates native object footprint and view | %s"), *GetNativeEditorObjectLabel());
+        if (ToolMode == ETtdToolMode::LevelLand)
+            return TEXT("Drag to level land | Shift-release estimates cost without changing terrain");
         if (ToolMode == ETtdToolMode::RailNS || ToolMode == ETtdToolMode::RailNE || ToolMode == ETtdToolMode::RailEW ||
             ToolMode == ETtdToolMode::RailNW || ToolMode == ETtdToolMode::RailLeft || ToolMode == ETtdToolMode::RailRight)
             return TEXT("Click to build | Shift-click requests OpenTTD's quote only");
@@ -1848,7 +1850,7 @@ FString ATtdPlayerController::GetToolModeName() const
         case ETtdToolMode::Station: return TEXT("Build Station");
         case ETtdToolMode::LowerLand: return TEXT("Lower Land (Q)");
         case ETtdToolMode::RaiseLand: return TEXT("Raise Land (W)");
-        case ETtdToolMode::LevelLand: return TEXT("Level Land (Drag)");
+        case ETtdToolMode::LevelLand: return TEXT("Level Land (Drag) | Shift-release estimates cost without changing terrain");
         case ETtdToolMode::BuyLand: return TEXT("Buy Land (Drag)");
         case ETtdToolMode::BuildCanal: return TEXT("Build Canal (Drag)");
         case ETtdToolMode::BuildLock: return TEXT("Build Lock (Slope tile)");
@@ -3882,7 +3884,7 @@ void ATtdPlayerController::HandleLeftReleased()
     else if (ToolMode == ETtdToolMode::LevelLand)
     {
         const bool bDiagonal = IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl);
-        WorldActor->LevelLandArea(DragStartTile, HoveredTile, bDiagonal);
+        WorldActor->LevelLandArea(DragStartTile, HoveredTile, bDiagonal, DragModifiers.bShift);
     }
     else if (ToolMode == ETtdToolMode::BuyLand && WorldActor->IsNativeOpenTTDViewActive())
     {

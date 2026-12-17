@@ -10186,7 +10186,30 @@ RegisterGS(WaypointFixtureInfo());
                 if restored_corners != initial_corners:
                     raise RuntimeError(f"Native raise/lower round trip did not restore terrain: {initial_corners} -> {restored_corners}")
                 level_start, level_end = level_land_pair
-                level_result, level_error, _, _ = request_command(53, 0, *level_start, *level_end)
+                before_level = [(item.x, item.y, item.corner_north_height, item.corner_east_height,
+                                 item.corner_south_height, item.corner_west_height)
+                                for item in state.tiles[:state.tile_count]]
+                before_cash = state.company_money
+                quote_result, quote_error, quote_cost, _ = request_command(158, 0, *level_start, *level_end)
+                if quote_result != 1:
+                    raise RuntimeError(f"LevelLand estimate failed: {quote_result}/{quote_error}")
+                request_snapshot()
+                after_quote = [(item.x, item.y, item.corner_north_height, item.corner_east_height,
+                                item.corner_south_height, item.corner_west_height)
+                               for item in state.tiles[:state.tile_count]]
+                if before_level != after_quote or state.company_money != before_cash:
+                    raise RuntimeError("LevelLand estimate changed terrain or cash")
+                invalid_result, _, _, _ = request_command(158, 0, -1, -1, *level_end)
+                if invalid_result != 0:
+                    raise RuntimeError("Invalid LevelLand estimate succeeded")
+                request_snapshot()
+                if state.company_money != before_cash or before_level != [(item.x, item.y, item.corner_north_height,
+                        item.corner_east_height, item.corner_south_height, item.corner_west_height)
+                        for item in state.tiles[:state.tile_count]]:
+                    raise RuntimeError("Invalid LevelLand estimate changed terrain or cash")
+                level_result, level_error, level_cost, _ = request_command(53, 0, *level_start, *level_end)
+                if level_result == 1 and level_cost != quote_cost:
+                    raise RuntimeError(f"LevelLand cost differed from estimate: {level_cost} != {quote_cost}")
                 if level_result != 1:
                     raise RuntimeError(f"Native LevelLand rejected the selected clear area {level_land_pair}: {level_result}/{level_error}")
                 request_snapshot()

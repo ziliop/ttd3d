@@ -2185,6 +2185,10 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                     *BridgeName, BridgeSpec.SpeedKmh, BridgeSpec.MinLength + 2,
                     BridgeSpec.MaxLength + 2, *AvailabilityLabel));
             }
+            else if (CommandResult.Kind == Ttd3dBridge::RequestKind::EstimateLevelLand && CommandResult.bQuoteOnly)
+            {
+                SetToast(FString::Printf(TEXT("Land leveling estimate: %lld (no terrain changed)"), CommandResult.Cost));
+            }
             else if (CommandResult.Kind == Ttd3dBridge::RequestKind::BuyLandArea && CommandResult.bQuoteOnly)
             {
                 SetToast(FString::Printf(TEXT("Land purchase estimate: %lld (no land purchased)"), CommandResult.Cost));
@@ -5022,10 +5026,10 @@ bool ATtdGameWorldActor::RequestNativeTerraform(ttd3d::sim::TileCoord Tile, uint
         bRaise ? TEXT("OpenTTD terrain raise requested") : TEXT("OpenTTD terrain lower requested"), TEXT("OpenTTD is busy or rejected the terrain change."));
 }
 
-bool ATtdGameWorldActor::RequestNativeLevelLand(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, bool bDiagonal)
+bool ATtdGameWorldActor::RequestNativeLevelLand(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, bool bDiagonal, bool bQuoteOnly)
 {
-    return SubmitOrQueueNativeAction([this, Start, End, bDiagonal]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestLevelLand(Start.x, Start.y, End.x, End.y, bDiagonal); },
-        TEXT("OpenTTD land leveling requested"), TEXT("OpenTTD is busy or rejected the leveling area."));
+    return SubmitOrQueueNativeAction([this, Start, End, bDiagonal, bQuoteOnly]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestLevelLand(Start.x, Start.y, End.x, End.y, bDiagonal, bQuoteOnly); },
+        bQuoteOnly ? TEXT("OpenTTD land leveling estimate requested") : TEXT("OpenTTD land leveling requested"), TEXT("OpenTTD is busy or rejected the leveling area."));
 }
 
 bool ATtdGameWorldActor::BuyLandArea(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, bool bDiagonal, bool bQuoteOnly)
@@ -9077,9 +9081,9 @@ bool ATtdGameWorldActor::LowerLandAtTile(ttd3d::sim::TileCoord Tile)
     return true;
 }
 
-bool ATtdGameWorldActor::LevelLandArea(ttd3d::sim::TileCoord TileA, ttd3d::sim::TileCoord TileB, bool bDiagonal)
+bool ATtdGameWorldActor::LevelLandArea(ttd3d::sim::TileCoord TileA, ttd3d::sim::TileCoord TileB, bool bDiagonal, bool bQuoteOnly)
 {
-    if (bNativeOpenTTDViewActive) return RequestNativeLevelLand(TileA, TileB, bDiagonal);
+    if (bNativeOpenTTDViewActive) return RequestNativeLevelLand(TileA, TileB, bDiagonal, bQuoteOnly);
     if (!Engine || !Engine->Map().IsInBounds(TileA) || !Engine->Map().IsInBounds(TileB)) return false;
     ttd3d::sim::SimCommand Cmd{};
     Cmd.execute_tick = Engine->CurrentTick();

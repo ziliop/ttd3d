@@ -2409,7 +2409,7 @@ bool FTtdOpenTTDClient::RequestTerraform(int32 X, int32 Y, uint8 Slope, bool bRa
 #endif
 }
 
-bool FTtdOpenTTDClient::RequestLevelLand(int32 StartX, int32 StartY, int32 EndX, int32 EndY, bool bDiagonal)
+bool FTtdOpenTTDClient::RequestLevelLand(int32 StartX, int32 StartY, int32 EndX, int32 EndY, bool bDiagonal, bool bQuoteOnly)
 {
 #if !PLATFORM_WINDOWS
 	return false;
@@ -2423,11 +2423,11 @@ bool FTtdOpenTTDClient::RequestLevelLand(int32 StartX, int32 StartY, int32 EndX,
 	SharedState->request_height = static_cast<uint32>(EndY);
 	SharedState->request_argument = bDiagonal ? 1u : 0u;
 	FMemory::Memzero(SharedState->request_filename, sizeof(SharedState->request_filename));
-	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::LevelLand);
+	SharedState->request_kind = static_cast<uint32>((bQuoteOnly ? Ttd3dBridge::RequestKind::EstimateLevelLand : Ttd3dBridge::RequestKind::LevelLand));
 	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
 	OutstandingSequence = Sequence;
 	OutstandingSinceSeconds = FPlatformTime::Seconds();
-	OutstandingKind = Ttd3dBridge::RequestKind::LevelLand;
+	OutstandingKind = (bQuoteOnly ? Ttd3dBridge::RequestKind::EstimateLevelLand : Ttd3dBridge::RequestKind::LevelLand);
 	return true;
 #endif
 }
@@ -3417,7 +3417,7 @@ bool FTtdOpenTTDClient::TryConsumeCommand(FTtdOpenTTDCommandResult& OutResult)
 		const uint8 WaterKind = static_cast<uint8>((SharedState->request_argument >> 2) & 0x03u);
 		OutResult.NativeWaterClass = WaterKind == 0 ? 1 : WaterKind == 1 ? 0 : 2;
 	}
-	OutResult.bQuoteOnly = ((OutstandingKind == Ttd3dBridge::RequestKind::BuildSingleRail || OutstandingKind == Ttd3dBridge::RequestKind::BuildSingleRoad || OutstandingKind == Ttd3dBridge::RequestKind::BuildRailStation || OutstandingKind == Ttd3dBridge::RequestKind::BuildAirport || OutstandingKind == Ttd3dBridge::RequestKind::BuildRailDepot || OutstandingKind == Ttd3dBridge::RequestKind::BuildRoadDepot || OutstandingKind == Ttd3dBridge::RequestKind::BuildRoadStop || OutstandingKind == Ttd3dBridge::RequestKind::BuildDock || OutstandingKind == Ttd3dBridge::RequestKind::BuildShipDepot || OutstandingKind == Ttd3dBridge::RequestKind::BuildTunnel || OutstandingKind == Ttd3dBridge::RequestKind::BuildBridge || OutstandingKind == Ttd3dBridge::RequestKind::BuildSignal || OutstandingKind == Ttd3dBridge::RequestKind::RemoveSignal || OutstandingKind == Ttd3dBridge::RequestKind::BuildSignalLine || OutstandingKind == Ttd3dBridge::RequestKind::RemoveSignalLine || OutstandingKind == Ttd3dBridge::RequestKind::ReplaceVehicle || OutstandingKind == Ttd3dBridge::RequestKind::ReplaceDepotVehicles || OutstandingKind == Ttd3dBridge::RequestKind::DoTownAction) && (SharedState->request_argument & Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY) != 0) ||
+	OutResult.bQuoteOnly = (OutstandingKind == Ttd3dBridge::RequestKind::EstimateLevelLand) || ((OutstandingKind == Ttd3dBridge::RequestKind::BuildSingleRail || OutstandingKind == Ttd3dBridge::RequestKind::BuildSingleRoad || OutstandingKind == Ttd3dBridge::RequestKind::BuildRailStation || OutstandingKind == Ttd3dBridge::RequestKind::BuildAirport || OutstandingKind == Ttd3dBridge::RequestKind::BuildRailDepot || OutstandingKind == Ttd3dBridge::RequestKind::BuildRoadDepot || OutstandingKind == Ttd3dBridge::RequestKind::BuildRoadStop || OutstandingKind == Ttd3dBridge::RequestKind::BuildDock || OutstandingKind == Ttd3dBridge::RequestKind::BuildShipDepot || OutstandingKind == Ttd3dBridge::RequestKind::BuildTunnel || OutstandingKind == Ttd3dBridge::RequestKind::BuildBridge || OutstandingKind == Ttd3dBridge::RequestKind::BuildSignal || OutstandingKind == Ttd3dBridge::RequestKind::RemoveSignal || OutstandingKind == Ttd3dBridge::RequestKind::BuildSignalLine || OutstandingKind == Ttd3dBridge::RequestKind::RemoveSignalLine || OutstandingKind == Ttd3dBridge::RequestKind::ReplaceVehicle || OutstandingKind == Ttd3dBridge::RequestKind::ReplaceDepotVehicles || OutstandingKind == Ttd3dBridge::RequestKind::DoTownAction) && (SharedState->request_argument & Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY) != 0) ||
 		((OutstandingKind == Ttd3dBridge::RequestKind::BuyLandArea || OutstandingKind == Ttd3dBridge::RequestKind::BuildCanalLine) && (SharedState->request_argument & 2u) != 0) ||
 		(OutstandingKind == Ttd3dBridge::RequestKind::BuildRailWaypoint && (SharedState->request_argument & 0x80u) != 0) ||
 		OutstandingKind == Ttd3dBridge::RequestKind::QueryRailWaypointCost ||

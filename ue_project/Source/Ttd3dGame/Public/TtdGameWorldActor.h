@@ -507,7 +507,7 @@ public:
     bool RequestNativeConversionPreview(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, bool bRoad, uint8 Type, bool bDiagonal);
     bool GetNativeConversionPreview(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, bool bRoad, uint8 Type, bool bDiagonal, int64& OutCost, bool& bOutPending, bool& bOutResolved) const;
     bool RequestNativeTerraform(ttd3d::sim::TileCoord Tile, uint8 Slope, bool bRaise);
-    bool RequestNativeLevelLand(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, bool bDiagonal);
+    bool RequestNativeLevelLand(ttd3d::sim::TileCoord Start, ttd3d::sim::TileCoord End, bool bDiagonal, bool bQuoteOnly);
     bool RequestNativeLoan(bool bBorrow, bool bMaximum);
     bool RequestNativeRemoveRoadStop(ttd3d::sim::TileCoord Tile, uint8 Width, uint8 Height, bool bTruckStop, bool bRemoveRoad = false, bool bQuoteOnly = false);
     bool RequestNativeBuildBuoy(ttd3d::sim::TileCoord Tile, bool bQuoteOnly = false);
@@ -544,7 +544,7 @@ public:
     bool BuyRoadVehicleAtTile(ttd3d::sim::TileCoord Tile, bool bIsBus, uint8 CargoSlot);
     bool RaiseLandAtTile(ttd3d::sim::TileCoord Tile);
     bool LowerLandAtTile(ttd3d::sim::TileCoord Tile);
-    bool LevelLandArea(ttd3d::sim::TileCoord TileA, ttd3d::sim::TileCoord TileB, bool bDiagonal = false);
+    bool LevelLandArea(ttd3d::sim::TileCoord TileA, ttd3d::sim::TileCoord TileB, bool bDiagonal = false, bool bQuoteOnly = false);
     bool BuyLandArea(ttd3d::sim::TileCoord TileA, ttd3d::sim::TileCoord TileB, bool bDiagonal = false, bool bQuoteOnly = false);
     bool PlantNativeTreeArea(ttd3d::sim::TileCoord TileA, ttd3d::sim::TileCoord TileB, uint8 TreeType = 0xFF, bool bDiagonal = false, bool bQuoteOnly = false);
     bool BuildNativeWaterLine(ttd3d::sim::TileCoord TileA, ttd3d::sim::TileCoord TileB, uint8 WaterKind = 0, bool bDiagonal = false, bool bQuoteOnly = false);
