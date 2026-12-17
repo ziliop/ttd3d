@@ -148,7 +148,13 @@ public:
     TObjectPtr<UInstancedStaticMeshComponent> BusStopInstances;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> DriveThroughBusStopInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
     TObjectPtr<UInstancedStaticMeshComponent> TruckStopInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> DriveThroughTruckStopInstances;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
     TObjectPtr<UInstancedStaticMeshComponent> HqInstances;

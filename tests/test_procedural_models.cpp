@@ -2,7 +2,9 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "presentation_3d/NativeDiagDirection.hpp"
+#include "presentation_3d/NativeRoadStopPresentation.hpp"
 #include "presentation_3d/ProceduralModels.hpp"
+#include "ttd3d_bridge_protocol.h"
 #include "presentation_3d/TerrainMeshBuilder.hpp"
 #include "presentation_3d/TrackMeshBuilder.hpp"
 #include "sim_core/SimulationEngine.hpp"
@@ -2279,5 +2281,133 @@ TEST_CASE("Road facility procedural models preserve ground split, footprints, ve
         // Truck stop has larger loading apron footprint than compact passenger bus stop.
         CHECK((tb.max_x - tb.min_x) > (bb.max_x - bb.min_x) + 100.0f);
         CHECK((tb.max_y - tb.min_y) > (bb.max_y - bb.min_y) + 180.0f);
+    }
+
+    SECTION("Drive-through bus and truck stops have twin roadside platforms, open central carriageway, and protocol-170 placement parity") {
+        // Verify protocol 170 metadata constants & bay vs drive-through resolution across all directions/axes.
+        static_assert(kNativeRoadStopDirectionMask == Ttd3dBridge::ROAD_STOP_DIRECTION_MASK);
+        static_assert(kNativeRoadStopDriveThroughBit == Ttd3dBridge::ROAD_STOP_DRIVE_THROUGH);
+
+        const std::array<float, 4> kExpectedYaw = {180.0f, 90.0f, 0.0f, 270.0f};
+        for (uint8_t dir = 0u; dir < kNativeDiagDirCount; ++dir) {
+            const auto bus_bay = ResolveNativeRoadStopPlacement(kNativeStationTypeBus, dir);
+            CHECK(bus_bay.archetype == NativeRoadStopArchetype::BusBay);
+            CHECK_FALSE(bus_bay.is_drive_through);
+            CHECK(bus_bay.diag_direction == dir);
+            CHECK(bus_bay.yaw_degrees == Approx(kExpectedYaw[dir]));
+
+            const auto truck_bay = ResolveNativeRoadStopPlacement(kNativeStationTypeTruck, dir);
+            CHECK(truck_bay.archetype == NativeRoadStopArchetype::TruckBay);
+            CHECK_FALSE(truck_bay.is_drive_through);
+            CHECK(truck_bay.diag_direction == dir);
+            CHECK(truck_bay.yaw_degrees == Approx(kExpectedYaw[dir]));
+        }
+        const uint8_t dt_x_reserved = static_cast<uint8_t>(kNativeDiagDirSW | Ttd3dBridge::ROAD_STOP_DRIVE_THROUGH);
+        const uint8_t dt_y_reserved = static_cast<uint8_t>(kNativeDiagDirSE | Ttd3dBridge::ROAD_STOP_DRIVE_THROUGH);
+        const auto bus_dt_x = ResolveNativeRoadStopPlacement(kNativeStationTypeBus, dt_x_reserved);
+        const auto bus_dt_y = ResolveNativeRoadStopPlacement(kNativeStationTypeBus, dt_y_reserved);
+        const auto truck_dt_x = ResolveNativeRoadStopPlacement(kNativeStationTypeTruck, dt_x_reserved);
+        const auto truck_dt_y = ResolveNativeRoadStopPlacement(kNativeStationTypeTruck, dt_y_reserved);
+        CHECK(bus_dt_x.archetype == NativeRoadStopArchetype::BusDriveThrough);
+        CHECK(bus_dt_x.is_drive_through);
+        CHECK(bus_dt_x.yaw_degrees == Approx(0.0f));
+        CHECK(bus_dt_y.archetype == NativeRoadStopArchetype::BusDriveThrough);
+        CHECK(bus_dt_y.yaw_degrees == Approx(90.0f));
+        CHECK(truck_dt_x.archetype == NativeRoadStopArchetype::TruckDriveThrough);
+        CHECK(truck_dt_x.yaw_degrees == Approx(0.0f));
+        CHECK(truck_dt_y.archetype == NativeRoadStopArchetype::TruckDriveThrough);
+        CHECK(truck_dt_y.yaw_degrees == Approx(90.0f));
+        CHECK(ResolveNativeRoadStopPlacement(0u, dt_x_reserved).archetype == NativeRoadStopArchetype::None);
+
+        MeshData dt_bus_ground;
+        const MeshData dt_bus_above = ProceduralModels::BuildDriveThroughBusStopMesh(&dt_bus_ground);
+        const MeshData dt_bus_combined = ProceduralModels::BuildDriveThroughBusStopMesh(nullptr);
+        MeshData dt_bus_ground_repeat;
+        const MeshData dt_bus_above_repeat = ProceduralModels::BuildDriveThroughBusStopMesh(&dt_bus_ground_repeat);
+
+        REQUIRE(CountInvalidVesselVertices(dt_bus_above) == 0u);
+        REQUIRE(CountInvalidVesselVertices(dt_bus_ground) == 0u);
+        REQUIRE(CountInvalidVesselVertices(dt_bus_combined) == 0u);
+        CHECK(MeshesBitIdentical(dt_bus_above, dt_bus_above_repeat));
+        CHECK(MeshesBitIdentical(dt_bus_ground, dt_bus_ground_repeat));
+        CHECK(dt_bus_above.positions.size() + dt_bus_ground.positions.size() == dt_bus_combined.positions.size());
+        CHECK(dt_bus_above.indices.size() + dt_bus_ground.indices.size() == dt_bus_combined.indices.size());
+        CHECK((dt_bus_combined.indices.size() / 3u) <= 1500u);
+        CHECK_FALSE(MeshesBitIdentical(dt_bus_combined, bus_combined));
+
+        const Bounds dt_bg = compute_bounds(dt_bus_ground);
+        const Bounds dt_ba = compute_bounds(dt_bus_above);
+        CHECK(dt_bg.min_z == Approx(0.0f).margin(1e-2f));
+        CHECK(dt_bg.max_z == Approx(24.0f).margin(1e-2f));
+        CHECK(dt_ba.min_z >= 23.0f);
+        CHECK(dt_bg.min_x >= -800.0f);
+        CHECK(dt_bg.max_x <= 800.0f);
+        CHECK(dt_bg.min_y >= -800.0f);
+        CHECK(dt_bg.max_y <= 800.0f);
+        CHECK(dt_ba.min_x >= -800.0f);
+        CHECK(dt_ba.max_x <= 800.0f);
+        CHECK(dt_ba.min_y >= -800.0f);
+        CHECK(dt_ba.max_y <= 800.0f);
+
+        // Central through-road corridor (Y in [-295, +295]) must be 100% open at all heights.
+        CHECK(count_tris_overlapping_box(dt_bus_above, {-800.0f, -295.0f, 0.0f}, {800.0f, 295.0f, 1000.0f}) == 0u);
+        CHECK(count_tris_overlapping_box(dt_bus_ground, {-800.0f, -295.0f, 0.0f}, {800.0f, 295.0f, 1000.0f}) == 0u);
+        // Twin roadside platforms & shelters exist on both -Y and +Y sides of the carriageway.
+        CHECK(count_tris_overlapping_box(dt_bus_above, {-200.0f, -540.0f, 30.0f}, {200.0f, -310.0f, 240.0f}) > 0u);
+        CHECK(count_tris_overlapping_box(dt_bus_above, {-200.0f,  310.0f, 30.0f}, {200.0f,  540.0f, 240.0f}) > 0u);
+
+        MeshData dt_truck_ground;
+        const MeshData dt_truck_above = ProceduralModels::BuildDriveThroughTruckStopMesh(&dt_truck_ground);
+        const MeshData dt_truck_combined = ProceduralModels::BuildDriveThroughTruckStopMesh(nullptr);
+        MeshData dt_truck_ground_repeat;
+        const MeshData dt_truck_above_repeat = ProceduralModels::BuildDriveThroughTruckStopMesh(&dt_truck_ground_repeat);
+
+        REQUIRE(CountInvalidVesselVertices(dt_truck_above) == 0u);
+        REQUIRE(CountInvalidVesselVertices(dt_truck_ground) == 0u);
+        REQUIRE(CountInvalidVesselVertices(dt_truck_combined) == 0u);
+        CHECK(MeshesBitIdentical(dt_truck_above, dt_truck_above_repeat));
+        CHECK(MeshesBitIdentical(dt_truck_ground, dt_truck_ground_repeat));
+        CHECK(dt_truck_above.positions.size() + dt_truck_ground.positions.size() == dt_truck_combined.positions.size());
+        CHECK(dt_truck_above.indices.size() + dt_truck_ground.indices.size() == dt_truck_combined.indices.size());
+        CHECK((dt_truck_combined.indices.size() / 3u) <= 1500u);
+        CHECK_FALSE(MeshesBitIdentical(dt_truck_combined, truck_combined));
+        CHECK_FALSE(MeshesBitIdentical(dt_truck_combined, dt_bus_combined));
+
+        const Bounds dt_tg = compute_bounds(dt_truck_ground);
+        const Bounds dt_ta = compute_bounds(dt_truck_above);
+        CHECK(dt_tg.min_z == Approx(0.0f).margin(1e-2f));
+        CHECK(dt_tg.max_z == Approx(28.0f).margin(1e-2f));
+        CHECK(dt_ta.min_z >= 27.0f);
+        CHECK(dt_tg.min_x >= -800.0f);
+        CHECK(dt_tg.max_x <= 800.0f);
+        CHECK(dt_tg.min_y >= -800.0f);
+        CHECK(dt_tg.max_y <= 800.0f);
+        CHECK(dt_ta.min_x >= -800.0f);
+        CHECK(dt_ta.max_x <= 800.0f);
+        CHECK(dt_ta.min_y >= -800.0f);
+        CHECK(dt_ta.max_y <= 800.0f);
+
+        // Central through-road corridor (Y in [-295, +295]) must be 100% open at all heights.
+        CHECK(count_tris_overlapping_box(dt_truck_above, {-800.0f, -295.0f, 0.0f}, {800.0f, 295.0f, 1000.0f}) == 0u);
+        CHECK(count_tris_overlapping_box(dt_truck_ground, {-800.0f, -295.0f, 0.0f}, {800.0f, 295.0f, 1000.0f}) == 0u);
+        // Primary freight dock (-Y) and opposing transfer bay (+Y) both present.
+        CHECK(count_tris_overlapping_box(dt_truck_above, {-480.0f, -635.0f, 40.0f}, {480.0f, -305.0f, 315.0f}) > 0u);
+        CHECK(count_tris_overlapping_box(dt_truck_above, {-460.0f,  305.0f, 40.0f}, {460.0f,  540.0f, 270.0f}) > 0u);
+
+        // Rotate both drive-through stops to Axis::Y (SE -> 90 deg) and confirm X in [-295, +295] is 100% open.
+        auto rotate_90 = [](const MeshData& src) {
+            MeshData dst = src;
+            for (size_t i = 0; i < dst.positions.size(); ++i) {
+                dst.positions[i] = {-src.positions[i].y, src.positions[i].x, src.positions[i].z};
+                dst.normals[i] = {-src.normals[i].y, src.normals[i].x, src.normals[i].z};
+            }
+            return dst;
+        };
+        const MeshData dt_bus_y_above = rotate_90(dt_bus_above);
+        const MeshData dt_truck_y_above = rotate_90(dt_truck_above);
+        REQUIRE(CountInvalidVesselVertices(dt_bus_y_above) == 0u);
+        REQUIRE(CountInvalidVesselVertices(dt_truck_y_above) == 0u);
+        CHECK(count_tris_overlapping_box(dt_bus_y_above, {-295.0f, -800.0f, 0.0f}, {295.0f, 800.0f, 1000.0f}) == 0u);
+        CHECK(count_tris_overlapping_box(dt_truck_y_above, {-295.0f, -800.0f, 0.0f}, {295.0f, 800.0f, 1000.0f}) == 0u);
     }
 }

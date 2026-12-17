@@ -41,6 +41,7 @@
 #include "presentation_3d/FacilityModels.hpp"
 #include "presentation_3d/ProceduralModels.hpp"
 #include "presentation_3d/NativeRoadSurface.hpp"
+#include "presentation_3d/NativeRoadStopPresentation.hpp"
 #include "presentation_3d/NativeIndustryVisual.hpp"
 #include "presentation_3d/NativeRoadVehicleBody.hpp"
 #include "presentation_3d/NativePlacementPreview.hpp"
@@ -737,7 +738,9 @@ ATtdGameWorldActor::ATtdGameWorldActor()
     DepotInstances = make_ism(TEXT("DepotInstances"));
     RoadDepotInstances = make_ism(TEXT("RoadDepotInstances"));
     BusStopInstances = make_ism(TEXT("BusStopInstances"));
+    DriveThroughBusStopInstances = make_ism(TEXT("DriveThroughBusStopInstances"));
     TruckStopInstances = make_ism(TEXT("TruckStopInstances"));
+    DriveThroughTruckStopInstances = make_ism(TEXT("DriveThroughTruckStopInstances"));
     HqInstances = make_ism(TEXT("HqInstances"));
     TransmitterInstances = make_ism(TEXT("NativeTransmitterInstances"));
     LighthouseInstances = make_ism(TEXT("NativeLighthouseInstances"));
@@ -5492,7 +5495,9 @@ void ATtdGameWorldActor::SetupProceduralVisuals()
     bind_proc(DepotInstances, ttd3d::presentation::ProceduralModels::BuildDepotMesh());
     bind_with_ground(RoadDepotInstances, ttd3d::presentation::ProceduralModels::BuildRoadDepotMesh);
     bind_with_ground(BusStopInstances, ttd3d::presentation::ProceduralModels::BuildBusStopMesh);
+    bind_with_ground(DriveThroughBusStopInstances, ttd3d::presentation::ProceduralModels::BuildDriveThroughBusStopMesh);
     bind_with_ground(TruckStopInstances, ttd3d::presentation::ProceduralModels::BuildTruckStopMesh);
+    bind_with_ground(DriveThroughTruckStopInstances, ttd3d::presentation::ProceduralModels::BuildDriveThroughTruckStopMesh);
     bind_with_ground(HqInstances, ttd3d::presentation::ProceduralModels::BuildHQMesh);
     bind_object(TransmitterInstances, 0);
     bind_object(LighthouseInstances, 1);
@@ -5695,7 +5700,7 @@ void ATtdGameWorldActor::ApplyNativeTransparency()
         Apply(ETtdTransparencyCategory::Industries, Component);
 
     for (UInstancedStaticMeshComponent* Component : {DepotInstances.Get(), RoadDepotInstances.Get(),
-        BusStopInstances.Get(), TruckStopInstances.Get(), StationPlatformInstances.Get(), WaypointInstances.Get(),
+        BusStopInstances.Get(), DriveThroughBusStopInstances.Get(), TruckStopInstances.Get(), DriveThroughTruckStopInstances.Get(), StationPlatformInstances.Get(), WaypointInstances.Get(),
         DockInstances.Get(), ShipDepotInstances.Get(), StationPropInstances.Get(), AirportInstances.Get(), AirportCityInstances.Get(), AirportInternationalInstances.Get(),
         AirportIntercontinentalInstances.Get(), HeliportInstances.Get(), HelidepotInstances.Get(), HelistationInstances.Get()})
         Apply(ETtdTransparencyCategory::Buildings, Component);
@@ -6481,7 +6486,7 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
         LocomotiveInstances, LocomotiveDieselInstances, LocomotiveElectricInstances,
         LocomotiveMonorailInstances, LocomotiveMaglevInstances, WagonInstances, WagonPassengerInstances,
         WagonWoodInstances, WagonGoodsInstances, WagonTankInstances, BusInstances, TruckInstances, TankTruckInstances, BoxTruckInstances, ShipInstances, AircraftInstances, DepotInstances,
-        RoadDepotInstances, BusStopInstances, TruckStopInstances, HqInstances, StationPlatformInstances, WaypointInstances, DockInstances, ShipDepotInstances,
+        RoadDepotInstances, BusStopInstances, DriveThroughBusStopInstances, TruckStopInstances, DriveThroughTruckStopInstances, HqInstances, StationPlatformInstances, WaypointInstances, DockInstances, ShipDepotInstances,
         AirportInstances, AirportCityInstances, AirportInternationalInstances, AirportIntercontinentalInstances,
         HeliportInstances, HelidepotInstances, HelistationInstances, OilRigInstances,
         StationPropInstances, SignalGreenInstances, SignalRedInstances, SemaphoreGreenInstances, SemaphoreRedInstances,
@@ -6841,15 +6846,35 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
                 Agg.Rotation = Tile.reserved;
             }
         }
-        else if (Tile.tile_type == 5 && Tile.station_type == 3 && BusStopInstances)
+        else if (Tile.tile_type == 5 && (Tile.station_type == 3 || Tile.station_type == 2))
         {
-            const float StopYaw = ttd3d::presentation::NativeDiagDirectionToUnrealYawDegrees(Tile.reserved & 0x03);
-            BusStopInstances->AddInstance(FTransform(FRotator(0.0f, StopYaw, 0.0f), Transform.GetLocation(), FVector::OneVector), false);
-        }
-        else if (Tile.tile_type == 5 && Tile.station_type == 2 && TruckStopInstances)
-        {
-            const float StopYaw = ttd3d::presentation::NativeDiagDirectionToUnrealYawDegrees(Tile.reserved & 0x03);
-            TruckStopInstances->AddInstance(FTransform(FRotator(0.0f, StopYaw, 0.0f), Transform.GetLocation(), FVector::OneVector), false);
+            static_assert(ttd3d::presentation::kNativeRoadStopDirectionMask == Ttd3dBridge::ROAD_STOP_DIRECTION_MASK);
+            static_assert(ttd3d::presentation::kNativeRoadStopDriveThroughBit == Ttd3dBridge::ROAD_STOP_DRIVE_THROUGH);
+            const ttd3d::presentation::NativeRoadStopPlacement Placement =
+                ttd3d::presentation::ResolveNativeRoadStopPlacement(Tile.station_type, Tile.reserved);
+            UInstancedStaticMeshComponent* StopComponent = nullptr;
+            switch (Placement.archetype)
+            {
+                case ttd3d::presentation::NativeRoadStopArchetype::BusBay:
+                    StopComponent = BusStopInstances.Get();
+                    break;
+                case ttd3d::presentation::NativeRoadStopArchetype::BusDriveThrough:
+                    StopComponent = DriveThroughBusStopInstances.Get();
+                    break;
+                case ttd3d::presentation::NativeRoadStopArchetype::TruckBay:
+                    StopComponent = TruckStopInstances.Get();
+                    break;
+                case ttd3d::presentation::NativeRoadStopArchetype::TruckDriveThrough:
+                    StopComponent = DriveThroughTruckStopInstances.Get();
+                    break;
+                default:
+                    break;
+            }
+            if (StopComponent)
+            {
+                StopComponent->AddInstance(
+                    FTransform(FRotator(0.0f, Placement.yaw_degrees, 0.0f), Transform.GetLocation(), FVector::OneVector), false);
+            }
         }
         if ((Tile.feature_flags & 0x08) != 0 && DepotInstances)
         {
@@ -7746,7 +7771,9 @@ void ATtdGameWorldActor::SyncDynamicEntities()
     if (HelistationInstances) HelistationInstances->ClearInstances();
     if (OilRigInstances) OilRigInstances->ClearInstances();
     BusStopInstances->ClearInstances();
+    if (DriveThroughBusStopInstances) DriveThroughBusStopInstances->ClearInstances();
     TruckStopInstances->ClearInstances();
+    if (DriveThroughTruckStopInstances) DriveThroughTruckStopInstances->ClearInstances();
     if (Engine)
     {
         for (const auto& Town : Engine->Towns())
@@ -7800,7 +7827,9 @@ void ATtdGameWorldActor::SyncDynamicEntities()
     if (HelistationInstances) HelistationInstances->MarkRenderStateDirty();
     if (OilRigInstances) OilRigInstances->MarkRenderStateDirty();
     BusStopInstances->MarkRenderStateDirty();
+    if (DriveThroughBusStopInstances) DriveThroughBusStopInstances->MarkRenderStateDirty();
     TruckStopInstances->MarkRenderStateDirty();
+    if (DriveThroughTruckStopInstances) DriveThroughTruckStopInstances->MarkRenderStateDirty();
 
     // 4. Station cargo props
     PropRenderer.BuildPropInstances(CachedSnapshot, CachedProps);
