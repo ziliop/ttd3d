@@ -101,20 +101,61 @@ def run_checks(checks: list[CheckSpec]) -> dict:
 
 
 
-def evaluate_qualification(source_commit: str, protocol: int, evidence: list | None) -> dict:
+def valid_commit(value) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) == 40
+        and all(c in "0123456789abcdef" for c in value)
+    )
+
+
+def valid_protocol(value) -> bool:
+    # type() rejects bool (a subclass of int) and float.
+    return type(value) is int and value > 0
+
+
+def tracked_source_dirty(root: pathlib.Path) -> bool:
+    try:
+        status = subprocess.check_output(
+            ["git", "-C", str(root), "status", "--porcelain", "--untracked-files=no"],
+            text=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return True
+    return bool(status.strip())
+
+
+def _sha256_file(path: pathlib.Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def evaluate_qualification(
+    source_commit: str,
+    protocol: int,
+    evidence: list | None,
+    *,
+    artifact_root: pathlib.Path | None = None,
+    dirty: bool = False,
+) -> dict:
     """Fail-closed release qualification.
 
-    A tier's own execution outcome is separate. Qualification is true only
-    when every required gate has a passed evidence record bound to this
-    exact source commit and protocol. Missing, skipped, failed, errored,
-    timed-out, malformed, or mismatched records block promotion.
-    This function does not invent evidence.
+    A caller-written status string is not evidence. Each required gate needs
+    an artifact that exists, whose content hash matches the record, and whose
+    report or package manifest is bound to this exact full commit and a
+    positive integer protocol. Missing, mutated, wrong-hash, mismatched, or
+    dirty-tree cases block promotion. This function does not invent evidence.
     """
     blockers: list[str] = []
-    if not isinstance(source_commit, str) or not source_commit.strip():
+    if not valid_commit(source_commit):
         blockers.append("malformed_candidate_commit")
-    if not isinstance(protocol, int):
+    if not valid_protocol(protocol):
         blockers.append("malformed_candidate_protocol")
+    if dirty:
+        blockers.append("tracked_source_changed")
     if evidence is None:
         blockers.append("integrated_candidate_evidence_required")
         evidence = []
@@ -122,34 +163,63 @@ def evaluate_qualification(source_commit: str, protocol: int, evidence: list | N
         blockers.append("malformed_evidence")
         evidence = []
 
+    root = artifact_root or pathlib.Path(".")
     by_name: dict[str, dict] = {}
     for index, record in enumerate(evidence):
         if not isinstance(record, dict):
             blockers.append(f"malformed_evidence[{index}]")
             continue
         name = record.get("name")
-        status = record.get("status")
-        commit = record.get("source_commit")
-        proto = record.get("bridge_protocol")
-        if not isinstance(name, str) or not name or name not in REQUIRED_GATES:
+        if not isinstance(name, str) or name not in REQUIRED_GATES:
             blockers.append(f"malformed_evidence[{index}].name")
             continue
         if name in by_name:
             blockers.append(f"duplicate_evidence:{name}")
         by_name[name] = record
-        if status != PASSING_STATUS:
-            blockers.append(f"{name}:{status or 'missing_status'}")
+        # Status alone never qualifies.
+        if record.get("status") != PASSING_STATUS:
+            blockers.append(f"{name}:{record.get('status') or 'missing_status'}")
             continue
-        if not isinstance(commit, str) or commit != source_commit:
+        artifact = record.get("artifact")
+        expected_hash = record.get("sha256")
+        if not isinstance(artifact, str) or not isinstance(expected_hash, str):
+            blockers.append(f"{name}:missing_artifact_reference")
+            continue
+        path = pathlib.Path(artifact)
+        if not path.is_absolute():
+            path = root / path
+        if not path.exists():
+            blockers.append(f"{name}:missing_artifact")
+            continue
+        if name == "packaged_desktop":
+            blockers.extend(_verify_package_evidence(path, source_commit, protocol, expected_hash))
+            continue
+        if not path.is_file():
+            blockers.append(f"{name}:artifact_not_file")
+            continue
+        actual = _sha256_file(path)
+        if actual != expected_hash:
+            blockers.append(f"{name}:hash_mismatch")
+            continue
+        try:
+            report = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            blockers.append(f"{name}:malformed_report")
+            continue
+        if not isinstance(report, dict):
+            blockers.append(f"{name}:malformed_report")
+            continue
+        if report.get("source_commit") != source_commit:
             blockers.append(f"{name}:source_commit_mismatch")
-        if proto != protocol:
+        if type(report.get("bridge_protocol")) is not int or report.get("bridge_protocol") != protocol:
             blockers.append(f"{name}:protocol_mismatch")
+        if report.get("name") != name or report.get("passed") is not True:
+            blockers.append(f"{name}:report_not_passed")
 
     for gate in REQUIRED_GATES:
         if gate not in by_name:
             blockers.append(f"missing:{gate}")
 
-    # Deduplicate while preserving order.
     seen = set()
     unique = []
     for item in blockers:
@@ -162,6 +232,49 @@ def evaluate_qualification(source_commit: str, protocol: int, evidence: list | N
         "required_gates": list(REQUIRED_GATES),
         "evidence_count": len(evidence) if isinstance(evidence, list) else 0,
     }
+
+
+def _verify_package_evidence(package_dir: pathlib.Path, source_commit: str, protocol: int, expected_hash: str) -> list[str]:
+    """Reuse the package-manifest shape: nativeProtocol, artifacts, source identity."""
+    blockers = []
+    if not package_dir.is_dir():
+        return ["packaged_desktop:missing_artifact"]
+    manifest_path = package_dir / "TTD3D-package-manifest.json"
+    if not manifest_path.is_file() or manifest_path.is_symlink():
+        return ["packaged_desktop:manifest_missing"]
+    actual = _sha256_file(manifest_path)
+    if actual != expected_hash:
+        blockers.append("packaged_desktop:hash_mismatch")
+    try:
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return blockers + ["packaged_desktop:malformed_manifest"]
+    if not isinstance(data, dict):
+        return blockers + ["packaged_desktop:malformed_manifest"]
+    if data.get("source_commit") != source_commit:
+        blockers.append("packaged_desktop:source_identity_mismatch")
+    if type(data.get("nativeProtocol")) is not int or data.get("nativeProtocol") != protocol:
+        blockers.append("packaged_desktop:protocol_mismatch")
+    artifacts = data.get("artifacts")
+    if not isinstance(artifacts, list) or not artifacts:
+        blockers.append("packaged_desktop:missing_artifacts")
+        return blockers
+    for entry in artifacts:
+        if not isinstance(entry, dict):
+            blockers.append("packaged_desktop:malformed_artifact")
+            continue
+        rel = entry.get("path")
+        digest = entry.get("sha256")
+        if not isinstance(rel, str) or not isinstance(digest, str):
+            blockers.append("packaged_desktop:malformed_artifact")
+            continue
+        target = package_dir / rel.replace("\\", "/")
+        if not target.is_file():
+            blockers.append(f"packaged_desktop:missing_file:{rel}")
+            continue
+        if _sha256_file(target) != digest:
+            blockers.append(f"packaged_desktop:file_hash_mismatch:{rel}")
+    return blockers
 
 
 def build_default_checks(
@@ -234,8 +347,10 @@ def main(argv: list[str] | None = None) -> int:
             evidence = json.loads(args.evidence.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             evidence = "malformed"
+    dirty = tracked_source_dirty(root)
     qualification = evaluate_qualification(
         source_commit, protocol, None if evidence == "malformed" else evidence,
+        artifact_root=root, dirty=dirty,
     )
     if evidence == "malformed":
         qualification["promotion_blockers"] = ["malformed_evidence"] + qualification["promotion_blockers"]
