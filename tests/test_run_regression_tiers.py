@@ -64,14 +64,15 @@ COMMIT = "0123456789abcdef0123456789abcdef01234567"
 
 def _write_report(directory, name, commit=COMMIT, protocol=170, failed=0, total=1):
     path = pathlib.Path(directory) / f"{name}.json"
+    results = [
+        {"name": f"{name}_check_{i}", "passed": failed == 0, "returncode": 0 if failed == 0 else 1}
+        for i in range(total)
+    ]
     path.write_text(json.dumps({
-        "name": name,
-        "source_commit": commit,
-        "bridge_protocol": protocol,
         "passed": total - failed,
         "failed": failed,
         "total": total,
-        "results": [{"name": name, "passed": failed == 0, "status": "passed" if failed == 0 else "failed"}] * (total - failed if failed == 0 else 1),
+        "results": results,
     }), encoding="utf-8")
     return path
 
@@ -82,11 +83,23 @@ def _full_evidence(directory, commit=COMMIT, protocol=170):
         if gate == "packaged_desktop":
             continue
         path = _write_report(directory, gate, commit, protocol)
+        fmt = "unreal_index" if gate == "editor_automation" else "runner_checks"
+        if gate == "editor_automation":
+            path = pathlib.Path(directory) / "editor_automation.json"
+            path.write_text(json.dumps({
+                "succeeded": 1, "failed": 0, "notRun": 0,
+                "tests": [{
+                    "testDisplayName": "FastForwardTabReleaseRetry",
+                    "fullTestPath": "Ttd3d.OpenTTD.FastForwardTabReleaseRetry",
+                    "state": "Success", "warnings": 0, "errors": 0,
+                }],
+            }), encoding="utf-8")
         records.append({
             "name": gate,
             "status": "passed",
             "source_commit": commit,
             "bridge_protocol": protocol,
+            "report_format": fmt,
             "artifact": str(path),
             "sha256": rrt._sha256_file(path),
         })
@@ -216,21 +229,19 @@ class QualificationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "claimed.json"
             path.write_text(json.dumps({"passed": True, "failed": 999, "total": 0}), encoding="utf-8")
-            evidence = [{"name": "visual_comparison", "status": "passed", "artifact": str(path), "sha256": rrt._sha256_file(path)}]
+            evidence = [{"name": "visual_comparison", "status": "passed", "report_format": "runner_checks", "artifact": str(path), "sha256": rrt._sha256_file(path)}]
             result = rrt.evaluate_qualification(COMMIT, 170, evidence)
             self.assertFalse(result["promotion_allowed"])
             self.assertTrue(any("zero_tests" in b or "claimed" in b or "unsupported" in b for b in result["promotion_blockers"]))
 
     def test_skipped_zero_and_failed_item_fixtures_block(self):
         with tempfile.TemporaryDirectory() as tmp:
-            skipped = pathlib.Path(tmp) / "skipped.json"
-            skipped.write_text(json.dumps({"passed": 1, "failed": 0, "total": 1, "results": [{"passed": False, "status": "skipped"}]}), encoding="utf-8")
+            failed = pathlib.Path(tmp) / "failed.json"
+            failed.write_text(json.dumps({"passed": 0, "failed": 1, "total": 1, "results": [{"name": "check", "passed": False, "returncode": 1}]}), encoding="utf-8")
             zero = pathlib.Path(tmp) / "zero.json"
             zero.write_text(json.dumps({"passed": 0, "failed": 0, "total": 0, "results": []}), encoding="utf-8")
-            failed = pathlib.Path(tmp) / "failed.json"
-            failed.write_text(json.dumps({"succeeded": 1, "failed": 1, "skipped": 0, "tests": [{"state": "Fail"}]}), encoding="utf-8")
-            for path, marker in ((skipped, "skipped"), (zero, "zero_tests"), (failed, "failed_items")):
-                evidence = [{"name": "editor_automation", "status": "passed", "artifact": str(path), "sha256": rrt._sha256_file(path)}]
+            for path, marker in ((failed, "failed_items"), (zero, "zero_tests")):
+                evidence = [{"name": "editor_automation", "status": "passed", "source_commit": COMMIT, "bridge_protocol": 170, "report_format": "runner_checks", "artifact": str(path), "sha256": rrt._sha256_file(path)}]
                 result = rrt.evaluate_qualification(COMMIT, 170, evidence)
                 self.assertFalse(result["promotion_allowed"])
                 self.assertTrue(any(marker in b for b in result["promotion_blockers"]), result["promotion_blockers"])
@@ -276,21 +287,42 @@ class QualificationTests(unittest.TestCase):
             self.assertFalse(omitted["promotion_allowed"])
             self.assertTrue(any("wrapper_commit_mismatch" in b for b in omitted["promotion_blockers"]))
             evidence = _full_evidence(tmp)
-            evidence[1]["artifact"] = evidence[0]["artifact"]
-            evidence[1]["sha256"] = evidence[0]["sha256"]
+            evidence[1]["report_format"] = "unreal_index"
             reused = rrt.evaluate_qualification(COMMIT, 170, evidence)
             self.assertFalse(reused["promotion_allowed"])
-            self.assertTrue(any("gate_mismatch" in b for b in reused["promotion_blockers"]))
+            self.assertTrue(any("format_not_permitted" in b for b in reused["promotion_blockers"]))
 
     def test_skipped_count_and_empty_unreal_item_block(self):
         with tempfile.TemporaryDirectory() as tmp:
             skipped = pathlib.Path(tmp) / "skipped.json"
-            skipped.write_text(json.dumps({"name": "editor_automation", "passed": 0, "failed": 0, "skipped": 100, "total": 100, "results": []}), encoding="utf-8")
+            skipped.write_text(json.dumps({"succeeded": 1, "failed": 0, "notRun": 1, "tests": [{"fullTestPath": "Ttd3d.OpenTTD.X", "state": "Success", "errors": 0}]}), encoding="utf-8")
             empty = pathlib.Path(tmp) / "empty.json"
-            empty.write_text(json.dumps({"name": "editor_automation", "succeeded": 1, "failed": 0, "skipped": 0, "tests": [{}]}), encoding="utf-8")
+            empty.write_text(json.dumps({"succeeded": 1, "failed": 0, "notRun": 0, "tests": [{}]}), encoding="utf-8")
             for path, marker in ((skipped, "skipped"), (empty, "failed_items")):
-                evidence = [{"name": "editor_automation", "status": "passed", "source_commit": COMMIT, "bridge_protocol": 170, "artifact": str(path), "sha256": rrt._sha256_file(path)}]
+                evidence = [{"name": "editor_automation", "status": "passed", "source_commit": COMMIT, "bridge_protocol": 170, "report_format": "unreal_index", "artifact": str(path), "sha256": rrt._sha256_file(path)}]
                 result = rrt.evaluate_qualification(COMMIT, 170, evidence)
+                self.assertFalse(result["promotion_allowed"])
+                self.assertTrue(any(marker in b for b in result["promotion_blockers"]), result["promotion_blockers"])
+
+
+    def test_unreal_producer_shape_and_negatives(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            good = pathlib.Path(tmp) / "good.json"
+            good.write_text(json.dumps({
+                "succeeded": 1, "failed": 0, "notRun": 0,
+                "tests": [{"testDisplayName": "FastForwardTabReleaseRetry", "fullTestPath": "Ttd3d.OpenTTD.FastForwardTabReleaseRetry", "state": "Success", "warnings": 0, "errors": 0}],
+            }), encoding="utf-8")
+            record = {"name": "editor_automation", "status": "passed", "source_commit": COMMIT, "bridge_protocol": 170, "report_format": "unreal_index", "artifact": str(good), "sha256": rrt._sha256_file(good)}
+            # Happy path is covered by the full fixture; check negatives.
+            failing = pathlib.Path(tmp) / "fail.json"
+            failing.write_text(json.dumps({"succeeded": 0, "failed": 1, "notRun": 0, "tests": [{"fullTestPath": "Ttd3d.OpenTTD.X", "state": "Fail", "errors": 1}]}), encoding="utf-8")
+            notrun = pathlib.Path(tmp) / "notrun.json"
+            notrun.write_text(json.dumps({"succeeded": 1, "failed": 0, "notRun": 1, "tests": [{"fullTestPath": "Ttd3d.OpenTTD.X", "state": "Success", "errors": 0}]}), encoding="utf-8")
+            mismatch = pathlib.Path(tmp) / "mismatch.json"
+            mismatch.write_text(json.dumps({"succeeded": 2, "failed": 0, "notRun": 0, "tests": [{"fullTestPath": "Ttd3d.OpenTTD.X", "state": "Success", "errors": 0}]}), encoding="utf-8")
+            for path, marker in ((failing, "failed_items"), (notrun, "skipped"), (mismatch, "contradictory")):
+                rec = dict(record, artifact=str(path), sha256=rrt._sha256_file(path))
+                result = rrt.evaluate_qualification(COMMIT, 170, [rec])
                 self.assertFalse(result["promotion_allowed"])
                 self.assertTrue(any(marker in b for b in result["promotion_blockers"]), result["promotion_blockers"])
 

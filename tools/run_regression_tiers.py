@@ -219,7 +219,7 @@ def evaluate_qualification(
         if not isinstance(report, dict):
             blockers.append(f"{name}:malformed_report")
             continue
-        blockers.extend(_adapt_gate_report(name, report, source_commit, protocol))
+        blockers.extend(_adapt_gate_report(name, report, source_commit, protocol, record.get("report_format")))
 
     for gate in REQUIRED_GATES:
         if gate not in by_name:
@@ -239,86 +239,83 @@ def evaluate_qualification(
     }
 
 
-def _adapt_gate_report(name: str, report: dict, source_commit: str, protocol: int) -> list[str]:
-    """Accept only known report formats with a nonempty successful run.
+def _adapt_gate_report(name: str, report: dict, source_commit: str, protocol: int, report_format) -> list[str]:
+    """Select an adapter from the wrapper report_format.
 
-    Wrapper identity is checked separately and is always mandatory. A report
-    with no internal identity is allowed only when the wrapper is bound.
-    Gate kind must match the requested gate so one report cannot qualify all.
+    Producers do not emit a gate name on every item. Compatibility is
+    explicit: unreal_index is permitted for editor_automation, runner_checks
+    for the runner gates. Unsupported or mismatched combinations fail closed.
     """
     blockers: list[str] = []
-    report_gate = report.get("name") or report.get("gate")
-    if report_gate != name:
-        blockers.append(f"{name}:gate_mismatch")
     if "source_commit" in report and report.get("source_commit") != source_commit:
         blockers.append(f"{name}:source_commit_mismatch")
     if "bridge_protocol" in report:
         if type(report.get("bridge_protocol")) is not int or report.get("bridge_protocol") != protocol:
             blockers.append(f"{name}:protocol_mismatch")
-
-    if "succeeded" in report or ("tests" in report and isinstance(report.get("tests"), list)):
+    if report_format == "unreal_index":
+        if name != "editor_automation":
+            return blockers + [f"{name}:format_not_permitted"]
         return blockers + _adapt_unreal_index(name, report)
-    if "failed" in report and "total" in report:
-        return blockers + _adapt_count_report(name, report)
+    if report_format == "runner_checks":
+        return blockers + _adapt_runner_checks(name, report)
     blockers.append(f"{name}:unsupported_report_format")
     return blockers
 
 
-def _adapt_count_report(name: str, report: dict) -> list[str]:
+def _adapt_runner_checks(name: str, report: dict) -> list[str]:
+    """run_checks shape: integer counts and named results with passed/returncode."""
     failed = report.get("failed")
     total = report.get("total")
     passed = report.get("passed")
-    skipped = report.get("skipped", report.get("notRun", 0))
-    errored = report.get("errored", 0)
     if type(passed) is not int or type(failed) is not int or type(total) is not int:
         return [f"{name}:unsupported_report_format"]
-    if type(skipped) is not int or type(errored) is not int:
-        return [f"{name}:unsupported_report_format"]
-    if failed != 0 or errored != 0:
+    if failed != 0:
         return [f"{name}:failed_items"]
-    if skipped != 0:
-        return [f"{name}:skipped"]
     if total <= 0 or passed <= 0:
         return [f"{name}:zero_tests"]
-    if passed + failed + skipped + errored != total:
+    if passed + failed != total:
         return [f"{name}:contradictory_counts"]
     results = report.get("results")
-    if not isinstance(results, list) or not results or len(results) != passed:
+    if not isinstance(results, list) or len(results) != total:
         return [f"{name}:contradictory_counts"]
     for item in results:
         if not isinstance(item, dict):
             return [f"{name}:failed_items"]
-        status = str(item.get("status", "")).lower()
-        if item.get("passed") is not True or status != "passed":
-            return [f"{name}:failed_items" if status != "skipped" else f"{name}:skipped"]
-        if item.get("name") != name and item.get("gate") != name:
-            return [f"{name}:gate_mismatch"]
+        if item.get("passed") is not True or item.get("returncode") != 0:
+            return [f"{name}:failed_items"]
+        if not isinstance(item.get("name"), str) or not item["name"]:
+            return [f"{name}:failed_items"]
     return []
 
 
 def _adapt_unreal_index(name: str, report: dict) -> list[str]:
+    """Real Unreal automation index.json: succeeded/failed/notRun and test entries."""
     succeeded = report.get("succeeded")
     failed = report.get("failed")
-    skipped = report.get("skipped", report.get("notRun", 0))
-    if type(succeeded) is not int or type(failed) is not int or type(skipped) is not int:
+    not_run = report.get("notRun")
+    if type(succeeded) is not int or type(failed) is not int or type(not_run) is not int:
         return [f"{name}:unsupported_report_format"]
-    if succeeded <= 0:
-        return [f"{name}:zero_tests"]
     if failed != 0:
         return [f"{name}:failed_items"]
-    if skipped != 0:
+    if succeeded <= 0:
+        return [f"{name}:zero_tests"]
+    if not_run != 0:
         return [f"{name}:skipped"]
     tests = report.get("tests")
     if not isinstance(tests, list) or len(tests) != succeeded:
         return [f"{name}:contradictory_counts"]
     for item in tests:
-        if not isinstance(item, dict) or not item:
+        if not isinstance(item, dict):
             return [f"{name}:failed_items"]
-        state = item.get("state", item.get("result"))
-        if not isinstance(state, str) or state.lower() not in ("success", "passed"):
+        path = item.get("fullTestPath")
+        state = item.get("state")
+        errors = item.get("errors")
+        if not isinstance(path, str) or not path.strip():
             return [f"{name}:failed_items"]
-        if item.get("test") != name and item.get("name") != name:
-            return [f"{name}:gate_mismatch"]
+        if state != "Success":
+            return [f"{name}:failed_items"]
+        if type(errors) is not int or errors != 0:
+            return [f"{name}:failed_items"]
     return []
 
 
