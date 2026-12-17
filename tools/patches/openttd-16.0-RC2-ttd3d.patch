@@ -1744,10 +1744,10 @@ index 35fdb0533e4845689788a92a9373db5404a85c96..79c83b2b7f7f5d07fc21f3ba6449e477
  #endif /* TRAIN_CMD_H */
 diff --git a/src/ttd3d_bridge.cpp b/src/ttd3d_bridge.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..089c7986e7fef8723d20f5d8fe3849a2bf8c5335
+index 0000000000000000000000000000000000000000..fa235aaa4b73653d126bac112f51616305af4246
 --- /dev/null
 +++ b/src/ttd3d_bridge.cpp
-@@ -0,0 +1,8734 @@
+@@ -0,0 +1,8786 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -4330,14 +4330,42 @@ index 0000000000000000000000000000000000000000..089c7986e7fef8723d20f5d8fe3849a2
 +	const TileIndex tile = TileXY(static_cast<uint32_t>(x), static_cast<uint32_t>(y));
 +	if (kind == Ttd3dBridge::RequestKind::BuildDock) {
 +		const bool quote_only = (argument & Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY) != 0;
-+		const CommandCost estimate = Command<Commands::BuildDock>::Do(DoCommandFlag::QueryCost, tile, StationID::Invalid(), false);
++		TileIndex target_tile = tile;
++		CommandCost estimate = Command<Commands::BuildDock>::Do(DoCommandFlag::QueryCost, target_tile, StationID::Invalid(), false);
++		if (estimate.Failed()) {
++			/* Auto-snap to an adjacent valid sloped shore tile if the player clicked the water or flat bank beside it. */
++			for (DiagDirection d : {DiagDirection::NE, DiagDirection::SE, DiagDirection::SW, DiagDirection::NW}) {
++				const TileIndex cand = TileAddByDiagDir(tile, d);
++				if (!IsValidTile(cand)) continue;
++				const CommandCost cand_est = Command<Commands::BuildDock>::Do(DoCommandFlag::QueryCost, cand, StationID::Invalid(), false);
++				if (cand_est.Succeeded()) {
++					target_tile = cand;
++					estimate = cand_est;
++					break;
++				}
++			}
++		}
 +		if (quote_only) {
 +			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
 +			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
-+			if (estimate.Failed()) { shared_state->command_error = estimate.GetErrorMessage().base(); shared_state->command_extra_error = estimate.GetExtraErrorMessage().base(); }
-+			SetCommandErrorText(estimate); PublishCommandResponse(sequence); return;
++			if (estimate.Failed()) {
++				shared_state->command_error = estimate.GetErrorMessage().base();
++				shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
++				CopyUtf8Text(shared_state->command_error_text, "Dock requires a sloped shore tile facing water (use Raise Land on the bank)");
++			} else {
++				SetCommandErrorText(estimate);
++			}
++			PublishCommandResponse(sequence);
++			return;
 +		}
-+		PostNativeCommand(sequence, estimate, [&](auto callback) { return Command<Commands::BuildDock>::Post(callback, tile, StationID::Invalid(), false); });
++		if (estimate.Failed()) {
++			shared_state->command_error = estimate.GetErrorMessage().base();
++			shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
++			CopyUtf8Text(shared_state->command_error_text, "Dock requires a sloped shore tile facing water (use Raise Land on the bank)");
++			PublishCommandResponse(sequence);
++			return;
++		}
++		PostNativeCommand(sequence, estimate, [&](auto callback) { return Command<Commands::BuildDock>::Post(callback, target_tile, StationID::Invalid(), false); });
 +	} else if (kind == Ttd3dBridge::RequestKind::BuildShipDepot && (argument & ~Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY) < 2) {
 +		const bool quote_only = (argument & Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY) != 0;
 +		const Axis axis = static_cast<Axis>(argument & ~Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY);
@@ -4398,9 +4426,16 @@ index 0000000000000000000000000000000000000000..089c7986e7fef8723d20f5d8fe3849a2
 +			for (const Engine *engine : Engine::IterateType(VehicleType::Aircraft)) if (IsEngineBuildable(engine->index, VehicleType::Aircraft, _current_company)) { engine_id = engine->index; break; }
 +		} else if (argument <= UINT16_MAX) engine_id = EngineID{static_cast<uint16_t>(argument)};
 +		if (engine_id != EngineID::Invalid() && IsEngineBuildable(engine_id, VehicleType::Aircraft, _current_company)) {
-+			auto result = Command<Commands::BuildVehicle>::Do(DoCommandFlag::QueryCost, tile, engine_id, true, INVALID_CARGO, ClientID::Invalid);
++			TileIndex hangar_tile = tile;
++			if (!IsHangarTile(hangar_tile) && IsAirportTile(hangar_tile)) {
++				const Station *st = Station::GetByTile(hangar_tile);
++				if (st != nullptr && st->airport.GetNumHangars() > 0) {
++					hangar_tile = st->airport.GetHangarTile(0);
++				}
++			}
++			auto result = Command<Commands::BuildVehicle>::Do(DoCommandFlag::QueryCost, hangar_tile, engine_id, true, INVALID_CARGO, ClientID::Invalid);
 +			const CommandCost &estimate = ExtractCommandCost(result);
-+			PostNativeCommand(sequence, estimate, [&](auto callback) { return Command<Commands::BuildVehicle>::Post(callback, tile, engine_id, true, INVALID_CARGO, ClientID::Invalid); });
++			PostNativeCommand(sequence, estimate, [&](auto callback) { return Command<Commands::BuildVehicle>::Post(callback, hangar_tile, engine_id, true, INVALID_CARGO, ClientID::Invalid); });
 +		} else {
 +			shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
 +			CopyUtf8Text(shared_state->command_error_text, "Selected aircraft is not buildable");
@@ -4431,8 +4466,26 @@ index 0000000000000000000000000000000000000000..089c7986e7fef8723d20f5d8fe3849a2
 +	if (x >= 0 && y >= 0 && static_cast<uint32_t>(x) < Map::SizeX() && static_cast<uint32_t>(y) < Map::SizeY() && road_type_value < ROADTYPE_END) {
 +		const TileIndex tile = TileXY(static_cast<uint32_t>(x), static_cast<uint32_t>(y));
 +		const RoadType road_type = static_cast<RoadType>(road_type_value);
-+		const DiagDirection entrance = static_cast<DiagDirection>(direction);
++		DiagDirection entrance = static_cast<DiagDirection>(direction);
 +		const bool is_drive_through = ((packed & (1u << 3)) != 0) || RoadTypeIsTram(road_type);
++		const RoadTramType rtt = GetRoadTramType(road_type);
++		auto has_adjacent_road = [&](DiagDirection dir) -> bool {
++			const TileIndex adj = TileAddByDiagDir(tile, dir);
++			return IsValidTile(adj) && IsNormalRoadTile(adj) && GetRoadBits(adj, rtt) != RoadBits{};
++		};
++		if (!is_drive_through && !has_adjacent_road(entrance)) {
++			/* Auto-orient bay stop toward an adjacent road of matching type so roadside placement connects cleanly. */
++			for (DiagDirection cand : {DiagDirection::NE, DiagDirection::SE, DiagDirection::SW, DiagDirection::NW}) {
++				if (!has_adjacent_road(cand)) continue;
++				const CommandCost cand_est = Command<Commands::BuildRoadStop>::Do(
++					DoCommandFlag::QueryCost, tile, 1, 1, stop_type, false, cand, road_type,
++					ROADSTOP_CLASS_DFLT, 0, StationID::Invalid(), false);
++				if (cand_est.Succeeded()) {
++					entrance = cand;
++					break;
++				}
++			}
++		}
 +		const CommandCost estimate = Command<Commands::BuildRoadStop>::Do(
 +			DoCommandFlag::QueryCost, tile, 1, 1, stop_type, is_drive_through, entrance, road_type,
 +			ROADSTOP_CLASS_DFLT, 0, StationID::Invalid(), false);
@@ -4446,7 +4499,6 @@ index 0000000000000000000000000000000000000000..089c7986e7fef8723d20f5d8fe3849a2
 +			/* Best effort: if a normal road of the same type already lies beside the stop
 +			 * entrance (bay stop) or either axis end (drive-through stop), add the facing
 +			 * spur bit so the stop connects automatically. */
-+			const RoadTramType rtt = GetRoadTramType(road_type);
 +			auto connect_exit = [&](DiagDirection dir) {
 +				const TileIndex exit_tile = TileAddByDiagDir(tile, dir);
 +				if (IsValidTile(exit_tile) && IsNormalRoadTile(exit_tile) && GetRoadBits(exit_tile, rtt) != RoadBits{}) {
