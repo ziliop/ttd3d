@@ -457,6 +457,53 @@ def find_live_sites(client: ParityBridgeClient) -> tuple[tuple[int, int], tuple[
     return land_origin, water_site
 
 
+def verify_dock_quote_metadata(client: ParityBridgeClient, *, x: int, y: int) -> list[dict[str, int]]:
+    client.send(12, argument=1)  # Freeze the disposable world for exact no-mutation checks.
+    client.send(REQ_REGION_SNAPSHOT, x=0, y=0, width=128, height=128, is_query=True)
+    tiles = {(int(t.x), int(t.y)): (int(t.tile_type), int(t.slope)) for t in client.state.tiles[:client.state.tile_count]}
+    candidates = [(a, b) for (a, b), (kind, slope) in tiles.items() if kind == 0 and slope != 0 and 1 < a < 126 and 1 < b < 126]
+    def snapshot():
+        client.send(REQ_REGION_SNAPSHOT, x=0, y=0, width=128, height=128, is_query=True)
+        return (int(client.state.company_money), tuple((t.x,t.y,t.tile_type,t.slope,t.owner,t.corner_north_height,t.corner_east_height,t.corner_south_height,t.corner_west_height,t.road_bits,t.station_type,t.entity_id) for t in client.state.tiles[:client.state.tile_count]))
+    selected = None
+    for shore in candidates:
+        before = snapshot()
+        result = client.send(40, x=shore[0], y=shore[1], argument=REQUEST_FLAG_QUOTE_ONLY, require_success=False)
+        payload = int(client.state.command_sign_id)
+        after = snapshot()
+        if before != after:
+            raise ParityBridgeError("dock quote mutated cash or map")
+        if result["result"] == 1 and payload & (1 << 30) and payload & 4095 == shore[0] and (payload >> 12) & 4095 == shore[1]:
+            selected = shore, payload, result["cost"]
+            break
+    if selected is None:
+        raise ParityBridgeError("no valid direct shore quote")
+    shore, payload, cost = selected
+    direction = (payload >> 24) & 3
+    dx, dy = ((-1,0),(0,1),(1,0),(0,-1))[direction]
+    water = (shore[0]+dx, shore[1]+dy)
+    if tiles.get(water, (-1,))[0] != 6:
+        raise ParityBridgeError(f"quoted water direction points away from water: {shore} -> {water}")
+    before = snapshot()
+    snapped = client.send(40, x=water[0], y=water[1], argument=REQUEST_FLAG_QUOTE_ONLY, require_success=False)
+    snap_payload = int(client.state.command_sign_id)
+    if snapshot() != before or snapped["result"] != 1 or snap_payload != payload or snapped["cost"] != cost:
+        raise ParityBridgeError(f"snapped quote mismatch: direct={payload:#x}/{cost}, snapped={snap_payload:#x}/{snapped}")
+    invalid = client.send(40, x=-1, y=-1, argument=REQUEST_FLAG_QUOTE_ONLY, require_success=False)
+    if invalid["result"] != 0 or int(client.state.command_sign_id) != 0xFFFFFFFF or snapshot() != before:
+        raise ParityBridgeError("invalid quote did not reset payload without mutation")
+    built = client.send(40, x=water[0], y=water[1])
+    if built["cost"] != cost:
+        raise ParityBridgeError(f"dock execution cost {built['cost']} differs from quote {cost}")
+    client.send(REQ_REGION_SNAPSHOT, x=0, y=0, width=128, height=128, is_query=True)
+    result = {(int(t.x), int(t.y)): t for t in client.state.tiles[:client.state.tile_count]}
+    a, b = result[shore], result[water]
+    if a.tile_type != 5 or a.station_type != 5 or a.reserved != direction or b.tile_type != 5 or b.station_type != 5 or a.entity_id != b.entity_id:
+        raise ParityBridgeError(f"built dock does not match quote: shore={shore}, water={water}, direction={direction}")
+    print(f"PASS: direct and snapped dock quotes shore={shore}, water={water}, direction={direction}, station={a.entity_id}, cost={cost}; invalid resets", flush=True)
+    return [{"kind":40}]
+
+
 def verify_stop_metadata(client: ParityBridgeClient, *, x: int, y: int) -> list[dict[str, int]]:
     cases = [(False, d) for d in range(4)] + [(True, 0), (True, 1)]
     rows = []
@@ -748,6 +795,9 @@ def run_live_session(
             "[gui]\nautosave = off\nautosave_on_exit = false\n",
             encoding="utf-8",
         )
+        if mode == "dock":
+            with cfg.open("a", encoding="utf-8") as file:
+                file.write("\n[construction]\ncommand_pause_level = 3\n")
         if mode == "stops":
             grf = tmp_path / "newgrf" / "ttd3d_stop_tram_intro.grf"
             grf.parent.mkdir(parents=True, exist_ok=True)
@@ -811,7 +861,7 @@ def run_live_session(
             )
             client.send(REQ_INCREASE_LOAN, argument=1)
             (lx, ly), (wx, wy) = find_live_sites(client)
-            phase_a = (verify_stop_metadata(client, x=lx, y=ly) if mode == "stops" else verify_phase_a_quotes_and_tram(client, x=lx, y=ly))
+            phase_a = (verify_dock_quote_metadata(client, x=lx, y=ly) if mode == "dock" else verify_stop_metadata(client, x=lx, y=ly) if mode == "stops" else verify_phase_a_quotes_and_tram(client, x=lx, y=ly))
             phase_b: list[dict[str, int]] = []
 
             if mode == "all":
@@ -886,7 +936,7 @@ def run_live_session(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--openttd-exe", default=str(FIXED_OPENTTD_EXE))
-    parser.add_argument("--mode", choices=("phase-a", "all", "stops"), default="all")
+    parser.add_argument("--mode", choices=("phase-a", "all", "stops", "dock"), default="all")
     args = parser.parse_args(argv)
 
     summary = run_live_session(exe_arg=args.openttd_exe, mode=args.mode)
