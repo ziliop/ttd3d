@@ -3491,6 +3491,7 @@ void ATtdPlayerController::HandleLeftPressed()
         }
 
         if (ToolMode == ETtdToolMode::LevelLand || ToolMode == ETtdToolMode::BuildRoad || ToolMode == ETtdToolMode::BridgeRail || ToolMode == ETtdToolMode::BridgeRoad ||
+            ToolMode == ETtdToolMode::BuyLand || ToolMode == ETtdToolMode::BuildCanal || ToolMode == ETtdToolMode::BuildSea || ToolMode == ETtdToolMode::BuildRiver ||
             ToolMode == ETtdToolMode::ConvertRail || ToolMode == ETtdToolMode::ConvertRoad)
         {
 			bDraggingTool = true;
