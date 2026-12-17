@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from ctypes import wintypes
 import hashlib
 import os
+import secrets
 import socket
 import struct
 import subprocess
@@ -1200,6 +1201,7 @@ def main() -> int:
     parser.add_argument("--native-command-errors-only", action="store_true",
                         help="Check localized native ownership and ordinary command errors on a disposable LAN host.")
     parser.add_argument("--multiplayer-dedicated-host-check", action="store_true", help="Verify dedicated OpenTTD authority rejects a local host request without advertising a hosted client server.")
+    parser.add_argument("--multiplayer-wagon-fixture", action="store_true", help="Test wagon purchase and coupling on a disposable real multiplayer server.")
     parser.add_argument("--multiplayer-lobby-fixture", action="store_true", help="Start a temporary local dedicated OpenTTD server after the bridge-owning client starts, then exercise lobby actions. Requires --new-game-only and --intro-startup.")
     parser.add_argument("--multiplayer-reconnect-fixture", action="store_true", help="Restart a temporary local dedicated server and verify native automatic reconnect preserves one attempt, then verify server shutdown stays Failed.")
     parser.add_argument("--multiplayer-reconnect-cancel-fixture", action="store_true", help="Cancel a scheduled server-reboot reconnect while the bridge reports Connecting; verify it stays Disconnected.")
@@ -1264,11 +1266,15 @@ def main() -> int:
             parser.error("--multiplayer-reconnect-cancel-fixture cannot be combined with --multiplayer-password-fixture")
         args.multiplayer_lobby_fixture = True
         args.multiplayer_spectator = True
+    if args.multiplayer_wagon_fixture:
+        if args.multiplayer_lobby_fixture or args.multiplayer_join or args.multiplayer_spectator or args.multiplayer_lobby_actions:
+            parser.error("--multiplayer-wagon-fixture manages its own private server and company")
+        args.multiplayer_lobby_fixture = True
     if args.multiplayer_lobby_fixture:
         if not args.new_game_only or not args.intro_startup or args.mode != "singleplayer" or args.multiplayer_join:
             parser.error("--multiplayer-lobby-fixture requires --new-game-only --intro-startup, singleplayer mode, and no --multiplayer-join")
-        args.multiplayer_lobby_actions = True
-        args.multiplayer_spectator = True
+        args.multiplayer_lobby_actions = not args.multiplayer_wagon_fixture
+        args.multiplayer_spectator = not args.multiplayer_wagon_fixture
     if args.intro_startup and (not args.new_game_only or args.mode != "singleplayer"):
         parser.error("--intro-startup requires --new-game-only and --mode singleplayer")
     if args.script_setup_only and not args.intro_startup:
@@ -1340,6 +1346,15 @@ def main() -> int:
             parser.error("Dedicated waypoint fixture requires the save produced by the singleplayer run")
     exe = args.openttd_exe.resolve(strict=True)
     runtime = exe.parent
+    if args.multiplayer_wagon_fixture and os.path.normcase(str(exe)) != os.path.normcase(r"D:\Projects\ttd3d\dist\Windows\OpenTTD\openttd.exe"):
+        parser.error("--multiplayer-wagon-fixture requires the fixed installed OpenTTD executable")
+    instance_token = secrets.token_hex(16) if args.multiplayer_wagon_fixture else None
+    mapping_name = MAPPING_NAME + (".Test." + instance_token if instance_token else "")
+    request_mutex_name = REQUEST_MUTEX_NAME + (".Test." + instance_token if instance_token else "")
+    server_mutex_name = SERVER_MUTEX_NAME + (".Test." + instance_token if instance_token else "")
+    child_env = os.environ.copy()
+    if instance_token:
+        child_env["TTD3D_BRIDGE_INSTANCE"] = instance_token
     for folder in ("lang", "baseset"):
         if not (runtime / folder).is_dir():
             parser.error(f"{runtime} is missing {folder}; stage matching OpenTTD data beside the executable")
@@ -1370,7 +1385,7 @@ def main() -> int:
     # will not own the shared mapping, so fail before connecting to a stale/live
     # publisher and accidentally exercising a different game's authority state.
     ctypes.set_last_error(0)
-    server_mutex_probe = kernel32.CreateMutexW(None, False, SERVER_MUTEX_NAME)
+    server_mutex_probe = kernel32.CreateMutexW(None, False, server_mutex_name)
     if not server_mutex_probe:
         raise ctypes.WinError(ctypes.get_last_error())
     server_already_running = ctypes.get_last_error() == 183  # ERROR_ALREADY_EXISTS
@@ -1380,7 +1395,7 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix="ttd3d-bridge-smoke-") as temp:
         temp_path = Path(temp)
-        config = temp_path / "openttd.cfg"
+        config = temp_path / (f"ttd3d-{instance_token}.cfg" if instance_token else "openttd.cfg")
         if args.intro_startup:
             # Put deterministic NewGRF fixtures under the private working
             # directory selected by -c. This never touches the user's GRF
@@ -1676,6 +1691,7 @@ RegisterGS(WaypointFixtureInfo());
             cwd=runtime,
             stdout=stdout,
             stderr=stderr,
+            env=child_env,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         multiplayer_server_process = None
@@ -1692,7 +1708,7 @@ RegisterGS(WaypointFixtureInfo());
             while mapping is None and time.monotonic() < deadline:
                 if process.poll() is not None:
                     raise RuntimeError(f"OpenTTD exited during startup with code {process.returncode}")
-                mapping = kernel32.OpenFileMappingW(FILE_MAP_ALL_ACCESS, False, MAPPING_NAME)
+                mapping = kernel32.OpenFileMappingW(FILE_MAP_ALL_ACCESS, False, mapping_name)
                 if not mapping:
                     mapping = None
                     time.sleep(0.1)
@@ -1701,14 +1717,14 @@ RegisterGS(WaypointFixtureInfo());
                 log_path = temp_path / "openttd.log"
                 runtime_log = log_path.read_text(encoding="utf-8", errors="replace")[-8000:] if log_path.exists() else "<not created>"
                 raise TimeoutError(
-                    f"OpenTTD did not create {MAPPING_NAME!r} within 30 seconds; "
+                    f"OpenTTD did not create {mapping_name!r} within 30 seconds; "
                     f"command={command!r}; "
                     f"stdout={Path(stdout.name).read_text(encoding='utf-8', errors='replace')[-4000:]!r}; "
                     f"stderr={Path(stderr.name).read_text(encoding='utf-8', errors='replace')[-4000:]!r}; "
                     f"openttd.log={runtime_log!r}"
                 )
 
-            request_mutex = kernel32.CreateMutexW(None, False, REQUEST_MUTEX_NAME)
+            request_mutex = kernel32.CreateMutexW(None, False, request_mutex_name)
             if not request_mutex:
                 raise ctypes.WinError(ctypes.get_last_error())
 
@@ -2718,15 +2734,19 @@ RegisterGS(WaypointFixtureInfo());
                         args.multiplayer_join = f"127.0.0.1:{server_port}"
                         multiplayer_server_stdout = (temp_path / "multiplayer-server.stdout.log").open("wb")
                         multiplayer_server_stderr = (temp_path / "multiplayer-server.stderr.log").open("wb")
-                        server_config = temp_path / "multiplayer-server.cfg"
+                        server_token = secrets.token_hex(16) if instance_token else None
+                        server_config = temp_path / (f"ttd3d-{server_token}.cfg" if server_token else "multiplayer-server.cfg")
                         server_config_settings = ['server_name = "TTD3D TCP metadata fixture"']
                         if args.multiplayer_password_fixture:
                             server_config_settings.append('server_password = "TTD3D-local-fixture-secret"')
                         server_config.write_text("[network]\n" + "\n".join(server_config_settings) + "\n", encoding="utf-8")
                         server_command = [str(exe), "-D", args.multiplayer_join, "-c", str(server_config), "-G", str(0x5A17)]
+                        server_env = child_env.copy()
+                        if instance_token:
+                            server_env["TTD3D_BRIDGE_INSTANCE"] = server_token
                         multiplayer_server_process = subprocess.Popen(
                             server_command, cwd=runtime, stdout=multiplayer_server_stdout,
-                            stderr=multiplayer_server_stderr,
+                            stderr=multiplayer_server_stderr, env=server_env,
                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                         )
                         server_ready_deadline = time.monotonic() + 30
@@ -3115,6 +3135,15 @@ RegisterGS(WaypointFixtureInfo());
                             intro_request(1, x=build_tile[0], y=build_tile[1], request_width=1, request_height=1, timeout_seconds=15)
                             if state.tile_count != 1 or state.tiles[0].tile_type != 0:
                                 raise RuntimeError(f"Network rail removal did not converge to native clear state at {build_tile}")
+                            if args.multiplayer_wagon_fixture:
+                                for direction in range(4):
+                                    intro_request(22, x=build_tile[0], y=build_tile[1], argument=direction, timeout_seconds=30)
+                                    if state.status == 4 and state.command_result == 1:
+                                        break
+                                else:
+                                    raise RuntimeError(f"Could not build network rail depot at {build_tile}")
+                                from ttd3d_wagon_network_fixture import verify_network_wagon_purchases
+                                verify_network_wagon_purchases(state, intro_request, build_tile)
                             print(f"PASS: native multiplayer company joined mode={state.native_game_mode & 0xFF}, map={state.map_width}x{state.map_height}; network rail build/remove converged at {build_tile}, cash {initial_money}->{built_money}")
                             return 0
                         time.sleep(0.25)
