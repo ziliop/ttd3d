@@ -2279,11 +2279,11 @@ RegisterGS(WaypointFixtureInfo());
                                   if row.tile_type == 0 and row.slope == 0 and row.owner == 16
                                   and row.reserved & 7 in (0, 1) and 3 < row.x < 124 and 3 < row.y < 124}
                         site = next(((x, y) for x, y in sorted(ground)
-                                     if (x + 1, y) in ground and (x + 2, y) in ground), None)
+                                     if (x + 1, y) in ground and (x + 2, y) in ground and (x, y + 1) in ground), None)
                         if site is None:
                             raise RuntimeError("No clear three-tile site for the native command error fixture")
                         x, y = site
-                        intro_request(4, x, y, argument=0x101, request_width=x, request_height=y)
+                        intro_request(4, x, y, argument=0x101, request_width=x, request_height=y + 1)
                         if (state.status, state.command_result, state.command_error) != (4, 1, 0xFFFF):
                             raise RuntimeError(f"Could not build the other company's single tram bit: {state.command_error:#x}")
 
@@ -2307,14 +2307,14 @@ RegisterGS(WaypointFixtureInfo());
                         intro_request(1, x, y, request_width=3, request_height=1)
                         before = TileRecord.from_buffer_copy(state.tiles[0])
                         money_before = int(state.company_money)
-                        if (before.x, before.y, before.owner, before.signal_reserved & 0x0F) != (
-                                x, y, created_host_company, 1):
-                            raise RuntimeError("Fixture location does not have the other company's reversing bit")
+                        tram_bits = before.signal_reserved & 0x0F
+                        if (before.x, before.y, before.owner) != (x, y, created_host_company) or tram_bits not in (1, 4):
+                            raise RuntimeError(f"Fixture reversing bit mismatch: expected owner={created_host_company} and single Y bit, actual={(before.x, before.y, before.owner, tram_bits)}, roadbits={before.road_bits}, type={before.tile_type}")
                         for argument in (0x10100, 0x100):  # fee estimate and actual construction request
                             intro_request(4, x, y, argument=argument, request_width=x, request_height=y)
                             error_text = bytes(state.command_error_text).decode("utf-8")
                             if (state.status, state.command_result, state.command_error, state.command_cost) != (4, 0, 0xFAC, 0):
-                                raise RuntimeError(f"Native ownership refusal changed its result, ID or cost: {error_text!r}")
+                                raise RuntimeError(f"Native ownership refusal changed: argument={argument:#x}, actual={(state.status, state.command_result, state.command_error, state.command_cost)}, text={error_text!r}")
                             if owner_name not in error_text or "(invalid parameter)" in error_text or state.command_extra_error_text:
                                 raise RuntimeError(f"Native ownership refusal read {error_text!r}; expected owner {owner_name!r}")
                         intro_request(1, x, y, request_width=3, request_height=1)
@@ -8789,6 +8789,9 @@ RegisterGS(WaypointFixtureInfo());
                         dock_quote = verify_native_quote(40, 0, candidate[0], candidate[1], [candidate], "dock", allow_rejected=True)
                         if dock_quote is None:
                             continue
+                        request_snapshot(*candidate)
+                        previous_dock_tiles = {(int(t.x), int(t.y)) for t in state.tiles[:state.tile_count]
+                                               if t.tile_type == 5 and t.station_type == 5}
                         dock_result, _, _, _ = request_command(40, 0, candidate[0], candidate[1])
                         if dock_result == 1:
                             dock_build_tile = candidate
@@ -8798,10 +8801,14 @@ RegisterGS(WaypointFixtureInfo());
                 if dock_build_tile is None:
                     raise RuntimeError("OpenTTD smoke map did not yield a valid native dock site")
                 request_snapshot(*dock_build_tile)
-                dock_tile = next((item for item in state.tiles[:state.tile_count]
-                                  if (item.x, item.y) == dock_build_tile), None)
-                if dock_tile is None or dock_tile.tile_type != 5 or dock_tile.station_type != 5 or dock_tile.reserved > 3:
-                    raise RuntimeError("Native dock command succeeded but its authoritative station tile was not published")
+                new_docks = [item for item in state.tiles[:state.tile_count]
+                             if item.tile_type == 5 and item.station_type == 5 and item.reserved <= 3
+                             and (int(item.x), int(item.y)) not in previous_dock_tiles
+                             and abs(int(item.x) - dock_build_tile[0]) + abs(int(item.y) - dock_build_tile[1]) <= 1]
+                if len(new_docks) != 1:
+                    raise RuntimeError(f"Expected one new shore dock at {dock_build_tile} or an adjacent tile, got {[(t.x, t.y, t.entity_id) for t in new_docks]}")
+                dock_tile = new_docks[0]
+                print(f"PASS: dock request {dock_build_tile} built shore tile {(dock_tile.x, dock_tile.y)} station={dock_tile.entity_id}")
                 dock_station_type = int(dock_tile.station_type)
                 ship_order_result, ship_order_error, _, _ = request_command(
                     24, 0, ship.id, dock_tile.entity_id
