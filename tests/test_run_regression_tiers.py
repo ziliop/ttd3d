@@ -381,5 +381,28 @@ class QualificationTests(unittest.TestCase):
             self.assertFalse(result["promotion_allowed"])
             self.assertTrue(any("skipped" in b for b in result["promotion_blockers"]))
 
+
+    def test_contradictory_status_and_boolean_returncode_block(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for status in ("failed", "error", "timed_out", "skipped", "unknown"):
+                path = pathlib.Path(tmp) / f"{status}.json"
+                path.write_text(json.dumps({
+                    "passed": 1, "failed": 0, "total": 1,
+                    "results": [{"name": "portable_ctest_suite", "passed": True, "returncode": 0, "status": status}],
+                }), encoding="utf-8")
+                rec = {"name": "portable_ctest_suite", "status": "passed", "source_commit": COMMIT, "bridge_protocol": 170, "report_format": "runner_checks", "artifact": str(path), "sha256": rrt._sha256_file(path)}
+                result = rrt.evaluate_qualification(COMMIT, 170, [rec])
+                self.assertFalse(result["promotion_allowed"])
+                self.assertTrue(any("failed_items" in b for b in result["promotion_blockers"]), result["promotion_blockers"])
+            path = pathlib.Path(tmp) / "bool.json"
+            path.write_text(json.dumps({
+                "passed": 1, "failed": 0, "total": 1,
+                "results": [{"name": "portable_ctest_suite", "passed": True, "returncode": False}],
+            }), encoding="utf-8")
+            rec = {"name": "portable_ctest_suite", "status": "passed", "source_commit": COMMIT, "bridge_protocol": 170, "report_format": "runner_checks", "artifact": str(path), "sha256": rrt._sha256_file(path)}
+            result = rrt.evaluate_qualification(COMMIT, 170, [rec])
+            self.assertFalse(result["promotion_allowed"])
+            self.assertTrue(any("failed_items" in b for b in result["promotion_blockers"]))
+
 if __name__ == "__main__":
     unittest.main()

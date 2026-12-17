@@ -301,10 +301,11 @@ def _adapt_runner_checks(name: str, report: dict) -> list[str]:
     for item in results:
         if not isinstance(item, dict):
             return [f"{name}:failed_items"]
-        status = str(item.get("status", "")).lower()
-        if status in ("skipped", "not_run", "notrun"):
-            return [f"{name}:skipped"]
-        if item.get("passed") is not True or item.get("returncode") != 0:
+        if "status" in item:
+            status = item.get("status")
+            if not isinstance(status, str) or status.lower() not in ("passed", "success", "ok"):
+                return [f"{name}:failed_items"]
+        if item.get("passed") is not True or type(item.get("returncode")) is not int or item.get("returncode") != 0:
             return [f"{name}:failed_items"]
         if item.get("name") == name:
             found = True
