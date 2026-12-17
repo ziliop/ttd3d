@@ -2342,7 +2342,7 @@ void ATtdPlayerController::UpdateHoverTile()
             ToolMode == ETtdToolMode::TunnelRail || ToolMode == ETtdToolMode::TunnelRoad ||
             ToolMode == ETtdToolMode::FoundTown || ToolMode == ETtdToolMode::BuildIndustry ||
             ToolMode == ETtdToolMode::BuildEditorObject;
-        if (Preview.in_bounds && !PreviewIn.remove_mode && (bLandOnlyTool || ToolMode == ETtdToolMode::ShipDepot))
+        if (Preview.in_bounds && !PreviewIn.remove_mode && (bLandOnlyTool || ToolMode == ETtdToolMode::ShipDepot || ToolMode == ETtdToolMode::Dock))
         {
             const auto& SnapTiles = WorldActor->GetNativeOpenTTDSnapshot().Tiles;
             const int32 NumSnapTiles = SnapTiles.Num();
@@ -2350,20 +2350,50 @@ void ATtdPlayerController::UpdateHoverTile()
             {
                 const Ttd3dBridge::TileRecord* Begin = SnapTiles.GetData();
                 const Ttd3dBridge::TileRecord* End = Begin + NumSnapTiles;
-                for (const NativePreviewTile& PT : Preview.tiles)
+                auto FindSnapTile = [Begin, End](int32 X, int32 Y) -> const Ttd3dBridge::TileRecord*
                 {
-                    // SnapTiles is row-major sorted by (y, x); O(log N) lookup avoids O(N*M) per-tick scans.
-                    const Ttd3dBridge::TileRecord* It = std::lower_bound(Begin, End, PT,
-                        [](const Ttd3dBridge::TileRecord& Rec, const NativePreviewTile& Key)
+                    const NativePreviewTile Key{ X, Y };
+                    const Ttd3dBridge::TileRecord* It = std::lower_bound(Begin, End, Key,
+                        [](const Ttd3dBridge::TileRecord& Rec, const NativePreviewTile& K)
                         {
-                            return Rec.y != Key.y ? Rec.y < Key.y : Rec.x < Key.x;
+                            return Rec.y != K.y ? Rec.y < K.y : Rec.x < K.x;
                         });
-                    if (It == End || It->x != PT.x || It->y != PT.y) continue;
-                    const bool bIsWater = It->tile_type == 6;
-                    if ((bLandOnlyTool && bIsWater) || (ToolMode == ETtdToolMode::ShipDepot && !bIsWater))
+                    return (It != End && It->x == X && It->y == Y) ? It : nullptr;
+                };
+                if (ToolMode == ETtdToolMode::Dock)
+                {
+                    if (const Ttd3dBridge::TileRecord* Here = FindSnapTile(HoveredTile.X, HoveredTile.Y))
                     {
-                        Preview.color = NativePreviewColorKind::ConfirmedInvalid;
-                        break;
+                        const bool bSlopedLand = (Here->tile_type != 6) && (Here->slope != 0);
+                        bool bTouchesWater = false;
+                        if (bSlopedLand)
+                        {
+                            static constexpr int32 Offsets[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } };
+                            for (const auto& Off : Offsets)
+                            {
+                                if (const Ttd3dBridge::TileRecord* Adj = FindSnapTile(HoveredTile.X + Off[0], HoveredTile.Y + Off[1]))
+                                {
+                                    if (Adj->tile_type == 6) { bTouchesWater = true; break; }
+                                }
+                            }
+                        }
+                        Preview.color = (bSlopedLand && bTouchesWater)
+                            ? NativePreviewColorKind::ConfirmedValid
+                            : NativePreviewColorKind::ConfirmedInvalid;
+                    }
+                }
+                else
+                {
+                    for (const NativePreviewTile& PT : Preview.tiles)
+                    {
+                        const Ttd3dBridge::TileRecord* It = FindSnapTile(PT.x, PT.y);
+                        if (!It) continue;
+                        const bool bIsWater = It->tile_type == 6;
+                        if ((bLandOnlyTool && bIsWater) || (ToolMode == ETtdToolMode::ShipDepot && !bIsWater))
+                        {
+                            Preview.color = NativePreviewColorKind::ConfirmedInvalid;
+                            break;
+                        }
                     }
                 }
             }
