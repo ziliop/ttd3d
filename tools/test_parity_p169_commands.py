@@ -12,6 +12,7 @@ import argparse
 import ctypes
 import os
 import pathlib
+import struct
 import re
 import secrets
 import subprocess
@@ -456,6 +457,43 @@ def find_live_sites(client: ParityBridgeClient) -> tuple[tuple[int, int], tuple[
     return land_origin, water_site
 
 
+def verify_stop_metadata(client: ParityBridgeClient, *, x: int, y: int) -> list[dict[str, int]]:
+    cases = [(False, d) for d in range(4)] + [(True, 0), (True, 1)]
+    rows = []
+    for i, (drive, direction) in enumerate(cases):
+        px, py = x + (i % 3) * 3, y + (i // 3) * 3
+        client.send(REQ_BUILD_ROAD_STOP, x=px, y=py, argument=pack_build_road_stop_arg(direction=direction, is_drive_through=drive))
+        client.send(REQ_REGION_SNAPSHOT, x=px, y=py, width=1, height=1, is_query=True)
+        tile = client.state.tiles[0]
+        expected_dir = (2 if direction % 2 == 0 else 1) if drive else direction
+        expected_bits = (10 if direction % 2 == 0 else 5) if drive else (1 << (3 ^ direction))
+        actual = (int(tile.x), int(tile.y), int(tile.reserved), int(tile.road_bits), int(tile.signal_reserved) & 15)
+        expected = (px, py, expected_dir | (4 if drive else 0), expected_bits, 0)
+        if actual != expected:
+            raise ParityBridgeError(f"road stop metadata: expected={expected}, actual={actual}")
+        print(f"PASS: {'drive' if drive else 'bay'} direction={direction} metadata={actual}", flush=True)
+        rows.append({"direction": direction})
+    client.send(REQ_FLEET_SNAPSHOT, is_query=True)
+    tram = next((int(rt.type) for rt in client.state.road_types[:client.state.road_type_count] if int(rt.flags) & 6 == 6), None)
+    if tram is None:
+        print("SKIP: no available tram road type", flush=True)
+        return rows
+    for i, mixed in enumerate((False, True)):
+        px, py = x + 9, y + i * 3
+        if mixed:
+            client.send(REQ_BUILD_SINGLE_ROAD, x=px, y=py, width=px, height=py, argument=0)
+        client.send(REQ_BUILD_ROAD_STOP, x=px, y=py, argument=pack_build_road_stop_arg(direction=0, is_drive_through=True, road_type=tram))
+        client.send(REQ_REGION_SNAPSHOT, x=px, y=py, width=1, height=1, is_query=True)
+        tile = client.state.tiles[0]
+        actual = (int(tile.reserved), int(tile.road_bits), int(tile.signal_reserved) & 15, int(tile.road_type), int(tile.feature_flags) & 2)
+        expected = (6, 10, 10, 0 if mixed else 63, 2)
+        if actual != expected:
+            raise ParityBridgeError(f"tram/mixed metadata: expected={expected}, actual={actual}")
+        print(f"PASS: {'mixed' if mixed else 'tram'} metadata={actual}", flush=True)
+        rows.append({"tram": tram})
+    return rows
+
+
 def verify_phase_a_quotes_and_tram(client: ParityBridgeClient, *, x: int = 32, y: int = 32) -> list[dict[str, int]]:
     """Verify #148 native quotes (cash unchanged on quote) and tram drive-through stop."""
     records: list[dict[str, int]] = []
@@ -710,6 +748,18 @@ def run_live_session(
             "[gui]\nautosave = off\nautosave_on_exit = false\n",
             encoding="utf-8",
         )
+        if mode == "stops":
+            grf = tmp_path / "newgrf" / "ttd3d_stop_tram_intro.grf"
+            grf.parent.mkdir(parents=True, exist_ok=True)
+            info = b"\x08\x08T3CWTTD3D tram fixture\0metadata\0"
+            prop = b"\x00\x13\x02\x01\x00\x08ELRL\x17" + struct.pack("<I", 0)
+            data = struct.pack("<IBI", 4, 0xFF, 2)
+            for payload in (info, prop):
+                data += struct.pack("<IB", len(payload), 0xFF) + payload
+            data += struct.pack("<I", 0)
+            grf.write_bytes(b"\0\0GRF\x82\r\n\x1a\n" + struct.pack("<IB", len(data) + 1, 0) + data)
+            with cfg.open("a", encoding="utf-8") as file:
+                file.write("\n[newgrf]\nttd3d_stop_tram_intro.grf =\n")
         stdout = (tmp_path / "stdout.log").open("wb")
         stderr = (tmp_path / "stderr.log").open("wb")
         proc = None
@@ -761,7 +811,7 @@ def run_live_session(
             )
             client.send(REQ_INCREASE_LOAN, argument=1)
             (lx, ly), (wx, wy) = find_live_sites(client)
-            phase_a = verify_phase_a_quotes_and_tram(client, x=lx, y=ly)
+            phase_a = (verify_stop_metadata(client, x=lx, y=ly) if mode == "stops" else verify_phase_a_quotes_and_tram(client, x=lx, y=ly))
             phase_b: list[dict[str, int]] = []
 
             if mode == "all":
@@ -836,7 +886,7 @@ def run_live_session(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--openttd-exe", default=str(FIXED_OPENTTD_EXE))
-    parser.add_argument("--mode", choices=("phase-a", "all"), default="all")
+    parser.add_argument("--mode", choices=("phase-a", "all", "stops"), default="all")
     args = parser.parse_args(argv)
 
     summary = run_live_session(exe_arg=args.openttd_exe, mode=args.mode)
