@@ -3190,7 +3190,229 @@ void AppendRakedFrontPanel(
     emit_face(i00, o00, o10, i10);  // -Y edge
 }
 
-/// Appends a road-vehicle wheel-arch fender eyebrow and dark inner wheel-well backing.
+/// Appends a Y-axis cylinder with optional end caps (used to build recessed rims and dual rear wheels
+/// without wasting hidden interior cap triangles).
+void AppendRoadWheelCylinderY(
+    MeshData& mesh,
+    const Vec3f& center,
+    float radius,
+    float length_y,
+    int segments,
+    bool cap_neg_y,
+    bool cap_pos_y,
+    const Vec3f& color) {
+    const float hy = length_y * 0.5f;
+    const float step = (2.0f * kPi) / static_cast<float>(segments);
+    const float u_len = length_y / 200.0f;
+    const float circ = (2.0f * kPi * radius) / 200.0f;
+
+    for (int i = 0; i < segments; ++i) {
+        const float a0 = static_cast<float>(i) * step;
+        const float a1 = static_cast<float>(i + 1) * step;
+        const float x0 = std::cos(a0) * radius;
+        const float z0 = std::sin(a0) * radius;
+        const float x1 = std::cos(a1) * radius;
+        const float z1 = std::sin(a1) * radius;
+
+        const Vec3f n = Vec3f{(x0 + x1) * 0.5f, 0.0f, (z0 + z1) * 0.5f}.Normalized();
+        const float v0 = (static_cast<float>(i) / static_cast<float>(segments)) * circ;
+        const float v1 = (static_cast<float>(i + 1) / static_cast<float>(segments)) * circ;
+
+        const Vec3f p0{center.x + x0, center.y - hy, center.z + z0};
+        const Vec3f p1{center.x + x0, center.y + hy, center.z + z0};
+        const Vec3f p2{center.x + x1, center.y + hy, center.z + z1};
+        const Vec3f p3{center.x + x1, center.y - hy, center.z + z1};
+
+        AppendQuadUE5(mesh, p0, p1, p2, p3, n, {0.0f, v0}, {u_len, v0}, {u_len, v1}, {0.0f, v1}, color);
+
+        if (cap_neg_y) {
+            const Vec3f c_neg{center.x, center.y - hy, center.z};
+            AppendTriUE5(mesh, c_neg, p3, p0, {0.0f, -1.0f, 0.0f}, {0.5f, 0.5f}, {0.0f, v1}, {0.0f, v0}, color);
+        }
+        if (cap_pos_y) {
+            const Vec3f c_pos{center.x, center.y + hy, center.z};
+            AppendTriUE5(mesh, c_pos, p1, p2, {0.0f, 1.0f, 0.0f}, {0.5f, 0.5f}, {0.0f, v0}, {0.0f, v1}, color);
+        }
+    }
+}
+
+/// Appends a single-tire front steer wheel pair with recessed steel rim and center hub cap.
+/// Outer tire edge stays at track_half_y + tire_width * 0.5 (never protruding outside body flank).
+void AppendSteerWheelPair(
+    MeshData& mesh,
+    float x,
+    float track_half_y,
+    float radius,
+    float tire_width,
+    const Vec3f& tire_col,
+    const Vec3f& rim_col,
+    const Vec3f& hub_col) {
+    const float outer_face = track_half_y + tire_width * 0.5f;
+    for (float side : {-1.0f, 1.0f}) {
+        const bool is_pos = (side > 0.0f);
+        AppendRoadWheelCylinderY(mesh, {x, side * track_half_y, radius}, radius, tire_width, 12, true, true, tire_col);
+        // Recessed wheel rim dish just inside the outer sidewall
+        AppendRoadWheelCylinderY(
+            mesh, {x, side * (outer_face - 1.2f), radius}, radius * 0.58f, 3.2f, 8, !is_pos, is_pos, rim_col);
+        // Center steer hub cap
+        AppendRoadWheelCylinderY(
+            mesh, {x, side * (outer_face + 0.4f), radius}, radius * 0.27f, 2.8f, 8, !is_pos, is_pos, hub_col);
+    }
+}
+
+/// Appends a heavy-duty dual rear drive wheel pair (twin tires per side + deep-dish steel rim + drive hub).
+void AppendDualWheelPair(
+    MeshData& mesh,
+    float x,
+    float inner_y,
+    float outer_y,
+    float radius,
+    float single_tire_width,
+    const Vec3f& tire_col,
+    const Vec3f& rim_col,
+    const Vec3f& hub_col) {
+    const float outer_face = outer_y + single_tire_width * 0.5f;
+    for (float side : {-1.0f, 1.0f}) {
+        const bool is_pos = (side > 0.0f);
+        // Inner dual tire (cap chassis-facing side; skip hidden face between twins)
+        AppendRoadWheelCylinderY(
+            mesh, {x, side * inner_y, radius}, radius, single_tire_width, 12, is_pos, !is_pos, tire_col);
+        // Outer dual tire (cap exterior-facing side)
+        AppendRoadWheelCylinderY(
+            mesh, {x, side * outer_y, radius}, radius, single_tire_width, 12, !is_pos, is_pos, tire_col);
+        // Deep-dish rim ring and axle hub boss
+        AppendRoadWheelCylinderY(
+            mesh, {x, side * (outer_face - 1.4f), radius}, radius * 0.54f, 3.4f, 8, !is_pos, is_pos, rim_col);
+        AppendRoadWheelCylinderY(
+            mesh, {x, side * (outer_face + 0.3f), radius}, radius * 0.25f, 3.0f, 8, !is_pos, is_pos, hub_col);
+    }
+}
+
+/// Appends an open-ended cylindrical band ring along X (omitting hidden flat end caps).
+void AppendCylinderBandX(
+    MeshData& mesh,
+    const Vec3f& center,
+    float radius,
+    float length,
+    int segments,
+    const Vec3f& color) {
+    const float hx = length * 0.5f;
+    const float step = (2.0f * kPi) / static_cast<float>(segments);
+    const float u_len = length / 200.0f;
+    const float circ = (2.0f * kPi * radius) / 200.0f;
+    for (int i = 0; i < segments; ++i) {
+        const float a0 = static_cast<float>(i) * step;
+        const float a1 = static_cast<float>(i + 1) * step;
+        const float y0 = std::cos(a0) * radius;
+        const float z0 = std::sin(a0) * radius;
+        const float y1 = std::cos(a1) * radius;
+        const float z1 = std::sin(a1) * radius;
+        const Vec3f n = Vec3f{0.0f, (y0 + y1) * 0.5f, (z0 + z1) * 0.5f}.Normalized();
+        const float v0 = (static_cast<float>(i) / static_cast<float>(segments)) * circ;
+        const float v1 = (static_cast<float>(i + 1) / static_cast<float>(segments)) * circ;
+        const Vec3f p0{center.x - hx, center.y + y0, center.z + z0};
+        const Vec3f p1{center.x + hx, center.y + y0, center.z + z0};
+        const Vec3f p2{center.x + hx, center.y + y1, center.z + z1};
+        const Vec3f p3{center.x - hx, center.y + y1, center.z + z1};
+        AppendQuadUE5(mesh, p0, p1, p2, p3, n, {0.0f, v0}, {u_len, v0}, {u_len, v1}, {0.0f, v1}, color);
+    }
+}
+
+/// Appends a horizontal pressure vessel along X with 2-ring ellipsoidal dished end heads.
+void AppendDishedTankX(
+    MeshData& mesh,
+    const Vec3f& center,
+    float radius,
+    float barrel_len,
+    float dome_depth,
+    int segments,
+    const Vec3f& color) {
+    const float hx = barrel_len * 0.5f;
+    const float step = (2.0f * kPi) / static_cast<float>(segments);
+
+    // Cylindrical barrel (no flat end caps)
+    AppendCylinderBandX(mesh, center, radius, barrel_len, segments, color);
+
+    // 2-ring dished ellipsoidal heads on -X and +X
+    const float r_mid = radius * 0.72f;
+    const float x_mid_off = dome_depth * 0.65f;
+    for (float end_sign : {-1.0f, 1.0f}) {
+        const float x_rim = center.x + end_sign * hx;
+        const float x_mid = x_rim + end_sign * x_mid_off;
+        const float x_tip = x_rim + end_sign * dome_depth;
+        const Vec3f tip{x_tip, center.y, center.z};
+
+        for (int i = 0; i < segments; ++i) {
+            const float a0 = static_cast<float>(i) * step;
+            const float a1 = static_cast<float>(i + 1) * step;
+            const float c0 = std::cos(a0);
+            const float s0 = std::sin(a0);
+            const float c1 = std::cos(a1);
+            const float s1 = std::sin(a1);
+
+            const Vec3f p0{x_rim, center.y + c0 * radius, center.z + s0 * radius};
+            const Vec3f p1{x_rim, center.y + c1 * radius, center.z + s1 * radius};
+            const Vec3f m0{x_mid, center.y + c0 * r_mid, center.z + s0 * r_mid};
+            const Vec3f m1{x_mid, center.y + c1 * r_mid, center.z + s1 * r_mid};
+
+            const Vec3f quad_hint{
+                end_sign * 0.55f,
+                (c0 + c1) * 0.5f,
+                (s0 + s1) * 0.5f
+            };
+            AppendOrientedHullQuad(mesh, p0, p1, m1, m0, quad_hint, color);
+
+            const Vec3f tri_hint{
+                end_sign * 0.90f,
+                (c0 + c1) * 0.25f,
+                (s0 + s1) * 0.25f
+            };
+            AppendOrientedHullTri(mesh, m0, m1, tip, tri_hint, color);
+        }
+    }
+}
+
+/// Appends a timber log cylinder along X with contrasting bark and cut end-grain caps.
+void AppendLogX(
+    MeshData& mesh,
+    const Vec3f& center,
+    float radius,
+    float length,
+    int segments,
+    const Vec3f& bark_col,
+    const Vec3f& end_grain_col) {
+    const float hx = length * 0.5f;
+    const float step = (2.0f * kPi) / static_cast<float>(segments);
+    const float u_len = length / 200.0f;
+    const float circ = (2.0f * kPi * radius) / 200.0f;
+
+    for (int i = 0; i < segments; ++i) {
+        const float a0 = static_cast<float>(i) * step;
+        const float a1 = static_cast<float>(i + 1) * step;
+        const float y0 = std::cos(a0) * radius;
+        const float z0 = std::sin(a0) * radius;
+        const float y1 = std::cos(a1) * radius;
+        const float z1 = std::sin(a1) * radius;
+
+        const Vec3f n = Vec3f{0.0f, (y0 + y1) * 0.5f, (z0 + z1) * 0.5f}.Normalized();
+        const float v0 = (static_cast<float>(i) / static_cast<float>(segments)) * circ;
+        const float v1 = (static_cast<float>(i + 1) / static_cast<float>(segments)) * circ;
+
+        const Vec3f p0{center.x - hx, center.y + y0, center.z + z0};
+        const Vec3f p1{center.x + hx, center.y + y0, center.z + z0};
+        const Vec3f p2{center.x + hx, center.y + y1, center.z + z1};
+        const Vec3f p3{center.x - hx, center.y + y1, center.z + z1};
+
+        AppendQuadUE5(mesh, p0, p1, p2, p3, n, {0.0f, v0}, {u_len, v0}, {u_len, v1}, {0.0f, v1}, bark_col);
+
+        const Vec3f c_neg{center.x - hx, center.y, center.z};
+        const Vec3f c_pos{center.x + hx, center.y, center.z};
+        AppendTriUE5(mesh, c_neg, p0, p3, {-1.0f, 0.0f, 0.0f}, {0.5f, 0.5f}, {0.0f, v0}, {0.0f, v1}, end_grain_col);
+        AppendTriUE5(mesh, c_pos, p2, p1, {1.0f, 0.0f, 0.0f}, {0.5f, 0.5f}, {0.0f, v1}, {0.0f, v0}, end_grain_col);
+    }
+}
+
+/// Appends a faceted 5-segment road-vehicle wheel-arch fender eyebrow and dark inner wheel-well backing.
 void AppendWheelArch(
     MeshData& mesh,
     float wheel_x,
@@ -3200,12 +3422,55 @@ void AppendWheelArch(
     const Vec3f& flare_col,
     const Vec3f& well_col) {
     // Dark inner wheel-well backing behind the tire
-    AppendBox(mesh, {wheel_x, 0.0f, z_top - 16.0f}, {arch_half_len * 1.9f, (body_half_y - 26.0f) * 2.0f, 34.0f}, well_col);
-    // Left and right fender flare eyebrows above the wheel opening
+    AppendBox(mesh, {wheel_x, 0.0f, z_top - 15.0f}, {arch_half_len * 1.88f, (body_half_y - 26.0f) * 2.0f, 34.0f}, well_col);
+
+    // 5-segment chamfered fender arch profile (6 inner/outer profile stations in X-Z)
+    const float r_in = arch_half_len;
+    const float r_out = arch_half_len + 6.0f;
+    const float z_bot = z_top - 26.0f;
+    const float z_mid = z_top - 8.0f;
+    const float z_crown_in = z_top;
+    const float z_crown_out = z_top + 6.5f;
+    const float x_shoulder = r_in * 0.52f;
+
+    const std::array<Vec2f, 6> inner_xz = {{
+        {wheel_x - r_in, z_bot},
+        {wheel_x - r_in, z_mid},
+        {wheel_x - x_shoulder, z_crown_in},
+        {wheel_x + x_shoulder, z_crown_in},
+        {wheel_x + r_in, z_mid},
+        {wheel_x + r_in, z_bot},
+    }};
+    const std::array<Vec2f, 6> outer_xz = {{
+        {wheel_x - r_out, z_bot},
+        {wheel_x - r_out, z_mid + 2.0f},
+        {wheel_x - (x_shoulder + 3.0f), z_crown_out},
+        {wheel_x + (x_shoulder + 3.0f), z_crown_out},
+        {wheel_x + r_out, z_mid + 2.0f},
+        {wheel_x + r_out, z_bot},
+    }};
+
     for (float side : {-1.0f, 1.0f}) {
-        AppendBox(mesh, {wheel_x, side * (body_half_y - 1.5f), z_top + 4.0f}, {arch_half_len * 2.04f, 7.0f, 9.0f}, flare_col);
-        AppendBox(mesh, {wheel_x - arch_half_len, side * (body_half_y - 2.0f), z_top - 12.0f}, {7.0f, 6.0f, 26.0f}, flare_col);
-        AppendBox(mesh, {wheel_x + arch_half_len, side * (body_half_y - 2.0f), z_top - 12.0f}, {7.0f, 6.0f, 26.0f}, flare_col);
+        const float y_in = side * (body_half_y - 3.5f);
+        const float y_out = side * (body_half_y + 2.2f);
+        for (size_t s = 0; s + 1u < inner_xz.size(); ++s) {
+            const Vec3f i0{inner_xz[s].x, y_in, inner_xz[s].y};
+            const Vec3f i1{inner_xz[s + 1u].x, y_in, inner_xz[s + 1u].y};
+            const Vec3f o0{outer_xz[s].x, y_in, outer_xz[s].y};
+            const Vec3f o1{outer_xz[s + 1u].x, y_in, outer_xz[s + 1u].y};
+            const Vec3f fi0{inner_xz[s].x, y_out, inner_xz[s].y};
+            const Vec3f fi1{inner_xz[s + 1u].x, y_out, inner_xz[s + 1u].y};
+            const Vec3f fo0{outer_xz[s].x, y_out, outer_xz[s].y};
+            const Vec3f fo1{outer_xz[s + 1u].x, y_out, outer_xz[s + 1u].y};
+
+            const Vec3f seg_c = (i0 + i1 + o0 + o1 + fi0 + fi1 + fo0 + fo1) * 0.125f;
+            auto emit = [&](const Vec3f& a, const Vec3f& b, const Vec3f& c, const Vec3f& d) {
+                AppendOrientedHullQuad(mesh, a, b, c, d, ((a + b + c + d) * 0.25f) - seg_c, flare_col);
+            };
+            emit(fi0, fi1, fo1, fo0);  // exterior side face
+            emit(o0, o1, fo1, fo0);    // outer rim edge
+            emit(i0, fi0, fi1, i1);    // inner arch lip
+        }
     }
 }
 
@@ -3218,24 +3483,30 @@ void AppendBusDoor(
     bool double_leaf,
     const Vec3f& frame_col,
     const Vec3f& glass_col,
-    const Vec3f& kick_col) {
-    const float y_frame = body_half_y + 0.8f;
-    const float y_glass = body_half_y + 1.4f;
+    const Vec3f& kick_col,
+    const Vec3f& handle_col) {
+    const float y_frame = body_half_y + 0.7f;
+    const float y_glass = body_half_y + 1.3f;
+    const float y_seal = body_half_y + 1.8f;
     // Outer recessed door surround (z = 36..154)
-    AppendBox(mesh, {center_x, y_frame, 95.0f}, {width_x, 3.0f, 118.0f}, frame_col);
+    AppendBox(mesh, {center_x, y_frame, 95.0f}, {width_x, 2.6f, 118.0f}, frame_col);
     // Lower kickplate / step threshold
-    AppendBox(mesh, {center_x, y_glass, 44.0f}, {width_x - 6.0f, 2.2f, 16.0f}, kick_col);
-    // Upper and lower glazed door panes
+    AppendBox(mesh, {center_x, y_glass, 44.0f}, {width_x - 6.0f, 2.0f, 15.0f}, kick_col);
+    // Upper and lower glazed door panes (lower panes at z = 56..92, upper at z = 102..150)
     if (double_leaf) {
         const float leaf_w = (width_x - 10.0f) * 0.5f;
         for (float s : {-1.0f, 1.0f}) {
             const float lx = center_x + s * (leaf_w * 0.5f + 2.0f);
-            AppendBox(mesh, {lx, y_glass, 126.0f}, {leaf_w, 2.2f, 48.0f}, glass_col);
-            AppendBox(mesh, {lx, y_glass, 74.0f}, {leaf_w, 2.2f, 36.0f}, glass_col);
+            AppendBox(mesh, {lx, y_glass, 126.0f}, {leaf_w, 2.0f, 48.0f}, glass_col);
+            AppendBox(mesh, {lx, y_glass, 74.0f}, {leaf_w, 2.0f, 36.0f}, glass_col);
         }
+        // Center rubber door seal & vertical exterior grab rail
+        AppendBox(mesh, {center_x, y_seal, 98.0f}, {3.0f, 1.8f, 108.0f}, frame_col);
+        AppendBox(mesh, {center_x + 4.5f, y_seal + 0.3f, 96.0f}, {2.0f, 1.8f, 22.0f}, handle_col);
     } else {
-        AppendBox(mesh, {center_x, y_glass, 126.0f}, {width_x - 8.0f, 2.2f, 48.0f}, glass_col);
-        AppendBox(mesh, {center_x, y_glass, 74.0f}, {width_x - 8.0f, 2.2f, 36.0f}, glass_col);
+        AppendBox(mesh, {center_x, y_glass, 126.0f}, {width_x - 8.0f, 2.0f, 48.0f}, glass_col);
+        AppendBox(mesh, {center_x, y_glass, 74.0f}, {width_x - 8.0f, 2.0f, 36.0f}, glass_col);
+        AppendBox(mesh, {center_x - width_x * 0.34f, y_seal + 0.3f, 96.0f}, {2.2f, 1.8f, 20.0f}, handle_col);
     }
 }
 
@@ -3246,7 +3517,8 @@ MeshData ProceduralModels::BuildBusMesh() {
     const Vec3f chassis_col{0.16f, 0.17f, 0.20f};
     const Vec3f well_col{0.10f, 0.11f, 0.13f};
     const Vec3f tire_col{0.11f, 0.12f, 0.14f};
-    const Vec3f hub_col{0.78f, 0.80f, 0.84f};
+    const Vec3f rim_col{0.78f, 0.80f, 0.84f};
+    const Vec3f hub_col{0.42f, 0.45f, 0.50f};
     const Vec3f body_col{0.94f, 0.70f, 0.16f};
     const Vec3f stripe_col{0.16f, 0.40f, 0.84f};
     const Vec3f trim_col{0.20f, 0.22f, 0.26f};
@@ -3258,90 +3530,127 @@ MeshData ProceduralModels::BuildBusMesh() {
     const Vec3f amber_col{0.96f, 0.62f, 0.10f};
     const Vec3f taillight_col{0.94f, 0.14f, 0.14f};
     const Vec3f kick_col{0.58f, 0.60f, 0.64f};
+    const Vec3f chrome_col{0.84f, 0.86f, 0.90f};
 
     constexpr float kBodyHalfY = 90.0f;
     constexpr float kFrontAxleX = 132.0f;
     constexpr float kRearAxleX = -132.0f;
     constexpr float kWheelRadius = 28.0f;
 
-    // 1. Undercarriage ladder chassis, solid axle shafts, differential, and 4 tires touching Z = 0
-    AppendBox(m, {-4.0f, 0.0f, 36.0f}, {410.0f, 128.0f, 16.0f}, chassis_col);
-    AppendCylinderY(m, {kFrontAxleX, 0.0f, kWheelRadius}, 6.5f, 152.0f, 8, chassis_col);
-    AppendCylinderY(m, {kRearAxleX, 0.0f, kWheelRadius}, 7.0f, 152.0f, 8, chassis_col);
+    // 1. Undercarriage ladder chassis, solid axle shafts, differential, exhaust tailpipe, and grounded wheels (Z = 0)
+    AppendBox(m, {-4.0f, 0.0f, 36.0f}, {410.0f, 126.0f, 16.0f}, chassis_col);
+    AppendCylinderY(m, {kFrontAxleX, 0.0f, kWheelRadius}, 6.0f, 146.0f, 8, chassis_col);
+    AppendCylinderY(m, {kRearAxleX, 0.0f, kWheelRadius}, 6.5f, 140.0f, 8, chassis_col);
     AppendBox(m, {kRearAxleX, 0.0f, kWheelRadius}, {22.0f, 26.0f, 20.0f}, well_col);
-    AppendWheelPair(m, kRearAxleX, 81.0f, kWheelRadius, 24.0f, tire_col, hub_col);
-    AppendWheelPair(m, kFrontAxleX, 82.0f, kWheelRadius, 21.0f, tire_col, hub_col);
+    // Single front steer wheels + dual rear drive wheels tucked cleanly inside kBodyHalfY (|Y| <= 88)
+    AppendSteerWheelPair(m, kFrontAxleX, 78.5f, kWheelRadius, 18.0f, tire_col, rim_col, hub_col);
+    AppendDualWheelPair(m, kRearAxleX, 68.5f, 82.0f, kWheelRadius, 12.0f, tire_col, rim_col, hub_col);
+    // Rear left exhaust tailpipe tucked under rear bumper
+    AppendCylinderX(m, {-212.0f, -54.0f, 26.0f}, 4.5f, 28.0f, 8, chrome_col);
 
-    // 2. Sculpted lower body skirts split cleanly around front and rear wheel arches
-    AppendBox(m, {188.0f, 0.0f, 50.0f}, {44.0f, 178.0f, 34.0f}, body_col);     // front overhang skirt
-    AppendBox(m, {0.0f, 0.0f, 50.0f}, {192.0f, 178.0f, 34.0f}, body_col);      // mid-wheelbase skirt
-    AppendBox(m, {-192.0f, 0.0f, 50.0f}, {52.0f, 178.0f, 34.0f}, body_col);    // rear overhang skirt
-    AppendWheelArch(m, kFrontAxleX, kBodyHalfY, 34.0f, 58.0f, bumper_col, well_col);
-    AppendWheelArch(m, kRearAxleX, kBodyHalfY, 34.0f, 58.0f, bumper_col, well_col);
+    // 2. Sculpted lower body skirts split cleanly around front and rear wheel arches + service bay panels
+    AppendBox(m, {189.0f, 0.0f, 50.0f}, {42.0f, 178.0f, 34.0f}, body_col);     // front overhang skirt
+    AppendBox(m, {0.0f, 0.0f, 50.0f}, {188.0f, 178.0f, 34.0f}, body_col);      // mid-wheelbase skirt
+    AppendBox(m, {-193.0f, 0.0f, 50.0f}, {50.0f, 178.0f, 34.0f}, body_col);    // rear overhang skirt
+    // Subtle dark panel seams for luggage/battery compartments on -Y mid-wheelbase skirt
+    for (float bx : {-64.0f, -12.0f, 40.0f}) {
+        AppendBox(m, {bx, -(kBodyHalfY - 0.3f), 49.0f}, {2.2f, 2.0f, 26.0f}, trim_col);
+    }
+    AppendWheelArch(m, kFrontAxleX, kBodyHalfY, 33.0f, 60.0f, bumper_col, well_col);
+    AppendWheelArch(m, kRearAxleX, kBodyHalfY, 33.0f, 60.0f, bumper_col, well_col);
 
-    // 3. Main lower beltline body (z = 66..102) & raked upper passenger cabin (z = 102..164)
+    // 3. Lower beltline body (z = 66..102), vertical window band (z = 102..156, flush glazing),
+    //    and upper tumblehome header (z = 156..165) with raked front nose.
     AppendTaperedPrismZ(m, 66.0f, 102.0f, -218.0f, 212.0f, -218.0f, 208.0f, kBodyHalfY, kBodyHalfY, body_col);
-    AppendTaperedPrismZ(m, 102.0f, 164.0f, -218.0f, 208.0f, -214.0f, 194.0f, kBodyHalfY, kBodyHalfY - 2.0f, body_col);
+    AppendTaperedPrismZ(m, 102.0f, 156.0f, -218.0f, 208.0f, -218.0f, 196.0f, kBodyHalfY, kBodyHalfY, body_col);
+    AppendTaperedPrismZ(m, 156.0f, 165.0f, -218.0f, 196.0f, -214.0f, 193.0f, kBodyHalfY, kBodyHalfY - 2.0f, body_col);
 
-    // Transit livery belt stripe wrapping around sides and rear
-    AppendBox(m, {-6.0f, 0.0f, 82.0f}, {426.0f, 182.5f, 18.0f}, stripe_col);
-    // Rub rail / side molding below stripe
-    AppendBox(m, {-6.0f, 0.0f, 68.0f}, {424.0f, 183.0f, 5.0f}, trim_col);
+    // Transit livery belt stripe & rub rail: continuous on -Y and rear -X, cleanly split around +Y boarding doors
+    // -Y off-side continuous stripe & rub rail
+    AppendBox(m, {-6.0f, -(kBodyHalfY + 0.5f), 82.0f}, {424.0f, 2.0f, 18.0f}, stripe_col);
+    AppendBox(m, {-6.0f, -(kBodyHalfY + 0.7f), 68.0f}, {422.0f, 2.4f, 5.0f}, trim_col);
+    // Rear -X wrap-around livery band
+    AppendBox(m, {-218.6f, 0.0f, 82.0f}, {2.2f, 182.0f, 18.0f}, stripe_col);
+    // +Y curb-side segments split around mid door (x = -17..29) and front overhang door (x = 171.5..195.5)
+    const std::array<std::pair<float, float>, 3> kCurbBandSpans = {{
+        {-218.0f, -18.0f},
+        {30.0f, 171.0f},
+        {196.0f, 207.0f},
+    }};
+    for (const auto& span : kCurbBandSpans) {
+        const float cx = 0.5f * (span.first + span.second);
+        const float len = span.second - span.first;
+        AppendBox(m, {cx, kBodyHalfY + 0.5f, 82.0f}, {len, 2.0f, 18.0f}, stripe_col);
+        AppendBox(m, {cx, kBodyHalfY + 0.7f, 68.0f}, {len, 2.4f, 5.0f}, trim_col);
+    }
+    // Upper continuous window drip rail on both sides
+    for (float side : {-1.0f, 1.0f}) {
+        AppendBox(m, {-12.0f, side * (kBodyHalfY + 0.6f), 156.5f}, {404.0f, 2.4f, 3.0f}, trim_col);
+    }
 
-    // 4. Front & rear wrap-around bumpers + lower radiator intake + rear engine louvers
+    // 4. Front & rear wrap-around bumpers + radiator grille + rear engine bay louvers
     AppendBox(m, {214.0f, 0.0f, 39.0f}, {14.0f, 184.0f, 22.0f}, bumper_col);
+    AppendBox(m, {220.0f, 0.0f, 39.0f}, {3.0f, 174.0f, 8.0f}, trim_col);
     AppendBox(m, {-221.0f, 0.0f, 40.0f}, {14.0f, 184.0f, 22.0f}, bumper_col);
     AppendBox(m, {212.0f, 0.0f, 64.0f}, {6.0f, 92.0f, 20.0f}, chassis_col);
     for (int s = 0; s < 3; ++s) {
-        AppendBox(m, {214.5f, 0.0f, 58.0f + static_cast<float>(s) * 6.0f}, {3.0f, 84.0f, 2.5f}, hub_col);
+        AppendBox(m, {214.5f, 0.0f, 58.0f + static_cast<float>(s) * 6.0f}, {3.0f, 84.0f, 2.5f}, chrome_col);
     }
-    // Rear engine bay cooling louver slats
     for (int s = 0; s < 4; ++s) {
-        AppendBox(m, {-219.0f, 0.0f, 60.0f + static_cast<float>(s) * 8.0f}, {3.0f, 106.0f, 3.5f}, chassis_col);
+        AppendBox(m, {-219.0f, 0.0f, 58.0f + static_cast<float>(s) * 8.0f}, {3.0f, 108.0f, 3.5f}, chassis_col);
     }
 
-    // 5. Raked panoramic front windshield, center divider, destination LED board, and rear window
-    AppendRakedFrontPanel(m, 207.8f, 103.0f, 196.2f, 154.0f, 81.0f, 2.2f, trim_col);
+    // 5. Raked panoramic front windshield, center divider mullion, twin wipers, destination LED board, and flush rear window
+    AppendRakedFrontPanel(m, 207.8f, 103.0f, 196.2f, 154.0f, 82.0f, 2.2f, trim_col);
     AppendRakedFrontPanel(m, 207.4f, 105.0f, 196.6f, 152.0f, 77.0f, 3.2f, win_col);
+    // Center windshield divider pillar + twin dark wiper blades
+    AppendRakedFrontPanel(m, 207.4f, 104.0f, 196.6f, 153.0f, 2.2f, 4.0f, trim_col);
+    for (float wy : {-34.0f, 34.0f}) {
+        AppendBox(m, {209.2f, wy, 109.5f}, {3.0f, 34.0f, 2.6f}, well_col);
+    }
     // Destination LED sign box above windshield
-    AppendRakedFrontPanel(m, 196.2f, 154.0f, 194.2f, 163.0f, 62.0f, 3.4f, trim_col);
-    AppendRakedFrontPanel(m, 196.0f, 155.5f, 194.4f, 161.5f, 54.0f, 4.2f, amber_col);
-    // Rear window on -X
-    AppendBox(m, {-217.0f, 0.0f, 132.0f}, {4.0f, 148.0f, 42.0f}, trim_col);
-    AppendBox(m, {-218.2f, 0.0f, 132.0f}, {3.0f, 140.0f, 36.0f}, win_col);
+    AppendRakedFrontPanel(m, 196.2f, 154.0f, 193.6f, 164.0f, 64.0f, 3.4f, trim_col);
+    AppendRakedFrontPanel(m, 196.0f, 155.8f, 193.9f, 162.2f, 56.0f, 4.2f, amber_col);
+    // Flush rear window on vertical -X upper wall (z = 102..156)
+    AppendBox(m, {-218.0f, 0.0f, 132.0f}, {3.6f, 152.0f, 44.0f}, trim_col);
+    AppendBox(m, {-219.2f, 0.0f, 132.0f}, {2.6f, 144.0f, 38.0f}, win_col);
 
-    // 6. Distinct side window rows (shallow exterior panels on -Y and +Y) + mullions + upper drip rail
-    // Continuous dark window surround bands on each side
-    AppendBox(m, {-14.0f, -kBodyHalfY, 132.0f}, {396.0f, 2.8f, 48.0f}, trim_col);
-    AppendBox(m, {-14.0f,  kBodyHalfY, 132.0f}, {396.0f, 2.8f, 48.0f}, trim_col);
-    // -Y (off-side / driver side): 6 balanced panoramic windows
+    // 6. Distinct flush side window rows on vertical flanks (|y| = 90) + visible mullions + curb-side boarding doors
+    AppendBox(m, {-14.0f, -kBodyHalfY, 132.0f}, {396.0f, 2.6f, 46.0f}, trim_col);
+    AppendBox(m, {-14.0f,  kBodyHalfY, 132.0f}, {396.0f, 2.6f, 46.0f}, trim_col);
+    // -Y (off-side / driver side): 6 balanced panoramic windows separated by structural pillars
     const std::array<float, 6> kLeftWinCenters = {-174.0f, -108.0f, -42.0f, 24.0f, 90.0f, 154.0f};
     for (float wx : kLeftWinCenters) {
         const float ww = (wx > 140.0f) ? 54.0f : 58.0f;
-        AppendBox(m, {wx, -(kBodyHalfY + 0.8f), 132.0f}, {ww, 2.4f, 42.0f}, win_col);
+        AppendBox(m, {wx, -(kBodyHalfY + 0.8f), 132.0f}, {ww, 2.2f, 40.0f}, win_col);
     }
-    // +Y (curb side): 4 passenger windows interspersed with front & mid-cabin boarding doors
-    const std::array<float, 4> kRightWinCenters = {-174.0f, -108.0f, -48.0f, 84.0f};
+    // +Y (curb side): 5 passenger windows interspersed with mid-cabin & front-overhang boarding doors
+    const std::array<float, 5> kRightWinCenters = {-174.0f, -108.0f, -48.0f, 68.0f, 134.0f};
     for (float wx : kRightWinCenters) {
-        const float ww = (wx > 60.0f) ? 86.0f : 56.0f;
-        AppendBox(m, {wx, kBodyHalfY + 0.8f, 132.0f}, {ww, 2.4f, 42.0f}, win_col);
+        AppendBox(m, {wx, kBodyHalfY + 0.8f, 132.0f}, {56.0f, 2.2f, 40.0f}, win_col);
     }
-    // Front single-leaf and mid-cabin double-leaf boarding doors on +Y
-    AppendBusDoor(m, 168.0f, 32.0f, kBodyHalfY, false, trim_col, win_col, kick_col);
-    AppendBusDoor(m, 6.0f, 46.0f, kBodyHalfY, true, trim_col, win_col, kick_col);
+    // Front overhang single-leaf (clear of both front wheel arch at x=171 and raked A-pillar at x=196)
+    // and mid-cabin double-leaf boarding doors on +Y
+    AppendBusDoor(m, 183.5f, 24.0f, kBodyHalfY, false, trim_col, win_col, kick_col, chrome_col);
+    AppendBusDoor(m, 6.0f, 46.0f, kBodyHalfY, true, trim_col, win_col, kick_col, chrome_col);
 
-    // 7. Crowned/beveled roof + streamlined HVAC pods + roof marker lights
-    AppendTaperedPrismZ(m, 164.0f, 175.0f, -214.0f, 194.0f, -206.0f, 186.0f, kBodyHalfY - 2.0f, 78.0f, roof_col);
-    // Front and rear low-profile HVAC pods with dark grille inserts
-    AppendTaperedPrismZ(m, 175.0f, 192.0f, -124.0f, -14.0f, -116.0f, -22.0f, 52.0f, 44.0f, hvac_col);
-    AppendBox(m, {-69.0f, 0.0f, 192.5f}, {74.0f, 60.0f, 3.0f}, trim_col);
-    AppendTaperedPrismZ(m, 175.0f, 189.0f, 24.0f, 114.0f, 32.0f, 106.0f, 48.0f, 40.0f, hvac_col);
-    AppendBox(m, {69.0f, 0.0f, 189.5f}, {56.0f, 52.0f, 3.0f}, trim_col);
+    // 7. Crowned/beveled roof (z = 165..175, hy: 88 -> 76) + streamlined HVAC pods + emergency roof hatches
+    AppendTaperedPrismZ(m, 165.0f, 175.0f, -214.0f, 193.0f, -206.0f, 185.0f, kBodyHalfY - 2.0f, 76.0f, roof_col);
+    // Rear & forward low-profile HVAC pods with twin fan shroud grilles
+    AppendTaperedPrismZ(m, 175.0f, 191.0f, -128.0f, -18.0f, -120.0f, -26.0f, 54.0f, 46.0f, hvac_col);
+    AppendBox(m, {-94.0f, 0.0f, 191.6f}, {32.0f, 58.0f, 2.6f}, trim_col);
+    AppendBox(m, {-52.0f, 0.0f, 191.6f}, {32.0f, 58.0f, 2.6f}, trim_col);
+    AppendTaperedPrismZ(m, 175.0f, 189.0f, 28.0f, 114.0f, 36.0f, 106.0f, 48.0f, 40.0f, hvac_col);
+    AppendBox(m, {71.0f, 0.0f, 189.6f}, {54.0f, 50.0f, 2.6f}, trim_col);
+    // Roof emergency escape hatches (strategic top-down readability)
+    AppendBox(m, {-164.0f, 0.0f, 176.8f}, {36.0f, 46.0f, 3.8f}, hvac_col);
+    AppendBox(m, {146.0f, 0.0f, 176.8f}, {34.0f, 44.0f, 3.8f}, hvac_col);
 
-    // 8. Side mirrors on stalks (keep |Y| <= 104 cm for lane clearance)
+    // 8. Side mirrors on twin stalks (keep |Y| <= 104 cm for lane clearance)
     for (float side : {-1.0f, 1.0f}) {
-        AppendBox(m, {199.0f, side * 94.0f, 138.0f}, {12.0f, 12.0f, 5.0f}, bumper_col);
-        AppendBox(m, {205.0f, side * 99.0f, 128.0f}, {10.0f, 8.0f, 26.0f}, bumper_col);
+        AppendBox(m, {199.0f, side * 94.0f, 141.0f}, {12.0f, 12.0f, 4.0f}, bumper_col);
+        AppendBox(m, {199.0f, side * 94.0f, 120.0f}, {12.0f, 12.0f, 4.0f}, bumper_col);
+        AppendBox(m, {205.0f, side * 99.0f, 130.0f}, {10.0f, 8.0f, 28.0f}, bumper_col);
     }
 
     // 9. Headlights, amber turn indicators, vertical taillight clusters, and roof clearance lamps
@@ -3353,8 +3662,8 @@ MeshData ProceduralModels::BuildBusMesh() {
         AppendBox(m, {-219.5f, side * 74.0f, 78.0f}, {6.0f, 16.0f, 26.0f}, taillight_col);
         AppendBox(m, {-219.5f, side * 74.0f, 60.0f}, {6.0f, 16.0f, 9.0f}, amber_col);
         // Roof clearance marker lamps (amber front, red rear)
-        AppendBox(m, {189.0f, side * 66.0f, 169.0f}, {8.0f, 10.0f, 6.0f}, amber_col);
-        AppendBox(m, {-210.0f, side * 66.0f, 169.0f}, {8.0f, 10.0f, 6.0f}, taillight_col);
+        AppendBox(m, {188.0f, side * 64.0f, 170.0f}, {8.0f, 10.0f, 6.0f}, amber_col);
+        AppendBox(m, {-210.0f, side * 64.0f, 170.0f}, {8.0f, 10.0f, 6.0f}, taillight_col);
     }
 
     return m;
@@ -3365,7 +3674,8 @@ MeshData ProceduralModels::BuildTruckMesh(uint8_t cargo_slot) {
     const Vec3f chassis_col{0.16f, 0.17f, 0.20f};
     const Vec3f dark_steel{0.11f, 0.12f, 0.14f};
     const Vec3f tire_col{0.11f, 0.12f, 0.14f};
-    const Vec3f hub_col{0.76f, 0.78f, 0.82f};
+    const Vec3f rim_col{0.76f, 0.78f, 0.82f};
+    const Vec3f hub_col{0.40f, 0.43f, 0.48f};
     const Vec3f chrome_col{0.84f, 0.86f, 0.90f};
     const Vec3f cab_col{0.80f, 0.22f, 0.18f};
     const Vec3f cab_accent{0.62f, 0.15f, 0.13f};
@@ -3380,29 +3690,32 @@ MeshData ProceduralModels::BuildTruckMesh(uint8_t cargo_slot) {
     constexpr float kMidAxleX = -76.0f;
     constexpr float kRearAxleX = -154.0f;
 
-    // 1. Twin-rail ladder chassis, crossmembers, axles, 6 tires touching Z = 0, and fuel tanks
+    // 1. Twin-rail ladder chassis, crossmembers, axles, 10 tires (steer + tandem duals) touching Z = 0, and fuel tanks
     for (float side : {-1.0f, 1.0f}) {
         AppendBox(m, {-4.0f, side * 44.0f, 40.0f}, {418.0f, 18.0f, 18.0f}, chassis_col);
     }
     for (float cx : {-196.0f, -115.0f, -20.0f, 70.0f, 192.0f}) {
         AppendBox(m, {cx, 0.0f, 40.0f}, {14.0f, 88.0f, 14.0f}, dark_steel);
     }
-    // Axles and differentials
-    AppendCylinderY(m, {kFrontAxleX, 0.0f, kWheelRadius}, 6.5f, 152.0f, 8, chassis_col);
-    AppendCylinderY(m, {kMidAxleX, 0.0f, kWheelRadius}, 7.0f, 152.0f, 8, chassis_col);
-    AppendCylinderY(m, {kRearAxleX, 0.0f, kWheelRadius}, 7.0f, 152.0f, 8, chassis_col);
+    // Axles and rear tandem differentials (axle ends terminate inside wheels, so omit hidden end caps)
+    AppendRoadWheelCylinderY(m, {kFrontAxleX, 0.0f, kWheelRadius}, 6.0f, 144.0f, 8, false, false, chassis_col);
+    AppendRoadWheelCylinderY(m, {kMidAxleX, 0.0f, kWheelRadius}, 6.5f, 136.0f, 8, false, false, chassis_col);
+    AppendRoadWheelCylinderY(m, {kRearAxleX, 0.0f, kWheelRadius}, 6.5f, 136.0f, 8, false, false, chassis_col);
     AppendBox(m, {kMidAxleX, 0.0f, kWheelRadius}, {22.0f, 24.0f, 20.0f}, dark_steel);
     AppendBox(m, {kRearAxleX, 0.0f, kWheelRadius}, {22.0f, 24.0f, 20.0f}, dark_steel);
 
-    // Front steer pair + tandem rear drive pairs
-    AppendWheelPair(m, kFrontAxleX, 82.0f, kWheelRadius, 21.0f, tire_col, hub_col);
-    AppendWheelPair(m, kMidAxleX, 80.0f, kWheelRadius, 25.0f, tire_col, hub_col);
-    AppendWheelPair(m, kRearAxleX, 80.0f, kWheelRadius, 25.0f, tire_col, hub_col);
+    // Front single steer pair + tandem dual rear drive pairs (every tire touches Z = 0 at |Y| > 60)
+    AppendSteerWheelPair(m, kFrontAxleX, 78.5f, kWheelRadius, 18.0f, tire_col, rim_col, hub_col);
+    AppendDualWheelPair(m, kMidAxleX, 68.5f, 82.0f, kWheelRadius, 12.0f, tire_col, rim_col, hub_col);
+    AppendDualWheelPair(m, kRearAxleX, 68.5f, 82.0f, kWheelRadius, 12.0f, tire_col, rim_col, hub_col);
 
-    // Tandem rear wheel mudguards / fenders + rear underrun bumper with taillights
+    // Tandem rear mudguards with front/rear splash aprons + rear underrun bumper with taillights
     for (float side : {-1.0f, 1.0f}) {
-        AppendBox(m, {-115.0f, side * 80.0f, 60.0f}, {144.0f, 28.0f, 6.0f}, trim_col);
-        AppendBox(m, {-187.0f, side * 80.0f, 40.0f}, {4.0f, 26.0f, 36.0f}, dark_steel);
+        AppendBox(m, {-115.0f, side * 76.0f, 61.0f}, {148.0f, 30.0f, 5.0f}, trim_col);
+        AppendBox(m, {-41.0f, side * 76.0f, 46.0f}, {4.0f, 28.0f, 26.0f}, dark_steel);
+        AppendBox(m, {-189.0f, side * 76.0f, 41.0f}, {4.0f, 28.0f, 36.0f}, dark_steel);
+        // Side cyclist underrun safety bars in the open bay between fuel tanks (x = 0) and splash aprons (x = -39)
+        AppendBox(m, {-19.5f, side * 84.0f, 32.0f}, {35.0f, 4.5f, 9.0f}, rim_col);
     }
     AppendBox(m, {-215.0f, 0.0f, 34.0f}, {12.0f, 174.0f, 16.0f}, chassis_col);
     for (float side : {-1.0f, 1.0f}) {
@@ -3410,15 +3723,17 @@ MeshData ProceduralModels::BuildTruckMesh(uint8_t cargo_slot) {
         AppendBox(m, {-220.0f, side * 82.0f, 34.0f}, {4.0f, 8.0f, 10.0f}, amber_col);
     }
 
-    // Twin cylindrical side fuel tanks with mounting bands between cab and rear tandem
+    // Twin cylindrical side fuel tanks with slim mounting straps + filler caps
     for (float side : {-1.0f, 1.0f}) {
-        AppendCylinderX(m, {28.0f, side * 74.0f, 42.0f}, 15.0f, 70.0f, 10, hub_col);
-        AppendBox(m, {10.0f, side * 74.0f, 42.0f}, {6.0f, 32.0f, 32.0f}, dark_steel);
-        AppendBox(m, {46.0f, side * 74.0f, 42.0f}, {6.0f, 32.0f, 32.0f}, dark_steel);
+        AppendCylinderX(m, {32.0f, side * 72.0f, 41.0f}, 14.0f, 64.0f, 8, rim_col);
+        AppendCylinderBandX(m, {16.0f, side * 72.0f, 41.0f}, 14.8f, 4.5f, 8, dark_steel);
+        AppendCylinderBandX(m, {48.0f, side * 72.0f, 41.0f}, 14.8f, 4.5f, 8, dark_steel);
+        AppendBox(m, {48.0f, side * 76.0f, 55.5f}, {7.0f, 7.0f, 4.0f}, dark_steel);
     }
 
-    // 2. Credible cab-over lorry cab: stepped bumper, slatted grille, raked windshield, visor, mirrors, exhaust
-    // Heavy front bumper + tow recess + headlights & corner turn signals
+    // 2. Credible cab-over lorry cab: stepped bumper, slatted grille, flush vertical glazing + upper tumblehome,
+    //    raked windshield, wipers, aerodynamic visor, mirrors, door seams, entry steps, grab handles, exhaust
+    // Heavy front bumper + recessed tow hitch + headlights & corner turn signals
     AppendBox(m, {212.0f, 0.0f, 40.0f}, {16.0f, 180.0f, 22.0f}, trim_col);
     AppendBox(m, {219.0f, 0.0f, 38.0f}, {4.0f, 76.0f, 12.0f}, dark_steel);
     for (float side : {-1.0f, 1.0f}) {
@@ -3426,121 +3741,193 @@ MeshData ProceduralModels::BuildTruckMesh(uint8_t cargo_slot) {
         AppendBox(m, {218.5f, side * 82.0f, 42.0f}, {5.0f, 10.0f, 12.0f}, amber_col);
     }
 
-    // Lower cab body (z = 54..108) with wheel arch flares and cab entry steps
+    // Lower cab body (z = 56..108) with arched front wheel fender flare, dual entry steps, door outline & grab handles
     AppendTaperedPrismZ(m, 56.0f, 108.0f, 82.0f, 210.0f, 82.0f, 206.0f, 87.0f, 87.0f, cab_col);
+    AppendWheelArch(m, kFrontAxleX, 87.0f, 32.0f, 60.0f, trim_col, dark_steel);
     for (float side : {-1.0f, 1.0f}) {
-        // Front wheel fender arch flare + step notch
-        AppendBox(m, {kFrontAxleX, side * 88.0f, 60.0f}, {64.0f, 6.0f, 10.0f}, trim_col);
-        AppendBox(m, {104.0f, side * 86.0f, 48.0f}, {22.0f, 8.0f, 6.0f}, hub_col);
-        // Side cab door stripe & door handle
-        AppendBox(m, {146.0f, side * 87.8f, 84.0f}, {122.0f, 2.0f, 12.0f}, cab_accent);
-        AppendBox(m, {126.0f, side * 88.5f, 96.0f}, {14.0f, 3.0f, 4.0f}, trim_col);
+        // Dual cab boarding steps behind front wheel arch
+        AppendBox(m, {99.0f, side * 83.0f, 40.0f}, {20.0f, 10.0f, 4.5f}, rim_col);
+        AppendBox(m, {99.0f, side * 85.0f, 52.0f}, {20.0f, 8.0f, 4.5f}, rim_col);
+        // Side cab livery accent stripe, door vertical seam & handle
+        AppendBox(m, {146.0f, side * 87.6f, 84.0f}, {122.0f, 2.0f, 11.0f}, cab_accent);
+        AppendBox(m, {118.0f, side * 87.8f, 104.0f}, {2.2f, 2.0f, 86.0f}, trim_col);
+        AppendBox(m, {128.0f, side * 88.4f, 96.0f}, {14.0f, 2.8f, 4.0f}, trim_col);
+        // Vertical chrome boarding grab handle behind door
+        AppendBox(m, {90.0f, side * 88.5f, 98.0f}, {3.0f, 3.0f, 42.0f}, chrome_col);
     }
 
-    // Slatted front radiator grille
-    AppendBox(m, {209.0f, 0.0f, 80.0f}, {5.0f, 118.0f, 40.0f}, dark_steel);
+    // Slatted front radiator grille with dark surround
+    AppendBox(m, {209.0f, 0.0f, 80.0f}, {5.0f, 120.0f, 40.0f}, dark_steel);
     for (int g = 0; g < 4; ++g) {
         AppendBox(m, {211.0f, 0.0f, 66.0f + static_cast<float>(g) * 9.0f}, {3.0f, 110.0f, 3.5f}, chrome_col);
     }
 
-    // Raked upper cab greenhouse (z = 108..162) + crowned roof (z = 162..172)
-    AppendTaperedPrismZ(m, 108.0f, 162.0f, 82.0f, 206.0f, 84.0f, 192.0f, 87.0f, 83.0f, cab_col);
-    AppendTaperedPrismZ(m, 162.0f, 172.0f, 84.0f, 192.0f, 88.0f, 186.0f, 83.0f, 76.0f, cab_col);
+    // Cab greenhouse: vertical sides through window zone (z = 108..156, hy = 87) for flush glazing,
+    // then clean tumblehome shoulder (z = 156..164, hy: 87 -> 82) and crowned roof (z = 164..173, hy: 82 -> 75)
+    AppendTaperedPrismZ(m, 108.0f, 156.0f, 82.0f, 206.0f, 82.0f, 194.0f, 87.0f, 87.0f, cab_col);
+    AppendTaperedPrismZ(m, 156.0f, 164.0f, 82.0f, 194.0f, 84.0f, 191.0f, 87.0f, 82.0f, cab_col);
+    AppendTaperedPrismZ(m, 164.0f, 173.0f, 84.0f, 191.0f, 88.0f, 185.0f, 82.0f, 75.0f, cab_col);
 
-    // Raked front windshield + sun visor + side cab windows
-    AppendRakedFrontPanel(m, 205.5f, 111.0f, 193.5f, 156.0f, 76.0f, 2.2f, trim_col);
-    AppendRakedFrontPanel(m, 205.0f, 113.0f, 194.0f, 154.0f, 72.0f, 3.2f, win_col);
-    // Smoked aerodynamic windshield sun visor
-    AppendBox(m, {197.0f, 0.0f, 159.0f}, {14.0f, 156.0f, 7.0f}, trim_col);
-    // Left and right cab side windows + rear quarter window
+    // Raked front windshield + twin wipers + sloped aerodynamic sun visor + flush side & rear cab windows
+    AppendRakedFrontPanel(m, 205.5f, 111.0f, 194.3f, 155.0f, 77.0f, 2.2f, trim_col);
+    AppendRakedFrontPanel(m, 205.0f, 113.0f, 194.8f, 153.0f, 73.0f, 3.2f, win_col);
+    for (float wy : {-32.0f, 32.0f}) {
+        AppendBox(m, {206.8f, wy, 117.0f}, {3.0f, 32.0f, 2.5f}, dark_steel);
+    }
+    // Sloped smoked sun visor above windshield
+    AppendRakedFrontPanel(m, 199.5f, 155.0f, 191.5f, 163.0f, 78.0f, 6.0f, trim_col);
+    // Rear cab window on -X back wall
+    AppendBox(m, {81.4f, 0.0f, 134.0f}, {2.6f, 82.0f, 34.0f}, trim_col);
+    AppendBox(m, {80.8f, 0.0f, 134.0f}, {2.2f, 76.0f, 28.0f}, win_col);
+    // Flush left and right cab side windows + framed rear quarter windows
     for (float side : {-1.0f, 1.0f}) {
-        AppendBox(m, {154.0f, side * 85.5f, 134.0f}, {68.0f, 2.8f, 40.0f}, trim_col);
-        AppendBox(m, {154.0f, side * 86.2f, 134.0f}, {62.0f, 2.4f, 34.0f}, win_col);
-        AppendBox(m, {104.0f, side * 85.5f, 134.0f}, {20.0f, 2.8f, 34.0f}, win_col);
-        // Roof marker lights & side mirrors on brackets (|Y| <= 102 cm)
-        AppendBox(m, {187.0f, side * 56.0f, 174.0f}, {8.0f, 10.0f, 5.0f}, amber_col);
+        AppendBox(m, {154.0f, side * 87.2f, 134.0f}, {66.0f, 2.6f, 38.0f}, trim_col);
+        AppendBox(m, {154.0f, side * 87.9f, 134.0f}, {60.0f, 2.2f, 32.0f}, win_col);
+        AppendBox(m, {102.0f, side * 87.2f, 134.0f}, {24.0f, 2.6f, 36.0f}, trim_col);
+        AppendBox(m, {102.0f, side * 87.9f, 134.0f}, {18.0f, 2.2f, 30.0f}, win_col);
+        // Roof marker lights & side mirrors on twin brackets (|Y| <= 102 cm)
+        AppendBox(m, {186.0f, side * 56.0f, 174.5f}, {8.0f, 10.0f, 5.0f}, amber_col);
         AppendBox(m, {189.0f, side * 93.0f, 144.0f}, {10.0f, 12.0f, 4.0f}, trim_col);
         AppendBox(m, {189.0f, side * 93.0f, 122.0f}, {10.0f, 12.0f, 4.0f}, trim_col);
         AppendBox(m, {193.0f, side * 98.0f, 133.0f}, {9.0f, 7.0f, 28.0f}, trim_col);
     }
 
-    // Vertical chrome exhaust stack (-Y behind cab) & air intake box (+Y behind cab)
-    AppendCylinderZ(m, {72.0f, -76.0f, 64.0f}, 7.5f, 7.5f, 140.0f, 8, chrome_col);
-    AppendCylinderZ(m, {72.0f, -76.0f, 92.0f}, 10.5f, 10.5f, 66.0f, 8, trim_col);
-    AppendBox(m, {72.0f, 72.0f, 118.0f}, {16.0f, 18.0f, 86.0f}, dark_steel);
+    // Vertical chrome exhaust stack (-Y behind cab, z = 64..204) & air intake snorkel (+Y behind cab)
+    AppendCylinderZ(m, {72.0f, -75.0f, 64.0f}, 7.0f, 7.0f, 140.0f, 8, chrome_col);
+    AppendCylinderZ(m, {72.0f, -75.0f, 92.0f}, 10.0f, 10.0f, 64.0f, 8, trim_col);
+    AppendBox(m, {72.0f, 72.0f, 118.0f}, {15.0f, 18.0f, 84.0f}, dark_steel);
 
     // 3. Cargo-dependent body behind cab (x = -216..62)
     if (cargo_slot == 3u) {
-        // Liquid / Oil Tanker: cylindrical pressure tank, cradle saddles, band rings, top domes, catwalk, rear ladder
-        const Vec3f tank_col{0.82f, 0.85f, 0.88f};
+        // Liquid / Oil Tanker: ellipsoidal dished pressure tank, saddles, open band rings,
+        // rollover spill rails, 3 manway domes, slatted catwalk, side hose tubes, rear valve manifold & ladder
+        const Vec3f tank_col{0.83f, 0.86f, 0.89f};
         const Vec3f band_col{0.34f, 0.38f, 0.44f};
-        AppendBox(m, {-76.0f, 0.0f, 60.0f}, {268.0f, 134.0f, 14.0f}, chassis_col);
-        for (float sx : {-170.0f, -76.0f, 18.0f}) {
-            AppendBox(m, {sx, 0.0f, 78.0f}, {16.0f, 128.0f, 26.0f}, band_col);
+        AppendBox(m, {-76.0f, 0.0f, 60.0f}, {268.0f, 132.0f, 14.0f}, chassis_col);
+        for (float sx : {-166.0f, -76.0f, 14.0f}) {
+            AppendBox(m, {sx, 0.0f, 78.0f}, {16.0f, 126.0f, 26.0f}, band_col);
         }
-        AppendCylinderX(m, {-76.0f, 0.0f, 124.0f}, 64.0f, 268.0f, 16, tank_col);
-        // Reinforcing tank bands
-        for (float bx : {-158.0f, -76.0f, 6.0f}) {
-            AppendCylinderX(m, {bx, 0.0f, 124.0f}, 66.5f, 10.0f, 16, band_col);
+        // Dished pressure vessel (barrel -192..40, domes extending to -212..60)
+        AppendDishedTankX(m, {-76.0f, 0.0f, 124.0f}, 64.0f, 232.0f, 20.0f, 16, tank_col);
+        // Open reinforcing tank bands (no hidden flat end caps)
+        for (float bx : {-154.0f, -76.0f, 2.0f}) {
+            AppendCylinderBandX(m, {bx, 0.0f, 124.0f}, 66.2f, 9.0f, 16, band_col);
         }
-        // Top manway domes + safety catwalk
-        AppendCylinderZ(m, {-132.0f, 0.0f, 182.0f}, 18.0f, 16.0f, 16.0f, 10, band_col);
-        AppendCylinderZ(m, {-20.0f, 0.0f, 182.0f}, 18.0f, 16.0f, 16.0f, 10, band_col);
-        AppendBox(m, {-76.0f, 0.0f, 190.0f}, {216.0f, 44.0f, 6.0f}, hub_col);
-        // Rear discharge valve manifold + access ladder on -X
-        AppendBox(m, {-212.0f, 0.0f, 84.0f}, {12.0f, 54.0f, 20.0f}, band_col);
+        // 3 top manway domes + flanking rollover spill-containment rails + offset catwalk
+        for (float dx : {-144.0f, -76.0f, -8.0f}) {
+            AppendCylinderZ(m, {dx, 0.0f, 184.0f}, 15.0f, 13.5f, 13.0f, 8, band_col);
+        }
+        for (float ry : {-24.0f, 24.0f}) {
+            AppendBox(m, {-76.0f, ry, 191.0f}, {214.0f, 5.0f, 11.0f}, rim_col);
+        }
+        AppendBox(m, {-76.0f, -35.0f, 185.0f}, {206.0f, 14.0f, 4.0f}, band_col);
+        // Side flexible hose-storage tubes below tank belly
+        for (float side : {-1.0f, 1.0f}) {
+            AppendCylinderX(m, {-76.0f, side * 66.0f, 76.0f}, 8.0f, 210.0f, 8, band_col);
+        }
+        // Rear discharge valve manifold + dual spigots + access ladder on -X
+        AppendBox(m, {-212.0f, 0.0f, 80.0f}, {12.0f, 56.0f, 18.0f}, band_col);
+        for (float vy : {-16.0f, 16.0f}) {
+            AppendBox(m, {-218.0f, vy, 80.0f}, {8.0f, 8.0f, 8.0f}, chrome_col);
+        }
         for (float ly : {-14.0f, 14.0f}) {
-            AppendBox(m, {-214.0f, ly, 132.0f}, {6.0f, 5.0f, 104.0f}, chassis_col);
+            AppendBox(m, {-214.0f, ly, 134.0f}, {5.0f, 4.5f, 102.0f}, chassis_col);
         }
         for (int r = 0; r < 5; ++r) {
-            AppendBox(m, {-215.0f, 0.0f, 92.0f + static_cast<float>(r) * 20.0f}, {5.0f, 28.0f, 4.0f}, chassis_col);
+            AppendBox(m, {-215.0f, 0.0f, 94.0f + static_cast<float>(r) * 20.0f}, {4.5f, 28.0f, 3.5f}, chassis_col);
         }
     } else if (cargo_slot == 7u) {
-        // Timber / Wood Flatbed: planked deck, steel headache rack, upright stakes, stacked logs
+        // Timber / Wood Flatbed: planked deck, open tubular steel headache rack, bolster stakes,
+        // staggered logs with contrasting bark & pale cut end-grain, and high-visibility lashing straps
         const Vec3f deck_col{0.44f, 0.30f, 0.18f};
-        const Vec3f log_a{0.58f, 0.38f, 0.20f};
-        const Vec3f log_b{0.50f, 0.32f, 0.17f};
-        const Vec3f log_c{0.62f, 0.42f, 0.23f};
+        const Vec3f log_a{0.52f, 0.33f, 0.17f};
+        const Vec3f log_b{0.44f, 0.27f, 0.14f};
+        const Vec3f log_c{0.58f, 0.38f, 0.20f};
+        const Vec3f end_grain{0.84f, 0.72f, 0.48f};
+        const Vec3f strap_col{0.92f, 0.46f, 0.08f};
         AppendBox(m, {-76.0f, 0.0f, 64.0f}, {274.0f, 180.0f, 16.0f}, deck_col);
-        // Heavy steel cab-protection headache rack
-        AppendBox(m, {56.0f, 0.0f, 128.0f}, {12.0f, 176.0f, 112.0f}, chassis_col);
-        // 4 pairs of upright timber bolsters/stakes
+        // Side deck rub rails
+        for (float side : {-1.0f, 1.0f}) {
+            AppendBox(m, {-76.0f, side * 91.0f, 64.0f}, {276.0f, 4.0f, 14.0f}, chassis_col);
+        }
+        // Open tubular steel cab-protection headache rack (outer frame + guard bars)
+        for (float side : {-1.0f, 1.0f}) {
+            AppendBox(m, {56.0f, side * 84.0f, 126.0f}, {10.0f, 10.0f, 108.0f}, chassis_col);
+        }
+        AppendBox(m, {56.0f, 0.0f, 178.0f}, {10.0f, 178.0f, 9.0f}, chassis_col);
+        for (float hz : {102.0f, 128.0f, 154.0f}) {
+            AppendBox(m, {56.0f, 0.0f, hz}, {7.0f, 160.0f, 6.0f}, dark_steel);
+        }
+        // 4 pairs of upright timber bolsters/stakes seated on heavy steel cross-beams
         for (float sx : {-196.0f, -118.0f, -40.0f, 34.0f}) {
             for (float side : {-1.0f, 1.0f}) {
                 AppendBox(m, {sx, side * 86.0f, 124.0f}, {10.0f, 10.0f, 108.0f}, chassis_col);
             }
-            AppendBox(m, {sx, 0.0f, 74.0f}, {10.0f, 180.0f, 8.0f}, dark_steel);
+            AppendBox(m, {sx, 0.0f, 74.0f}, {12.0f, 182.0f, 9.0f}, dark_steel);
         }
-        // Bottom row of 3 logs + upper row of 2 logs
-        AppendCylinderX(m, {-78.0f, -52.0f, 102.0f}, 24.0f, 256.0f, 10, log_a);
-        AppendCylinderX(m, {-78.0f,   0.0f, 102.0f}, 24.0f, 256.0f, 10, log_b);
-        AppendCylinderX(m, {-78.0f,  52.0f, 102.0f}, 24.0f, 256.0f, 10, log_a);
-        AppendCylinderX(m, {-78.0f, -26.0f, 144.0f}, 23.0f, 248.0f, 10, log_c);
-        AppendCylinderX(m, {-78.0f,  26.0f, 144.0f}, 23.0f, 248.0f, 10, log_b);
-        AppendCylinderX(m, {-78.0f,   0.0f, 180.0f}, 20.0f, 234.0f, 10, log_a);
+        // Stacked logs with subtle X-stagger and pale cut end-grain caps
+        AppendLogX(m, {-76.0f, -52.0f, 102.0f}, 24.0f, 256.0f, 8, log_a, end_grain);
+        AppendLogX(m, {-80.0f,   0.0f, 102.0f}, 24.0f, 252.0f, 8, log_b, end_grain);
+        AppendLogX(m, {-75.0f,  52.0f, 102.0f}, 24.0f, 258.0f, 8, log_a, end_grain);
+        AppendLogX(m, {-79.0f, -26.0f, 144.0f}, 23.0f, 248.0f, 8, log_c, end_grain);
+        AppendLogX(m, {-75.0f,  26.0f, 144.0f}, 23.0f, 246.0f, 8, log_b, end_grain);
+        AppendLogX(m, {-78.0f,   0.0f, 180.0f}, 20.0f, 234.0f, 8, log_a, end_grain);
+        // High-contrast cargo lashing straps wrapping over the timber stack
+        for (float lx : {-156.0f, -4.0f}) {
+            AppendBox(m, {lx, 0.0f, 200.5f}, {7.0f, 38.0f, 4.0f}, strap_col);
+            for (float side : {-1.0f, 1.0f}) {
+                AppendBox(m, {lx, side * 78.0f, 112.0f}, {7.0f, 4.5f, 86.0f}, strap_col);
+            }
+        }
     } else if (cargo_slot == 1u || cargo_slot == 8u) {
-        // Bulk Coal (1) or Iron Ore (8) Heavy Tipper / Dump Body with sloped walls, ribs, and peaked load
+        // Bulk Coal (1) or Iron Ore (8) Heavy Open-Top Tipper: hollow dump tub walls, structural ribs,
+        // tailgate hinges, front hydraulic lift cylinder, clear cab-protector canopy, and multi-peaked bulk heap
         const bool is_coal = (cargo_slot == 1u);
-        const Vec3f bed_col = is_coal ? Vec3f{0.34f, 0.37f, 0.42f} : Vec3f{0.54f, 0.28f, 0.20f};
-        const Vec3f rib_col = is_coal ? Vec3f{0.22f, 0.24f, 0.28f} : Vec3f{0.38f, 0.20f, 0.14f};
-        const Vec3f load_col = is_coal ? Vec3f{0.12f, 0.13f, 0.15f} : Vec3f{0.52f, 0.26f, 0.18f};
+        const Vec3f bed_col = is_coal ? Vec3f{0.34f, 0.37f, 0.42f} : Vec3f{0.38f, 0.34f, 0.31f};
+        const Vec3f rib_col = is_coal ? Vec3f{0.22f, 0.24f, 0.28f} : Vec3f{0.25f, 0.22f, 0.20f};
+        const Vec3f load_a = is_coal ? Vec3f{0.12f, 0.13f, 0.15f} : Vec3f{0.62f, 0.28f, 0.14f};
+        const Vec3f load_b = is_coal ? Vec3f{0.17f, 0.18f, 0.21f} : Vec3f{0.72f, 0.35f, 0.17f};
         // Tipper subframe + floor
         AppendBox(m, {-76.0f, 0.0f, 62.0f}, {272.0f, 174.0f, 14.0f}, chassis_col);
-        // Slightly flared dump tub walls
-        AppendTaperedPrismZ(m, 68.0f, 152.0f, -212.0f, 58.0f, -216.0f, 60.0f, 85.0f, 91.0f, bed_col);
+        // Open-top dump tub walls (4 distinct walls + dark interior floor so open rim reads clearly from above)
+        AppendBox(m, {-76.0f, 0.0f, 72.0f}, {264.0f, 164.0f, 8.0f}, dark_steel);
+        for (float side : {-1.0f, 1.0f}) {
+            AppendBox(m, {-76.0f, side * 84.0f, 112.0f}, {272.0f, 10.0f, 82.0f}, bed_col);
+            // Horizontal side reinforcement belt
+            AppendBox(m, {-76.0f, side * 90.0f, 112.0f}, {272.0f, 5.0f, 9.0f}, rib_col);
+        }
+        AppendBox(m, {55.0f, 0.0f, 114.0f}, {10.0f, 176.0f, 86.0f}, bed_col);    // front bulkhead
+        AppendBox(m, {-209.0f, 0.0f, 112.0f}, {10.0f, 176.0f, 82.0f}, bed_col);  // rear tailgate
         // External vertical structural ribs along sides
         for (float rx : {-186.0f, -116.0f, -46.0f, 24.0f}) {
             for (float side : {-1.0f, 1.0f}) {
-                AppendBox(m, {rx, side * 90.0f, 110.0f}, {12.0f, 7.0f, 82.0f}, rib_col);
+                AppendBox(m, {rx, side * 90.5f, 112.0f}, {11.0f, 6.0f, 82.0f}, rib_col);
             }
         }
-        // Top rim rail & front cab-protector canopy overhang
-        AppendBox(m, {-78.0f, 0.0f, 154.0f}, {278.0f, 186.0f, 7.0f}, rib_col);
-        AppendBox(m, {68.0f, 0.0f, 168.0f}, {32.0f, 172.0f, 8.0f}, rib_col);
-        // Sculpted heaped bulk cargo mound rising cleanly above the tub rim
-        AppendTaperedPrismZ(m, 150.0f, 184.0f, -202.0f, 48.0f, -158.0f, 8.0f, 78.0f, 42.0f, load_col);
+        // Hollow 4-sided top rim rail (front/rear rails meet inner face of side rails at |y| = 80 with zero corner overlap)
+        for (float side : {-1.0f, 1.0f}) {
+            AppendBox(m, {-77.0f, side * 86.0f, 155.0f}, {278.0f, 12.0f, 7.0f}, rib_col);
+        }
+        AppendBox(m, {56.0f, 0.0f, 155.0f}, {12.0f, 160.0f, 7.0f}, rib_col);
+        AppendBox(m, {-210.0f, 0.0f, 155.0f}, {12.0f, 160.0f, 7.0f}, rib_col);
+        // Rear tailgate top pivot hinges & lower locking latches
+        for (float side : {-1.0f, 1.0f}) {
+            AppendBox(m, {-214.0f, side * 72.0f, 152.0f}, {9.0f, 10.0f, 12.0f}, dark_steel);
+            AppendBox(m, {-214.0f, side * 72.0f, 78.0f}, {8.0f, 9.0f, 10.0f}, chrome_col);
+        }
+        // Front cab-protector canopy (x = 58..78, |y| <= 62: clear of cab back wall, exhaust stack, and intake snorkel)
+        AppendBox(m, {68.0f, 0.0f, 166.0f}, {20.0f, 124.0f, 7.0f}, rib_col);
+        // Multi-stage chrome hydraulic tipper lift cylinder mounted behind cab
+        AppendCylinderZ(m, {63.0f, 0.0f, 62.0f}, 9.5f, 9.5f, 54.0f, 8, dark_steel);
+        AppendCylinderZ(m, {63.0f, 0.0f, 114.0f}, 6.5f, 6.5f, 44.0f, 8, chrome_col);
+        // Sculpted multi-peaked heaped bulk cargo mound rising cleanly above the open tub rim
+        AppendTaperedPrismZ(m, 146.0f, 178.0f, -200.0f, 46.0f, -154.0f, 10.0f, 76.0f, 44.0f, load_a);
+        AppendTaperedPrismZ(m, 166.0f, 186.0f, -162.0f, -42.0f, -124.0f, -72.0f, 50.0f, 24.0f, load_b);
+        AppendTaperedPrismZ(m, 164.0f, 183.0f, -66.0f, 34.0f, -32.0f, 12.0f, 48.0f, 22.0f, load_b);
     } else {
-        // Enclosed Box / Goods / Mail Freight Van with cab roof wind deflector, side ribs, and rear doors
+        // Enclosed Box / Goods / Mail Freight Van with 2-step swept cab roof fairing, side aero wings,
+        // upper-front reefer unit, metallic corner extrusions, roof ribs, and detailed rear barn doors.
+        // Note: all cargo-zone geometry at x < 50, z > 75 stays strictly axis-aligned (no Y-Z sloped normals).
         const Vec3f van_col = (cargo_slot == 2u || cargo_slot == 0u)
             ? Vec3f{0.84f, 0.72f, 0.22f}
             : Vec3f{0.86f, 0.85f, 0.80f};
@@ -3548,27 +3935,49 @@ MeshData ProceduralModels::BuildTruckMesh(uint8_t cargo_slot) {
             ? Vec3f{0.18f, 0.34f, 0.68f}
             : Vec3f{0.72f, 0.22f, 0.18f};
         const Vec3f van_roof{0.74f, 0.76f, 0.80f};
-        // Aerodynamic wind deflector fairing on top of the cab roof
-        AppendTaperedPrismZ(m, 172.0f, 198.0f, 86.0f, 164.0f, 86.0f, 108.0f, 74.0f, 70.0f, cab_col);
-        // Full-height enclosed box van body
+        // 2-step aerodynamic cab roof wind deflector + side gap fairings (x >= 74)
+        AppendTaperedPrismZ(m, 173.0f, 190.0f, 86.0f, 174.0f, 86.0f, 132.0f, 74.0f, 72.0f, cab_col);
+        AppendTaperedPrismZ(m, 190.0f, 200.0f, 86.0f, 132.0f, 86.0f, 102.0f, 72.0f, 68.0f, cab_col);
+        for (float side : {-1.0f, 1.0f}) {
+            AppendBox(m, {78.0f, side * 83.0f, 120.0f}, {10.0f, 6.0f, 92.0f}, cab_accent);
+        }
+        // Upper-front refrigeration / climate unit mounted on box front bulkhead (x = 62..74)
+        AppendBox(m, {67.0f, 0.0f, 176.0f}, {12.0f, 96.0f, 34.0f}, van_roof);
+        AppendBox(m, {73.2f, 0.0f, 176.0f}, {2.0f, 74.0f, 22.0f}, trim_col);
+        // Full-height enclosed box van body + roof cap + longitudinal roof ribs
         AppendBox(m, {-76.0f, 0.0f, 130.0f}, {276.0f, 182.0f, 134.0f}, van_col);
         AppendBox(m, {-76.0f, 0.0f, 199.0f}, {278.0f, 184.0f, 8.0f}, van_roof);
-        // Horizontal livery band + vertical exterior stiffening ribs
+        for (float ry : {-64.0f, 0.0f, 64.0f}) {
+            AppendBox(m, {-76.0f, ry, 203.5f}, {268.0f, 8.0f, 2.5f}, rim_col);
+        }
+        // Aluminum corner extrusions + bottom rub rail + horizontal livery band + exterior stiffening ribs
+        for (float side : {-1.0f, 1.0f}) {
+            AppendBox(m, {60.0f, side * 90.0f, 130.0f}, {8.0f, 6.0f, 136.0f}, rim_col);
+            AppendBox(m, {-212.0f, side * 90.0f, 130.0f}, {8.0f, 6.0f, 136.0f}, rim_col);
+            AppendBox(m, {-76.0f, side * 91.5f, 66.0f}, {276.0f, 3.5f, 7.0f}, rim_col);
+            // Upper rear red clearance marker lamps
+            AppendBox(m, {-215.0f, side * 80.0f, 196.0f}, {4.0f, 10.0f, 6.0f}, taillight_col);
+        }
         AppendBox(m, {-76.0f, 0.0f, 118.0f}, {278.0f, 184.0f, 20.0f}, stripe_col);
         for (float rx : {-186.0f, -112.0f, -38.0f, 34.0f}) {
             for (float side : {-1.0f, 1.0f}) {
                 AppendBox(m, {rx, side * 91.5f, 130.0f}, {7.0f, 3.0f, 128.0f}, van_roof);
             }
         }
-        // Rear double barn-door seam + vertical locking bars on -X
+        // Rear double barn-door seam, vertical locking bars, 4 corner hinges, dock bumpers & pull-out step
         AppendBox(m, {-214.5f, 0.0f, 130.0f}, {3.0f, 4.0f, 126.0f}, trim_col);
         for (float by : {-28.0f, 28.0f}) {
-            AppendBox(m, {-215.5f, by, 130.0f}, {4.0f, 4.0f, 116.0f}, hub_col);
+            AppendBox(m, {-215.5f, by, 130.0f}, {4.0f, 4.0f, 116.0f}, chrome_col);
+            AppendBox(m, {-216.5f, by, 96.0f}, {4.0f, 9.0f, 7.0f}, trim_col);
         }
-        // Side underrun safety bars between front and rear axles
         for (float side : {-1.0f, 1.0f}) {
-            AppendBox(m, {-12.0f, side * 86.0f, 34.0f}, {86.0f, 5.0f, 10.0f}, hub_col);
+            AppendBox(m, {-215.0f, side * 86.0f, 174.0f}, {5.0f, 9.0f, 8.0f}, trim_col);
+            AppendBox(m, {-215.0f, side * 86.0f, 84.0f}, {5.0f, 9.0f, 8.0f}, trim_col);
+            // Rubber dock bumpers at rear sill
+            AppendBox(m, {-216.0f, side * 74.0f, 64.0f}, {8.0f, 14.0f, 12.0f}, dark_steel);
         }
+        // Rear pull-out access step
+        AppendBox(m, {-217.0f, 0.0f, 52.0f}, {12.0f, 54.0f, 4.0f}, rim_col);
     }
 
     return m;
