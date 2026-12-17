@@ -4,7 +4,17 @@
 > **Authoritative contract**: `Docs/AGY_END_TO_END.md` and `#134#issuecomment-7694319403`
 > **Rule**: Source review, automated tests, IPC/simulation tests, and packaged desktop player evidence are strictly separated. **None substitutes for another.** Any IPC-only pass without mouse+keyboard packaged UI proof is explicitly marked **BLOCKED / OPEN**.
 
-## Codex verified recovery checkpoint — 17 December 2026
+## Current integration checkpoint — 17 December 2026, evening
+
+Integration source is `96ffe7b` on `codex/vehicle-visual-qualification`. The retained installed baseline is `89555a0867adcabab046b0b52693d3e5a0bdf55d`, protocol 170, with helper SHA256 `92FCE7AB43E555D8C89FFA87C16BCA20A83050FEB3AF749DD24776AC7F4F0B27`. Isolated native tests temporarily replace the helper and verify restoration before releasing the runtime.
+
+- Candidate `aa340b8` includes native-formatted speed displays, realistic road vehicles, and bay/drive-through stop models and orientation. Shipping build, cooking, package verification, all 189 portable tests and all 20 Editor automation tests passed. Its staged package is identified by `D:\Temp\ttd3d-stop-render-qualification\slot.json`. Packaged scene and player acceptance remain open.
+- Eight live native stop cases passed, covering four bay directions, two drive-through axes, tram-only and mixed road/tram topology. These cases verify bridge metadata. Visible loading alignment, clearance and transparency still require packaged scene checks.
+- Full protocol-170 native smoke passed in normal and optimized execution. The hosted ownership fixture passed after rebuilding its intended single-tram-bit setup with a two-tile drag. Paired baseline and integration runs established the changed construction assumption. Fixture updates preserve ownership denial and cash-mutation checks.
+- Dock previews now consume an authoritative native quote footprint. Live direct-shore and snapped-water quotes agreed on shore, water, cost and executed station footprint. Quoting preserved cash and terrain, and an invalid request cleared the footprint. In-bounds large-map coordinate behavior remains under test. The combined `96ffe7b` Shipping rebuild and its Editor automation are pending.
+- Depot/fleet layout work is assigned to Antigravity under issue #161. Grok's release-evidence PR #293 remains under review. Full fresh-world construction, purchase, orders, service, revenue and save/load journeys across every transport mode remain open on the eventual integrated package.
+
+## Earlier verified recovery checkpoint — 17 December 2026
 
 Installed Shipping candidate is `b2d910c06dac8a97ea0f46e48cef0af36aa3363a`, protocol 169, at the fixed Windows runtime. Native helper SHA256 is `2C58E508684AB87D27912C5ACA05A2DC0845329FE916428AF949ADEFA431630E`. Code branch `codex/depot-terrain-ux` includes later test-only smoke fixes. The original package is preserved at `D:\Projects\ttd3d\dist\.codex-backup-8f0d322-depot-terrain`.
 
