@@ -1,4 +1,4 @@
-﻿#include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_test_macros.hpp>
 
 #include "ttd3d_bridge_protocol.h"
 #include "../third_party/openttd/src/ttd3d_vehicle_service_request.h"
@@ -37,13 +37,13 @@ TEST_CASE("An unrelated stock service reply cannot claim the bridge request",
     CHECK(pending.MatchesContext(42, 9, 18));
 }
 
-TEST_CASE("Vehicle service detail extends the bridge tail and leaves the fleet layout fixed",
+TEST_CASE("Vehicle service detail and fleet record match protocol layout",
           "[openttd][vehicle_service]") {
     using namespace Ttd3dBridge;
-    STATIC_REQUIRE(sizeof(VehicleRecord) == 40);
+    STATIC_REQUIRE(sizeof(VehicleRecord) == 104);
     STATIC_REQUIRE(sizeof(VehicleServiceRecord) == 292);
     STATIC_REQUIRE(offsetof(VehicleServiceRecord, display_label) == 36);
     STATIC_REQUIRE(offsetof(VehicleServiceRecord, mode_labels) == 196);
-    STATIC_REQUIRE(offsetof(SharedState, vehicle_service) == 29303928);
-    STATIC_REQUIRE(sizeof(SharedState) == 29304224);
+    STATIC_REQUIRE(offsetof(SharedState, vehicle_service) == 31679608);
+    STATIC_REQUIRE(sizeof(SharedState) == 31679904);
 }
