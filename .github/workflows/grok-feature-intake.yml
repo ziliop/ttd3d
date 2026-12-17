@@ -1,3 +1,9 @@
+# Grok feature dispatch uses the repository variable GROK_BASE_BRANCH.
+# Default (when unset): feature/native-multiplayer-hosting.
+# The workflow resolves that branch's current head and creates/reuses
+# the issue feature branch from it. It never falls back to main.
+# Set GROK_BASE_BRANCH in repository Settings > Secrets and variables > Actions > Variables.
+
 name: Dispatch Grok feature issues
 
 on:
@@ -17,62 +23,23 @@ jobs:
     if: contains(github.event.issue.labels.*.name, 'agent:grok')
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout workflow code
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          # Pin to the commit that contains this workflow (trusted).
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
       - name: Start Grok Build cloud agent
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
-            const marker = '<!-- grok-feature-dispatch -->';
-            const { owner, repo } = context.repo;
-            const issue_number = context.issue.number;
-            const comments = await github.paginate(github.rest.issues.listComments, {
-              owner,
-              repo,
-              issue_number,
-              per_page: 100,
+            const { dispatchGrokFeature } = require('./.github/scripts/grok-dispatch.js');
+            await dispatchGrokFeature({
+              github,
+              core,
+              context,
+              env: process.env,
             });
-
-            if (comments.some((comment) => comment.body?.includes(marker))) {
-              core.info(`Issue #${issue_number} has already been dispatched.`);
-              return;
-            }
-
-            const slug = context.payload.issue.title
-              .toLowerCase()
-              .replace(/^\[feature\]\s*/, '')
-              .replace(/[^a-z0-9]+/g, '-')
-              .replace(/^-+|-+$/g, '')
-              .slice(0, 48)
-              .replace(/-+$/g, '') || 'work';
-            const branchName = `feature/issue-${issue_number}-${slug}`;
-            const main = await github.rest.git.getRef({ owner, repo, ref: 'heads/main' });
-            let branchSha = main.data.object.sha;
-            let createdFromMain = false;
-            try {
-              const existing = await github.rest.git.getRef({ owner, repo, ref: `heads/${branchName}` });
-              branchSha = existing.data.object.sha;
-            } catch (error) {
-              if (error.status !== 404) throw error;
-              await github.rest.git.createRef({
-                owner,
-                repo,
-                ref: `refs/heads/${branchName}`,
-                sha: main.data.object.sha,
-              });
-              createdFromMain = true;
-            }
-
-            const branchNote = createdFromMain
-              ? `Created from the latest \`main\` at \`${main.data.object.sha.slice(0, 12)}\`.`
-              : `Reusing the existing branch at \`${branchSha.slice(0, 12)}\`.`;
-
-            const body = [
-              marker,
-              '@Build Please implement this feature as the Grok Build cloud agent.',
-              '',
-              `Feature branch: \`${branchName}\`. ${branchNote} Use this exact branch; do not create another branch.`,
-              '',
-              'Read the complete issue and repository guidance. Implement the stated acceptance criteria on the prepared branch, keep changes within the issue scope, and do not include NewGRF replacement assets. Run the relevant focused tests and `git diff --check`, then open a pull request targeting `main` with `Closes #' + issue_number + '`. Leave the PR open for Codex review; do not merge it. In the PR, summarize files changed, test results, and limitations.',
-            ].join('\n');
-
-            await github.rest.issues.createComment({ owner, repo, issue_number, body });
-            core.info(`Dispatched issue #${issue_number} to Grok Build.`);
+        env:
+          GROK_BASE_BRANCH: ${{ vars.GROK_BASE_BRANCH }}
