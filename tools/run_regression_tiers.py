@@ -19,6 +19,9 @@ import sys
 import time
 from dataclasses import dataclass
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import verify_windows_package
+
 
 # Required release gates. A narrow tier success is not qualification.
 REQUIRED_GATES = (
@@ -209,12 +212,7 @@ def evaluate_qualification(
         if not isinstance(report, dict):
             blockers.append(f"{name}:malformed_report")
             continue
-        if report.get("source_commit") != source_commit:
-            blockers.append(f"{name}:source_commit_mismatch")
-        if type(report.get("bridge_protocol")) is not int or report.get("bridge_protocol") != protocol:
-            blockers.append(f"{name}:protocol_mismatch")
-        if report.get("name") != name or report.get("passed") is not True:
-            blockers.append(f"{name}:report_not_passed")
+        blockers.extend(_adapt_gate_report(name, report, source_commit, protocol))
 
     for gate in REQUIRED_GATES:
         if gate not in by_name:
@@ -234,47 +232,109 @@ def evaluate_qualification(
     }
 
 
+def _adapt_gate_report(name: str, report: dict, source_commit: str, protocol: int) -> list[str]:
+    """Accept only known report formats with a nonempty successful run.
+
+    A claimed boolean is not evidence. Contradictory counts, skipped items,
+    zero tests, failed items and unsupported formats fail closed.
+    """
+    blockers: list[str] = []
+    # Independent candidate binding on the report, when present.
+    if "source_commit" in report and report.get("source_commit") != source_commit:
+        blockers.append(f"{name}:source_commit_mismatch")
+    if "bridge_protocol" in report:
+        if type(report.get("bridge_protocol")) is not int or report.get("bridge_protocol") != protocol:
+            blockers.append(f"{name}:protocol_mismatch")
+
+    # Unreal automation index.json: numeric counts, not a boolean.
+    if "succeeded" in report or "tests" in report and "state" in str(report.get("tests")):
+        return blockers + _adapt_unreal_index(name, report)
+    # Runner / ctest style: integer passed/failed/total.
+    if "failed" in report and "total" in report:
+        return blockers + _adapt_count_report(name, report)
+    blockers.append(f"{name}:unsupported_report_format")
+    return blockers
+
+
+def _adapt_count_report(name: str, report: dict) -> list[str]:
+    failed = report.get("failed")
+    total = report.get("total")
+    passed = report.get("passed")
+    if type(failed) is not int or type(total) is not int:
+        return [f"{name}:unsupported_report_format"]
+    if total <= 0:
+        return [f"{name}:zero_tests"]
+    if failed != 0:
+        return [f"{name}:failed_items"]
+    if type(passed) is int and passed + failed != total:
+        return [f"{name}:contradictory_counts"]
+    if type(passed) is bool:
+        return [f"{name}:claimed_boolean"]
+    results = report.get("results")
+    if isinstance(results, list):
+        if not results:
+            return [f"{name}:zero_tests"]
+        for item in results:
+            if not isinstance(item, dict):
+                return [f"{name}:failed_items"]
+            status = str(item.get("status", "")).lower()
+            if item.get("passed") is False or status in ("failed", "skipped", "error", "timed_out"):
+                return [f"{name}:failed_items" if status != "skipped" else f"{name}:skipped"]
+    return []
+
+
+def _adapt_unreal_index(name: str, report: dict) -> list[str]:
+    succeeded = report.get("succeeded")
+    failed = report.get("failed")
+    skipped = report.get("skipped", report.get("notRun", 0))
+    if type(succeeded) is not int or type(failed) is not int:
+        return [f"{name}:unsupported_report_format"]
+    if succeeded <= 0:
+        return [f"{name}:zero_tests"]
+    if failed != 0:
+        return [f"{name}:failed_items"]
+    if type(skipped) is int and skipped != 0:
+        return [f"{name}:skipped"]
+    tests = report.get("tests")
+    if isinstance(tests, list):
+        if not tests:
+            return [f"{name}:zero_tests"]
+        for item in tests:
+            if not isinstance(item, dict):
+                return [f"{name}:failed_items"]
+            state = str(item.get("state", item.get("result", ""))).lower()
+            if state and state not in ("success", "passed"):
+                return [f"{name}:failed_items"]
+    return []
+
+
 def _verify_package_evidence(package_dir: pathlib.Path, source_commit: str, protocol: int, expected_hash: str) -> list[str]:
-    """Reuse the package-manifest shape: nativeProtocol, artifacts, source identity."""
-    blockers = []
+    """Reuse verify_windows_package for required content, paths, duplicates and symlinks.
+
+    The producer writes sourceCommit and nativeProtocol. A single hashed text
+    file is not package evidence.
+    """
     if not package_dir.is_dir():
         return ["packaged_desktop:missing_artifact"]
     manifest_path = package_dir / "TTD3D-package-manifest.json"
     if not manifest_path.is_file() or manifest_path.is_symlink():
         return ["packaged_desktop:manifest_missing"]
-    actual = _sha256_file(manifest_path)
-    if actual != expected_hash:
-        blockers.append("packaged_desktop:hash_mismatch")
+    if _sha256_file(manifest_path) != expected_hash:
+        return ["packaged_desktop:hash_mismatch"]
     try:
         data = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError):
-        return blockers + ["packaged_desktop:malformed_manifest"]
+        return ["packaged_desktop:malformed_manifest"]
     if not isinstance(data, dict):
-        return blockers + ["packaged_desktop:malformed_manifest"]
-    if data.get("source_commit") != source_commit:
-        blockers.append("packaged_desktop:source_identity_mismatch")
+        return ["packaged_desktop:malformed_manifest"]
+    # Producer schema: sourceCommit, not source_commit.
+    if data.get("sourceCommit") != source_commit:
+        return ["packaged_desktop:source_identity_mismatch"]
     if type(data.get("nativeProtocol")) is not int or data.get("nativeProtocol") != protocol:
-        blockers.append("packaged_desktop:protocol_mismatch")
-    artifacts = data.get("artifacts")
-    if not isinstance(artifacts, list) or not artifacts:
-        blockers.append("packaged_desktop:missing_artifacts")
-        return blockers
-    for entry in artifacts:
-        if not isinstance(entry, dict):
-            blockers.append("packaged_desktop:malformed_artifact")
-            continue
-        rel = entry.get("path")
-        digest = entry.get("sha256")
-        if not isinstance(rel, str) or not isinstance(digest, str):
-            blockers.append("packaged_desktop:malformed_artifact")
-            continue
-        target = package_dir / rel.replace("\\", "/")
-        if not target.is_file():
-            blockers.append(f"packaged_desktop:missing_file:{rel}")
-            continue
-        if _sha256_file(target) != digest:
-            blockers.append(f"packaged_desktop:file_hash_mismatch:{rel}")
-    return blockers
+        return ["packaged_desktop:protocol_mismatch"]
+    errors = verify_windows_package.verify(package_dir, expected_protocol=protocol)
+    return [f"packaged_desktop:{err}" for err in errors]
+
 
 
 def build_default_checks(

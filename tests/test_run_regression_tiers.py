@@ -62,13 +62,16 @@ class RegressionTierTests(unittest.TestCase):
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 
 
-def _write_report(directory, name, commit=COMMIT, protocol=170, passed=True):
+def _write_report(directory, name, commit=COMMIT, protocol=170, failed=0, total=1):
     path = pathlib.Path(directory) / f"{name}.json"
     path.write_text(json.dumps({
         "name": name,
         "source_commit": commit,
         "bridge_protocol": protocol,
-        "passed": passed,
+        "passed": total - failed,
+        "failed": failed,
+        "total": total,
+        "results": [{"name": name, "passed": failed == 0, "status": "passed" if failed == 0 else "failed"}],
     }), encoding="utf-8")
     return path
 
@@ -87,13 +90,22 @@ def _full_evidence(directory, commit=COMMIT, protocol=170):
         })
     package = pathlib.Path(directory) / f"package-{len(list(pathlib.Path(directory).iterdir()))}"
     package.mkdir()
-    payload = package / "Ttd3dGame.exe"
-    payload.write_bytes(b"fixture")
-    digest = rrt._sha256_file(payload)
+    required = [
+        "Ttd3dGame.exe",
+        "Ttd3dGame/Binaries/Win64/Ttd3dGame.exe",
+        "OpenTTD/openttd.exe",
+    ]
+    artifacts = []
+    for rel in required:
+        target = package / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"fixture-" + rel.encode())
+        artifacts.append({"path": rel, "sha256": rrt._sha256_file(target)})
     manifest = {
+        "sourceCommit": commit,
         "nativeProtocol": protocol,
-        "source_commit": commit,
-        "artifacts": [{"path": "Ttd3dGame.exe", "sha256": digest}],
+        "configuration": "Development",
+        "artifacts": artifacts,
     }
     manifest_path = package / "TTD3D-package-manifest.json"
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
@@ -194,6 +206,61 @@ class QualificationTests(unittest.TestCase):
             code = rrt.main(["--tier", "portable"])
         self.assertEqual(code, 0)
 
+
+
+    def test_claimed_boolean_and_contradictory_counts_block(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "claimed.json"
+            path.write_text(json.dumps({"passed": True, "failed": 999, "total": 0}), encoding="utf-8")
+            evidence = [{"name": "visual_comparison", "status": "passed", "artifact": str(path), "sha256": rrt._sha256_file(path)}]
+            result = rrt.evaluate_qualification(COMMIT, 170, evidence)
+            self.assertFalse(result["promotion_allowed"])
+            self.assertTrue(any("zero_tests" in b or "claimed" in b or "unsupported" in b for b in result["promotion_blockers"]))
+
+    def test_skipped_zero_and_failed_item_fixtures_block(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            skipped = pathlib.Path(tmp) / "skipped.json"
+            skipped.write_text(json.dumps({"passed": 1, "failed": 0, "total": 1, "results": [{"passed": False, "status": "skipped"}]}), encoding="utf-8")
+            zero = pathlib.Path(tmp) / "zero.json"
+            zero.write_text(json.dumps({"passed": 0, "failed": 0, "total": 0, "results": []}), encoding="utf-8")
+            failed = pathlib.Path(tmp) / "failed.json"
+            failed.write_text(json.dumps({"succeeded": 1, "failed": 1, "skipped": 0, "tests": [{"state": "Fail"}]}), encoding="utf-8")
+            for path, marker in ((skipped, "skipped"), (zero, "zero_tests"), (failed, "failed_items")):
+                evidence = [{"name": "editor_automation", "status": "passed", "artifact": str(path), "sha256": rrt._sha256_file(path)}]
+                result = rrt.evaluate_qualification(COMMIT, 170, evidence)
+                self.assertFalse(result["promotion_allowed"])
+                self.assertTrue(any(marker in b for b in result["promotion_blockers"]), result["promotion_blockers"])
+
+    def test_incomplete_package_and_unsafe_path_block(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            package = pathlib.Path(tmp) / "incomplete"
+            package.mkdir()
+            only = package / "note.txt"
+            only.write_text("not a package", encoding="utf-8")
+            manifest = {
+                "sourceCommit": COMMIT,
+                "nativeProtocol": 170,
+                "artifacts": [{"path": "note.txt", "sha256": rrt._sha256_file(only)}],
+            }
+            manifest_path = package / "TTD3D-package-manifest.json"
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            evidence = [{"name": "packaged_desktop", "status": "passed", "artifact": str(package), "sha256": rrt._sha256_file(manifest_path)}]
+            result = rrt.evaluate_qualification(COMMIT, 170, evidence)
+            self.assertFalse(result["promotion_allowed"])
+            self.assertTrue(any("missing required" in b for b in result["promotion_blockers"]))
+            unsafe = pathlib.Path(tmp) / "unsafe"
+            unsafe.mkdir()
+            bad = {
+                "sourceCommit": COMMIT,
+                "nativeProtocol": 170,
+                "artifacts": [{"path": "../secret.exe", "sha256": "0" * 64}],
+            }
+            bad_path = unsafe / "TTD3D-package-manifest.json"
+            bad_path.write_text(json.dumps(bad), encoding="utf-8")
+            evidence = [{"name": "packaged_desktop", "status": "passed", "artifact": str(unsafe), "sha256": rrt._sha256_file(bad_path)}]
+            result = rrt.evaluate_qualification(COMMIT, 170, evidence)
+            self.assertFalse(result["promotion_allowed"])
+            self.assertTrue(any("unsafe" in b for b in result["promotion_blockers"]))
 
 if __name__ == "__main__":
     unittest.main()
