@@ -23,11 +23,11 @@ static_assert(IsCurrentMultiplayerAttempt(1, 1));
 static_assert(!IsCurrentMultiplayerAttempt(1, 2));
 static_assert(!IsCurrentMultiplayerAttempt(0, 0));
 
-inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v169.CommandParity1";
-inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v169.CommandParity1.RequestMutex";
-inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v169.CommandParity1.ServerMutex";
+inline constexpr char SHARED_MEMORY_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v170.CommandParity1";
+inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v170.CommandParity1.RequestMutex";
+inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v170.CommandParity1.ServerMutex";
 inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
-inline constexpr uint32_t VERSION = 169;
+inline constexpr uint32_t VERSION = 170;
 /** request_argument bit used by native build requests that should only quote QueryCost. */
 inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
 /** BuildRailStation / BuildRoadWaypoint: ctrl/distant-join placement permits selected adjacent join semantics. */
@@ -449,6 +449,7 @@ struct VehicleRecord {
 	uint16_t group_id; // Native OpenTTD GroupID, including DEFAULT_GROUP for ungrouped vehicles.
 	uint32_t consist_head_id; // Train head for every train part; 0xFFFFFFFF for non-trains.
 	uint32_t next_vehicle_id; // Next physical consist part; 0xFFFFFFFF at chain end.
+	char display_speed_text[64];
 };
 
 struct SavegameRecord {
@@ -736,6 +737,7 @@ struct VehicleDetailRecord {
 	int64_t total_value;
 	uint32_t cargo_capacity_by_type[64];
 	char display_name[MAX_VEHICLE_NAME_BYTES]; // Native localized name used by the OpenTTD vehicle-list sorter.
+	char display_max_speed_text[64];
 };
 
 struct GroupRecord {
@@ -827,6 +829,7 @@ struct EngineRecord {
 	uint8_t reserved[3]; // Byte 0 is native EngineClass for trains; byte 1 is native RoadType for road vehicles.
 	char name[MAX_ENGINE_NAME_BYTES];
 	uint64_t refit_mask;
+	char display_max_speed_text[64];
 };
 
 struct CargoRecord {
@@ -1533,7 +1536,7 @@ struct SharedState {
 static_assert(sizeof(TileRecord) == 56);
 static_assert(offsetof(TileRecord, rail_catenary_track_bits) == 49);
 static_assert(offsetof(TileRecord, catenary_flags) == 52);
-static_assert(sizeof(VehicleRecord) == 40);
+static_assert(sizeof(VehicleRecord) == 104);
 static_assert(sizeof(VehicleServiceRecord) == 292);
 static_assert(sizeof(MultiplayerCompanyRecord) == 232);
 static_assert(sizeof(MultiplayerClientRecord) == 40);
@@ -1544,14 +1547,14 @@ static_assert(sizeof(HighScoreRecord) == 100);
 static_assert(sizeof(NewsRecord) == 528);
 static_assert(sizeof(NativeEntityRecord) == 152);
 static_assert(sizeof(StationCargoRecord) == 12);
-static_assert(sizeof(VehicleDetailRecord) == 600);
+static_assert(sizeof(VehicleDetailRecord) == 664);
 static_assert(sizeof(GroupRecord) == 136);
 static_assert(sizeof(AutoReplaceRuleRecord) == 264);
 static_assert(sizeof(VehicleOrderRecord) == 32);
 static_assert(sizeof(CompanyFinanceYearRecord) == 112);
 static_assert(sizeof(SubsidyRecord) == 272);
 static_assert(sizeof(MapOverviewRecord) == 12);
-static_assert(sizeof(EngineRecord) == 176);
+static_assert(sizeof(EngineRecord) == 240);
 static_assert(sizeof(CargoRecord) == 132);
 static_assert(sizeof(AirportRecord) == 136);
 static_assert(sizeof(RailTypeRecord) == 132);
@@ -1586,24 +1589,24 @@ static_assert(offsetof(SharedState, request_kind) % alignof(uint32_t) == 0);
 static_assert(std::atomic_ref<int32_t>::is_always_lock_free);
 static_assert(offsetof(SharedState, tiles) % alignof(TileRecord) == 0);
 static_assert(offsetof(SharedState, vehicles) % alignof(VehicleRecord) == 0);
-static_assert(offsetof(SharedState, vehicle_details) == 3250392);
-static_assert(offsetof(SharedState, groups) == 13080800);
-static_assert(offsetof(SharedState, engine_count) == 18495728);
-static_assert(offsetof(SharedState, request_expected_map_generation) == 29214072);
+static_assert(offsetof(SharedState, vehicle_details) == 4298968);
+static_assert(offsetof(SharedState, groups) == 15177952);
+static_assert(offsetof(SharedState, engine_count) == 20592880);
+static_assert(offsetof(SharedState, request_expected_map_generation) == 31573368);
 static_assert(sizeof(MapSignRecord) == 148);
-static_assert(offsetof(SharedState, sign_revision) == 29214076);
-static_assert(offsetof(SharedState, signs) == 29214092);
+static_assert(offsetof(SharedState, sign_revision) == 31573372);
+static_assert(offsetof(SharedState, signs) == 31573388);
 static_assert(sizeof(NativeSignPresentationRecord) == 132);
 static_assert(sizeof(WaypointDetailRecord) == 128);
-static_assert(offsetof(SharedState, native_sign_presentation) == 29289868);
-static_assert(offsetof(SharedState, waypoint_detail) == 29290000);
-static_assert(offsetof(SharedState, waypoint_vehicles) == 29290140);
-static_assert(offsetof(SharedState, waypoint_vehicle_revision) == 29300380);
+static_assert(offsetof(SharedState, native_sign_presentation) == 31649164);
+static_assert(offsetof(SharedState, waypoint_detail) == 31649296);
+static_assert(offsetof(SharedState, waypoint_vehicles) == 31649436);
+static_assert(offsetof(SharedState, waypoint_vehicle_revision) == 31676060);
 static_assert(sizeof(BridgeCandidateRecord) == 272);
-static_assert(offsetof(SharedState, bridge_candidate_count) == 29300384);
-static_assert(offsetof(SharedState, bridge_candidates) == 29300392);
-static_assert(offsetof(SharedState, vehicle_service) == 29303928);
-static_assert(sizeof(SharedState) == 29304224);
+static_assert(offsetof(SharedState, bridge_candidate_count) == 31676064);
+static_assert(offsetof(SharedState, bridge_candidates) == 31676072);
+static_assert(offsetof(SharedState, vehicle_service) == 31679608);
+static_assert(sizeof(SharedState) == 31679904);
 
 } // namespace Ttd3dBridge
 

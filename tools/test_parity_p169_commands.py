@@ -26,13 +26,13 @@ MAPPING_NAME_V168 = r"Local\TTD3D.OpenTTD.16.0-RC2.v168.VehicleService"
 REQUEST_MUTEX_V168 = r"Local\TTD3D.OpenTTD.16.0-RC2.v168.VehicleService.RequestMutex"
 SERVER_MUTEX_V168 = r"Local\TTD3D.OpenTTD.16.0-RC2.v168.VehicleService.ServerMutex"
 
-MAPPING_NAME_V169 = r"Local\TTD3D.OpenTTD.16.0-RC2.v169.CommandParity1"
-REQUEST_MUTEX_V169 = r"Local\TTD3D.OpenTTD.16.0-RC2.v169.CommandParity1.RequestMutex"
-SERVER_MUTEX_V169 = r"Local\TTD3D.OpenTTD.16.0-RC2.v169.CommandParity1.ServerMutex"
+MAPPING_NAME_V169 = r"Local\TTD3D.OpenTTD.16.0-RC2.v170.CommandParity1"
+REQUEST_MUTEX_V169 = r"Local\TTD3D.OpenTTD.16.0-RC2.v170.CommandParity1.RequestMutex"
+SERVER_MUTEX_V169 = r"Local\TTD3D.OpenTTD.16.0-RC2.v170.CommandParity1.ServerMutex"
 
 EXPECTED_MAGIC = 0x33445454  # "TTD3"
 VERSION_V168 = 168
-VERSION_V169 = 169
+VERSION_V169 = 170
 
 REQUEST_FLAG_QUOTE_ONLY = 1 << 16
 REQUEST_FLAG_JOIN_ADJACENT = 1 << 17
@@ -238,6 +238,8 @@ def validate_bridge_header(
     expected_magic: int = EXPECTED_MAGIC,
     expected_version: int = VERSION_V169,
 ) -> int:
+    if expected_version != VERSION_V169:
+        raise ParityBridgeError("Only protocol 170 matches this harness layout")
     if int(state.magic) != expected_magic:
         raise ParityBridgeError(
             f"Bridge magic mismatch: got 0x{int(state.magic):08X}, expected 0x{expected_magic:08X}"

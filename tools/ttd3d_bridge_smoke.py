@@ -230,6 +230,7 @@ class VehicleRecord(ctypes.Structure):
         ("reserved", ctypes.c_uint8),
         ("group_id", ctypes.c_uint16),
         ("consist_head_id", ctypes.c_uint32), ("next_vehicle_id", ctypes.c_uint32),
+        ("display_speed_text", ctypes.c_char * 64),
     ]
 
 
@@ -286,6 +287,7 @@ class VehicleDetailRecord(ctypes.Structure):
         ("total_length", ctypes.c_uint16), ("total_value", ctypes.c_int64),
         ("cargo_capacity_by_type", ctypes.c_uint32 * 64),
         ("display_name", ctypes.c_char * 128),
+        ("display_max_speed_text", ctypes.c_char * 64),
     ]
 
 
@@ -338,6 +340,7 @@ class EngineRecord(ctypes.Structure):
         ("max_speed", ctypes.c_uint32), ("power", ctypes.c_uint32), ("capacity", ctypes.c_uint32),
         ("cargo_type", ctypes.c_uint8), ("reserved", ctypes.c_uint8 * 3), ("name", ctypes.c_char * 128),
         ("refit_mask", ctypes.c_uint64),
+        ("display_max_speed_text", ctypes.c_char * 64),
     ]
 
 
@@ -1055,26 +1058,26 @@ class SharedState(ctypes.Structure):
     ]
 
 
-if ctypes.sizeof(SharedState) != 29304224:
-    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != {29304224}")
+if ctypes.sizeof(SharedState) != 31679904:
+    raise RuntimeError(f"Python SharedState ABI mismatch: {ctypes.sizeof(SharedState)} != {31679904}")
 if (ctypes.sizeof(BridgeCandidateRecord), SharedState.bridge_candidate_count.offset,
-    SharedState.bridge_candidates.offset) != (272, 29300384, 29300392):
+    SharedState.bridge_candidates.offset) != (272, 31676064, 31676072):
     raise RuntimeError("Python bridge chooser layout differs from the native ABI")
 if (ctypes.sizeof(VehicleServiceRecord), SharedState.vehicle_service.offset,
     VehicleServiceRecord.display_label.offset, VehicleServiceRecord.mode_labels.offset
-) != (292, 29303928, 36, 196):
+) != (292, 31679608, 36, 196):
     raise RuntimeError("Python vehicle service layout differs from the native ABI")
-if ctypes.sizeof(MapSignRecord) != 148 or SharedState.signs.offset != 29214092:
+if ctypes.sizeof(MapSignRecord) != 148 or SharedState.signs.offset != 31573388:
     raise RuntimeError("Python map sign directory differs from the native ABI")
 if (ctypes.sizeof(NativeSignPresentationRecord), ctypes.sizeof(WaypointDetailRecord),
     SharedState.native_sign_presentation.offset, SharedState.waypoint_detail.offset,
     SharedState.waypoint_vehicles.offset, SharedState.waypoint_vehicle_revision.offset
-) != (132, 128, 29289868, 29290000, 29290140, 29300380):
+) != (132, 128, 31649164, 31649296, 31649436, 31676060):
     raise RuntimeError("Python viewport sign presentation or waypoint offsets differ from the native ABI")
-if SharedState.request_expected_map_generation.offset != 29214072:
+if SharedState.request_expected_map_generation.offset != 31573368:
     raise RuntimeError(
         f"Python expected-map-generation request offset is {SharedState.request_expected_map_generation.offset}, "
-        "expected 29214072"
+        "expected 31573368"
     )
 
 
@@ -1118,12 +1121,12 @@ def validate_multiplayer_lobby_snapshot(state: SharedState) -> None:
         previous_sequence = row.sequence
 
 
-MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v169.CommandParity1"
-REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v169.CommandParity1.RequestMutex"
-SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v169.CommandParity1.ServerMutex"
+MAPPING_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v170.CommandParity1"
+REQUEST_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v170.CommandParity1.RequestMutex"
+SERVER_MUTEX_NAME = "Local\\TTD3D.OpenTTD.16.0-RC2.v170.CommandParity1.ServerMutex"
 FILE_MAP_ALL_ACCESS = 0xF001F
 EXPECTED_MAGIC = 0x33445454
-EXPECTED_VERSION = 169
+EXPECTED_VERSION = 170
 QUERY_VEHICLE_SERVICE = 143
 CHANGE_VEHICLE_SERVICE = 144
 VEHICLE_SERVICE_READY = 27
@@ -1346,7 +1349,7 @@ def main() -> int:
         if not (runtime / folder).is_dir():
             parser.error(f"{runtime} is missing {folder}; stage matching OpenTTD data beside the executable")
 
-    if ctypes.sizeof(TileRecord) != 56 or ctypes.sizeof(VehicleRecord) != 40 or ctypes.sizeof(GroupRecord) != 136 or ctypes.sizeof(AutoReplaceRuleRecord) != 264 or ctypes.sizeof(NativeEntityRecord) != 152 or ctypes.sizeof(StationCargoRecord) != 12 or ctypes.sizeof(VehicleDetailRecord) != 600 or ctypes.sizeof(VehicleOrderRecord) != 32 or ctypes.sizeof(CompanyFinanceYearRecord) != 112 or ctypes.sizeof(MapOverviewRecord) != 12 or ctypes.sizeof(EngineRecord) != 176 or ctypes.sizeof(CargoRecord) != 132 or ctypes.sizeof(AirportRecord) != 136 or ctypes.sizeof(RailTypeRecord) != 132 or ctypes.sizeof(RefitOptionRecord) != 160:
+    if ctypes.sizeof(TileRecord) != 56 or ctypes.sizeof(VehicleRecord) != 104 or ctypes.sizeof(GroupRecord) != 136 or ctypes.sizeof(AutoReplaceRuleRecord) != 264 or ctypes.sizeof(NativeEntityRecord) != 152 or ctypes.sizeof(StationCargoRecord) != 12 or ctypes.sizeof(VehicleDetailRecord) != 664 or ctypes.sizeof(VehicleOrderRecord) != 32 or ctypes.sizeof(CompanyFinanceYearRecord) != 112 or ctypes.sizeof(MapOverviewRecord) != 12 or ctypes.sizeof(EngineRecord) != 240 or ctypes.sizeof(CargoRecord) != 132 or ctypes.sizeof(AirportRecord) != 136 or ctypes.sizeof(RailTypeRecord) != 132 or ctypes.sizeof(RefitOptionRecord) != 160:
         raise RuntimeError("Python ABI layout does not match the bridge record sizes")
     if TileRecord.rail_catenary_track_bits.offset != 49 or TileRecord.catenary_flags.offset != 52:
         raise RuntimeError("Python TileRecord catenary ABI offsets do not match the native protocol")
@@ -7843,6 +7846,36 @@ RegisterGS(WaypointFixtureInfo());
                 if state.native_difficulty_disasters != original_disasters:
                     raise TimeoutError("Native disaster setting did not return to its original value")
                 print("PASS: native disaster option changed through OpenTTD and converged to requested and restored values")
+
+                # Speed strings are native-formatted; raw speed values remain stable when units change.
+                request_fleet_snapshot()
+                initial_engines = {e.id: (e.vehicle_type, e.max_speed, bytes(e.display_max_speed_text))
+                                   for e in state.engines[:state.engine_count] if e.vehicle_type < 4 and e.max_speed > 0}
+                if {row[0] for row in initial_engines.values()} != {0, 1, 2, 3}:
+                    raise RuntimeError("Speed fixture requires catalog engines of all four vehicle types")
+                for setting_name, affected in (("locale.units_velocity", {0, 1}), ("locale.units_velocity_nautical", {2, 3})):
+                    option = option_record_by_name(setting_name)
+                    if option is None:
+                        raise RuntimeError(f"Missing speed unit setting {setting_name}")
+                    original = int(option.value)
+                    changed = 0 if original != 0 else 1
+                    try:
+                        result, error, _, _ = request_command(67, 4, changed, 0, setting_name=setting_name)
+                        if result != 1:
+                            raise RuntimeError(f"Could not change {setting_name}: {error:#x}")
+                        request_fleet_snapshot()
+                        current = {e.id: (e.vehicle_type, e.max_speed, bytes(e.display_max_speed_text))
+                                   for e in state.engines[:state.engine_count] if e.id in initial_engines}
+                        for kind in affected:
+                            if not any(current.get(i, (None, None, b""))[2] != text and current[i][1] == speed
+                                       for i, (typ, speed, text) in initial_engines.items() if typ == kind and i in current):
+                                raise RuntimeError(f"Speed text did not refresh for vehicle type {kind} after {setting_name}")
+                    finally:
+                        result, error, _, _ = request_command(67, 4, original, 0, setting_name=setting_name)
+                        if result != 1:
+                            raise RuntimeError(f"Could not restore {setting_name}: {error:#x}")
+                        request_fleet_snapshot()
+                print("PASS: native vehicle speed units refresh for rail, road, ship and aircraft without changing raw catalog speeds")
 
                 tested_setting_groups = []
                 for group_name in ("construction", "vehicle", "station"):

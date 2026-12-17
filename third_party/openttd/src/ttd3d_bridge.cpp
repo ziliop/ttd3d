@@ -155,6 +155,7 @@ extern void TTD3DSetScenarioEditorRandomLand(bool random_land);
 #include <chrono>
 #include <limits>
 #include <unordered_set>
+#include <unordered_map>
 #include <vector>
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -3494,6 +3495,16 @@ bool CanRenameNativeWaypoint(const Waypoint &waypoint) noexcept
 		(waypoint.owner == _local_company || waypoint.owner == OWNER_NONE);
 }
 
+// Cleared for every independently published snapshot so unit/language changes take effect.
+std::unordered_map<int64_t, std::string> speed_text_cache;
+const std::string &NativeSpeedText(uint speed, VehicleType type)
+{
+    const int64_t packed = PackVelocity(speed, type);
+    auto [it, inserted] = speed_text_cache.try_emplace(packed);
+    if (inserted) it->second = StripOpenTTDControlCodes(GetString(STR_PURCHASE_SORT_DETAILS_SPEED, packed));
+    return it->second;
+}
+
 void CopyVehicleRecord(const Vehicle &vehicle, Ttd3dBridge::VehicleRecord &out) noexcept
 {
 	out.id = vehicle.index.base();
@@ -3501,6 +3512,7 @@ void CopyVehicleRecord(const Vehicle &vehicle, Ttd3dBridge::VehicleRecord &out) 
 	out.y = vehicle.y_pos;
 	out.z = vehicle.z_pos;
 	out.speed = vehicle.cur_speed;
+	CopyUtf8Text(out.display_speed_text, NativeSpeedText(vehicle.GetDisplaySpeed(), vehicle.type));
 	out.engine_id = vehicle.engine_type.base();
 	out.cargo_capacity = vehicle.cargo_cap;
 	out.cargo_type = static_cast<uint16_t>(vehicle.cargo_type);
@@ -3699,6 +3711,7 @@ void ProcessChangeServiceInterval(int32_t sequence) noexcept
 
 void PublishWaypointDetail(int32_t sequence) noexcept
 {
+	speed_text_cache.clear();
 	auto &detail = shared_state->waypoint_detail;
 	detail = {};
 	detail.id = UINT32_MAX;
@@ -5587,6 +5600,7 @@ void PublishRegionAnchorLabels(int32_t x, int32_t y, uint32_t width, uint32_t he
 
 void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 {
+	speed_text_cache.clear();
 	CopyNativeSignPresentation();
 	shared_state->industry_type_count = 0;
 	shared_state->industry_types_truncated = 0;
@@ -5967,6 +5981,7 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 					static_cast<int64_t>(vehicle->age.base());
 				detail.time_to_live_days = static_cast<uint32_t>(std::clamp<int64_t>(remaining_lifetime, 0, UINT32_MAX));
 				detail.max_speed = vehicle->vcache.cached_max_speed;
+				CopyUtf8Text(detail.display_max_speed_text, NativeSpeedText(vehicle->GetDisplayMaxSpeed(), vehicle->type));
 				if (vehicle->IsGroundVehicle()) {
 					const auto *cache = vehicle->GetGroundVehicleCache();
 					detail.total_length = static_cast<uint16_t>(std::min<uint32_t>(cache->cached_total_length, UINT16_MAX));
@@ -6187,6 +6202,7 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 			out.purchase_cost = engine->GetCost();
 			out.running_cost = engine->GetRunningCost();
 			out.max_speed = engine->GetDisplayMaxSpeed();
+			CopyUtf8Text(out.display_max_speed_text, NativeSpeedText(engine->GetDisplayMaxSpeed(), engine->type));
 			out.power = (engine->type == VehicleType::Ship || engine->type == VehicleType::Aircraft) ? 0 : engine->GetPower();
 			out.capacity = engine->GetDisplayDefaultCapacity();
 			out.cargo_type = static_cast<uint8_t>(engine->GetDefaultCargoType());

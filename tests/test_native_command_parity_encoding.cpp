@@ -12,10 +12,10 @@ TEST_CASE("Phase A quote flag matches bridge protocol bit", "[parity][encoding]"
     STATIC_REQUIRE(kNativeDiagonalFlag == Ttd3dBridge::REQUEST_FLAG_DIAGONAL);
 }
 
-TEST_CASE("Protocol 169 preserves SharedState layout and registers RequestKind 145..157", "[parity][protocol169]") {
+TEST_CASE("Protocol 170 preserves request IDs and registers RequestKind 145..157", "[parity][protocol169]") {
     using namespace Ttd3dBridge;
-    STATIC_REQUIRE(VERSION == 169);
-    STATIC_REQUIRE(sizeof(SharedState) == 29304224);
+    STATIC_REQUIRE(VERSION == 170);
+    STATIC_REQUIRE(sizeof(SharedState) == 31679904);
     STATIC_REQUIRE(static_cast<uint32_t>(RequestKind::RemoveRoadStop) == 145);
     STATIC_REQUIRE(static_cast<uint32_t>(RequestKind::BuildBuoy) == 146);
     STATIC_REQUIRE(static_cast<uint32_t>(RequestKind::BuildRoadWaypoint) == 147);

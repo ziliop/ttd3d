@@ -15,6 +15,7 @@
 #include "TtdGameWorldActor.h"
 #include "TtdNativeHudVisibility.h"
 #include "TtdNativeFleetRows.h"
+#include "TtdNativeSpeedText.h"
 #include "TtdPlayerController.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SCheckBox.h"
@@ -2880,9 +2881,9 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
                                 FUTF8ToTCHAR Name(Detail->name, NameLength);
                                 VehicleName = FString(Name.Length(), Name.Get());
                             }
-                            return FText::FromString(FString::Printf(TEXT("%s | Engine %u | %u km/h"),
+                            return FText::FromString(FString::Printf(TEXT("%s | Engine %u | %s"),
                                 VehicleName.IsEmpty() ? *FString::Printf(TEXT("%s #%u"), Kind, V.id) : *VehicleName,
-                                V.engine_id, V.speed));
+                                V.engine_id, *TtdNativeSpeedText(V.display_speed_text)));
                         }
                         return FText::GetEmpty();
                     }) ]
@@ -4525,7 +4526,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeAircraftOverlay()
         [ SNew(SButton)
             .Visibility_Lambda([this, Row]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return PC && WA && PC->bShowAircraftListWindow && GetNativeFleetFilteredRows(3).IsValidIndex(AircraftFleetPage * 128 + Row) ? EVisibility::Visible : EVisibility::Collapsed; })
             .OnClicked_Lambda([this, Row]() -> FReply { auto* PC = OwnerController.Get(); auto* WA = PC ? PC->GetWorldActor() : nullptr; if (PC && WA) { const auto& Rows = GetNativeFleetFilteredRows(3); const int32 Index = AircraftFleetPage * 128 + Row; if (Rows.IsValidIndex(Index)) { const auto& V = Rows[Index]; PC->OpenNativeVehicleDetails(V.id, 3, V.owner); PC->SelectedNativeOrderIndex = 0; NativeAircraftOrderPage = 0; PC->JumpCameraToTile({static_cast<int32>(V.x / Ttd3dBridge::WORLD_UNITS_PER_TILE), static_cast<int32>(V.y / Ttd3dBridge::WORLD_UNITS_PER_TILE), 0}); } } return FReply::Handled(); })
-            [ SNew(STextBlock).Text_Lambda([this, Row]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!WA) return FText::GetEmpty(); const auto& Rows = GetNativeFleetFilteredRows(3); const int32 Index = AircraftFleetPage * 128 + Row; if (!Rows.IsValidIndex(Index)) return FText::GetEmpty(); const auto& V = Rows[Index]; return FText::FromString(FString::Printf(TEXT("Aircraft #%u | Engine %u | %u km/h"), V.id, V.engine_id, V.speed)); }) ]
+            [ SNew(STextBlock).Text_Lambda([this, Row]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!WA) return FText::GetEmpty(); const auto& Rows = GetNativeFleetFilteredRows(3); const int32 Index = AircraftFleetPage * 128 + Row; if (!Rows.IsValidIndex(Index)) return FText::GetEmpty(); const auto& V = Rows[Index]; return FText::FromString(FString::Printf(TEXT("Aircraft #%u | Engine %u | %s"), V.id, V.engine_id, *TtdNativeSpeedText(V.display_speed_text))); }) ]
         ];
     }
     return SNew(SOverlay)
@@ -5372,9 +5373,9 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeDepotInspectionPanel()
                         VType == 1 ? PC->SelectedNativeRoadEngineId :
                         VType == 2 ? PC->SelectedNativeShipEngineId : PC->SelectedNativeAircraftEngineId;
                     const bool bSelected = SelectedEngineId == E.id;
-                    return FText::FromString(FString::Printf(TEXT("%s[%s] %s | %u km/h | %u cap | $%lld"),
+                    return FText::FromString(FString::Printf(TEXT("%s[%s] %s | %s | %u cap | $%lld"),
                         bSelected ? TEXT("* ") : TEXT(""), Kind, *FString(Name.Length(), Name.Get()),
-                        E.max_speed, E.capacity, static_cast<long long>(E.purchase_cost)));
+                        *TtdNativeSpeedText(E.display_max_speed_text), E.capacity, static_cast<long long>(E.purchase_cost)));
                 })
             ]
         ];
@@ -11227,9 +11228,9 @@ FText STtdHudWidget::GetTrainWindowText() const
             FUTF8ToTCHAR Name(Detail->name, NameLength);
             VehicleName = FString(Name.Length(), Name.Get());
         }
-        return FText::FromString(FString::Printf(TEXT("%s\n%s | speed %u km/h | reliability %u%%\n%s"),
+        return FText::FromString(FString::Printf(TEXT("%s\n%s | speed %s | max %s | reliability %u%%\n%s"),
             VehicleName.IsEmpty() ? *FString::Printf(TEXT("Train #%u"), Vehicle->id) : *VehicleName,
-            State, Vehicle->speed, Detail ? ttd3d::presentation::NativeReliabilityToPercent(Detail->reliability) : 0u, *Orders));
+            State, *TtdNativeSpeedText(Vehicle->display_speed_text), Detail ? *TtdNativeSpeedText(Detail->display_max_speed_text) : TEXT("Unavailable"), Detail ? ttd3d::presentation::NativeReliabilityToPercent(Detail->reliability) : 0u, *Orders));
     }
     const auto* Eng = WA->GetEngine();
     if (!Eng || static_cast<size_t>(PC->OpenTrainId) >= Eng->Trains().size()) return FText::GetEmpty();
@@ -11326,9 +11327,9 @@ FText STtdHudWidget::GetRoadVehWindowText() const
             FUTF8ToTCHAR Name(Detail->name, NameLength);
             VehicleName = FString(Name.Length(), Name.Get());
         }
-        return FText::FromString(FString::Printf(TEXT("%s\n%s | speed %u km/h | reliability %u%%\n%s"),
+        return FText::FromString(FString::Printf(TEXT("%s\n%s | speed %s | max %s | reliability %u%%\n%s"),
             VehicleName.IsEmpty() ? *FString::Printf(TEXT("Road vehicle #%u"), Vehicle->id) : *VehicleName,
-            State, Vehicle->speed, Detail ? ttd3d::presentation::NativeReliabilityToPercent(Detail->reliability) : 0u, *Orders));
+            State, *TtdNativeSpeedText(Vehicle->display_speed_text), Detail ? *TtdNativeSpeedText(Detail->display_max_speed_text) : TEXT("Unavailable"), Detail ? ttd3d::presentation::NativeReliabilityToPercent(Detail->reliability) : 0u, *Orders));
     }
     const auto* Eng = WA->GetEngine();
     if (!Eng || static_cast<size_t>(PC->OpenRoadVehId) >= Eng->RoadVehicles().size()) return FText::GetEmpty();
@@ -11390,8 +11391,8 @@ FText STtdHudWidget::GetTrainListText() const
             });
             const TCHAR* State = Detail && (Detail->state_flags & 0x10) ? TEXT("DEPOT")
                 : (Detail && (Detail->state_flags & 0x01) ? TEXT("STOPPED") : TEXT("RUNNING"));
-            Out += FString::Printf(TEXT("Train #%u | Engine %u | %u km/h | %s | %u order(s)\n"),
-                Vehicle.id, Vehicle.engine_id, Vehicle.speed, State, Detail ? Detail->order_count : 0);
+            Out += FString::Printf(TEXT("Train #%u | Engine %u | %s | %s | %u order(s)\n"),
+                Vehicle.id, Vehicle.engine_id, *TtdNativeSpeedText(Vehicle.display_speed_text), State, Detail ? Detail->order_count : 0);
         }
         if (Snapshot.bVehiclesTruncated || Snapshot.bVehicleDetailsTruncated)
             Out += TEXT("Fleet snapshot is truncated.\n");
@@ -11453,8 +11454,8 @@ FText STtdHudWidget::GetRoadVehListText() const
             const TCHAR* Kind = (Vehicle.role_flags & 0x04) != 0 ? TEXT("Bus") : TEXT("Truck");
             const TCHAR* State = Detail && (Detail->state_flags & 0x10) ? TEXT("DEPOT")
                 : (Detail && (Detail->state_flags & 0x01) ? TEXT("STOPPED") : TEXT("RUNNING"));
-            Out += FString::Printf(TEXT("Road vehicle #%u | %s | Engine %u | %u km/h | %s | %u order(s)\n"),
-                Vehicle.id, Kind, Vehicle.engine_id, Vehicle.speed, State, Detail ? Detail->order_count : 0);
+            Out += FString::Printf(TEXT("Road vehicle #%u | %s | Engine %u | %s | %s | %u order(s)\n"),
+                Vehicle.id, Kind, Vehicle.engine_id, *TtdNativeSpeedText(Vehicle.display_speed_text), State, Detail ? Detail->order_count : 0);
         }
         if (Snapshot.bVehiclesTruncated || Snapshot.bVehicleDetailsTruncated)
             Out += TEXT("Fleet snapshot is truncated.\n");

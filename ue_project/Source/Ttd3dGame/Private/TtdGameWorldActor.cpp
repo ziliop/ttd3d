@@ -1,4 +1,5 @@
 #include "TtdGameWorldActor.h"
+#include "TtdNativeSpeedText.h"
 #include "TtdNativeSnapshotPublication.h"
 #include "TtdNativeSessionOwnership.h"
 #include "TtdNativeWaypointRequestToken.h"
@@ -9682,8 +9683,8 @@ FString ATtdGameWorldActor::GetNativeTileDescription(ttd3d::sim::TileCoord Tile)
         {
             return Entry.id == Vehicle.id;
         });
-        Details += FString::Printf(TEXT(" | vehicle %u type %u engine %u speed %u cargo %u/%u owner %u"),
-            Vehicle.id, Vehicle.vehicle_type, Vehicle.engine_id, Vehicle.speed, Vehicle.cargo_type, Vehicle.cargo_capacity, Vehicle.owner);
+        Details += FString::Printf(TEXT(" | vehicle %u type %u engine %u speed %s cargo %u/%u owner %u"),
+            Vehicle.id, Vehicle.vehicle_type, Vehicle.engine_id, *TtdNativeSpeedText(Vehicle.display_speed_text), Vehicle.cargo_type, Vehicle.cargo_capacity, Vehicle.owner);
         if (Detail)
         {
             const uint32 ReliabilityPercent = (static_cast<uint32>(Detail->reliability) * 100u) / 65535u;
