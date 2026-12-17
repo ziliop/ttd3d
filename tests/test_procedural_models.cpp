@@ -1685,6 +1685,55 @@ TEST_CASE("Road vehicle procedural models have valid geometry, ground contact, e
         // Crowned roof narrows cleanly relative to the 90 cm beltline half-width.
         CHECK(roof_top_half_y > 65.0f);
         CHECK(roof_top_half_y < 82.0f);
+
+        // Regression checks for road-vehicle realism fixes:
+        // 1. Tires & hubs stay tucked inside the 90 cm bus flank (no wheel poke outside body).
+        // 2. Rear drive axle carries dual tires (inner |y| < 75 and outer |y| > 75); front steer is single-track.
+        // 3. Blue livery stripe does not intersect curb-side (+Y) boarding door openings.
+        // 4. Windshield carries a dark center divider mullion.
+        size_t protruding_wheel_verts = 0u;
+        bool rear_inner_tire = false;
+        bool rear_outer_tire = false;
+        size_t stripe_door_overlap = 0u;
+        size_t door_past_raked_nose = 0u;
+        bool has_windshield_mullion = false;
+        for (size_t i = 0; i < bus.positions.size(); ++i) {
+            const Vec3f& p = bus.positions[i];
+            const Vec3f& n = bus.normals[i];
+            const Vec3f& c = bus.colors[i];
+            const bool near_axle = (std::abs(p.x - 132.0f) < 29.0f || std::abs(p.x + 132.0f) < 29.0f);
+            if (near_axle && p.z < 50.0f && std::abs(p.y) > 90.5f) {
+                ++protruding_wheel_verts;
+            }
+            if (p.z < 5.0f && std::abs(p.x + 132.0f) < 35.0f) {
+                if (std::abs(p.y) > 60.0f && std::abs(p.y) < 75.0f) rear_inner_tire = true;
+                if (std::abs(p.y) >= 75.0f && std::abs(p.y) <= 90.0f) rear_outer_tire = true;
+            }
+            const bool is_blue_stripe = (c.z > 0.75f && c.x < 0.25f && c.y > 0.30f && c.y < 0.50f);
+            if (is_blue_stripe && p.y > 89.0f && p.z > 74.0f && p.z < 90.0f) {
+                if ((p.x > 172.0f && p.x < 195.0f) || (p.x > -16.0f && p.x < 28.0f)) {
+                    ++stripe_door_overlap;
+                }
+            }
+            // Curb-side door & flank glazing (y > 89.5, z in 102..156, excluding mirrors at y > 93) must stay behind the raked nose.
+            if (p.y > 89.5f && p.y < 93.0f && p.z >= 102.0f && p.z <= 156.0f) {
+                const float raked_x_max = 208.0f - 12.0f * (p.z - 102.0f) / 54.0f;
+                if (p.x > raked_x_max + 0.1f) {
+                    ++door_past_raked_nose;
+                }
+            }
+            const bool is_dark_trim = (c.x < 0.28f && c.y < 0.28f && c.z < 0.32f);
+            if (is_dark_trim && std::abs(p.y) < 3.0f && p.x > 195.0f && p.z >= 103.0f && p.z <= 155.0f &&
+                n.x > 0.80f && n.z > 0.10f) {
+                has_windshield_mullion = true;
+            }
+        }
+        CHECK(protruding_wheel_verts == 0u);
+        CHECK(rear_inner_tire);
+        CHECK(rear_outer_tire);
+        CHECK(stripe_door_overlap == 0u);
+        CHECK(door_past_raked_nose == 0u);
+        CHECK(has_windshield_mullion);
     }
 
     SECTION("Truck meshes are valid, grounded on 3 axles, and structurally distinct per cargo class") {
@@ -1799,6 +1848,79 @@ TEST_CASE("Road vehicle procedural models have valid geometry, ground contact, e
         CHECK(count_curved_cargo_verts(timber) >= 100u);
         CHECK(count_curved_cargo_verts(goods) == 0u);
         CHECK(cargo_max_z(goods) > cargo_max_z(coal) + 10.0f);
+
+        // Mail van (slot 2) also satisfies validity/bounds and carries distinct livery from goods (slot 5).
+        const MeshData mail = ProceduralModels::BuildTruckMesh(2u);
+        REQUIRE(CountInvalidVesselVertices(mail) == 0u);
+        CHECK(mail.indices.size() == goods.indices.size());
+        CHECK_FALSE(MeshesBitIdentical(mail, goods));
+
+        // Dual rear tandem wheels: both mid (-76) and rear (-154) axles have inner (60..75) and outer (75..90) tires.
+        bool mid_inner = false, mid_outer = false, rear_inner = false, rear_outer = false;
+        for (const Vec3f& p : coal.positions) {
+            if (p.z < 5.0f) {
+                if (std::abs(p.x + 76.0f) < 35.0f) {
+                    if (std::abs(p.y) > 60.0f && std::abs(p.y) < 75.0f) mid_inner = true;
+                    if (std::abs(p.y) >= 75.0f && std::abs(p.y) <= 90.0f) mid_outer = true;
+                } else if (std::abs(p.x + 154.0f) < 35.0f) {
+                    if (std::abs(p.y) > 60.0f && std::abs(p.y) < 75.0f) rear_inner = true;
+                    if (std::abs(p.y) >= 75.0f && std::abs(p.y) <= 90.0f) rear_outer = true;
+                }
+            }
+        }
+        CHECK(mid_inner);
+        CHECK(mid_outer);
+        CHECK(rear_inner);
+        CHECK(rear_outer);
+
+        // Tanker has dished ellipsoidal end domes at both -X and +X (sloped X-radial normals, not flat caps).
+        size_t tanker_neg_dome = 0u;
+        size_t tanker_pos_dome = 0u;
+        for (size_t i = 0; i < tanker.positions.size(); ++i) {
+            const Vec3f& p = tanker.positions[i];
+            const Vec3f& n = tanker.normals[i];
+            const float radial = std::sqrt(n.y * n.y + n.z * n.z);
+            if (p.z > 65.0f && p.z < 185.0f && std::abs(n.x) > 0.25f && radial > 0.25f) {
+                if (p.x < -190.0f) ++tanker_neg_dome;
+                if (p.x > 38.0f && p.x < 65.0f) ++tanker_pos_dome;
+            }
+        }
+        CHECK(tanker_neg_dome >= 16u);
+        CHECK(tanker_pos_dome >= 16u);
+
+        // Timber flatbed has contrasting pale cut log end-grain caps and high-visibility lashing straps.
+        size_t log_end_grain = 0u;
+        size_t lashing_straps = 0u;
+        for (size_t i = 0; i < timber.positions.size(); ++i) {
+            const Vec3f& p = timber.positions[i];
+            const Vec3f& n = timber.normals[i];
+            const Vec3f& c = timber.colors[i];
+            if (p.x < 60.0f && p.z > 75.0f && std::abs(n.x) > 0.90f &&
+                c.x > 0.78f && c.y > 0.65f && c.z > 0.40f && c.z < 0.60f) {
+                ++log_end_grain;
+            }
+            if (p.x < 50.0f && p.z > 90.0f && c.x > 0.85f && c.y > 0.40f && c.y < 0.55f && c.z < 0.15f) {
+                ++lashing_straps;
+            }
+        }
+        CHECK(log_end_grain >= 32u);
+        CHECK(lashing_straps >= 24u);
+
+        // Bulk tipper cab-protector canopy stays clear of the cab back wall (x = 82) and ore load contrasts with bed.
+        size_t canopy_cab_clip = 0u;
+        bool ore_has_warm_load = false;
+        for (size_t i = 0; i < ore.positions.size(); ++i) {
+            const Vec3f& p = ore.positions[i];
+            const Vec3f& c = ore.colors[i];
+            if (p.z > 160.0f && p.z < 171.0f && p.x > 79.0f && p.x < 81.8f && std::abs(p.y) > 40.0f) {
+                ++canopy_cab_clip;
+            }
+            if (p.x < 50.0f && p.z > 165.0f && c.x > 0.58f && c.x > c.z + 0.40f) {
+                ore_has_warm_load = true;
+            }
+        }
+        CHECK(canopy_cab_clip == 0u);
+        CHECK(ore_has_warm_load);
     }
 }
 
