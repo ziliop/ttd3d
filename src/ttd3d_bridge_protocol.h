@@ -41,6 +41,8 @@ inline constexpr uint32_t RAIL_STATION_JOIN_CREATE_NEW = UINT32_MAX - 1u;
 inline constexpr uint32_t REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1u << 31;
 inline constexpr uint32_t REQUEST_FLAG_TOWN_CATCHMENT = 1u << 30;
 /** Non-depot road TileRecord::parent_id flags for OpenTTD ClosestTownFromTile authority semantics. */
+inline constexpr uint8_t ROAD_STOP_DIRECTION_MASK = 0x03; // Native DiagDirection; drive-through uses SW for X, SE for Y.
+inline constexpr uint8_t ROAD_STOP_DRIVE_THROUGH = 0x04; // Station bus/truck reserved byte only.
 inline constexpr uint32_t ROAD_PARENT_HAS_TOWN_FLAG = 1u << 30;
 inline constexpr uint32_t ROAD_PARENT_TOWN_OWNED_FLAG = 1u << 31;
 inline constexpr uint32_t ROAD_PARENT_TOWN_ID_MASK = 0xFFFFu;
@@ -415,7 +417,7 @@ struct TileRecord {
 	uint8_t station_type;
 	uint8_t raw_type; // Native airport type for airport tiles; otherwise native TileType.
 	uint8_t feature_flags; // Tile feature bits 0..4; native surface bits 5..7.
-	uint8_t reserved; // Tile-kind data; clear tiles pack ClearGround/density; non-lock water packs WaterTileType[0:2] and WaterClass[3:4]; locks pack WaterTileType[0:2], part[3:4] and direction[5:6]; houses pack stage/footprint/north/stadium/church; tunnelbridge tiles pack direction[0:1], transport[2:3], tunnel[4], snow/desert[5].
+	uint8_t reserved; // Tile-kind data; road stops use ROAD_STOP_*; clear tiles pack ClearGround/density; non-lock water packs WaterTileType[0:2] and WaterClass[3:4]; locks pack WaterTileType[0:2], part[3:4] and direction[5:6]; houses pack stage/footprint/north/stadium/church; tunnelbridge tiles pack direction[0:1], transport[2:3], tunnel[4], snow/desert[5].
 	uint16_t signal_trackdirs;
 	uint16_t signal_green_trackdirs;
 	uint16_t signal_semaphore_trackdirs;

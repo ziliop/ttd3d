@@ -1744,10 +1744,10 @@ index 35fdb0533e4845689788a92a9373db5404a85c96..79c83b2b7f7f5d07fc21f3ba6449e477
  #endif /* TRAIN_CMD_H */
 diff --git a/src/ttd3d_bridge.cpp b/src/ttd3d_bridge.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..e88728333320b77da384934624a588a1cf8657c9
+index 0000000000000000000000000000000000000000..089c7986e7fef8723d20f5d8fe3849a2bf8c5335
 --- /dev/null
 +++ b/src/ttd3d_bridge.cpp
-@@ -0,0 +1,8716 @@
+@@ -0,0 +1,8734 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -7591,6 +7591,24 @@ index 0000000000000000000000000000000000000000..e88728333320b77da384934624a588a1
 +					out.rail_track_bits = static_cast<uint8_t>(1u << to_underlying(GetRailStationAxis(tile)));
 +					out.rail_type = static_cast<uint8_t>(GetRailType(tile));
 +				}
++				if (IsAnyRoadStopTile(tile)) {
++					const bool drive_through = IsDriveThroughStopTile(tile);
++					const Axis axis = drive_through ? GetDriveThroughStopAxis(tile) : Axis::X;
++					const DiagDirection direction = drive_through
++						? (axis == Axis::X ? DiagDirection::SW : DiagDirection::SE)
++						: GetBayRoadStopDir(tile);
++					out.reserved = static_cast<uint8_t>(to_underlying(direction) |
++						(drive_through ? Ttd3dBridge::ROAD_STOP_DRIVE_THROUGH : 0));
++					const RoadBits edges = drive_through ? AxisToRoadBits(axis) : RoadBits{DiagDirToRoadBits(direction)};
++					const RoadType road = GetRoadTypeRoad(tile);
++					const RoadType tram = GetRoadTypeTram(tile);
++					out.road_type = static_cast<uint8_t>(road);
++					if (road != INVALID_ROADTYPE || tram != INVALID_ROADTYPE) out.road_bits = edges.base();
++					if (tram != INVALID_ROADTYPE) {
++						out.feature_flags |= 0x02;
++						out.signal_reserved = edges.base();
++					}
++				}
 +				if (GetStationType(tile) == StationType::Dock && IsDock(tile) &&
 +					GetStationGfx(tile) < GFX_DOCK_BASE_WATER_PART)
 +					out.reserved = static_cast<uint8_t>(GetDockDirection(tile));
@@ -10554,10 +10572,10 @@ index 0000000000000000000000000000000000000000..88efe28992bec3200db8b90bd6e42d94
 +#endif // TTD3D_BRIDGE_H
 diff --git a/src/ttd3d_bridge_protocol.h b/src/ttd3d_bridge_protocol.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..28ae48211d024b1719dfcc11dd98c7bf170802ac
+index 0000000000000000000000000000000000000000..821e2204b180a5002db5750bde399b1e7b55a205
 --- /dev/null
 +++ b/src/ttd3d_bridge_protocol.h
-@@ -0,0 +1,1613 @@
+@@ -0,0 +1,1615 @@
 +/*
 + * TTD3D/OpenTTD local snapshot protocol.
 + * This header is included by both the OpenTTD process and the Unreal client.
@@ -10601,6 +10619,8 @@ index 0000000000000000000000000000000000000000..28ae48211d024b1719dfcc11dd98c7bf
 +inline constexpr uint32_t REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1u << 31;
 +inline constexpr uint32_t REQUEST_FLAG_TOWN_CATCHMENT = 1u << 30;
 +/** Non-depot road TileRecord::parent_id flags for OpenTTD ClosestTownFromTile authority semantics. */
++inline constexpr uint8_t ROAD_STOP_DIRECTION_MASK = 0x03; // Native DiagDirection; drive-through uses SW for X, SE for Y.
++inline constexpr uint8_t ROAD_STOP_DRIVE_THROUGH = 0x04; // Station bus/truck reserved byte only.
 +inline constexpr uint32_t ROAD_PARENT_HAS_TOWN_FLAG = 1u << 30;
 +inline constexpr uint32_t ROAD_PARENT_TOWN_OWNED_FLAG = 1u << 31;
 +inline constexpr uint32_t ROAD_PARENT_TOWN_ID_MASK = 0xFFFFu;
@@ -10975,7 +10995,7 @@ index 0000000000000000000000000000000000000000..28ae48211d024b1719dfcc11dd98c7bf
 +	uint8_t station_type;
 +	uint8_t raw_type; // Native airport type for airport tiles; otherwise native TileType.
 +	uint8_t feature_flags; // Tile feature bits 0..4; native surface bits 5..7.
-+	uint8_t reserved; // Tile-kind data; clear tiles pack ClearGround/density; non-lock water packs WaterTileType[0:2] and WaterClass[3:4]; locks pack WaterTileType[0:2], part[3:4] and direction[5:6]; houses pack stage/footprint/north/stadium/church; tunnelbridge tiles pack direction[0:1], transport[2:3], tunnel[4], snow/desert[5].
++	uint8_t reserved; // Tile-kind data; road stops use ROAD_STOP_*; clear tiles pack ClearGround/density; non-lock water packs WaterTileType[0:2] and WaterClass[3:4]; locks pack WaterTileType[0:2], part[3:4] and direction[5:6]; houses pack stage/footprint/north/stadium/church; tunnelbridge tiles pack direction[0:1], transport[2:3], tunnel[4], snow/desert[5].
 +	uint16_t signal_trackdirs;
 +	uint16_t signal_green_trackdirs;
 +	uint16_t signal_semaphore_trackdirs;

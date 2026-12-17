@@ -5841,6 +5841,24 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 					out.rail_track_bits = static_cast<uint8_t>(1u << to_underlying(GetRailStationAxis(tile)));
 					out.rail_type = static_cast<uint8_t>(GetRailType(tile));
 				}
+				if (IsAnyRoadStopTile(tile)) {
+					const bool drive_through = IsDriveThroughStopTile(tile);
+					const Axis axis = drive_through ? GetDriveThroughStopAxis(tile) : Axis::X;
+					const DiagDirection direction = drive_through
+						? (axis == Axis::X ? DiagDirection::SW : DiagDirection::SE)
+						: GetBayRoadStopDir(tile);
+					out.reserved = static_cast<uint8_t>(to_underlying(direction) |
+						(drive_through ? Ttd3dBridge::ROAD_STOP_DRIVE_THROUGH : 0));
+					const RoadBits edges = drive_through ? AxisToRoadBits(axis) : RoadBits{DiagDirToRoadBits(direction)};
+					const RoadType road = GetRoadTypeRoad(tile);
+					const RoadType tram = GetRoadTypeTram(tile);
+					out.road_type = static_cast<uint8_t>(road);
+					if (road != INVALID_ROADTYPE || tram != INVALID_ROADTYPE) out.road_bits = edges.base();
+					if (tram != INVALID_ROADTYPE) {
+						out.feature_flags |= 0x02;
+						out.signal_reserved = edges.base();
+					}
+				}
 				if (GetStationType(tile) == StationType::Dock && IsDock(tile) &&
 					GetStationGfx(tile) < GFX_DOCK_BASE_WATER_PART)
 					out.reserved = static_cast<uint8_t>(GetDockDirection(tile));
