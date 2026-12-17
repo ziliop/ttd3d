@@ -2362,7 +2362,7 @@ void ATtdPlayerController::UpdateHoverTile()
                 };
                 if (ToolMode == ETtdToolMode::Dock)
                 {
-                    if (const Ttd3dBridge::TileRecord* Here = FindSnapTile(HoveredTile.X, HoveredTile.Y))
+                    if (const Ttd3dBridge::TileRecord* Here = FindSnapTile(HoveredTile.x, HoveredTile.y))
                     {
                         const bool bSlopedLand = (Here->tile_type != 6) && (Here->slope != 0);
                         bool bTouchesWater = false;
@@ -2371,7 +2371,7 @@ void ATtdPlayerController::UpdateHoverTile()
                             static constexpr int32 Offsets[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } };
                             for (const auto& Off : Offsets)
                             {
-                                if (const Ttd3dBridge::TileRecord* Adj = FindSnapTile(HoveredTile.X + Off[0], HoveredTile.Y + Off[1]))
+                                if (const Ttd3dBridge::TileRecord* Adj = FindSnapTile(HoveredTile.x + Off[0], HoveredTile.y + Off[1]))
                                 {
                                     if (Adj->tile_type == 6) { bTouchesWater = true; break; }
                                 }
