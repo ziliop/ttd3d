@@ -1216,6 +1216,8 @@ def main() -> int:
         "--scenario-order", choices=("editor-to-play", "play-to-editor"), default="editor-to-play",
         help="Choose which native scenario transition order the fixture smoke exercises.",
     )
+    parser.add_argument("--level-land-quote-only", action="store_true")
+    parser.add_argument("--level-land-legacy-reject", action="store_true")
     args = parser.parse_args()
     if args.vehicle_service_only and any((
         args.intro_startup, args.new_game_only, args.multiplayer_join, args.multiplayer_host_fixture,
@@ -2284,6 +2286,21 @@ RegisterGS(WaypointFixtureInfo());
 
                         intro_request(120, argument=original_host_company)
                         wait_for_host_company(original_host_company, "native error fixture company join")
+                        intro_request(1, x=1, y=1, request_width=128, request_height=128)
+                        network_before_cash = int(state.company_money)
+                        network_before_tiles = [(t.x, t.y, t.corner_north_height, t.corner_east_height, t.corner_south_height, t.corner_west_height) for t in state.tiles[:state.tile_count]]
+                        candidates = {(t.x, t.y): t.corner_north_height for t in state.tiles[:state.tile_count] if t.tile_type == 0 and t.owner == 16}
+                        pair = next((((a, b), (a + 1, b)) for (a, b), height in candidates.items() if (a + 1, b) in candidates and candidates[(a + 1, b)] != height), None)
+                        if pair is None:
+                            raise RuntimeError("No uneven clear pair for hosted LevelLand estimate")
+                        intro_request(158, *pair[0], argument=0, request_width=pair[1][0], request_height=pair[1][1])
+                        if state.status != 4:
+                            raise RuntimeError("Hosted LevelLand estimate did not complete")
+                        intro_request(1, x=1, y=1, request_width=128, request_height=128)
+                        network_after_tiles = [(t.x, t.y, t.corner_north_height, t.corner_east_height, t.corner_south_height, t.corner_west_height) for t in state.tiles[:state.tile_count]]
+                        if network_before_cash != state.company_money or network_before_tiles != network_after_tiles:
+                            raise RuntimeError("Hosted LevelLand estimate changed terrain or local company cash")
+                        print("PASS: hosted LevelLand estimate preserved local-company cash and terrain")
                         intro_request(1, x, y, request_width=3, request_height=1)
                         before = TileRecord.from_buffer_copy(state.tiles[0])
                         money_before = int(state.company_money)
@@ -4038,6 +4055,55 @@ RegisterGS(WaypointFixtureInfo());
                             f"Native reserved TrackBits exceed published rail geometry at "
                             f"{tile.x},{tile.y}: reserved={reserved_tracks:#04x}, tracks={tile.rail_track_bits:#04x}"
                         )
+
+            if args.level_land_quote_only or args.level_land_legacy_reject:
+                level_start, level_end = level_land_pair
+                if args.level_land_legacy_reject:
+                    before_cash = state.company_money
+                    before = [(t.x, t.y, t.corner_north_height, t.corner_east_height, t.corner_south_height, t.corner_west_height) for t in state.tiles[:state.tile_count]]
+                    request_command(158, 0, *level_start, *level_end, expected_status=2)
+                    request_snapshot()
+                    after = [(t.x, t.y, t.corner_north_height, t.corner_east_height, t.corner_south_height, t.corner_west_height) for t in state.tiles[:state.tile_count]]
+                    if before != after or before_cash != state.company_money:
+                        raise RuntimeError("Legacy helper changed state on unknown quote request")
+                    print("PASS: legacy helper rejected request 158 without terrain or cash changes")
+                    return 0
+                level_start, level_end = level_land_pair
+                before_level = [(item.x, item.y, item.corner_north_height, item.corner_east_height,
+                                 item.corner_south_height, item.corner_west_height)
+                                for item in state.tiles[:state.tile_count]]
+                before_cash = state.company_money
+                quote_result, quote_error, quote_cost, _ = request_command(158, 0, *level_start, *level_end)
+                if quote_result != 1:
+                    raise RuntimeError(f"LevelLand estimate failed: {quote_result}/{quote_error}")
+                request_snapshot()
+                after_quote = [(item.x, item.y, item.corner_north_height, item.corner_east_height,
+                                item.corner_south_height, item.corner_west_height)
+                               for item in state.tiles[:state.tile_count]]
+                if before_level != after_quote or state.company_money != before_cash:
+                    raise RuntimeError("LevelLand estimate changed terrain or cash")
+                invalid_result, _, _, _ = request_command(158, 0, -1, -1, *level_end)
+                if invalid_result != 0:
+                    raise RuntimeError("Invalid LevelLand estimate succeeded")
+                request_snapshot()
+                if state.company_money != before_cash or before_level != [(item.x, item.y, item.corner_north_height,
+                        item.corner_east_height, item.corner_south_height, item.corner_west_height)
+                        for item in state.tiles[:state.tile_count]]:
+                    raise RuntimeError("Invalid LevelLand estimate changed terrain or cash")
+                level_result, level_error, level_cost, _ = request_command(53, 0, *level_start, *level_end)
+                if level_result == 1 and level_cost != quote_cost:
+                    raise RuntimeError(f"LevelLand cost differed from estimate: {level_cost} != {quote_cost}")
+                if level_result != 1:
+                    raise RuntimeError(f"Native LevelLand rejected the selected clear area {level_land_pair}: {level_result}/{level_error}")
+                request_snapshot()
+                levelled_tiles = [next(item for item in state.tiles[:state.tile_count] if (item.x, item.y) == point)
+                                  for point in level_land_pair]
+                levelled_corners = [tuple((item.corner_north_height, item.corner_east_height,
+                                           item.corner_south_height, item.corner_west_height)) for item in levelled_tiles]
+                if levelled_tiles[0].corner_north_height != levelled_tiles[1].corner_north_height:
+                    raise RuntimeError(f"OpenTTD LevelLand did not align both selected tile heights: {levelled_corners}")
+                print(f"PASS: LevelLand quote and invalid quote preserve terrain and cash; actual cost={level_cost}")
+                return 0
 
             if args.vehicle_service_only in ("calendar", "wallclock"):
                 wallclock = args.vehicle_service_only == "wallclock"
@@ -9138,15 +9204,23 @@ RegisterGS(WaypointFixtureInfo());
                     cargo_catalog = [(item.cargo_type, bytes(item.name).split(b"\0", 1)[0].decode("utf-8", "replace"))
                                      for item in state.cargos[:state.cargo_count]]
                     raise RuntimeError(f"Native engine catalog did not publish an alternate-refittable train wagon: {catalog}; cargo={cargo_catalog}")
+                before_wagon_ids = {v.id for v in state.vehicles[:state.vehicle_count]}
                 buy_wagon_result, buy_wagon_error, _, _ = request_command(23, wagon_engine.id, depot_tile[0], depot_tile[1])
                 if buy_wagon_result != 1:
                     raise RuntimeError(f"OpenTTD rejected purchasing a train wagon: {buy_wagon_result}/{buy_wagon_error}")
                 request_fleet_snapshot()
-                free_wagon = next((vehicle for vehicle in state.vehicles[:state.vehicle_count]
-                                   if vehicle.vehicle_type == 0 and vehicle.owner == state.local_company and (vehicle.role_flags & 0x08)), None)
-                if free_wagon is None:
-                    raise RuntimeError("Purchased wagon was not exposed as an attachable free wagon")
-                first_wagon_id = free_wagon.id
+                new_wagons = [v for v in state.vehicles[:state.vehicle_count] if v.id not in before_wagon_ids and v.vehicle_type == 0]
+                if len(new_wagons) != 1:
+                    raise RuntimeError(f"Expected one newly purchased wagon, got {len(new_wagons)}")
+                wagon = new_wagons[0]
+                first_wagon_id = wagon.id
+                if not (wagon.role_flags & 0x08):
+                    if wagon.consist_head_id != first_train_id:
+                        raise RuntimeError("Purchased wagon joined an unexpected consist")
+                    result, error, _, _ = request_command(33, 2, first_wagon_id, 0)
+                    if result != 1:
+                        raise RuntimeError(f"Failed to detach auto-coupled wagon: {result}/{error}")
+                    request_fleet_snapshot()
                 attach_result, attach_error, _, _ = request_command(33, 1, first_wagon_id, first_train_id)
                 if attach_result != 1:
                     raise RuntimeError(f"OpenTTD rejected attaching a depot wagon to its train: {attach_result}/{attach_error}")
@@ -9175,17 +9249,25 @@ RegisterGS(WaypointFixtureInfo());
                     if refitted_wagon is None or refitted_wagon.cargo_type != train_refit_cargo.cargo_type:
                         raise RuntimeError("Native train refit did not update the attached wagon cargo in the fleet snapshot")
                     train_refit_verified = True
+                before_wagon_ids = {v.id for v in state.vehicles[:state.vehicle_count]}
                 buy_second_wagon_result, buy_second_wagon_error, _, _ = request_command(
                     23, wagon_engine.id, depot_tile[0], depot_tile[1]
                 )
                 if buy_second_wagon_result != 1:
                     raise RuntimeError(f"OpenTTD rejected purchasing a second train wagon: {buy_second_wagon_result}/{buy_second_wagon_error}")
                 request_fleet_snapshot()
-                second_free_wagon = next((vehicle for vehicle in state.vehicles[:state.vehicle_count]
-                                          if vehicle.vehicle_type == 0 and vehicle.owner == state.local_company and (vehicle.role_flags & 0x08) and vehicle.id != first_wagon_id), None)
-                if second_free_wagon is None:
-                    raise RuntimeError("Second purchased wagon was not published as a free wagon")
-                second_wagon_id = second_free_wagon.id
+                new_wagons = [v for v in state.vehicles[:state.vehicle_count] if v.id not in before_wagon_ids and v.vehicle_type == 0]
+                if len(new_wagons) != 1:
+                    raise RuntimeError(f"Expected one second purchased wagon, got {len(new_wagons)}")
+                wagon = new_wagons[0]
+                second_wagon_id = wagon.id
+                if not (wagon.role_flags & 0x08):
+                    if wagon.consist_head_id != first_train_id:
+                        raise RuntimeError("Second purchased wagon joined an unexpected consist")
+                    result, error, _, _ = request_command(33, 2, second_wagon_id, 0)
+                    if result != 1:
+                        raise RuntimeError(f"Failed to detach second auto-coupled wagon: {result}/{error}")
+                    request_fleet_snapshot()
                 attach_second_result, attach_second_error, _, _ = request_command(33, 0, second_wagon_id, first_train_id)
                 if attach_second_result != 1:
                     raise RuntimeError(f"OpenTTD rejected attaching a second wagon: {attach_second_result}/{attach_second_error}")
