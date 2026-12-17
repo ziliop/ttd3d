@@ -1850,7 +1850,7 @@ FString ATtdPlayerController::GetToolModeName() const
         case ETtdToolMode::Station: return TEXT("Build Station");
         case ETtdToolMode::LowerLand: return TEXT("Lower Land (Q)");
         case ETtdToolMode::RaiseLand: return TEXT("Raise Land (W)");
-        case ETtdToolMode::LevelLand: return TEXT("Level Land (Drag) | Shift-release estimates cost without changing terrain");
+        case ETtdToolMode::LevelLand: return TEXT("Level Land (Drag)");
         case ETtdToolMode::BuyLand: return TEXT("Buy Land (Drag)");
         case ETtdToolMode::BuildCanal: return TEXT("Build Canal (Drag)");
         case ETtdToolMode::BuildLock: return TEXT("Build Lock (Slope tile)");
