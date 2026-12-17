@@ -24,6 +24,24 @@ private:
     TSharedRef<SWidget> BuildNativeCompanyIdentityEditor();
     TSharedRef<SWidget> BuildNativeMapLegend();
     TSharedRef<SWidget> BuildStationWindow(bool bNative);
+    struct FNativeCargoHistorySeries
+    {
+        const char* CargoName = nullptr;
+        uint8 CargoType = 0;
+        const uint32* Production = nullptr;
+        const uint32* Transported = nullptr;
+        uint8 HistoryCount = 0;
+        FLinearColor Color = FLinearColor::White;
+        uint32 ValidMask = 0;
+    };
+    FNativeCargoHistorySeries GetNativeCargoHistorySeries(bool bTown, uint8 CargoIndex) const;
+    uint32 GetNativeCargoHistoryCommonScaleMaximum(bool bTown) const;
+    FText GetNativeCargoHistoryRangeLabel(bool bTown, uint8 Range) const;
+    FText GetNativeCargoHistoryPointLabel(bool bTown, uint8 CargoIndex, uint8 DataIndex) const;
+    bool IsNativeCargoHistoryCargoVisible(const FNativeCargoHistorySeries& Series) const;
+    void ToggleNativeCargoHistoryCargo(uint8 CargoType);
+    void ToggleNativeCargoHistorySeries(uint8 SeriesIndex);
+    TSharedRef<SWidget> BuildNativeCargoHistoryCharts(bool bTown);
     TSharedRef<SWidget> BuildNativeTownDetailWindow();
     TSharedRef<SWidget> BuildNativeIndustryDetailWindow();
     uint16 GetNativeAutoReplaceGroupId() const;
@@ -53,6 +71,16 @@ private:
     int32 NativeRoadEnginePage = 0;
     int32 NativeShipEnginePage = 0;
     int32 NativeAircraftEnginePage = 0;
+    uint8 NativeCargoHistoryRange = 0; // 0 monthly, 1 quarterly, 2 yearly.
+    uint64 NativeCargoHistoryVisibleCargoMask = MAX_uint64;
+    uint8 NativeCargoHistoryVisibleSeriesMask = 0x03; // Production, transported.
+    mutable uint32 NativeCargoHistoryCommonScaleMaximum = 1;
+    mutable double NativeCargoHistoryScaleCacheUpdatedAt = -1.0;
+    mutable int32 NativeCargoHistoryScaleCachedEntityId = INDEX_NONE;
+    mutable uint8 NativeCargoHistoryScaleCachedRange = 0xFF;
+    mutable uint64 NativeCargoHistoryScaleCachedVisibleMask = 0;
+    mutable uint8 NativeCargoHistoryScaleCachedVisibleSeriesMask = 0xFF;
+    mutable bool bNativeCargoHistoryScaleCachedTown = false;
     int32 NativeRefitCargoOption = 0;
     int32 NativeGameOptionsPage = 0;
     uint8 NativeGameOptionsCategoryFilter = 4; // 1 Basic, 2 Advanced, 4 All, 8 changed vs default, 16 changed vs new game.

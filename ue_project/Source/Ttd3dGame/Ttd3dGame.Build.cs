@@ -8,6 +8,10 @@ public class Ttd3dGame : ModuleRules
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         CppStandard = CppStandardVersion.Cpp20;
         bEnableExceptions = true;
+        // Presentation adapters include standalone source files with private
+        // helpers; preserving translation-unit boundaries avoids collisions
+        // when Unreal merges their anonymous namespaces into unity files.
+        bUseUnity = false;
 
         PublicDependencyModuleNames.AddRange(new string[]
         {
