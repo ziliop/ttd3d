@@ -5873,6 +5873,7 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 				out.entity_id = GetDepotIndex(tile).base();
 			}
 			if (IsShipDepotTile(tile)) {
+				out.reserved |= static_cast<uint8_t>(to_underlying(GetShipDepotAxis(tile)) << 5);
 				out.entity_id = GetDepotIndex(tile).base();
 			}
 			if (tile_type == TileType::TunnelBridge) {
@@ -5994,6 +5995,7 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 	const int32_t max_x = x + static_cast<int32_t>(width);
 	const int32_t max_y = y + static_cast<int32_t>(height);
 	for (Vehicle *vehicle : Vehicle::Iterate()) {
+		if (vehicle->type == VehicleType::Aircraft && !vehicle->IsPrimaryVehicle()) continue;
 		const int32_t tile_x = vehicle->x_pos / static_cast<int32_t>(TILE_SIZE);
 		const int32_t tile_y = vehicle->y_pos / static_cast<int32_t>(TILE_SIZE);
 		if (!fleet_only && (tile_x < x || tile_x >= max_x || tile_y < y || tile_y >= max_y)) continue;
