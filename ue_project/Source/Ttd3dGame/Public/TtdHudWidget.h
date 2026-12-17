@@ -97,7 +97,15 @@ private:
     int32 NativeShipEnginePage = 0;
     int32 NativeAircraftEnginePage = 0;
     int32 NativeTrainEngineSubFilter = 0; // 0 All, 1 Engines, 2 Wagons.
+    int32 NativeDepotVehiclePage = 0;
     bool bShowNativeShipListWindow = false;
+    uint8 NativeDepotDockFocusState = 0; // 0 Auto, 1 Depot, 2 Fleet (ttd3d::presentation::NativeDepotDockFocus).
+    bool bLastObservedSelectedDepot = false;
+    int32 LastObservedDepotTileX = INT32_MIN;
+    int32 LastObservedDepotTileY = INT32_MIN;
+    int32 LastObservedOpenTrainId = -1;
+    int32 LastObservedOpenRoadVehId = -1;
+    int32 LastObservedOpenShipId = -1;
     FVector2D CachedViewportSize = FVector2D(1280.0, 720.0);
     FString LastObservedNativeErrorText;
     double NativeErrorBannerDismissAt = 0.0;
@@ -217,6 +225,9 @@ private:
     TSharedRef<SWidget> BuildNativeConstructionPalette();
     void OpenNativeConstructionCategory(int32 CategoryIndex, bool bPreferTram = false);
     void OpenNativeFleetPanel(uint8 VehicleType);
+    void ShowNativeFleetPanel(uint8 VehicleType, bool bToggleIfOpen);
+    bool HasOpenRightDockFleetPanel() const;
+    TSharedRef<SWidget> BuildNativeOrderModifierControls(uint8 VehicleType);
     bool IsSelectedNativeDepotTram() const;
     int32 GetActiveNativeDepotVehicleType() const;
     TSharedRef<SVerticalBox> BuildNativeFileRows();
@@ -331,6 +342,7 @@ private:
     TSharedPtr<class SEditableTextBox> NativeCompanyNameBox;
     TSharedPtr<class SEditableTextBox> NativePresidentNameBox;
     TSharedPtr<class SEditableTextBox> NativeRoadVehicleNameBox;
+    TSharedPtr<class SEditableTextBox> NativeShipNameBox;
     TSharedPtr<class SEditableTextBox> NativeAircraftNameBox;
     TSharedPtr<class SEditableTextBox> NativeStationNameBox;
     TSharedPtr<class SEditableTextBox> NativeDepotNameBox;

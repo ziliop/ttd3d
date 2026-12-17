@@ -4315,8 +4315,21 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTrainFleetPanel(TSharedRef<SVertic
                 .BorderImage(WhiteBrush).BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.96f)).Padding(FMargin(10.0f, 8.0f))
                 [
                     SNew(SVerticalBox)
-                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)
-                    [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowTrainListWindow = false; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Close"))) ] ]
+                    + SVerticalBox::Slot().AutoHeight()
+                    [
+                        SNew(SHorizontalBox)
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f, 0.0f)
+                        [
+                            SNew(SButton)
+                            .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->bHasSelectedNativeDepot ? EVisibility::Visible : EVisibility::Collapsed; })
+                            .ToolTipText(FText::FromString(TEXT("Return to the selected depot and buy catalog")))
+                            .OnClicked_Lambda([this]() -> FReply { NativeDepotDockFocusState = static_cast<uint8>(ttd3d::presentation::NativeDepotDockFocus::Depot); return FReply::Handled(); })
+                            [ SNew(STextBlock).Text(FText::FromString(TEXT("< Back to Depot"))) ]
+                        ]
+                        + SHorizontalBox::Slot().FillWidth(1.0f) [ SNullWidget::NullWidget ]
+                        + SHorizontalBox::Slot().AutoWidth()
+                        [ SNew(SButton).ToolTipText(FText::FromString(TEXT("Close the Train fleet window"))).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowTrainListWindow = false; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Close"))) ] ]
+                    ]
                     + SVerticalBox::Slot().AutoHeight()
                     [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!WA) return FText::GetEmpty(); const int32 Count = GetNativeFleetFilteredRows(0).Num(); const int32 Start = TrainFleetPage * 128; const int32 End = FMath::Min(Start + 128, Count); return FText::FromString(FString::Printf(TEXT("Trains and free wagons %d-%d of %d%s%s"), Count == 0 ? 0 : Start + 1, End, Count, PC && PC->bNativeFleetGroupFilter ? (PC->bNativeFleetIncludeSubgroups ? TEXT(" (group and descendants)") : TEXT(" (group filtered)")) : TEXT(""), WA->GetNativeOpenTTDSnapshot().bVehiclesTruncated ? TEXT(" (fleet snapshot truncated)") : TEXT(""))); }) ]
                     + SVerticalBox::Slot().AutoHeight()[ BuildNativeFleetSortControl(0) ]
@@ -4327,8 +4340,12 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTrainFleetPanel(TSharedRef<SVertic
                         + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).ToolTipText(FText::FromString(TEXT("Start all trains in your company"))).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor()) WA->RequestNativeMassStartStop({0, 0, 0}, true, true, 0); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Start All"))) ] ]
                         + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).ToolTipText(FText::FromString(TEXT("Stop all trains in your company"))).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor()) WA->RequestNativeMassStartStop({0, 0, 0}, false, true, 0); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Stop All"))) ] ]
                     ]
-                    + SVerticalBox::Slot().AutoHeight().MaxHeight(240.0f)
-                    [ SNew(SScrollBox) + SScrollBox::Slot() [ NativeTrainFleetRows ] ]
+                    + SVerticalBox::Slot().AutoHeight()
+                    [
+                        SNew(SBox)
+                        .MaxDesiredHeight_Lambda([this]() { return ttd3d::presentation::ComputeNativeHudLayout(CachedViewportSize.X, CachedViewportSize.Y).fleet_list_max_height; })
+                        [ SNew(SScrollBox) + SScrollBox::Slot() [ NativeTrainFleetRows ] ]
+                    ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
                     [ SNew(STextBlock).Text(this, &STtdHudWidget::GetTrainWindowText).AutoWrapText(true) ]
                     + SVerticalBox::Slot().AutoHeight()
@@ -4355,22 +4372,26 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTrainFleetPanel(TSharedRef<SVertic
                         + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenTrainId < 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenTrainId); }); return D && PC->SelectedNativeOrderIndex < D->manual_order_count; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenTrainId >= 0) WA->RequestNativeDeleteVehicleOrder(static_cast<uint32>(PC->OpenTrainId), PC->SelectedNativeOrderIndex); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Delete order"))) ] ]
                     ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                    [ BuildNativeOrderModifierControls(0) ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
                     [ BuildNativeSkipOrderControls(0) ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
                     [ BuildNativeBulkTimetableControls(0) ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
-                    [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); if (!PC) return FText::GetEmpty(); if (PC->SelectedNativeWagonId < 0) return FText::FromString(TEXT("Select a wagon, then select the part to place it after.")); return FText::FromString(FString::Printf(TEXT("Train part #%d selected; choose its destination part."), PC->SelectedNativeWagonId)); }) ]
+                    [ SNew(STextBlock).AutoWrapText(true).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); if (!PC) return FText::GetEmpty(); if (PC->SelectedNativeWagonId < 0) return FText::FromString(TEXT("Select a wagon, then select the part to place it after.")); return FText::FromString(FString::Printf(TEXT("Train part #%d selected; choose its destination part."), PC->SelectedNativeWagonId)); }) ]
                     + SVerticalBox::Slot().AutoHeight()
                     [ SNew(SWrapBox).UseAllottedSize(true)
-                        + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->SelectedNativeWagonId < 0 || PC->SelectedNativeDestinationVehicleId < 0 || PC->SelectedNativeWagonId == PC->SelectedNativeDestinationVehicleId || PC->OpenTrainId < 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenTrainId); }); return D && (D->state_flags & 0x10); }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->SelectedNativeWagonId >= 0 && PC->SelectedNativeDestinationVehicleId >= 0) WA->RequestNativeMoveTrainPart(static_cast<uint32>(PC->SelectedNativeWagonId), static_cast<uint32>(PC->SelectedNativeDestinationVehicleId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Move after selected part"))) ] ]
-                        + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->SelectedNativeWagonId < 0) return false; const auto* V = WA->GetNativeOpenTTDSnapshot().Vehicles.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->SelectedNativeWagonId); }); return V && (V->role_flags & 0x08) == 0 && PC->OpenTrainId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->SelectedNativeWagonId >= 0) WA->RequestNativeDetachTrainPart(static_cast<uint32>(PC->SelectedNativeWagonId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Detach selected part"))) ] ]
-                        + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->SelectedNativeWagonId < 0) return false; const auto& S = WA->GetNativeOpenTTDSnapshot(); const auto* V = S.Vehicles.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->SelectedNativeWagonId); }); if (!V) return false; if (V->role_flags & 0x08) return true; const auto* D = S.VehicleDetails.FindByPredicate([V](const auto& X) { return X.id == V->consist_head_id; }); return D && (D->state_flags & 0x10); }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->SelectedNativeWagonId >= 0) WA->RequestNativeSellTrainPart(static_cast<uint32>(PC->SelectedNativeWagonId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Sell selected part"))) ] ]
-                        + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenTrainId >= 0) WA->RequestNativeVehicleStartStop(static_cast<uint32>(PC->OpenTrainId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Start / Stop"))) ] ]
-                        + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenTrainId >= 0) WA->RequestNativeTrainReverse(static_cast<uint32>(PC->OpenTrainId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Reverse"))) ] ]
+                        + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).ToolTipText(FText::FromString(TEXT("Move the selected wagon/part after the chosen destination part (train must be stopped in depot)"))).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->SelectedNativeWagonId < 0 || PC->SelectedNativeDestinationVehicleId < 0 || PC->SelectedNativeWagonId == PC->SelectedNativeDestinationVehicleId || PC->OpenTrainId < 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenTrainId); }); return D && (D->state_flags & 0x10); }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->SelectedNativeWagonId >= 0 && PC->SelectedNativeDestinationVehicleId >= 0) WA->RequestNativeMoveTrainPart(static_cast<uint32>(PC->SelectedNativeWagonId), static_cast<uint32>(PC->SelectedNativeDestinationVehicleId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Move after selected part"))) ] ]
+                        + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).ToolTipText(FText::FromString(TEXT("Detach the selected wagon/part from its train"))).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->SelectedNativeWagonId < 0) return false; const auto* V = WA->GetNativeOpenTTDSnapshot().Vehicles.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->SelectedNativeWagonId); }); return V && (V->role_flags & 0x08) == 0 && PC->OpenTrainId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->SelectedNativeWagonId >= 0) WA->RequestNativeDetachTrainPart(static_cast<uint32>(PC->SelectedNativeWagonId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Detach selected part"))) ] ]
+                        + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).ToolTipText(FText::FromString(TEXT("Clear the selected wagon/part highlight"))).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->SelectedNativeWagonId >= 0 ? EVisibility::Visible : EVisibility::Collapsed; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) { PC->SelectedNativeWagonId = -1; PC->SelectedNativeDestinationVehicleId = -1; } return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Clear part"))) ] ]
+                        + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).ToolTipText(FText::FromString(TEXT("Sell the selected wagon/part in depot"))).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->SelectedNativeWagonId < 0) return false; const auto& S = WA->GetNativeOpenTTDSnapshot(); const auto* V = S.Vehicles.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->SelectedNativeWagonId); }); if (!V) return false; if (V->role_flags & 0x08) return true; const auto* D = S.VehicleDetails.FindByPredicate([V](const auto& X) { return X.id == V->consist_head_id; }); return D && (D->state_flags & 0x10); }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->SelectedNativeWagonId >= 0) WA->RequestNativeSellTrainPart(static_cast<uint32>(PC->SelectedNativeWagonId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Sell selected part"))) ] ]
+                        + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).ToolTipText(FText::FromString(TEXT("Sell the selected train locomotive (must be stopped in depot)"))).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenTrainId < 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenTrainId); }); return D && (D->state_flags & 0x10); }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenTrainId >= 0) WA->RequestNativeSellTrainPart(static_cast<uint32>(PC->OpenTrainId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Sell train in depot"))) ] ]
+                        + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).ToolTipText(FText::FromString(TEXT("Start or stop the selected train"))).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->OpenTrainId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenTrainId >= 0) WA->RequestNativeVehicleStartStop(static_cast<uint32>(PC->OpenTrainId)); return FReply::Handled(); }) [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenTrainId < 0) return FText::FromString(TEXT("Start / Stop")); const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenTrainId); }); return FText::FromString(D && (D->state_flags & 0x01) ? TEXT("Start train") : TEXT("Stop train")); }) ] ]
+                        + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).ToolTipText(FText::FromString(TEXT("Reverse the selected train's travel direction"))).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->OpenTrainId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenTrainId >= 0) WA->RequestNativeTrainReverse(static_cast<uint32>(PC->OpenTrainId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Reverse"))) ] ]
                         + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).ToolTipText(FText::FromString(TEXT("Ignore the red signal ahead (Force Train Proceed)"))).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->OpenTrainId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenTrainId >= 0) WA->RequestNativeForceTrainProceed(static_cast<uint32>(PC->OpenTrainId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Force Proceed"))) ] ]
-                        + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenTrainId >= 0) WA->RequestNativeSendTrainToDepot(static_cast<uint32>(PC->OpenTrainId), false); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Send to depot"))) ] ]
-                        + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenTrainId >= 0) WA->RequestNativeSendTrainToDepot(static_cast<uint32>(PC->OpenTrainId), true); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Send for service"))) ] ]
-                        + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenTrainId >= 0) WA->RequestNativeVehicleClearOrders(static_cast<uint32>(PC->OpenTrainId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Clear orders"))) ] ]
+                        + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).ToolTipText(FText::FromString(TEXT("Send the selected train to the nearest depot and stop"))).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->OpenTrainId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenTrainId >= 0) WA->RequestNativeSendTrainToDepot(static_cast<uint32>(PC->OpenTrainId), false); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Send to depot"))) ] ]
+                        + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).ToolTipText(FText::FromString(TEXT("Send the selected train to the nearest depot for servicing"))).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->OpenTrainId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenTrainId >= 0) WA->RequestNativeSendTrainToDepot(static_cast<uint32>(PC->OpenTrainId), true); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Send for service"))) ] ]
+                        + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).ToolTipText(FText::FromString(TEXT("Clear all orders for the selected train"))).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->OpenTrainId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenTrainId >= 0) WA->RequestNativeVehicleClearOrders(static_cast<uint32>(PC->OpenTrainId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Clear orders"))) ] ]
                         + SWrapBox::Slot().Padding(2.0f) [ make_tool_btn(TEXT("Add station order"), ETtdToolMode::PickOrderStation) ]
                     ]
                 ];
@@ -4384,8 +4405,21 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeShipFleetPanel(TSharedRef<SVertica
                 .BorderImage(WhiteBrush).BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.96f)).Padding(FMargin(10.0f, 8.0f))
                 [
                     SNew(SVerticalBox)
-                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)
-                    [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { bShowNativeShipListWindow = false; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Close"))) ] ]
+                    + SVerticalBox::Slot().AutoHeight()
+                    [
+                        SNew(SHorizontalBox)
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f, 0.0f)
+                        [
+                            SNew(SButton)
+                            .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->bHasSelectedNativeDepot ? EVisibility::Visible : EVisibility::Collapsed; })
+                            .ToolTipText(FText::FromString(TEXT("Return to the selected depot and buy catalog")))
+                            .OnClicked_Lambda([this]() -> FReply { NativeDepotDockFocusState = static_cast<uint8>(ttd3d::presentation::NativeDepotDockFocus::Depot); return FReply::Handled(); })
+                            [ SNew(STextBlock).Text(FText::FromString(TEXT("< Back to Depot"))) ]
+                        ]
+                        + SHorizontalBox::Slot().FillWidth(1.0f) [ SNullWidget::NullWidget ]
+                        + SHorizontalBox::Slot().AutoWidth()
+                        [ SNew(SButton).ToolTipText(FText::FromString(TEXT("Close the Ship fleet window"))).OnClicked_Lambda([this]() -> FReply { bShowNativeShipListWindow = false; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Close"))) ] ]
+                    ]
                     + SVerticalBox::Slot().AutoHeight()
                     [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); if (!PC || !PC->GetWorldActor()) return FText::GetEmpty(); const int32 Count = GetNativeFleetFilteredRows(2).Num(); return FText::FromString(FString::Printf(TEXT("Ships %d-%d of %d%s"), Count == 0 ? 0 : ShipFleetPage * 128 + 1, FMath::Min((ShipFleetPage + 1) * 128, Count), Count, PC->bNativeFleetGroupFilter ? (PC->bNativeFleetIncludeSubgroups ? TEXT(" (group and descendants)") : TEXT(" (group filtered)")) : TEXT(""))); }) ]
                     + SVerticalBox::Slot().AutoHeight()[ BuildNativeFleetSortControl(2) ]
@@ -4396,17 +4430,28 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeShipFleetPanel(TSharedRef<SVertica
                         + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).ToolTipText(FText::FromString(TEXT("Start all ships in your company"))).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor()) WA->RequestNativeMassStartStop({0, 0, 0}, true, true, 2); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Start All"))) ] ]
                         + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).ToolTipText(FText::FromString(TEXT("Stop all ships in your company"))).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor()) WA->RequestNativeMassStartStop({0, 0, 0}, false, true, 2); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Stop All"))) ] ]
                     ]
-                    + SVerticalBox::Slot().AutoHeight().MaxHeight(180.0f)
-                    [ SNew(SScrollBox) + SScrollBox::Slot() [ NativeShipFleetRows ] ]
+                    + SVerticalBox::Slot().AutoHeight()
+                    [
+                        SNew(SBox)
+                        .MaxDesiredHeight_Lambda([this]() { return ttd3d::presentation::ComputeNativeHudLayout(CachedViewportSize.X, CachedViewportSize.Y).fleet_list_max_height; })
+                        [ SNew(SScrollBox) + SScrollBox::Slot() [ NativeShipFleetRows ] ]
+                    ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
                     [ BuildNativeShipOrdersWidget() ]
-                    + SVerticalBox::Slot().AutoHeight()
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
                     [ SNew(SHorizontalBox)
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->OpenShipId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenShipId >= 0) WA->RequestNativeVehicleStartStop(static_cast<uint32>(PC->OpenShipId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Start / Stop"))) ] ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->OpenShipId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenShipId >= 0) PC->SetToolMode(ETtdToolMode::PickOrderStation); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Add dock order"))) ] ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->OpenShipId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenShipId >= 0) WA->RequestNativeSendTrainToDepot(static_cast<uint32>(PC->OpenShipId), false); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Send to ship depot"))) ] ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->OpenShipId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenShipId >= 0) WA->RequestNativeVehicleClearOrders(static_cast<uint32>(PC->OpenShipId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Clear orders"))) ] ]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenShipId < 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenShipId); }); return D && (D->state_flags & 0x10); }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenShipId >= 0) WA->RequestNativeSellShip(static_cast<uint32>(PC->OpenShipId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Sell in depot"))) ] ]
+                        + SHorizontalBox::Slot().FillWidth(1.0f).Padding(2.0f) [ SAssignNew(NativeShipNameBox, SEditableTextBox).HintText(FText::FromString(TEXT("Ship name (empty restores default)"))) ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->OpenShipId >= 0 && NativeShipNameBox.IsValid(); }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenShipId >= 0 && NativeShipNameBox.IsValid()) WA->RequestNativeRenameVehicle(static_cast<uint32>(PC->OpenShipId), NativeShipNameBox->GetText().ToString()); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Rename"))) ] ]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->OpenShipId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenShipId >= 0) WA->RequestNativeRenameVehicle(static_cast<uint32>(PC->OpenShipId), FString()); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Reset"))) ] ]
+                    ]
+                    + SVerticalBox::Slot().AutoHeight()
+                    [ SNew(SWrapBox).UseAllottedSize(true)
+                        + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).ToolTipText(FText::FromString(TEXT("Start or stop the selected ship"))).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->OpenShipId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenShipId >= 0) WA->RequestNativeVehicleStartStop(static_cast<uint32>(PC->OpenShipId)); return FReply::Handled(); }) [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenShipId < 0) return FText::FromString(TEXT("Start / Stop")); const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenShipId); }); return FText::FromString(D && (D->state_flags & 0x01) ? TEXT("Start ship") : TEXT("Stop ship")); }) ] ]
+                        + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).ToolTipText(FText::FromString(TEXT("Pick a dock or buoy on the map to append an order"))).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->OpenShipId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenShipId >= 0) PC->SetToolMode(ETtdToolMode::PickOrderStation); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Add dock order"))) ] ]
+                        + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).ToolTipText(FText::FromString(TEXT("Send the selected ship to the nearest ship depot and stop"))).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->OpenShipId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenShipId >= 0) WA->RequestNativeSendTrainToDepot(static_cast<uint32>(PC->OpenShipId), false); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Send to ship depot"))) ] ]
+                        + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).ToolTipText(FText::FromString(TEXT("Send the selected ship to the nearest ship depot for servicing"))).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->OpenShipId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenShipId >= 0) WA->RequestNativeSendTrainToDepot(static_cast<uint32>(PC->OpenShipId), true); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Send for service"))) ] ]
+                        + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).ToolTipText(FText::FromString(TEXT("Clear all orders for the selected ship"))).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->OpenShipId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenShipId >= 0) WA->RequestNativeVehicleClearOrders(static_cast<uint32>(PC->OpenShipId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Clear orders"))) ] ]
+                        + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).ToolTipText(FText::FromString(TEXT("Sell the selected ship (must be stopped in ship depot)"))).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenShipId < 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenShipId); }); return D && (D->state_flags & 0x10); }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenShipId >= 0) WA->RequestNativeSellShip(static_cast<uint32>(PC->OpenShipId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Sell in depot"))) ] ]
                     ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
                     [ BuildNativeVehicleServiceControls([this]() { const auto* PC = OwnerController.Get(); return PC ? PC->OpenShipId : -1; }) ]
@@ -4463,8 +4508,21 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeRoadFleetPanel(TSharedRef<SVertica
                 .BorderImage(WhiteBrush).BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.96f)).Padding(FMargin(10.0f, 8.0f))
                 [
                     SNew(SVerticalBox)
-                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)
-                    [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowRoadVehListWindow = false; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Close"))) ] ]
+                    + SVerticalBox::Slot().AutoHeight()
+                    [
+                        SNew(SHorizontalBox)
+                        + SHorizontalBox::Slot().AutoWidth().Padding(2.0f, 0.0f)
+                        [
+                            SNew(SButton)
+                            .Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->bHasSelectedNativeDepot ? EVisibility::Visible : EVisibility::Collapsed; })
+                            .ToolTipText(FText::FromString(TEXT("Return to the selected depot and buy catalog")))
+                            .OnClicked_Lambda([this]() -> FReply { NativeDepotDockFocusState = static_cast<uint8>(ttd3d::presentation::NativeDepotDockFocus::Depot); return FReply::Handled(); })
+                            [ SNew(STextBlock).Text(FText::FromString(TEXT("< Back to Depot"))) ]
+                        ]
+                        + SHorizontalBox::Slot().FillWidth(1.0f) [ SNullWidget::NullWidget ]
+                        + SHorizontalBox::Slot().AutoWidth()
+                        [ SNew(SButton).ToolTipText(FText::FromString(TEXT("Close the Road/Tram fleet window"))).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowRoadVehListWindow = false; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Close"))) ] ]
+                    ]
                     + SVerticalBox::Slot().AutoHeight()
                     [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!WA) return FText::GetEmpty(); const int32 Count = GetNativeFleetFilteredRows(1).Num(); const int32 Start = RoadFleetPage * 128; const int32 End = FMath::Min(Start + 128, Count); return FText::FromString(FString::Printf(TEXT("Road vehicles %d-%d of %d%s%s"), Count == 0 ? 0 : Start + 1, End, Count, PC && PC->bNativeFleetGroupFilter ? (PC->bNativeFleetIncludeSubgroups ? TEXT(" (group and descendants)") : TEXT(" (group filtered)")) : TEXT(""), WA->GetNativeOpenTTDSnapshot().bVehiclesTruncated ? TEXT(" (fleet snapshot truncated)") : TEXT(""))); }) ]
                     + SVerticalBox::Slot().AutoHeight()[ BuildNativeFleetSortControl(1) ]
@@ -4475,8 +4533,12 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeRoadFleetPanel(TSharedRef<SVertica
                         + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).ToolTipText(FText::FromString(TEXT("Start all road/tram vehicles in your company"))).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor()) WA->RequestNativeMassStartStop({0, 0, 0}, true, true, 1); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Start All"))) ] ]
                         + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).ToolTipText(FText::FromString(TEXT("Stop all road/tram vehicles in your company"))).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor()) WA->RequestNativeMassStartStop({0, 0, 0}, false, true, 1); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Stop All"))) ] ]
                     ]
-                    + SVerticalBox::Slot().AutoHeight().MaxHeight(240.0f)
-                    [ SNew(SScrollBox) + SScrollBox::Slot() [ NativeRoadFleetRows ] ]
+                    + SVerticalBox::Slot().AutoHeight()
+                    [
+                        SNew(SBox)
+                        .MaxDesiredHeight_Lambda([this]() { return ttd3d::presentation::ComputeNativeHudLayout(CachedViewportSize.X, CachedViewportSize.Y).fleet_list_max_height; })
+                        [ SNew(SScrollBox) + SScrollBox::Slot() [ NativeRoadFleetRows ] ]
+                    ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
                     [ SNew(STextBlock).Text(this, &STtdHudWidget::GetRoadVehWindowText).AutoWrapText(true) ]
                     + SVerticalBox::Slot().AutoHeight()
@@ -4497,16 +4559,20 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeRoadFleetPanel(TSharedRef<SVertica
                         + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenRoadVehId < 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenRoadVehId); }); return D && PC->SelectedNativeOrderIndex < D->manual_order_count; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenRoadVehId >= 0) WA->RequestNativeDeleteVehicleOrder(static_cast<uint32>(PC->OpenRoadVehId), PC->SelectedNativeOrderIndex); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Delete order"))) ] ]
                     ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+                    [ BuildNativeOrderModifierControls(1) ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
                     [ BuildNativeSkipOrderControls(1) ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
                     [ BuildNativeBulkTimetableControls(1) ]
                     + SVerticalBox::Slot().AutoHeight()
                     [ SNew(SWrapBox).UseAllottedSize(true)
-                        + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenRoadVehId >= 0) WA->RequestNativeVehicleStartStop(static_cast<uint32>(PC->OpenRoadVehId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Start / Stop"))) ] ]
+                        + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).ToolTipText(FText::FromString(TEXT("Start or stop the selected road or tram vehicle"))).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->OpenRoadVehId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenRoadVehId >= 0) WA->RequestNativeVehicleStartStop(static_cast<uint32>(PC->OpenRoadVehId)); return FReply::Handled(); }) [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenRoadVehId < 0) return FText::FromString(TEXT("Start / Stop")); const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenRoadVehId); }); return FText::FromString(D && (D->state_flags & 0x01) ? TEXT("Start vehicle") : TEXT("Stop vehicle")); }) ] ]
                         + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).ToolTipText(FText::FromString(TEXT("Turn around / reverse the selected road or tram vehicle"))).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->OpenRoadVehId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenRoadVehId >= 0) WA->RequestNativeTurnRoadVehicle(static_cast<uint32>(PC->OpenRoadVehId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Turn Around"))) ] ]
-                        + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenRoadVehId >= 0) WA->RequestNativeVehicleClearOrders(static_cast<uint32>(PC->OpenRoadVehId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Clear orders"))) ] ]
+                        + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).ToolTipText(FText::FromString(TEXT("Send the selected road or tram vehicle to the nearest depot and stop"))).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->OpenRoadVehId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenRoadVehId >= 0) WA->RequestNativeSendTrainToDepot(static_cast<uint32>(PC->OpenRoadVehId), false); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Send to depot"))) ] ]
+                        + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).ToolTipText(FText::FromString(TEXT("Send the selected road or tram vehicle to the nearest depot for servicing"))).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->OpenRoadVehId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenRoadVehId >= 0) WA->RequestNativeSendTrainToDepot(static_cast<uint32>(PC->OpenRoadVehId), true); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Send for service"))) ] ]
+                        + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).ToolTipText(FText::FromString(TEXT("Clear all orders for the selected road or tram vehicle"))).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->OpenRoadVehId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenRoadVehId >= 0) WA->RequestNativeVehicleClearOrders(static_cast<uint32>(PC->OpenRoadVehId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Clear orders"))) ] ]
                         + SWrapBox::Slot().Padding(2.0f) [ make_tool_btn(TEXT("Add stop order"), ETtdToolMode::PickRoadOrder) ]
-                        + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenRoadVehId < 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenRoadVehId); }); return D && (D->state_flags & 0x10); }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenRoadVehId >= 0) WA->RequestNativeSellRoadVehicle(static_cast<uint32>(PC->OpenRoadVehId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Sell in depot"))) ] ]
+                        + SWrapBox::Slot().Padding(2.0f) [ SNew(SButton).ToolTipText(FText::FromString(TEXT("Sell the selected road or tram vehicle (must be stopped in depot)"))).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenRoadVehId < 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenRoadVehId); }); return D && (D->state_flags & 0x10); }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenRoadVehId >= 0) WA->RequestNativeSellRoadVehicle(static_cast<uint32>(PC->OpenRoadVehId)); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Sell in depot"))) ] ]
                     ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
                     [ BuildNativeVehicleServiceControls([this]() { const auto* PC = OwnerController.Get(); return PC ? PC->OpenRoadVehId : -1; }) ]
@@ -4533,7 +4599,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeAircraftOverlay()
         + SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(FMargin(8.0f, 58.0f, 8.0f, 0.0f))
         [
             SNew(SBox)
-            .MaxDesiredWidth_Lambda([this]() { return FMath::Min(560.0f, CachedViewportSize.X * 0.55f); })
+            .MaxDesiredWidth_Lambda([this]() { return ttd3d::presentation::ComputeNativeHudLayout(CachedViewportSize.X, CachedViewportSize.Y).aircraft_panel_max_width; })
             .MaxDesiredHeight_Lambda([this]() { return ttd3d::presentation::ComputeNativeHudLayout(CachedViewportSize.X, CachedViewportSize.Y).left_panel_max_height; })
             [
                 SNew(SBorder).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->IsNativeOpenTTDViewActive() && TtdNativeHudVisibility::HasCompanyPresentation(WA->GetNativeOpenTTDSnapshot().NativeGameMode, WA->GetNativeOpenTTDSnapshot().bCompanyValid) && PC->bShowAircraftListWindow ? EVisibility::Visible : EVisibility::Collapsed; }).BorderImage(FCoreStyle::Get().GetBrush("GenericWhiteBox")).BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.96f)).Padding(10.0f)
@@ -4551,9 +4617,11 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeAircraftOverlay()
                     + SWrapBox::Slot().Padding(2.0f)[ SNew(SButton).ToolTipText(FText::FromString(TEXT("Stop all aircraft in your company"))).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor()) WA->RequestNativeMassStartStop({0, 0, 0}, false, true, 3); return FReply::Handled(); })[ SNew(STextBlock).Text(FText::FromString(TEXT("Stop All"))) ] ]
                     + SWrapBox::Slot().Padding(4.0f)[ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(PC && PC->OpenAircraftId >= 0 ? FString::Printf(TEXT("Selected #%d"), PC->OpenAircraftId) : TEXT("No aircraft selected")); }) ]
                     + SWrapBox::Slot().Padding(2.0f)[ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenAircraftId < 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenAircraftId); }); return D && (D->state_flags & 0x04) == 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenAircraftId >= 0) WA->RequestNativeVehicleStartStop(static_cast<uint32>(PC->OpenAircraftId)); return FReply::Handled(); })[ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenAircraftId < 0) return FText::FromString(TEXT("Start aircraft")); const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenAircraftId); }); return FText::FromString(D && (D->state_flags & 0x01) ? TEXT("Start aircraft") : TEXT("Stop aircraft")); }) ] ]
-                    + SWrapBox::Slot().Padding(2.0f)[ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->OpenAircraftId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->SetToolMode(ETtdToolMode::PickOrderStation); return FReply::Handled(); })[ SNew(STextBlock).Text(FText::FromString(TEXT("Add airport order"))) ] ]
-                    + SWrapBox::Slot().Padding(2.0f)[ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenAircraftId < 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenAircraftId); }); return D && (D->state_flags & 0x10); }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenAircraftId >= 0) WA->RequestNativeSellAircraft(static_cast<uint32>(PC->OpenAircraftId)); return FReply::Handled(); })[ SNew(STextBlock).Text(FText::FromString(TEXT("Sell in hangar"))) ] ]
-                    + SWrapBox::Slot().Padding(2.0f)[ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowAircraftListWindow = false; return FReply::Handled(); })[ SNew(STextBlock).Text(FText::FromString(TEXT("Close"))) ] ]
+                    + SWrapBox::Slot().Padding(2.0f)[ SNew(SButton).ToolTipText(FText::FromString(TEXT("Pick an airport on the map to append an order"))).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->OpenAircraftId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->SetToolMode(ETtdToolMode::PickOrderStation); return FReply::Handled(); })[ SNew(STextBlock).Text(FText::FromString(TEXT("Add airport order"))) ] ]
+                    + SWrapBox::Slot().Padding(2.0f)[ SNew(SButton).ToolTipText(FText::FromString(TEXT("Send the selected aircraft to the nearest hangar and stop"))).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->OpenAircraftId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenAircraftId >= 0) WA->RequestNativeSendTrainToDepot(static_cast<uint32>(PC->OpenAircraftId), false); return FReply::Handled(); })[ SNew(STextBlock).Text(FText::FromString(TEXT("Send to hangar"))) ] ]
+                    + SWrapBox::Slot().Padding(2.0f)[ SNew(SButton).ToolTipText(FText::FromString(TEXT("Send the selected aircraft to the nearest hangar for servicing"))).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->OpenAircraftId >= 0; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenAircraftId >= 0) WA->RequestNativeSendTrainToDepot(static_cast<uint32>(PC->OpenAircraftId), true); return FReply::Handled(); })[ SNew(STextBlock).Text(FText::FromString(TEXT("Send for service"))) ] ]
+                    + SWrapBox::Slot().Padding(2.0f)[ SNew(SButton).ToolTipText(FText::FromString(TEXT("Sell the selected aircraft (must be stopped in a hangar)"))).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!PC || !WA || PC->OpenAircraftId < 0) return false; const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenAircraftId); }); return D && (D->state_flags & 0x10); }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor(); WA && PC->OpenAircraftId >= 0) WA->RequestNativeSellAircraft(static_cast<uint32>(PC->OpenAircraftId)); return FReply::Handled(); })[ SNew(STextBlock).Text(FText::FromString(TEXT("Sell in hangar"))) ] ]
+                    + SWrapBox::Slot().Padding(2.0f)[ SNew(SButton).ToolTipText(FText::FromString(TEXT("Close the Aircraft fleet window"))).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowAircraftListWindow = false; return FReply::Handled(); })[ SNew(STextBlock).Text(FText::FromString(TEXT("Close"))) ] ]
                 ]
                 + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
                 [ BuildNativeVehicleServiceControls([this]() { const auto* PC = OwnerController.Get(); return PC ? PC->OpenAircraftId : -1; }) ]
@@ -4576,7 +4644,12 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeAircraftOverlay()
                         [ SNew(STextBlock).Text(FText::FromString(TEXT("Reset name"))) ] ]
                 ]
                 + SVerticalBox::Slot().AutoHeight()[ BuildNativeRefitWidget(3) ]
-                + SVerticalBox::Slot().AutoHeight().MaxHeight(180.0f)[ SNew(SScrollBox) + SScrollBox::Slot()[ FleetRows ] ]
+                + SVerticalBox::Slot().AutoHeight()
+                [
+                    SNew(SBox)
+                    .MaxDesiredHeight_Lambda([this]() { return ttd3d::presentation::ComputeNativeHudLayout(CachedViewportSize.X, CachedViewportSize.Y).fleet_list_max_height; })
+                    [ SNew(SScrollBox) + SScrollBox::Slot()[ FleetRows ] ]
+                ]
                     ]
                 ]
             ]
@@ -4702,6 +4775,9 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeCloneControls(TFunction<int32()> S
     auto MakeCloneButton = [this, GetSelectedVehicleId, IsCloneAvailable](bool bShareOrders, const TCHAR* Label)
     {
         return SNew(SButton)
+            .ToolTipText(FText::FromString(bShareOrders
+                ? TEXT("Clone this vehicle in its depot and share its order list (vehicle must be stopped in depot)")
+                : TEXT("Clone this vehicle in its depot with an independent copy of its orders (vehicle must be stopped in depot)")))
             .IsEnabled_Lambda(IsCloneAvailable)
             .OnClicked_Lambda([this, GetSelectedVehicleId, bShareOrders]() -> FReply
             {
@@ -4834,16 +4910,16 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeReplaceControls(TFunction<int32()>
     };
     return SNew(SVerticalBox)
         + SVerticalBox::Slot().AutoHeight()
-        [ SNew(SHorizontalBox)
-            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)[ MakeButton(false, true, TEXT("Quote replacement")) ]
-            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)[ MakeButton(false, false, TEXT("Replace now")) ]
-            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(4.0f)[ SNew(STextBlock).Text_Lambda([QuoteLabel]() { return QuoteLabel(false); }) ]
+        [ SNew(SWrapBox).UseAllottedSize(true)
+            + SWrapBox::Slot().Padding(2.0f)[ MakeButton(false, true, TEXT("Quote replacement")) ]
+            + SWrapBox::Slot().Padding(2.0f)[ MakeButton(false, false, TEXT("Replace now")) ]
+            + SWrapBox::Slot().VAlign(VAlign_Center).Padding(4.0f)[ SNew(STextBlock).AutoWrapText(true).Text_Lambda([QuoteLabel]() { return QuoteLabel(false); }) ]
         ]
         + SVerticalBox::Slot().AutoHeight()
-        [ SNew(SHorizontalBox)
-            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)[ MakeButton(true, true, TEXT("Quote all in depot")) ]
-            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)[ MakeButton(true, false, TEXT("Replace all in depot")) ]
-            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(4.0f)[ SNew(STextBlock).Text_Lambda([QuoteLabel]() { return QuoteLabel(true); }) ]
+        [ SNew(SWrapBox).UseAllottedSize(true)
+            + SWrapBox::Slot().Padding(2.0f)[ MakeButton(true, true, TEXT("Quote all in depot")) ]
+            + SWrapBox::Slot().Padding(2.0f)[ MakeButton(true, false, TEXT("Replace all in depot")) ]
+            + SWrapBox::Slot().VAlign(VAlign_Center).Padding(4.0f)[ SNew(STextBlock).AutoWrapText(true).Text_Lambda([QuoteLabel]() { return QuoteLabel(true); }) ]
         ];
 }
 
@@ -4881,6 +4957,11 @@ void STtdHudWidget::OpenNativeConstructionCategory(int32 CategoryIndex, bool bPr
 
 void STtdHudWidget::OpenNativeFleetPanel(uint8 VehicleType)
 {
+    ShowNativeFleetPanel(VehicleType, true);
+}
+
+void STtdHudWidget::ShowNativeFleetPanel(uint8 VehicleType, bool bToggleIfOpen)
+{
     ATtdPlayerController* PC = OwnerController.Get();
     if (!PC) return;
     const bool bWasOpen =
@@ -4888,14 +4969,132 @@ void STtdHudWidget::OpenNativeFleetPanel(uint8 VehicleType)
         (VehicleType == 1 && PC->bShowRoadVehListWindow) ||
         (VehicleType == 2 && bShowNativeShipListWindow) ||
         (VehicleType == 3 && PC->bShowAircraftListWindow);
-    PC->bShowTrainListWindow = (VehicleType == 0) ? !bWasOpen : false;
-    PC->bShowRoadVehListWindow = (VehicleType == 1) ? !bWasOpen : false;
-    bShowNativeShipListWindow = (VehicleType == 2) ? !bWasOpen : false;
-    PC->bShowAircraftListWindow = (VehicleType == 3) ? !bWasOpen : false;
+    const auto Focus = static_cast<ttd3d::presentation::NativeDepotDockFocus>(NativeDepotDockFocusState);
+    const bool bVisibleInDock = VehicleType > 2 ||
+        ttd3d::presentation::ShouldShowRightDockFleet(GetActiveNativeDepotVehicleType() >= 0, true, Focus);
+    const bool bShouldOpen = (bToggleIfOpen && bWasOpen && bVisibleInDock) ? false : true;
+    PC->bShowTrainListWindow = (VehicleType == 0) ? bShouldOpen : false;
+    PC->bShowRoadVehListWindow = (VehicleType == 1) ? bShouldOpen : false;
+    bShowNativeShipListWindow = (VehicleType == 2) ? bShouldOpen : false;
+    PC->bShowAircraftListWindow = (VehicleType == 3) ? bShouldOpen : false;
+    if (bShouldOpen && VehicleType <= 2)
+    {
+        NativeDepotDockFocusState = static_cast<uint8>(ttd3d::presentation::NativeDepotDockFocus::Fleet);
+    }
     if (PC->bShowAircraftListWindow)
     {
         PC->bShowNativeConstructionWindow = false;
     }
+}
+
+bool STtdHudWidget::HasOpenRightDockFleetPanel() const
+{
+    const ATtdPlayerController* PC = OwnerController.Get();
+    return PC && (PC->bShowTrainListWindow || PC->bShowRoadVehListWindow || bShowNativeShipListWindow);
+}
+
+TSharedRef<SWidget> STtdHudWidget::BuildNativeOrderModifierControls(uint8 VehicleType)
+{
+    auto GetSelectedVehicleId = [this, VehicleType]() -> int32
+    {
+        const ATtdPlayerController* PC = OwnerController.Get();
+        if (!PC) return -1;
+        if (VehicleType == 0) return PC->OpenTrainId;
+        if (VehicleType == 1) return PC->OpenRoadVehId;
+        if (VehicleType == 2) return PC->OpenShipId;
+        return PC->OpenAircraftId;
+    };
+    auto FindSelectedOrder = [this, GetSelectedVehicleId]() -> const Ttd3dBridge::VehicleOrderRecord*
+    {
+        const ATtdPlayerController* PC = OwnerController.Get();
+        const ATtdGameWorldActor* WA = PC ? PC->GetWorldActor() : nullptr;
+        const int32 VehId = GetSelectedVehicleId();
+        if (!PC || !WA || VehId < 0) return nullptr;
+        return WA->GetNativeOpenTTDSnapshot().VehicleOrders.FindByPredicate([PC, VehId](const auto& X)
+        {
+            return X.vehicle_id == static_cast<uint32>(VehId) && X.order_index == PC->SelectedNativeOrderIndex;
+        });
+    };
+    return SNew(SWrapBox)
+        .UseAllottedSize(true)
+        + SWrapBox::Slot().Padding(2.0f)
+        [
+            SNew(SButton)
+            .ToolTipText(FText::FromString(TEXT("Cycle load rule on the selected station order (Default / Full Load Any / Full Load All / No Loading)")))
+            .IsEnabled_Lambda([FindSelectedOrder]() { const auto* O = FindSelectedOrder(); return O && O->order_type == 1; })
+            .OnClicked_Lambda([this, GetSelectedVehicleId, FindSelectedOrder]() -> FReply
+            {
+                if (auto* PC = OwnerController.Get())
+                    if (auto* WA = PC->GetWorldActor())
+                        if (const auto* O = FindSelectedOrder())
+                        {
+                            // OpenTTD OrderLoadType: LoadIfPossible=0, FullLoad=2, FullLoadAny=3, NoLoad=4.
+                            static constexpr uint16 LoadTypes[4] = {0, 2, 3, 4};
+                            int32 Idx = 0;
+                            for (int32 i = 0; i < 4; ++i) if (LoadTypes[i] == O->load_type) Idx = i;
+                            WA->RequestNativeModifyVehicleOrder(static_cast<uint32>(GetSelectedVehicleId()), PC->SelectedNativeOrderIndex, 3, LoadTypes[(Idx + 1) % 4]);
+                        }
+                return FReply::Handled();
+            })
+            [ SNew(STextBlock).Text_Lambda([FindSelectedOrder]()
+            {
+                const auto* O = FindSelectedOrder();
+                if (!O || O->order_type != 1) return FText::FromString(TEXT("Load: --"));
+                const TCHAR* Name = O->load_type == 2 ? TEXT("Full All") : O->load_type == 3 ? TEXT("Full Any") : O->load_type == 4 ? TEXT("No Load") : TEXT("Default");
+                return FText::FromString(FString::Printf(TEXT("Load: %s"), Name));
+            }) ]
+        ]
+        + SWrapBox::Slot().Padding(2.0f)
+        [
+            SNew(SButton)
+            .ToolTipText(FText::FromString(TEXT("Cycle unload rule on the selected station order (Default / Unload / Transfer / No Unload)")))
+            .IsEnabled_Lambda([FindSelectedOrder]() { const auto* O = FindSelectedOrder(); return O && O->order_type == 1; })
+            .OnClicked_Lambda([this, GetSelectedVehicleId, FindSelectedOrder]() -> FReply
+            {
+                if (auto* PC = OwnerController.Get())
+                    if (auto* WA = PC->GetWorldActor())
+                        if (const auto* O = FindSelectedOrder())
+                        {
+                            // OpenTTD OrderUnloadType: UnloadIfPossible=0, Unload=1, Transfer=2, NoUnload=4.
+                            static constexpr uint16 UnloadTypes[4] = {0, 1, 2, 4};
+                            int32 Idx = 0;
+                            for (int32 i = 0; i < 4; ++i) if (UnloadTypes[i] == O->unload_type) Idx = i;
+                            WA->RequestNativeModifyVehicleOrder(static_cast<uint32>(GetSelectedVehicleId()), PC->SelectedNativeOrderIndex, 2, UnloadTypes[(Idx + 1) % 4]);
+                        }
+                return FReply::Handled();
+            })
+            [ SNew(STextBlock).Text_Lambda([FindSelectedOrder]()
+            {
+                const auto* O = FindSelectedOrder();
+                if (!O || O->order_type != 1) return FText::FromString(TEXT("Unload: --"));
+                const TCHAR* Name = O->unload_type == 1 ? TEXT("Unload") : O->unload_type == 2 ? TEXT("Transfer") : O->unload_type == 4 ? TEXT("No Unload") : TEXT("Default");
+                return FText::FromString(FString::Printf(TEXT("Unload: %s"), Name));
+            }) ]
+        ]
+        + SWrapBox::Slot().Padding(2.0f)
+        [
+            SNew(SButton)
+            .Visibility(VehicleType == 0 || VehicleType == 1 ? EVisibility::Visible : EVisibility::Collapsed)
+            .ToolTipText(FText::FromString(TEXT("Toggle Non-Stop on the selected station order (trains and road vehicles)")))
+            .IsEnabled_Lambda([FindSelectedOrder]() { const auto* O = FindSelectedOrder(); return O && O->order_type == 1; })
+            .OnClicked_Lambda([this, GetSelectedVehicleId, FindSelectedOrder]() -> FReply
+            {
+                if (auto* PC = OwnerController.Get())
+                    if (auto* WA = PC->GetWorldActor())
+                        if (const auto* O = FindSelectedOrder())
+                        {
+                            const uint16 NextFlags = (O->non_stop_flags & 0x01u) ? 0u : 1u;
+                            WA->RequestNativeModifyVehicleOrder(static_cast<uint32>(GetSelectedVehicleId()), PC->SelectedNativeOrderIndex, 0, NextFlags);
+                        }
+                return FReply::Handled();
+            })
+            [ SNew(STextBlock).Text_Lambda([FindSelectedOrder]()
+            {
+                const auto* O = FindSelectedOrder();
+                if (!O || O->order_type != 1) return FText::FromString(TEXT("Non-Stop: --"));
+                return FText::FromString((O->non_stop_flags & 0x01u) ? TEXT("Non-Stop: On") : TEXT("Non-Stop: Off"));
+            }) ]
+        ];
 }
 
 bool STtdHudWidget::IsSelectedNativeDepotTram() const
@@ -4982,75 +5181,80 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeQuickAccessBar()
             [ SNew(STextBlock).Text(FText::FromString(Label)) ];
     };
 
-    return SNew(SBorder)
-        .Visibility(this, &STtdHudWidget::GetNativeHudVisibility)
-        .BorderImage(WhiteBrush)
-        .BorderBackgroundColor(FLinearColor(0.035f, 0.055f, 0.075f, 0.94f))
-        .Padding(FMargin(6.0f, 4.0f))
+    return SNew(SBox)
+        .MaxDesiredWidth_Lambda([this]() { return ttd3d::presentation::ComputeNativeHudLayout(CachedViewportSize.X, CachedViewportSize.Y).top_bar_max_width; })
         [
-            SNew(SHorizontalBox)
-            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-            [ MakeCategoryBtn(TEXT("Rail"), TEXT("Open Rail construction tools (tracks, signals, stations, depots, buy trains)"), 0) ]
-            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-            [ MakeCategoryBtn(TEXT("Road"), TEXT("Open Road construction tools (roads, bus/truck stops, depots, buy road vehicles)"), 1, false) ]
-            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-            [ MakeCategoryBtn(TEXT("Tram"), TEXT("Open Tram construction tools (tram tracks, stops, depots, buy trams)"), 2, true) ]
-            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-            [ MakeCategoryBtn(TEXT("Ship"), TEXT("Open Ship & Waterway construction tools (docks, ship depots, canals, buy ships)"), 3) ]
-            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-            [ MakeCategoryBtn(TEXT("Air"), TEXT("Open Airport & Aircraft tools (airports/hangars, buy aircraft)"), 4) ]
-            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-            [ MakeCategoryBtn(TEXT("Terrain"), TEXT("Open Terrain & Landscape tools (raise, lower, level, demolish, signs)"), 5) ]
-            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+            SNew(SBorder)
+            .Visibility(this, &STtdHudWidget::GetNativeHudVisibility)
+            .BorderImage(WhiteBrush)
+            .BorderBackgroundColor(FLinearColor(0.035f, 0.055f, 0.075f, 0.94f))
+            .Padding(FMargin(6.0f, 4.0f))
             [
-                SNew(SButton)
-                .ToolTipText(FText::FromString(TEXT("Demolish tiles or structures (drag area; Shift quotes cost)")))
-                .ButtonColorAndOpacity(this, &STtdHudWidget::GetToolButtonColor, static_cast<uint8>(ETtdToolMode::Dynamite))
-                .OnClicked_Lambda([this]() -> FReply
-                {
-                    if (ATtdPlayerController* PC = OwnerController.Get()) PC->SetToolMode(ETtdToolMode::Dynamite);
-                    return FReply::Handled();
-                })
-                [ SNew(STextBlock).Text(FText::FromString(TEXT("Demolish"))) ]
-            ]
-            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-            [
-                SNew(SButton)
-                .Visibility_Lambda([this]()
-                {
-                    const auto* PC = OwnerController.Get();
-                    return PC && (PC->GetToolMode() != ETtdToolMode::Inspect || PC->bHasSelectedNativeDepot)
-                        ? EVisibility::Visible : EVisibility::Collapsed;
-                })
-                .ToolTipText(FText::FromString(TEXT("Cancel active tool and return to Inspect mode (Esc or Right-Click)")))
-                .ButtonColorAndOpacity(FLinearColor(0.65f, 0.22f, 0.22f, 1.0f))
-                .OnClicked_Lambda([this]() -> FReply
-                {
-                    if (ATtdPlayerController* PC = OwnerController.Get())
+                SNew(SWrapBox)
+                .UseAllottedSize(true)
+                + SWrapBox::Slot().Padding(2.0f)
+                [ MakeCategoryBtn(TEXT("Rail"), TEXT("Open Rail construction tools (tracks, signals, stations, depots, buy trains)"), 0) ]
+                + SWrapBox::Slot().Padding(2.0f)
+                [ MakeCategoryBtn(TEXT("Road"), TEXT("Open Road construction tools (roads, bus/truck stops, depots, buy road vehicles)"), 1, false) ]
+                + SWrapBox::Slot().Padding(2.0f)
+                [ MakeCategoryBtn(TEXT("Tram"), TEXT("Open Tram construction tools (tram tracks, stops, depots, buy trams)"), 2, true) ]
+                + SWrapBox::Slot().Padding(2.0f)
+                [ MakeCategoryBtn(TEXT("Ship"), TEXT("Open Ship & Waterway construction tools (docks, ship depots, canals, buy ships)"), 3) ]
+                + SWrapBox::Slot().Padding(2.0f)
+                [ MakeCategoryBtn(TEXT("Air"), TEXT("Open Airport & Aircraft tools (airports/hangars, buy aircraft)"), 4) ]
+                + SWrapBox::Slot().Padding(2.0f)
+                [ MakeCategoryBtn(TEXT("Terrain"), TEXT("Open Terrain & Landscape tools (raise, lower, level, demolish, signs)"), 5) ]
+                + SWrapBox::Slot().Padding(2.0f)
+                [
+                    SNew(SButton)
+                    .ToolTipText(FText::FromString(TEXT("Demolish tiles or structures (drag area; Shift quotes cost)")))
+                    .ButtonColorAndOpacity(this, &STtdHudWidget::GetToolButtonColor, static_cast<uint8>(ETtdToolMode::Dynamite))
+                    .OnClicked_Lambda([this]() -> FReply
                     {
-                        PC->ClearSelectedNativeDepot();
-                        PC->SetToolMode(ETtdToolMode::Inspect);
-                    }
-                    return FReply::Handled();
-                })
-                [ SNew(STextBlock).Text(FText::FromString(TEXT("Cancel"))) ]
-            ]
-            + SHorizontalBox::Slot().AutoWidth().Padding(8.0f, 2.0f, 2.0f, 2.0f)
-            [ MakeFleetBtn(TEXT("Trains"), TEXT("Open Train fleet, orders, refit, and start/stop controls"), 0) ]
-            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-            [ MakeFleetBtn(TEXT("Road/Tram"), TEXT("Open Road & Tram fleet, orders, refit, and start/stop controls"), 1) ]
-            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-            [ MakeFleetBtn(TEXT("Ships"), TEXT("Open Ship fleet, orders, refit, and start/stop controls"), 2) ]
-            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-            [ MakeFleetBtn(TEXT("Air"), TEXT("Open Aircraft fleet, orders, refit, and start/stop controls"), 3) ]
-            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-            [
-                SNew(SButton)
-                .Visibility(this, &STtdHudWidget::GetNativeCompanyHudVisibility)
-                .ToolTipText(FText::FromString(TEXT("Manage vehicle groups and autoreplace")))
-                .ButtonColorAndOpacity_Lambda([this]() { const auto* PC = OwnerController.Get(); return GetToggleColor(PC && PC->bShowNativeGroupWindow); })
-                .OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowNativeGroupWindow = !PC->bShowNativeGroupWindow; return FReply::Handled(); })
-                [ SNew(STextBlock).Text(FText::FromString(TEXT("Groups"))) ]
+                        if (ATtdPlayerController* PC = OwnerController.Get()) PC->SetToolMode(ETtdToolMode::Dynamite);
+                        return FReply::Handled();
+                    })
+                    [ SNew(STextBlock).Text(FText::FromString(TEXT("Demolish"))) ]
+                ]
+                + SWrapBox::Slot().Padding(2.0f)
+                [
+                    SNew(SButton)
+                    .Visibility_Lambda([this]()
+                    {
+                        const auto* PC = OwnerController.Get();
+                        return PC && (PC->GetToolMode() != ETtdToolMode::Inspect || PC->bHasSelectedNativeDepot)
+                            ? EVisibility::Visible : EVisibility::Collapsed;
+                    })
+                    .ToolTipText(FText::FromString(TEXT("Cancel active tool and return to Inspect mode (Esc or Right-Click)")))
+                    .ButtonColorAndOpacity(FLinearColor(0.65f, 0.22f, 0.22f, 1.0f))
+                    .OnClicked_Lambda([this]() -> FReply
+                    {
+                        if (ATtdPlayerController* PC = OwnerController.Get())
+                        {
+                            PC->ClearSelectedNativeDepot();
+                            PC->SetToolMode(ETtdToolMode::Inspect);
+                        }
+                        return FReply::Handled();
+                    })
+                    [ SNew(STextBlock).Text(FText::FromString(TEXT("Cancel"))) ]
+                ]
+                + SWrapBox::Slot().Padding(6.0f, 2.0f, 2.0f, 2.0f)
+                [ MakeFleetBtn(TEXT("Trains"), TEXT("Open Train fleet, orders, refit, and start/stop controls"), 0) ]
+                + SWrapBox::Slot().Padding(2.0f)
+                [ MakeFleetBtn(TEXT("Road/Tram"), TEXT("Open Road & Tram fleet, orders, refit, and start/stop controls"), 1) ]
+                + SWrapBox::Slot().Padding(2.0f)
+                [ MakeFleetBtn(TEXT("Ships"), TEXT("Open Ship fleet, orders, refit, and start/stop controls"), 2) ]
+                + SWrapBox::Slot().Padding(2.0f)
+                [ MakeFleetBtn(TEXT("Air"), TEXT("Open Aircraft fleet, orders, refit, and start/stop controls"), 3) ]
+                + SWrapBox::Slot().Padding(2.0f)
+                [
+                    SNew(SButton)
+                    .Visibility(this, &STtdHudWidget::GetNativeCompanyHudVisibility)
+                    .ToolTipText(FText::FromString(TEXT("Manage vehicle groups and autoreplace")))
+                    .ButtonColorAndOpacity_Lambda([this]() { const auto* PC = OwnerController.Get(); return GetToggleColor(PC && PC->bShowNativeGroupWindow); })
+                    .OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowNativeGroupWindow = !PC->bShowNativeGroupWindow; return FReply::Handled(); })
+                    [ SNew(STextBlock).Text(FText::FromString(TEXT("Groups"))) ]
+                ]
             ]
         ];
 }
@@ -5166,29 +5370,37 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeDepotInspectionPanel()
     };
 
     TSharedRef<SVerticalBox> DepotVehicleRows = SNew(SVerticalBox);
-    for (int32 Row = 0; Row < 16; ++Row)
+    constexpr int32 DepotVehiclesPerPage = 16;
+    auto ClampedDepotVehiclePage = [this, DepotVehiclesPerPage](int32 TotalCount) -> int32
     {
-        DepotVehicleRows->AddSlot().AutoHeight().Padding(0.0f, 1.0f)
+        const int32 MaxPage = FMath::Max(0, (TotalCount - 1) / DepotVehiclesPerPage);
+        return FMath::Clamp(NativeDepotVehiclePage, 0, MaxPage);
+    };
+    for (int32 Row = 0; Row < DepotVehiclesPerPage; ++Row)
+    {
+        DepotVehicleRows->AddSlot().AutoHeight().Padding(0.0f, 2.0f)
         [
-            SNew(SHorizontalBox)
-            .Visibility_Lambda([this, Row, CollectDepotVehicles]()
+            SNew(SVerticalBox)
+            .Visibility_Lambda([this, Row, DepotVehiclesPerPage, CollectDepotVehicles, ClampedDepotVehiclePage]()
             {
                 const int32 VType = GetActiveNativeDepotVehicleType();
                 TArray<const Ttd3dBridge::VehicleRecord*> Vehicles;
                 CollectDepotVehicles(VType, Vehicles);
-                return Vehicles.IsValidIndex(Row) ? EVisibility::Visible : EVisibility::Collapsed;
+                const int32 Page = ClampedDepotVehiclePage(Vehicles.Num());
+                return Vehicles.IsValidIndex(Page * DepotVehiclesPerPage + Row) ? EVisibility::Visible : EVisibility::Collapsed;
             })
-            + SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center).Padding(2.0f)
+            + SVerticalBox::Slot().AutoHeight().Padding(2.0f, 1.0f)
             [
-                SNew(STextBlock).AutoWrapText(true).Text_Lambda([this, Row, CollectDepotVehicles]()
+                SNew(STextBlock).AutoWrapText(true).Text_Lambda([this, Row, DepotVehiclesPerPage, CollectDepotVehicles, ClampedDepotVehiclePage]()
                 {
                     const int32 VType = GetActiveNativeDepotVehicleType();
                     const auto* PC = OwnerController.Get();
                     const auto* WA = PC ? PC->GetWorldActor() : nullptr;
                     TArray<const Ttd3dBridge::VehicleRecord*> Vehicles;
                     CollectDepotVehicles(VType, Vehicles);
-                    if (!WA || !Vehicles.IsValidIndex(Row)) return FText::GetEmpty();
-                    const auto* V = Vehicles[Row];
+                    const int32 Index = ClampedDepotVehiclePage(Vehicles.Num()) * DepotVehiclesPerPage + Row;
+                    if (!WA || !Vehicles.IsValidIndex(Index)) return FText::GetEmpty();
+                    const auto* V = Vehicles[Index];
                     const auto& Snap = WA->GetNativeOpenTTDSnapshot();
                     const auto* D = Snap.VehicleDetails.FindByPredicate([V](const auto& X) { return X.id == V->id; });
                     const uint16 OrderCount = D ? D->manual_order_count : 0;
@@ -5215,67 +5427,111 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeDepotInspectionPanel()
                     return FText::FromString(FString::Printf(TEXT("%s #%u (%u cap, %u orders)"), Kind, V->id, V->cargo_capacity, OrderCount));
                 })
             ]
-            + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
+            + SVerticalBox::Slot().AutoHeight()
             [
-                SNew(SButton)
-                .ToolTipText(FText::FromString(TEXT("Select this vehicle, open its fleet/refit panel, and locate it")))
-                .OnClicked_Lambda([this, Row, CollectDepotVehicles]() -> FReply
-                {
-                    auto* PC = OwnerController.Get();
-                    const int32 VType = GetActiveNativeDepotVehicleType();
-                    TArray<const Ttd3dBridge::VehicleRecord*> Vehicles;
-                    CollectDepotVehicles(VType, Vehicles);
-                    if (PC && Vehicles.IsValidIndex(Row))
+                SNew(SWrapBox).UseAllottedSize(true)
+                + SWrapBox::Slot().Padding(1.0f)
+                [
+                    SNew(SButton)
+                    .ToolTipText(FText::FromString(TEXT("Select this vehicle, open its fleet/refit/orders panel, and locate it")))
+                    .OnClicked_Lambda([this, Row, DepotVehiclesPerPage, CollectDepotVehicles, ClampedDepotVehiclePage]() -> FReply
                     {
-                        const auto* V = Vehicles[Row];
-                        PC->OpenNativeVehicleDetails(V->id, static_cast<uint8>(VType), V->owner);
-                        PC->SelectedNativeOrderIndex = 0;
-                        OpenNativeFleetPanel(static_cast<uint8>(VType));
-                        PC->JumpCameraToTile({static_cast<int32>(V->x / Ttd3dBridge::WORLD_UNITS_PER_TILE), static_cast<int32>(V->y / Ttd3dBridge::WORLD_UNITS_PER_TILE), 0});
-                    }
-                    return FReply::Handled();
-                })
-                [ SNew(STextBlock).Text(FText::FromString(TEXT("Select / Refit"))) ]
-            ]
-            + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
-            [
-                SNew(SButton)
-                .ToolTipText(FText::FromString(TEXT("Select this vehicle and click 2+ stations/stops on the map to add orders")))
-                .OnClicked_Lambda([this, Row, CollectDepotVehicles]() -> FReply
-                {
-                    auto* PC = OwnerController.Get();
-                    const int32 VType = GetActiveNativeDepotVehicleType();
-                    TArray<const Ttd3dBridge::VehicleRecord*> Vehicles;
-                    CollectDepotVehicles(VType, Vehicles);
-                    if (PC && Vehicles.IsValidIndex(Row))
+                        auto* PC = OwnerController.Get();
+                        const int32 VType = GetActiveNativeDepotVehicleType();
+                        TArray<const Ttd3dBridge::VehicleRecord*> Vehicles;
+                        CollectDepotVehicles(VType, Vehicles);
+                        const int32 Index = ClampedDepotVehiclePage(Vehicles.Num()) * DepotVehiclesPerPage + Row;
+                        if (PC && Vehicles.IsValidIndex(Index))
+                        {
+                            const auto* V = Vehicles[Index];
+                            PC->OpenNativeVehicleDetails(V->id, static_cast<uint8>(VType), V->owner);
+                            PC->SelectedNativeOrderIndex = 0;
+                            ShowNativeFleetPanel(static_cast<uint8>(VType), false);
+                            PC->JumpCameraToTile({static_cast<int32>(V->x / Ttd3dBridge::WORLD_UNITS_PER_TILE), static_cast<int32>(V->y / Ttd3dBridge::WORLD_UNITS_PER_TILE), 0});
+                        }
+                        return FReply::Handled();
+                    })
+                    [ SNew(STextBlock).Text(FText::FromString(TEXT("Select / Refit"))) ]
+                ]
+                + SWrapBox::Slot().Padding(1.0f)
+                [
+                    SNew(SButton)
+                    .ToolTipText(FText::FromString(TEXT("Select this vehicle and click 2+ stations/stops on the map to add orders")))
+                    .OnClicked_Lambda([this, Row, DepotVehiclesPerPage, CollectDepotVehicles, ClampedDepotVehiclePage]() -> FReply
                     {
-                        const auto* V = Vehicles[Row];
-                        PC->OpenNativeVehicleDetails(V->id, static_cast<uint8>(VType), V->owner);
-                        PC->SelectedNativeOrderIndex = 0;
-                        PC->SetToolMode(VType == 1 ? ETtdToolMode::PickRoadOrder : ETtdToolMode::PickOrderStation);
-                    }
-                    return FReply::Handled();
-                })
-                [ SNew(STextBlock).Text(FText::FromString(TEXT("Add Stops"))) ]
-            ]
-            + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
-            [
-                SNew(SButton)
-                .ToolTipText(FText::FromString(TEXT("Start or stop this vehicle")))
-                .OnClicked_Lambda([this, Row, CollectDepotVehicles]() -> FReply
-                {
-                    auto* PC = OwnerController.Get();
-                    auto* WA = PC ? PC->GetWorldActor() : nullptr;
-                    const int32 VType = GetActiveNativeDepotVehicleType();
-                    TArray<const Ttd3dBridge::VehicleRecord*> Vehicles;
-                    CollectDepotVehicles(VType, Vehicles);
-                    if (PC && WA && Vehicles.IsValidIndex(Row))
+                        auto* PC = OwnerController.Get();
+                        const int32 VType = GetActiveNativeDepotVehicleType();
+                        TArray<const Ttd3dBridge::VehicleRecord*> Vehicles;
+                        CollectDepotVehicles(VType, Vehicles);
+                        const int32 Index = ClampedDepotVehiclePage(Vehicles.Num()) * DepotVehiclesPerPage + Row;
+                        if (PC && Vehicles.IsValidIndex(Index))
+                        {
+                            const auto* V = Vehicles[Index];
+                            PC->OpenNativeVehicleDetails(V->id, static_cast<uint8>(VType), V->owner);
+                            PC->SelectedNativeOrderIndex = 0;
+                            ShowNativeFleetPanel(static_cast<uint8>(VType), false);
+                            PC->SetToolMode(VType == 1 ? ETtdToolMode::PickRoadOrder : ETtdToolMode::PickOrderStation);
+                        }
+                        return FReply::Handled();
+                    })
+                    [ SNew(STextBlock).Text(FText::FromString(TEXT("Add Stops"))) ]
+                ]
+                + SWrapBox::Slot().Padding(1.0f)
+                [
+                    SNew(SButton)
+                    .ToolTipText(FText::FromString(TEXT("Start or stop this vehicle")))
+                    .OnClicked_Lambda([this, Row, DepotVehiclesPerPage, CollectDepotVehicles, ClampedDepotVehiclePage]() -> FReply
                     {
-                        WA->RequestNativeVehicleStartStop(Vehicles[Row]->id);
-                    }
-                    return FReply::Handled();
-                })
-                [ SNew(STextBlock).Text(FText::FromString(TEXT("Start"))) ]
+                        auto* PC = OwnerController.Get();
+                        auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                        const int32 VType = GetActiveNativeDepotVehicleType();
+                        TArray<const Ttd3dBridge::VehicleRecord*> Vehicles;
+                        CollectDepotVehicles(VType, Vehicles);
+                        const int32 Index = ClampedDepotVehiclePage(Vehicles.Num()) * DepotVehiclesPerPage + Row;
+                        if (PC && WA && Vehicles.IsValidIndex(Index))
+                        {
+                            WA->RequestNativeVehicleStartStop(Vehicles[Index]->id);
+                        }
+                        return FReply::Handled();
+                    })
+                    [ SNew(STextBlock).Text_Lambda([this, Row, DepotVehiclesPerPage, CollectDepotVehicles, ClampedDepotVehiclePage]()
+                    {
+                        const auto* PC = OwnerController.Get();
+                        const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                        const int32 VType = GetActiveNativeDepotVehicleType();
+                        TArray<const Ttd3dBridge::VehicleRecord*> Vehicles;
+                        CollectDepotVehicles(VType, Vehicles);
+                        const int32 Index = ClampedDepotVehiclePage(Vehicles.Num()) * DepotVehiclesPerPage + Row;
+                        if (!WA || !Vehicles.IsValidIndex(Index)) return FText::FromString(TEXT("Start"));
+                        const auto* V = Vehicles[Index];
+                        const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([V](const auto& X) { return X.id == V->id; });
+                        return FText::FromString(!D || (D->state_flags & 0x01) ? TEXT("Start") : TEXT("Stop"));
+                    }) ]
+                ]
+                + SWrapBox::Slot().Padding(1.0f)
+                [
+                    SNew(SButton)
+                    .ToolTipText(FText::FromString(TEXT("Sell this stopped vehicle or free wagon in the depot")))
+                    .OnClicked_Lambda([this, Row, DepotVehiclesPerPage, CollectDepotVehicles, ClampedDepotVehiclePage]() -> FReply
+                    {
+                        auto* PC = OwnerController.Get();
+                        auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                        const int32 VType = GetActiveNativeDepotVehicleType();
+                        TArray<const Ttd3dBridge::VehicleRecord*> Vehicles;
+                        CollectDepotVehicles(VType, Vehicles);
+                        const int32 Index = ClampedDepotVehiclePage(Vehicles.Num()) * DepotVehiclesPerPage + Row;
+                        if (PC && WA && Vehicles.IsValidIndex(Index))
+                        {
+                            const uint32 VehId = Vehicles[Index]->id;
+                            if (VType == 0) WA->RequestNativeSellTrainPart(VehId);
+                            else if (VType == 1) WA->RequestNativeSellRoadVehicle(VehId);
+                            else if (VType == 2) WA->RequestNativeSellShip(VehId);
+                            else if (VType == 3) WA->RequestNativeSellAircraft(VehId);
+                        }
+                        return FReply::Handled();
+                    })
+                    [ SNew(STextBlock).Text(FText::FromString(TEXT("Sell"))) ]
+                ]
             ]
         ];
     }
@@ -5382,7 +5638,13 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeDepotInspectionPanel()
     }
 
     return SNew(SBorder)
-        .Visibility_Lambda([this]() { return GetActiveNativeDepotVehicleType() >= 0 ? EVisibility::Visible : EVisibility::Collapsed; })
+        .Visibility_Lambda([this]()
+        {
+            const bool bHasDepot = GetActiveNativeDepotVehicleType() >= 0;
+            const auto Focus = static_cast<ttd3d::presentation::NativeDepotDockFocus>(NativeDepotDockFocusState);
+            return ttd3d::presentation::ShouldShowRightDockDepot(bHasDepot, HasOpenRightDockFleetPanel(), Focus)
+                ? EVisibility::Visible : EVisibility::Collapsed;
+        })
         .BorderImage(WhiteBrush)
         .BorderBackgroundColor(FLinearColor(0.06f, 0.10f, 0.16f, 0.96f))
         .Padding(FMargin(8.0f, 6.0f))
@@ -5426,7 +5688,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeDepotInspectionPanel()
                     .OnClicked_Lambda([this]() -> FReply
                     {
                         const int32 VType = GetActiveNativeDepotVehicleType();
-                        if (VType >= 0) OpenNativeFleetPanel(static_cast<uint8>(VType));
+                        if (VType >= 0) ShowNativeFleetPanel(static_cast<uint8>(VType), false);
                         return FReply::Handled();
                     })
                     [ SNew(STextBlock).Text(FText::FromString(TEXT("Fleet"))) ]
@@ -5527,6 +5789,60 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeDepotInspectionPanel()
                     + SWrapBox::Slot().Padding(1.0f)
                     [
                         SNew(SButton)
+                        .Visibility_Lambda([this, DepotVehiclesPerPage, CollectDepotVehicles]()
+                        {
+                            TArray<const Ttd3dBridge::VehicleRecord*> Vehicles;
+                            CollectDepotVehicles(GetActiveNativeDepotVehicleType(), Vehicles);
+                            return (NativeDepotVehiclePage > 0 || Vehicles.Num() > DepotVehiclesPerPage) ? EVisibility::Visible : EVisibility::Collapsed;
+                        })
+                        .IsEnabled_Lambda([this, CollectDepotVehicles, ClampedDepotVehiclePage]()
+                        {
+                            TArray<const Ttd3dBridge::VehicleRecord*> Vehicles;
+                            CollectDepotVehicles(GetActiveNativeDepotVehicleType(), Vehicles);
+                            return ClampedDepotVehiclePage(Vehicles.Num()) > 0;
+                        })
+                        .OnClicked_Lambda([this, CollectDepotVehicles, ClampedDepotVehiclePage]() -> FReply
+                        {
+                            TArray<const Ttd3dBridge::VehicleRecord*> Vehicles;
+                            CollectDepotVehicles(GetActiveNativeDepotVehicleType(), Vehicles);
+                            NativeDepotVehiclePage = FMath::Max(0, ClampedDepotVehiclePage(Vehicles.Num()) - 1);
+                            return FReply::Handled();
+                        })
+                        [ SNew(STextBlock).Text(FText::FromString(TEXT("Prev"))) ]
+                    ]
+                    + SWrapBox::Slot().Padding(1.0f)
+                    [
+                        SNew(SButton)
+                        .Visibility_Lambda([this, DepotVehiclesPerPage, CollectDepotVehicles]()
+                        {
+                            TArray<const Ttd3dBridge::VehicleRecord*> Vehicles;
+                            CollectDepotVehicles(GetActiveNativeDepotVehicleType(), Vehicles);
+                            return (NativeDepotVehiclePage > 0 || Vehicles.Num() > DepotVehiclesPerPage) ? EVisibility::Visible : EVisibility::Collapsed;
+                        })
+                        .IsEnabled_Lambda([this, DepotVehiclesPerPage, CollectDepotVehicles, ClampedDepotVehiclePage]()
+                        {
+                            TArray<const Ttd3dBridge::VehicleRecord*> Vehicles;
+                            CollectDepotVehicles(GetActiveNativeDepotVehicleType(), Vehicles);
+                            return (ClampedDepotVehiclePage(Vehicles.Num()) + 1) * DepotVehiclesPerPage < Vehicles.Num();
+                        })
+                        .OnClicked_Lambda([this, CollectDepotVehicles, ClampedDepotVehiclePage]() -> FReply
+                        {
+                            TArray<const Ttd3dBridge::VehicleRecord*> Vehicles;
+                            CollectDepotVehicles(GetActiveNativeDepotVehicleType(), Vehicles);
+                            NativeDepotVehiclePage = ClampedDepotVehiclePage(Vehicles.Num()) + 1;
+                            return FReply::Handled();
+                        })
+                        [ SNew(STextBlock).Text(FText::FromString(TEXT("Next"))) ]
+                    ]
+                    + SWrapBox::Slot().Padding(1.0f)
+                    [
+                        SNew(SButton)
+                        .IsEnabled_Lambda([this, CollectDepotVehicles]()
+                        {
+                            TArray<const Ttd3dBridge::VehicleRecord*> Vehicles;
+                            CollectDepotVehicles(GetActiveNativeDepotVehicleType(), Vehicles);
+                            return !Vehicles.IsEmpty();
+                        })
                         .ToolTipText(FText::FromString(TEXT("Start all vehicles currently stopped in this depot")))
                         .OnClicked_Lambda([this]() -> FReply
                         {
@@ -5542,6 +5858,12 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeDepotInspectionPanel()
                     + SWrapBox::Slot().Padding(1.0f)
                     [
                         SNew(SButton)
+                        .IsEnabled_Lambda([this, CollectDepotVehicles]()
+                        {
+                            TArray<const Ttd3dBridge::VehicleRecord*> Vehicles;
+                            CollectDepotVehicles(GetActiveNativeDepotVehicleType(), Vehicles);
+                            return !Vehicles.IsEmpty();
+                        })
                         .ToolTipText(FText::FromString(TEXT("Stop all vehicles currently in this depot")))
                         .OnClicked_Lambda([this]() -> FReply
                         {
@@ -5557,6 +5879,12 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeDepotInspectionPanel()
                     + SWrapBox::Slot().Padding(1.0f)
                     [
                         SNew(SButton)
+                        .IsEnabled_Lambda([this, CollectDepotVehicles]()
+                        {
+                            TArray<const Ttd3dBridge::VehicleRecord*> Vehicles;
+                            CollectDepotVehicles(GetActiveNativeDepotVehicleType(), Vehicles);
+                            return !Vehicles.IsEmpty();
+                        })
                         .ToolTipText(FText::FromString(TEXT("Sell all stopped vehicles inside this depot")))
                         .OnClicked_Lambda([this]() -> FReply
                         {
@@ -5757,6 +6085,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeConstructionPalette()
                         Mode == ETtdToolMode::BuyShip || Mode == ETtdToolMode::BuyAircraft)
                     {
                         PC->ClearSelectedNativeDepot();
+                        NativeDepotDockFocusState = static_cast<uint8>(ttd3d::presentation::NativeDepotDockFocus::Depot);
                     }
                     PC->SetToolMode(Mode);
                 }
@@ -7709,8 +8038,8 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeAircraftOrdersWidget()
                 }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Cycle unload rule"))) ] ]
         ]
         + SVerticalBox::Slot().AutoHeight()
-        [ SNew(SHorizontalBox)
-            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+        [ SNew(SWrapBox).UseAllottedSize(true)
+            + SWrapBox::Slot().Padding(2.0f)
             [ SNew(SButton).IsEnabled_Lambda([this]()
                 {
                     const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr;
@@ -7727,7 +8056,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeAircraftOrdersWidget()
                     }
                     return FReply::Handled();
                 }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Set order refit to selected cargo"))) ] ]
-            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+            + SWrapBox::Slot().Padding(2.0f)
             [ SNew(SButton).IsEnabled_Lambda([this]()
                 {
                     const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr;
@@ -7741,7 +8070,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeAircraftOrdersWidget()
                         WA->RequestNativeSetVehicleOrderRefit(static_cast<uint32>(PC->OpenAircraftId), PC->SelectedNativeOrderIndex, 0xFD);
                     return FReply::Handled();
                 }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Auto refit at station"))) ] ]
-            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+            + SWrapBox::Slot().Padding(2.0f)
             [ SNew(SButton).IsEnabled_Lambda([this]()
                 {
                     const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr;
@@ -7757,12 +8086,12 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeAircraftOrdersWidget()
                 }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Clear order refit"))) ] ]
         ]
         + SVerticalBox::Slot().AutoHeight()
-        [ SNew(SHorizontalBox)
-            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+        [ SNew(SWrapBox).UseAllottedSize(true)
+            + SWrapBox::Slot().Padding(2.0f)
             [ SNew(SButton).IsEnabled_Lambda([this]() { return NativeAircraftOrderPage > 0; })
                 .OnClicked_Lambda([this]() -> FReply { NativeAircraftOrderPage = FMath::Max(0, NativeAircraftOrderPage - 1); return FReply::Handled(); })
                 [ SNew(STextBlock).Text(FText::FromString(TEXT("Previous orders"))) ] ]
-            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+            + SWrapBox::Slot().Padding(2.0f)
             [ SNew(SButton).IsEnabled_Lambda([this]()
                 {
                     const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr;
@@ -7772,7 +8101,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeAircraftOrdersWidget()
                 })
                 .OnClicked_Lambda([this]() -> FReply { ++NativeAircraftOrderPage; return FReply::Handled(); })
                 [ SNew(STextBlock).Text(FText::FromString(TEXT("Next orders"))) ] ]
-            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+            + SWrapBox::Slot().Padding(2.0f)
             [ SNew(SButton).IsEnabled_Lambda([this]()
                 {
                     const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr;
@@ -7790,7 +8119,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeAircraftOrdersWidget()
                     }
                     return FReply::Handled();
                 }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Move earlier"))) ] ]
-            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+            + SWrapBox::Slot().Padding(2.0f)
             [ SNew(SButton).IsEnabled_Lambda([this]()
                 {
                     const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr;
@@ -7808,7 +8137,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeAircraftOrdersWidget()
                     }
                     return FReply::Handled();
                 }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Move later"))) ] ]
-            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+            + SWrapBox::Slot().Padding(2.0f)
             [ SNew(SButton).IsEnabled_Lambda([this]()
                 {
                     const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr;
@@ -7825,7 +8154,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeAircraftOrdersWidget()
                     }
                     return FReply::Handled();
                 }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Delete selected"))) ] ]
-            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+            + SWrapBox::Slot().Padding(2.0f)
             [ SNew(SButton).IsEnabled_Lambda([this]()
                 {
                     const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr;
@@ -8572,12 +8901,25 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeShipOrdersWidget()
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
         [ BuildNativeBulkTimetableControls(2) ]
         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
-        [ SNew(SHorizontalBox)
-            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+        [ BuildNativeOrderModifierControls(2) ]
+        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+        [ SNew(SWrapBox).UseAllottedSize(true)
+            + SWrapBox::Slot().Padding(2.0f)
             [ SNew(SButton).IsEnabled_Lambda([this]() { return OwnerController.IsValid() && OwnerController->SelectedNativeOrderIndex > 0; })
                 .OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->SelectedNativeOrderIndex = FMath::Max(0, PC->SelectedNativeOrderIndex - 1); return FReply::Handled(); })
                 [ SNew(STextBlock).Text(FText::FromString(TEXT("Previous order"))) ] ]
-            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+            + SWrapBox::Slot().Padding(2.0f).VAlign(VAlign_Center)
+            [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(FString::Printf(TEXT("Selected order: %d"), PC ? PC->SelectedNativeOrderIndex + 1 : 1)); }) ]
+            + SWrapBox::Slot().Padding(2.0f)
+            [ SNew(SButton).IsEnabled_Lambda([this]() {
+                    const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                    if (!PC || !WA || PC->OpenShipId < 0) return false;
+                    const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate([PC](const auto& X) { return X.id == static_cast<uint32>(PC->OpenShipId); });
+                    return D && PC->SelectedNativeOrderIndex + 1 < D->manual_order_count;
+                })
+                .OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) ++PC->SelectedNativeOrderIndex; return FReply::Handled(); })
+                [ SNew(STextBlock).Text(FText::FromString(TEXT("Next order"))) ] ]
+            + SWrapBox::Slot().Padding(2.0f)
             [ SNew(SButton).IsEnabled_Lambda([this]() {
                     const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr;
                     if (!PC || !WA || PC->OpenShipId < 0 || PC->SelectedNativeOrderIndex <= 0) return false;
@@ -8591,7 +8933,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeShipOrdersWidget()
                     }
                     return FReply::Handled();
                 }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Move earlier"))) ] ]
-            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+            + SWrapBox::Slot().Padding(2.0f)
             [ SNew(SButton).IsEnabled_Lambda([this]() {
                     const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr;
                     if (!PC || !WA || PC->OpenShipId < 0) return false;
@@ -8605,7 +8947,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeShipOrdersWidget()
                     }
                     return FReply::Handled();
                 }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Move later"))) ] ]
-            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+            + SWrapBox::Slot().Padding(2.0f)
             [ SNew(SButton).IsEnabled_Lambda([this]() {
                     const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr;
                     if (!PC || !WA || PC->OpenShipId < 0) return false;
@@ -9686,9 +10028,11 @@ EVisibility STtdHudWidget::GetNativeTrainListVisibility() const
 {
     const ATtdPlayerController* PC = OwnerController.Get();
     const ATtdGameWorldActor* WA = PC ? PC->GetWorldActor() : nullptr;
-    return PC && WA && WA->IsNativeOpenTTDViewActive() &&
+    const bool bWantFleet = PC && WA && WA->IsNativeOpenTTDViewActive() &&
         TtdNativeHudVisibility::HasCompanyPresentation(WA->GetNativeOpenTTDSnapshot().NativeGameMode,
-            WA->GetNativeOpenTTDSnapshot().bCompanyValid) && PC->bShowTrainListWindow
+            WA->GetNativeOpenTTDSnapshot().bCompanyValid) && PC->bShowTrainListWindow;
+    const auto Focus = static_cast<ttd3d::presentation::NativeDepotDockFocus>(NativeDepotDockFocusState);
+    return bWantFleet && ttd3d::presentation::ShouldShowRightDockFleet(GetActiveNativeDepotVehicleType() >= 0, true, Focus)
         ? EVisibility::Visible : EVisibility::Collapsed;
 }
 
@@ -9696,9 +10040,11 @@ EVisibility STtdHudWidget::GetNativeShipListVisibility() const
 {
     const ATtdPlayerController* PC = OwnerController.Get();
     const ATtdGameWorldActor* WA = PC ? PC->GetWorldActor() : nullptr;
-    return PC && WA && WA->IsNativeOpenTTDViewActive() &&
+    const bool bWantFleet = PC && WA && WA->IsNativeOpenTTDViewActive() &&
         TtdNativeHudVisibility::HasCompanyPresentation(WA->GetNativeOpenTTDSnapshot().NativeGameMode,
-            WA->GetNativeOpenTTDSnapshot().bCompanyValid) && bShowNativeShipListWindow
+            WA->GetNativeOpenTTDSnapshot().bCompanyValid) && bShowNativeShipListWindow;
+    const auto Focus = static_cast<ttd3d::presentation::NativeDepotDockFocus>(NativeDepotDockFocusState);
+    return bWantFleet && ttd3d::presentation::ShouldShowRightDockFleet(GetActiveNativeDepotVehicleType() >= 0, true, Focus)
         ? EVisibility::Visible : EVisibility::Collapsed;
 }
 
@@ -9706,9 +10052,11 @@ EVisibility STtdHudWidget::GetNativeRoadVehListVisibility() const
 {
     const ATtdPlayerController* PC = OwnerController.Get();
     const ATtdGameWorldActor* WA = PC ? PC->GetWorldActor() : nullptr;
-    return PC && WA && WA->IsNativeOpenTTDViewActive() &&
+    const bool bWantFleet = PC && WA && WA->IsNativeOpenTTDViewActive() &&
         TtdNativeHudVisibility::HasCompanyPresentation(WA->GetNativeOpenTTDSnapshot().NativeGameMode,
-            WA->GetNativeOpenTTDSnapshot().bCompanyValid) && PC->bShowRoadVehListWindow
+            WA->GetNativeOpenTTDSnapshot().bCompanyValid) && PC->bShowRoadVehListWindow;
+    const auto Focus = static_cast<ttd3d::presentation::NativeDepotDockFocus>(NativeDepotDockFocusState);
+    return bWantFleet && ttd3d::presentation::ShouldShowRightDockFleet(GetActiveNativeDepotVehicleType() >= 0, true, Focus)
         ? EVisibility::Visible : EVisibility::Collapsed;
 }
 
@@ -10328,6 +10676,46 @@ void STtdHudWidget::Tick(const FGeometry& AllottedGeometry, double InCurrentTime
     }
     if (ATtdPlayerController* PC = OwnerController.Get())
     {
+        // Keep depot focus responsive when clicking a depot/hangar in the 3D world.
+        const bool bDepotChanged = PC->bHasSelectedNativeDepot && (
+            !bLastObservedSelectedDepot ||
+            PC->SelectedNativeDepotTile.x != LastObservedDepotTileX ||
+            PC->SelectedNativeDepotTile.y != LastObservedDepotTileY);
+        if (bDepotChanged)
+        {
+            NativeDepotVehiclePage = 0;
+            NativeDepotDockFocusState = static_cast<uint8>(ttd3d::presentation::NativeDepotDockFocus::Depot);
+        }
+        bLastObservedSelectedDepot = PC->bHasSelectedNativeDepot;
+        LastObservedDepotTileX = PC->SelectedNativeDepotTile.x;
+        LastObservedDepotTileY = PC->SelectedNativeDepotTile.y;
+
+        // Bring newly selected Train / Road / Ship vehicle panels to the foreground in the right dock,
+        // and work around OpenNativeVehicleDetails opening bShowTrainListWindow for ships (type 2).
+        if (PC->OpenShipId >= 0 && PC->OpenShipId != LastObservedOpenShipId)
+        {
+            if (PC->bShowTrainListWindow && PC->OpenTrainId < 0)
+            {
+                PC->bShowTrainListWindow = false;
+                bShowNativeShipListWindow = true;
+            }
+            if (bShowNativeShipListWindow)
+            {
+                NativeDepotDockFocusState = static_cast<uint8>(ttd3d::presentation::NativeDepotDockFocus::Fleet);
+            }
+        }
+        else if (PC->OpenTrainId >= 0 && PC->OpenTrainId != LastObservedOpenTrainId && PC->bShowTrainListWindow)
+        {
+            NativeDepotDockFocusState = static_cast<uint8>(ttd3d::presentation::NativeDepotDockFocus::Fleet);
+        }
+        else if (PC->OpenRoadVehId >= 0 && PC->OpenRoadVehId != LastObservedOpenRoadVehId && PC->bShowRoadVehListWindow)
+        {
+            NativeDepotDockFocusState = static_cast<uint8>(ttd3d::presentation::NativeDepotDockFocus::Fleet);
+        }
+        LastObservedOpenTrainId = PC->OpenTrainId;
+        LastObservedOpenRoadVehId = PC->OpenRoadVehId;
+        LastObservedOpenShipId = PC->OpenShipId;
+
         if (ATtdGameWorldActor* WA = PC->GetWorldActor())
         {
             if (WA->HasActiveNativeErrorPresentation())
@@ -10976,8 +11364,17 @@ EVisibility STtdHudWidget::GetStationWindowVisibility() const
 EVisibility STtdHudWidget::GetNativeStationWindowVisibility() const
 {
     const ATtdPlayerController* PC = OwnerController.Get();
-    return (PC && PC->IsNativeOpenTTDViewportMode() && PC->OpenStationId >= 0)
-        ? EVisibility::Visible : EVisibility::Collapsed;
+    if (!PC || !PC->IsNativeOpenTTDViewportMode() || PC->OpenStationId < 0)
+        return EVisibility::Collapsed;
+    // Defer the overlapping right-side station card while an airport hangar depot panel is focused.
+    if (PC->bHasSelectedNativeDepot && PC->SelectedNativeDepotVehicleType == 3 &&
+        GetActiveNativeDepotVehicleType() == 3)
+    {
+        const auto Focus = static_cast<ttd3d::presentation::NativeDepotDockFocus>(NativeDepotDockFocusState);
+        if (ttd3d::presentation::ShouldShowRightDockDepot(true, HasOpenRightDockFleetPanel(), Focus))
+            return EVisibility::Collapsed;
+    }
+    return EVisibility::Visible;
 }
 
 FText STtdHudWidget::GetStatusBarText() const

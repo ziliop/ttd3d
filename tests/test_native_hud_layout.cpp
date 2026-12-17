@@ -11,7 +11,9 @@ TEST_CASE("NativeHudLayout guarantees zero overlap and zero clipping across wind
         bool expect_compact;
     } viewports[] = {
         {800.0f, 600.0f, true},
+        {1024.0f, 600.0f, true},
         {1024.0f, 768.0f, true},
+        {1152.0f, 648.0f, true},
         {1280.0f, 720.0f, true},
         {1920.0f, 1080.0f, false},
         {2560.0f, 1440.0f, false},
@@ -43,7 +45,43 @@ TEST_CASE("NativeHudLayout guarantees zero overlap and zero clipping across wind
         REQUIRE(m.palette_scroll_max_height >= 140.0f);
         REQUIRE(m.depot_vehicles_max_height >= 72.0f);
         REQUIRE(m.depot_engines_max_height >= 120.0f);
+        REQUIRE(m.fleet_list_max_height >= 96.0f);
+        REQUIRE(m.fleet_list_max_height <= 220.0f);
+        REQUIRE(m.fleet_list_max_height < m.right_dock_max_height * 0.5f);
+
+        // Top bar fits inside viewport width and Aircraft overlay never overlaps Right Dock or Bottom Status.
+        const auto top = m.top_bar_rect();
+        const auto air = m.aircraft_panel_rect();
+        REQUIRE(top.right() <= vp.w + 0.5f);
+        REQUIRE(air.left >= 0.0f);
+        REQUIRE(air.right() + 15.5f <= right.left);
+        REQUIRE_FALSE(RectsOverlap(air, right));
+        REQUIRE_FALSE(RectsOverlap(air, bottom));
     }
+}
+
+TEST_CASE("NativeDepotDockFocus prevents depot and fleet panels from stacking in the right dock", "[hud][depot][focus]") {
+    // Neither open -> neither shown.
+    REQUIRE_FALSE(ShouldShowRightDockDepot(false, false, NativeDepotDockFocus::Auto));
+    REQUIRE_FALSE(ShouldShowRightDockFleet(false, false, NativeDepotDockFocus::Auto));
+
+    // Only depot open -> depot shown regardless of stale Fleet preference.
+    REQUIRE(ShouldShowRightDockDepot(true, false, NativeDepotDockFocus::Fleet));
+    REQUIRE_FALSE(ShouldShowRightDockFleet(true, false, NativeDepotDockFocus::Fleet));
+
+    // Only fleet open -> fleet shown regardless of stale Depot preference.
+    REQUIRE_FALSE(ShouldShowRightDockDepot(false, true, NativeDepotDockFocus::Depot));
+    REQUIRE(ShouldShowRightDockFleet(false, true, NativeDepotDockFocus::Depot));
+
+    // Both open -> mutually exclusive based on preferred focus (never both simultaneously!).
+    REQUIRE(ShouldShowRightDockDepot(true, true, NativeDepotDockFocus::Auto));
+    REQUIRE_FALSE(ShouldShowRightDockFleet(true, true, NativeDepotDockFocus::Auto));
+
+    REQUIRE(ShouldShowRightDockDepot(true, true, NativeDepotDockFocus::Depot));
+    REQUIRE_FALSE(ShouldShowRightDockFleet(true, true, NativeDepotDockFocus::Depot));
+
+    REQUIRE_FALSE(ShouldShowRightDockDepot(true, true, NativeDepotDockFocus::Fleet));
+    REQUIRE(ShouldShowRightDockFleet(true, true, NativeDepotDockFocus::Fleet));
 }
 
 TEST_CASE("Depot tile matching recognizes all 4 native depot/hangar types accurately", "[hud][depot]") {
