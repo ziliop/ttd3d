@@ -2889,7 +2889,10 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
         }
     }
 
-    if (NativeOpenTTDClient->HasOutstandingRequest() || NativeRequestIntervalSeconds < 0.10f) return;
+    const bool bFastFleetMotion = bNativeOpenTTDViewActive && !IsNativeMainMenu() &&
+        !NativeOpenTTDSnapshot.bPaused && bHasNativeFleetSnapshot && !NativeOpenTTDSnapshot.Vehicles.IsEmpty();
+    const float MinPollFloor = bFastFleetMotion ? 0.05f : 0.10f;
+    if (NativeOpenTTDClient->HasOutstandingRequest() || NativeRequestIntervalSeconds < MinPollFloor) return;
 
     int32 CameraTileX = 0;
     int32 CameraTileY = 0;
@@ -2921,10 +2924,14 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             const FIntPoint Key(X, Y);
             return NativeChunkCache.Contains(Key) && !NativeDirtyChunks.Contains(Key);
         });
-    const float PollInterval = NativeRegionPacing.IntervalSeconds(
-        bNativeOpenTTDViewActive && !IsNativeMainMenu(),
-        NativeOpenTTDSnapshot.MapOverview.Num() == Ttd3dBridge::MAP_OVERVIEW_CELLS,
-        bHasNativeFleetSnapshot, Next.refill);
+    const bool bFastFleetCycle = bFastFleetMotion && !Next.refill;
+    const bool bFastFleetCandidate = bFastFleetCycle && ((NativeFastFleetPollCounter % 10) != 9);
+    const float PollInterval = bFastFleetCycle
+        ? 0.06f
+        : NativeRegionPacing.IntervalSeconds(
+            bNativeOpenTTDViewActive && !IsNativeMainMenu(),
+            NativeOpenTTDSnapshot.MapOverview.Num() == Ttd3dBridge::MAP_OVERVIEW_CELLS,
+            bHasNativeFleetSnapshot, Next.refill);
     if (NativeRequestIntervalSeconds < PollInterval) return;
 
     if (PendingNativeFileListType >= 0)
@@ -3005,14 +3012,19 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
 
     NativeFocusChunkX = FocusX;
     NativeFocusChunkY = FocusY;
-    if (Next.fleet)
+    if (bFastFleetCandidate || Next.fleet)
     {
         if (NativeOpenTTDClient->RequestFleetSnapshot())
         {
-            NativeRegionPacing.FleetSubmitted();
+            if (bFastFleetCandidate) ++NativeFastFleetPollCounter;
+            else NativeRegionPacing.FleetSubmitted();
             NativeRequestIntervalSeconds = 0.0f;
         }
         return;
+    }
+    if (bFastFleetCycle)
+    {
+        ++NativeFastFleetPollCounter;
     }
 
     const int32 OriginX = Next.x * Side;
@@ -7299,11 +7311,11 @@ void ATtdGameWorldActor::SyncNativeOpenTTDVehicles()
         : 1.0f;
     if (NativeVehiclePresentations.IsEmpty())
     {
-        NativeVehicleInterpolationDuration = 0.25f;
+        NativeVehicleInterpolationDuration = 0.08f;
     }
     else
     {
-        const float MeasuredCadence = FMath::Clamp(NativeVehicleInterpolationElapsed, 0.04f, 1.25f);
+        const float MeasuredCadence = FMath::Clamp(NativeVehicleInterpolationElapsed * 1.15f, 0.05f, 1.25f);
         NativeVehicleInterpolationDuration = FMath::Lerp(NativeVehicleInterpolationDuration, MeasuredCadence, 0.35f);
     }
     NativeVehicleInterpolationElapsed = 0.0f;

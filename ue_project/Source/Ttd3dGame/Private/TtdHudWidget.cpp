@@ -8738,6 +8738,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildStationWindow(bool bNative)
                                 PC->SelectedNativeDepotTile = { static_cast<int32>(Tile->x), static_cast<int32>(Tile->y), 0 };
                                 PC->SelectedNativeDepotVehicleType = 3;
                                 PC->bHasSelectedNativeDepot = true;
+                                PC->OpenStationId = -1;
                             }
                         }
                         return FReply::Handled();
