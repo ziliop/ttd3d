@@ -3312,7 +3312,7 @@ void ATtdPlayerController::HandleLeftPressed()
         }
         if (ToolMode == ETtdToolMode::BuildHQ)
         {
-            WorldActor->NativeHqYawDegrees = ttd3d::presentation::NativeDiagDirectionToUnrealYawDegrees(GetNativeDepotDirection());
+            WorldActor->SetNativeHqYawDegrees(ttd3d::presentation::NativeDiagDirectionToUnrealYawDegrees(GetNativeDepotDirection()));
             WorldActor->BuildHqAtTile(HoveredTile);
             SetToolMode(ETtdToolMode::Inspect);
             return;

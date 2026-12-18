@@ -550,6 +550,7 @@ public:
     bool BuildStationAtTile(ttd3d::sim::TileCoord Tile);
     bool BuildDepotAtTile(ttd3d::sim::TileCoord Tile, ttd3d::sim::Direction Facing = ttd3d::sim::Direction::E);
     bool BuildHqAtTile(ttd3d::sim::TileCoord Tile);
+    void SetNativeHqYawDegrees(float YawDegrees) { NativeHqYawDegrees = YawDegrees; }
     bool BuildRoadLine(ttd3d::sim::TileCoord TileA, ttd3d::sim::TileCoord TileB, bool bRemoveMode = false);
     bool BuildRoadDepotAtTile(ttd3d::sim::TileCoord Tile, ttd3d::sim::Direction Facing = ttd3d::sim::Direction::E);
     bool BuildBusStopAtTile(ttd3d::sim::TileCoord Tile);
