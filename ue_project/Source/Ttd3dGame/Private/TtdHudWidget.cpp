@@ -1495,22 +1495,28 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeNewsPanel()
             return WA && WA->IsNativeOpenTTDViewActive() && PC->bShowNativeNewsWindow ? EVisibility::Visible : EVisibility::Collapsed;
         })
         .BorderImage(FCoreStyle::Get().GetBrush("GenericWhiteBox"))
-        .BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.97f))
-        .Padding(10.0f)
+        .BorderBackgroundColor(FLinearColor(0.22f, 0.36f, 0.52f, 0.92f))
+        .Padding(1.0f)
         [
-            SNew(SBox).WidthOverride(460.0f).HeightOverride(420.0f)
+            SNew(SBorder)
+            .BorderImage(FCoreStyle::Get().GetBrush("GenericWhiteBox"))
+            .BorderBackgroundColor(FLinearColor(0.05f, 0.08f, 0.12f, 0.96f))
+            .Padding(10.0f)
             [
-                SNew(SVerticalBox)
-                + SVerticalBox::Slot().AutoHeight().Padding(2.0f, 0.0f, 0.0f, 6.0f)
+                SNew(SBox).WidthOverride(460.0f).HeightOverride(420.0f)
                 [
-                    SNew(SHorizontalBox)
-                    + SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
-                    [ SNew(STextBlock).Text(FText::FromString(TEXT("OpenTTD News History"))).Font(FCoreStyle::GetDefaultFontStyle("Bold", 12)) ]
-                    + SHorizontalBox::Slot().AutoWidth()
-                    [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowNativeNewsWindow = false; return FReply::Handled(); })[ SNew(STextBlock).Text(FText::FromString(TEXT("Close"))) ] ]
+                    SNew(SVerticalBox)
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)
+                    [ MakeTtdFramedHeader(ETtdHudIcon::News, TEXT("NEWS HISTORY"), FOnClicked::CreateLambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowNativeNewsWindow = false; return FReply::Handled(); })) ]
+                    + SVerticalBox::Slot().FillHeight(1.0f)
+                    [
+                        SNew(SBorder)
+                        .BorderImage(FCoreStyle::Get().GetBrush("GenericWhiteBox"))
+                        .BorderBackgroundColor(FLinearColor(0.05f, 0.07f, 0.10f, 0.92f))
+                        .Padding(FMargin(6.0f, 4.0f))
+                        [ SNew(SScrollBox) + SScrollBox::Slot()[ Rows ] ]
+                    ]
                 ]
-                + SVerticalBox::Slot().FillHeight(1.0f)
-                [ SNew(SScrollBox) + SScrollBox::Slot()[ Rows ] ]
             ]
         ];
 }
@@ -7655,12 +7661,12 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTransparencyToolbar()
                 [
                     SNew(SVerticalBox)
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)
+                    [ MakeTtdFramedHeader(ETtdHudIcon::Transparency, TEXT("TRANSPARENCY"), FOnClicked::CreateLambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowNativeTransparencyToolbar = false; return FReply::Handled(); })) ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)
                     [
                         SNew(SWrapBox)
                         .PreferredSize_Lambda(WrapWidth)
                         .InnerSlotPadding(FVector2D(6.0f, 4.0f))
-                        + SWrapBox::Slot().VAlign(VAlign_Center)
-                        [ SNew(STextBlock).Text(NSLOCTEXT("TtdTransparency", "Title", "Transparency")) ]
                         + SWrapBox::Slot()
                         [
                             SNew(SButton)
@@ -9237,13 +9243,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeEntityDirectoryWidget()
             [
                 SNew(SVerticalBox)
                 + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)
-                [
-                    SNew(SHorizontalBox)
-                    + SHorizontalBox::Slot().FillWidth(1.0f)
-                    [ SNew(STextBlock).Text(FText::FromString(TEXT("OpenTTD Town / Industry / Station Directory"))).Font(FCoreStyle::GetDefaultFontStyle("Bold", 16)) ]
-                    + SHorizontalBox::Slot().AutoWidth()
-                    [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowNativeEntityDirectory = false; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Close"))) ] ]
-                ]
+                [ MakeTtdFramedHeader(ETtdHudIcon::Directory, TEXT("DIRECTORY — TOWNS, INDUSTRIES & STATIONS"), FOnClicked::CreateLambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowNativeEntityDirectory = false; return FReply::Handled(); })) ]
                 + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
                 [
                     SNew(SHorizontalBox)
@@ -9258,9 +9258,21 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeEntityDirectoryWidget()
                 + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
                 [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; if (!WA) return FText::FromString(TEXT("OpenTTD is unavailable")); if (!WA->IsNativeEntityDirectoryComplete()) return FText::FromString(TEXT("Loading map-wide OpenTTD directory...")); return FText::FromString(FString::Printf(TEXT("%d matching entities - click a row to navigate"), GetNativeEntityDirectoryFilteredCount())); }) ]
                 + SVerticalBox::Slot().FillHeight(1.0f)
-                [ SNew(SScrollBox) + SScrollBox::Slot()[ Rows ] ]
+                [
+                    SNew(SBorder)
+                    .BorderImage(FCoreStyle::Get().GetBrush("GenericWhiteBox"))
+                    .BorderBackgroundColor(FLinearColor(0.05f, 0.07f, 0.10f, 0.92f))
+                    .Padding(FMargin(6.0f, 4.0f))
+                    [ SNew(SScrollBox) + SScrollBox::Slot()[ Rows ] ]
+                ]
                 + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
-                [ SNew(STextBlock).Text(this, &STtdHudWidget::GetNativeEntityDirectoryDetailsText).AutoWrapText(true) ]
+                [
+                    SNew(SBorder)
+                    .BorderImage(FCoreStyle::Get().GetBrush("GenericWhiteBox"))
+                    .BorderBackgroundColor(FLinearColor(0.05f, 0.07f, 0.10f, 0.92f))
+                    .Padding(FMargin(8.0f, 4.0f))
+                    [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Mono", 8.5f)).ColorAndOpacity(FLinearColor(0.88f, 0.93f, 0.98f)).Text(this, &STtdHudWidget::GetNativeEntityDirectoryDetailsText).AutoWrapText(true) ]
+                ]
                 + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
                 [
                     SNew(SHorizontalBox)
@@ -10567,6 +10579,8 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTownDetailWindow()
             SNew(SBox).WidthOverride(500.0f).MaxDesiredHeight(660.0f)
             [
                 SNew(SVerticalBox)
+                + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 4.0f)
+                [ MakeTtdFramedHeader(ETtdHudIcon::Headquarters, TEXT("TOWN INSPECTOR"), FOnClicked::CreateLambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->CloseNativeTownDetail(); return FReply::Handled(); })) ]
                 + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)
                 [
                     SNew(SHorizontalBox)
@@ -10939,6 +10953,8 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeIndustryDetailWindow()
             SNew(SBox).WidthOverride(480.0f).MaxDesiredHeight(560.0f)
             [
                 SNew(SVerticalBox)
+                + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 4.0f)
+                [ MakeTtdFramedHeader(ETtdHudIcon::Directory, TEXT("INDUSTRY INSPECTOR"), FOnClicked::CreateLambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->OpenNativeIndustryId = -1; return FReply::Handled(); })) ]
                 + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)
                 [
                     SNew(SHorizontalBox)
