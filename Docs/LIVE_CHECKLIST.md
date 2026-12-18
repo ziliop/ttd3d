@@ -4,7 +4,21 @@
 > **Authoritative contract**: `Docs/AGY_END_TO_END.md` and `#134#issuecomment-7694319403`
 > **Rule**: Source review, automated tests, IPC/simulation tests, and packaged desktop player evidence are strictly separated. **None substitutes for another.** Any IPC-only pass without mouse+keyboard packaged UI proof is explicitly marked **BLOCKED / OPEN**.
 
-## Current integration checkpoint — 17 December 2026, evening
+## Packaged HUD review — 18 December 2026
+
+The installed package `9eb3e5e` passed hash verification. A private world was created through the game menus and inspected at 1280×720 and 1024×600 using Agent Desktop. The pause button changed the visible state to paused, fleet switching showed one fleet panel, and F5 saved `D:\Temp\ttd3d-9eb-hud-review\save\ttd3d_quick.sav`. Confirmed desktop exit terminated both the game and its native helper.
+
+Acceptance remains open for these observed defects. Screenshots are in `D:\Temp\ttd3d-9eb-hud-review`.
+
+- `09-train-orders.png` and `14-road-orders-compact.png` show truncated tab captions and enabled selection-dependent actions in an empty fleet.
+- `10-train-cargo.png` shows a timetable action clipped at the right edge. Panel width changes between tabs.
+- The combined HUD builder is correcting these cases while preserving standalone wagon actions, depot focus, pagination, native order modes and all three fleet tabs. A new packaged review is required after integration.
+
+Independent native tests also verified one exported record per plane and helicopter, and matching depot IDs and axis bits on both ship-depot halves. Those tests establish exported state. Visible aircraft motion, ship-depot joins and the complete purchase/order/service journeys still require scene and player verification.
+
+Package `9eb3e5e` predates the newer dock-preview and road-stop integration and the separate depot improvements in `30193f1`. Consolidation is underway in `codex/consolidated-hud` from `3593b54`. The active development branch also contains the reviewed regression-evidence checker and the large-map dock fixture. The latter passed direct and snapped quotes above coordinate 2047 on a verified 4096×64 map.
+
+## Earlier integration checkpoint — 17 December 2026, evening
 
 Integration source is `96ffe7b` on `codex/vehicle-visual-qualification`. The retained installed baseline is `89555a0867adcabab046b0b52693d3e5a0bdf55d`, protocol 170, with helper SHA256 `92FCE7AB43E555D8C89FFA87C16BCA20A83050FEB3AF749DD24776AC7F4F0B27`. Isolated native tests temporarily replace the helper and verify restoration before releasing the runtime.
 
