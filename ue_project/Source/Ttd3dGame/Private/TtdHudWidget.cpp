@@ -4269,7 +4269,7 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
                                     .Padding(FMargin(8.0f, 6.0f))
                                     [
                                         SNew(STextBlock)
-                                        .Font(FCoreStyle::GetDefaultFontStyle("Mono", 9))
+                                        .Font(FCoreStyle::GetDefaultFontStyle("Mono", 8.5f))
                                         .ColorAndOpacity(FLinearColor(0.88f, 0.93f, 0.98f))
                                         .Text(this, &STtdHudWidget::GetNativeFinancesText)
                                     ]
@@ -5690,7 +5690,26 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeQuickAccessBar()
                     ETtdHudIcon::Finances,
                     TEXT("Company Finances, Loans & Headquarters (F8)"),
                     TAttribute<FSlateColor>::Create([this]() { const auto* PC = OwnerController.Get(); return GetToggleColor(PC && PC->bShowFinancesWindow); }),
-                    FOnClicked::CreateLambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->SetFinancesWindowVisible(!PC->bShowFinancesWindow); return FReply::Handled(); }),
+                    FOnClicked::CreateLambda([this]() -> FReply
+                    {
+                        if (auto* PC = OwnerController.Get())
+                        {
+                            const bool bNext = !PC->bShowFinancesWindow;
+                            PC->SetFinancesWindowVisible(bNext);
+                            if (bNext)
+                            {
+                                PC->bShowTrainListWindow = false;
+                                PC->bShowRoadVehListWindow = false;
+                                bShowNativeShipListWindow = false;
+                                PC->bShowAircraftListWindow = false;
+                                PC->bShowNativeGroupWindow = false;
+                                PC->bShowNativeNewsWindow = false;
+                                PC->bShowNativeEntityDirectory = false;
+                                PC->bShowNativeTransparencyToolbar = false;
+                            }
+                        }
+                        return FReply::Handled();
+                    }),
                     TAttribute<EVisibility>::Create(TAttribute<EVisibility>::FGetter::CreateSP(this, &STtdHudWidget::GetNativeCompanyHudVisibility)))
             ]
             + SHorizontalBox::Slot().AutoWidth().Padding(1.5f)
@@ -5703,10 +5722,21 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeQuickAccessBar()
                     {
                         if (auto* PC = OwnerController.Get())
                         {
-                            PC->SetNativeMapWindowVisible(!PC->bShowNativeMapWindow);
-                            if (PC->bShowNativeMapWindow)
+                            const bool bNext = !PC->bShowNativeMapWindow;
+                            PC->SetNativeMapWindowVisible(bNext);
+                            if (bNext)
+                            {
+                                PC->bShowTrainListWindow = false;
+                                PC->bShowRoadVehListWindow = false;
+                                bShowNativeShipListWindow = false;
+                                PC->bShowAircraftListWindow = false;
+                                PC->bShowNativeGroupWindow = false;
+                                PC->bShowNativeNewsWindow = false;
+                                PC->bShowNativeEntityDirectory = false;
+                                PC->bShowNativeTransparencyToolbar = false;
                                 if (auto* WA = PC->GetWorldActor(); WA && WA->GetNativeOpenTTDSnapshot().MapOverview.IsEmpty())
                                     WA->RequestNativeMapOverview();
+                            }
                         }
                         return FReply::Handled();
                     }))
@@ -5721,9 +5751,16 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeQuickAccessBar()
                     {
                         if (auto* PC = OwnerController.Get())
                         {
-                            PC->bShowNativeEntityDirectory = !PC->bShowNativeEntityDirectory;
-                            if (PC->bShowNativeEntityDirectory)
+                            const bool bNext = !PC->bShowNativeEntityDirectory;
+                            PC->bShowNativeEntityDirectory = bNext;
+                            if (bNext)
+                            {
+                                PC->SetFinancesWindowVisible(false);
+                                PC->SetNativeMapWindowVisible(false);
+                                PC->bShowNativeNewsWindow = false;
+                                PC->bShowNativeTransparencyToolbar = false;
                                 if (auto* WA = PC->GetWorldActor(); WA && !WA->IsNativeEntityDirectoryComplete()) WA->RequestNativeEntityDirectory();
+                            }
                         }
                         return FReply::Handled();
                     }))
@@ -5734,7 +5771,22 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeQuickAccessBar()
                     ETtdHudIcon::News,
                     TEXT("Company News & Alerts (N)"),
                     TAttribute<FSlateColor>::Create([this]() { const auto* PC = OwnerController.Get(); return GetToggleColor(PC && PC->bShowNativeNewsWindow); }),
-                    FOnClicked::CreateLambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowNativeNewsWindow = !PC->bShowNativeNewsWindow; return FReply::Handled(); }))
+                    FOnClicked::CreateLambda([this]() -> FReply
+                    {
+                        if (auto* PC = OwnerController.Get())
+                        {
+                            const bool bNext = !PC->bShowNativeNewsWindow;
+                            PC->bShowNativeNewsWindow = bNext;
+                            if (bNext)
+                            {
+                                PC->SetFinancesWindowVisible(false);
+                                PC->SetNativeMapWindowVisible(false);
+                                PC->bShowNativeEntityDirectory = false;
+                                PC->bShowNativeTransparencyToolbar = false;
+                            }
+                        }
+                        return FReply::Handled();
+                    }))
             ]
             + SHorizontalBox::Slot().AutoWidth().Padding(1.5f)
             [
@@ -5742,7 +5794,22 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeQuickAccessBar()
                     ETtdHudIcon::Transparency,
                     TEXT("Transparency Toolbar (Ctrl+X)"),
                     TAttribute<FSlateColor>::Create([this]() { const auto* PC = OwnerController.Get(); return GetToggleColor(PC && PC->bShowNativeTransparencyToolbar); }),
-                    FOnClicked::CreateLambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowNativeTransparencyToolbar = !PC->bShowNativeTransparencyToolbar; return FReply::Handled(); }))
+                    FOnClicked::CreateLambda([this]() -> FReply
+                    {
+                        if (auto* PC = OwnerController.Get())
+                        {
+                            const bool bNext = !PC->bShowNativeTransparencyToolbar;
+                            PC->bShowNativeTransparencyToolbar = bNext;
+                            if (bNext)
+                            {
+                                PC->SetFinancesWindowVisible(false);
+                                PC->SetNativeMapWindowVisible(false);
+                                PC->bShowNativeEntityDirectory = false;
+                                PC->bShowNativeNewsWindow = false;
+                            }
+                        }
+                        return FReply::Handled();
+                    }))
             ]
             + SHorizontalBox::Slot().AutoWidth().Padding(1.5f)
             [
@@ -6951,18 +7018,6 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeConstructionPalette()
         ];
     }
 
-    auto MakeTab = [this](const TCHAR* Label, int32 Index, bool bPreferTram = false)
-    {
-        return SNew(SButton)
-            .ButtonColorAndOpacity_Lambda([this, Index]() { return GetToggleColor(NativeConstructionCategory == Index); })
-            .OnClicked_Lambda([this, Index, bPreferTram]() -> FReply
-            {
-                OpenNativeConstructionCategory(Index, bPreferTram);
-                return FReply::Handled();
-            })
-            [ SNew(STextBlock).Text(FText::FromString(Label)) ];
-    };
-
     return SNew(SBox)
         .MaxDesiredWidth_Lambda([this]() { return ttd3d::presentation::ComputeNativeHudLayout(CachedViewportSize.X, CachedViewportSize.Y).left_panel_max_width; })
         .MaxDesiredHeight_Lambda([this]() { return ttd3d::presentation::ComputeNativeHudLayout(CachedViewportSize.X, CachedViewportSize.Y).left_panel_max_height; })
@@ -7000,17 +7055,6 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeConstructionPalette()
                     ]
                     + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(2.0f, 0.0f)
                     [ SNew(SButton).ButtonColorAndOpacity(FLinearColor(0.45f, 0.18f, 0.20f, 1.0f)).ToolTipText(FText::FromString(TEXT("Close construction palette"))).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowNativeConstructionWindow = false; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("×"))) ] ]
-                ]
-                + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f, 0.0f, 2.0f)
-                [
-                    SNew(SWrapBox)
-                    .UseAllottedSize(true)
-                    + SWrapBox::Slot().Padding(1.0f) [ MakeTab(TEXT("Rail"), 0) ]
-                    + SWrapBox::Slot().Padding(1.0f) [ MakeTab(TEXT("Road"), 1, false) ]
-                    + SWrapBox::Slot().Padding(1.0f) [ MakeTab(TEXT("Tram"), 2, true) ]
-                    + SWrapBox::Slot().Padding(1.0f) [ MakeTab(TEXT("Ship"), 3) ]
-                    + SWrapBox::Slot().Padding(1.0f) [ MakeTab(TEXT("Air"), 4) ]
-                    + SWrapBox::Slot().Padding(1.0f) [ MakeTab(TEXT("Terrain"), 5) ]
                 ]
                 + SVerticalBox::Slot().AutoHeight().Padding(1.0f, 3.0f)
                 [
@@ -9673,8 +9717,10 @@ TSharedRef<SWidget> STtdHudWidget::BuildStationWindow(bool bNative)
             + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 4.0f)
             [
                 SNew(SHorizontalBox)
+                + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 6.0f, 0.0f)
+                [ SNew(STtdIconGlyph).Icon(ETtdHudIcon::Station).Size(18.0f) ]
                 + SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
-                [ SNew(STextBlock).ColorAndOpacity(FLinearColor(0.82f, 0.91f, 1.0f)).Text(FText::FromString(TEXT("STATION"))) ]
+                [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold", 11)).ColorAndOpacity(FLinearColor(0.84f, 0.92f, 1.0f)).Text(FText::FromString(TEXT("STATION"))) ]
                 + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
                 [
                     SNew(SButton)
@@ -9689,9 +9735,17 @@ TSharedRef<SWidget> STtdHudWidget::BuildStationWindow(bool bNative)
             ]
             + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
             [
-                SNew(STextBlock)
-                .Text(this, &STtdHudWidget::GetStationWindowText)
-                .WrapTextAt(460.0f)
+                SNew(SBorder)
+                .BorderImage(WhiteBrush)
+                .BorderBackgroundColor(FLinearColor(0.03f, 0.05f, 0.08f, 0.94f))
+                .Padding(FMargin(8.0f, 6.0f))
+                [
+                    SNew(STextBlock)
+                    .Font(FCoreStyle::GetDefaultFontStyle("Mono", 9))
+                    .ColorAndOpacity(FLinearColor(0.88f, 0.93f, 0.98f))
+                    .Text(this, &STtdHudWidget::GetStationWindowText)
+                    .WrapTextAt(440.0f)
+                ]
             ]
             + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
             [
@@ -10936,9 +10990,9 @@ FText STtdHudWidget::GetNativeFinancesText() const
         *FormatBalance(Native.CompanyLoan),
         *FormatBalance(Native.CompanyMoney - Native.CompanyLoan));
     static const TCHAR* CategoryNames[Ttd3dBridge::FINANCE_CATEGORY_COUNT] = {
-        TEXT("Construction"), TEXT("New vehicles"), TEXT("Train running"), TEXT("Road vehicle running"),
-        TEXT("Aircraft running"), TEXT("Ship running"), TEXT("Property"), TEXT("Train revenue"),
-        TEXT("Road vehicle revenue"), TEXT("Aircraft revenue"), TEXT("Ship revenue"), TEXT("Loan interest"), TEXT("Other")
+        TEXT("Construction"), TEXT("New vehicles"), TEXT("Train running"), TEXT("Road running"),
+        TEXT("Air running"), TEXT("Ship running"), TEXT("Property"), TEXT("Train revenue"),
+        TEXT("Road revenue"), TEXT("Air revenue"), TEXT("Ship revenue"), TEXT("Loan interest"), TEXT("Other")
     };
     if (Native.FinanceYears.Num() > 0)
     {
@@ -10952,11 +11006,11 @@ FText STtdHudWidget::GetNativeFinancesText() const
             ColumnIndices.Add(Index);
         }
 
-        Ledger += TEXT("\n\nAnnual ledger (OpenTTD expense categories)");
-        Ledger += TEXT("\nYear                         ");
+        Ledger += TEXT("\n\nAnnual ledger");
+        Ledger += TEXT("\nYear              ");
         for (const int32 YearIndex : ColumnIndices)
         {
-            Ledger += FString::Printf(TEXT(" | %11d"), Native.FinanceYears[YearIndex].economy_year);
+            Ledger += FString::Printf(TEXT(" | %8d"), Native.FinanceYears[YearIndex].economy_year);
         }
 
         struct FFinanceSection
@@ -10987,27 +11041,27 @@ FText STtdHudWidget::GetNativeFinancesText() const
             {
                 const uint32 Category = Section.Categories[ItemIndex];
                 const FString Label = FString::Printf(TEXT("  %s"), CategoryNames[Category]);
-                Ledger += FString::Printf(TEXT("\n%-29s"), *Label);
+                Ledger += FString::Printf(TEXT("\n%-18s"), *Label);
                 for (int32 Col = 0; Col < ColumnIndices.Num(); ++Col)
                 {
                     const int64 RawAmount = Native.FinanceYears[ColumnIndices[Col]].category_amounts[Category];
                     SectionRawTotals[Col] += RawAmount;
                     ProfitRawTotals[Col] += RawAmount;
-                    Ledger += FString::Printf(TEXT(" | %11s"), *FormatExpenseAmount(RawAmount));
+                    Ledger += FString::Printf(TEXT(" | %8s"), *FormatExpenseAmount(RawAmount));
                 }
             }
 
-            Ledger += FString::Printf(TEXT("\n%-29s"), TEXT("  Total"));
+            Ledger += FString::Printf(TEXT("\n%-18s"), TEXT("  Total"));
             for (int32 Col = 0; Col < ColumnIndices.Num(); ++Col)
             {
-                Ledger += FString::Printf(TEXT(" | %11s"), *FormatExpenseAmount(SectionRawTotals[Col]));
+                Ledger += FString::Printf(TEXT(" | %8s"), *FormatExpenseAmount(SectionRawTotals[Col]));
             }
         }
 
-        Ledger += FString::Printf(TEXT("\n\n%-29s"), TEXT("Profit"));
+        Ledger += FString::Printf(TEXT("\n\n%-18s"), TEXT("Profit"));
         for (int32 Col = 0; Col < ColumnIndices.Num(); ++Col)
         {
-            Ledger += FString::Printf(TEXT(" | %11s"), *FormatExpenseAmount(ProfitRawTotals[Col]));
+            Ledger += FString::Printf(TEXT(" | %8s"), *FormatExpenseAmount(ProfitRawTotals[Col]));
         }
     }
     else
