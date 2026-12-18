@@ -7496,11 +7496,11 @@ void ATtdGameWorldActor::SyncNativeOpenTTDVehicles()
 void ATtdGameWorldActor::UpdateNativeVehiclePresentation(float DeltaTime)
 {
     if (!bNativeOpenTTDViewActive) return;
+    const bool bAlreadyAtEnd = NativeVehicleInterpolationElapsed >= NativeVehicleInterpolationDuration;
     NativeVehicleInterpolationElapsed += FMath::Max(DeltaTime, 0.0f);
-    if (NativeVehiclePresentations.IsEmpty() || NativeVehicleInterpolationDuration <= 0.0f) return;
+    if (NativeVehiclePresentations.IsEmpty() || NativeVehicleInterpolationDuration <= 0.0f || bAlreadyAtEnd) return;
 
     const float Alpha = FMath::Clamp(NativeVehicleInterpolationElapsed / NativeVehicleInterpolationDuration, 0.0f, 1.0f);
-    if (Alpha >= 1.0f) return;
     TSet<UInstancedStaticMeshComponent*> DirtyComponents;
     const float TileSize = TrainController.Config().tile_size_cm;
     for (const TPair<uint32, FNativeVehiclePresentation>& Pair : NativeVehiclePresentations)

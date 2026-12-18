@@ -2736,8 +2736,22 @@ void ProcessBuildRoadStopCommand(int32_t sequence) noexcept
 		const TileIndex tile = TileXY(static_cast<uint32_t>(x), static_cast<uint32_t>(y));
 		const RoadType road_type = static_cast<RoadType>(road_type_value);
 		DiagDirection entrance = static_cast<DiagDirection>(direction);
-		const bool is_drive_through = ((packed & (1u << 3)) != 0) || RoadTypeIsTram(road_type);
+		bool is_drive_through = ((packed & (1u << 3)) != 0) || RoadTypeIsTram(road_type);
 		const RoadTramType rtt = GetRoadTramType(road_type);
+		if (IsNormalRoadTile(tile)) {
+			const RoadBits existing = GetRoadBits(tile, rtt);
+			if (existing != RoadBits{}) {
+				/* Clicking an existing straight road auto-switches to an axis-aligned
+				 * drive-through stop even if the tool was in Bay mode. */
+				if ((existing & ROAD_Y) == RoadBits{}) {
+					is_drive_through = true;
+					entrance = DiagDirection::NE;
+				} else if ((existing & ROAD_X) == RoadBits{}) {
+					is_drive_through = true;
+					entrance = DiagDirection::SE;
+				}
+			}
+		}
 		auto has_adjacent_road = [&](DiagDirection dir) -> bool {
 			const TileIndex adj = TileAddByDiagDir(tile, dir);
 			return IsValidTile(adj) && IsNormalRoadTile(adj) && GetRoadBits(adj, rtt) != RoadBits{};

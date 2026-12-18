@@ -1744,10 +1744,10 @@ index 35fdb0533e4845689788a92a9373db5404a85c96..79c83b2b7f7f5d07fc21f3ba6449e477
  #endif /* TRAIN_CMD_H */
 diff --git a/src/ttd3d_bridge.cpp b/src/ttd3d_bridge.cpp
 new file mode 100644
-index 0000000000..1111111111
+index 000000000..111111111
 --- /dev/null
 +++ b/src/ttd3d_bridge.cpp
-@@ -0,0 +1,8885 @@
+@@ -0,0 +1,8899 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -4486,8 +4486,22 @@ index 0000000000..1111111111
 +		const TileIndex tile = TileXY(static_cast<uint32_t>(x), static_cast<uint32_t>(y));
 +		const RoadType road_type = static_cast<RoadType>(road_type_value);
 +		DiagDirection entrance = static_cast<DiagDirection>(direction);
-+		const bool is_drive_through = ((packed & (1u << 3)) != 0) || RoadTypeIsTram(road_type);
++		bool is_drive_through = ((packed & (1u << 3)) != 0) || RoadTypeIsTram(road_type);
 +		const RoadTramType rtt = GetRoadTramType(road_type);
++		if (IsNormalRoadTile(tile)) {
++			const RoadBits existing = GetRoadBits(tile, rtt);
++			if (existing != RoadBits{}) {
++				/* Clicking an existing straight road auto-switches to an axis-aligned
++				 * drive-through stop even if the tool was in Bay mode. */
++				if ((existing & ROAD_Y) == RoadBits{}) {
++					is_drive_through = true;
++					entrance = DiagDirection::NE;
++				} else if ((existing & ROAD_X) == RoadBits{}) {
++					is_drive_through = true;
++					entrance = DiagDirection::SE;
++				}
++			}
++		}
 +		auto has_adjacent_road = [&](DiagDirection dir) -> bool {
 +			const TileIndex adj = TileAddByDiagDir(tile, dir);
 +			return IsValidTile(adj) && IsNormalRoadTile(adj) && GetRoadBits(adj, rtt) != RoadBits{};

@@ -190,7 +190,7 @@ struct SmoothVehiclePose {
     SmoothVehiclePose pose{};
     pose.z = start_z + dz * t;
 
-    if (!use_curved_path || dist < 10.0f || dist > max_curve_distance_cm || abs_yaw_delta < 5.0f || abs_yaw_delta > 105.0f) {
+    if (!use_curved_path || dist < 10.0f || dist > max_curve_distance_cm || abs_yaw_delta < 5.0f || abs_yaw_delta > 125.0f) {
         pose.x = start_x + dx * t;
         pose.y = start_y + dy * t;
         pose.yaw_deg = start_yaw_deg + yaw_delta * t;
@@ -201,11 +201,28 @@ struct SmoothVehiclePose {
     constexpr float kRadToDeg = 180.0f / 3.14159265358979323846f;
     const float s_rad = start_yaw_deg * kDegToRad;
     const float e_rad = target_yaw_deg * kDegToRad;
-    const float tangent_len = dist * 0.55f;
-    const float m0x = std::cos(s_rad) * tangent_len;
-    const float m0y = std::sin(s_rad) * tangent_len;
-    const float m1x = std::cos(e_rad) * tangent_len;
-    const float m1y = std::sin(e_rad) * tangent_len;
+    const float sx = std::cos(s_rad);
+    const float sy = std::sin(s_rad);
+    const float ex = std::cos(e_rad);
+    const float ey = std::sin(e_rad);
+
+    // Guard against U-turns or reversed snapshots where tangents oppose the chord.
+    if (dx * (sx + ex) + dy * (sy + ey) <= 0.0f) {
+        pose.x = start_x + dx * t;
+        pose.y = start_y + dy * t;
+        pose.yaw_deg = start_yaw_deg + yaw_delta * t;
+        return pose;
+    }
+
+    // Exact circular-arc cubic Hermite tangent magnitude: dist / cos^2(theta / 4).
+    // For a 90-degree turn this yields (4 - 2*sqrt(2))*dist ~= 1.17157*dist,
+    // matching a quarter-circle arc to <0.03% radial error with zero corner-cutting.
+    const float cos_quarter = std::cos((abs_yaw_delta * 0.25f) * kDegToRad);
+    const float tangent_len = dist / (cos_quarter * cos_quarter);
+    const float m0x = sx * tangent_len;
+    const float m0y = sy * tangent_len;
+    const float m1x = ex * tangent_len;
+    const float m1y = ey * tangent_len;
 
     const float t2 = t * t;
     const float t3 = t2 * t;

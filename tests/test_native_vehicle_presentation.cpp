@@ -166,3 +166,63 @@ TEST_CASE("Non-ship native vehicles preserve the +45 cm vertical offset", "[pres
         }
     }
 }
+
+TEST_CASE("Road vehicle 90-degree cornering follows outer circular arc without chord cutting",
+          "[presentation_3d][native_vehicle_presentation]") {
+    using namespace ttd3d::presentation;
+
+    // Quarter-circle turn of radius R = 800 cm: (0, 0) heading 0 deg (+X) -> (800, 800) heading 90 deg (+Y).
+    // Arc center is at (0, 800). Exact midpoint on circular arc is (R * sqrt(2)/2, R * (1 - sqrt(2)/2))
+    // ~= (565.69, 234.31), whereas a straight chord cuts through (400, 400).
+    constexpr float R = 800.0f;
+    const auto mid = EvaluateSmoothNativeVehiclePose(
+        0.0f, 0.0f, 0.0f, 0.0f,
+        R, R, 0.0f, 90.0f,
+        0.5f, true);
+
+    // Midpoint stays firmly on the outer arc (x > 550, y < 250), nowhere near chord (400, 400).
+    CHECK(mid.x > 550.0f);
+    CHECK(mid.y < 250.0f);
+    const float radius_at_mid = std::hypot(mid.x - 0.0f, mid.y - R);
+    CHECK(radius_at_mid == Approx(R).margin(5.0f));
+    CHECK(mid.yaw_deg == Approx(45.0f).margin(0.5f));
+
+    // Yaw rotates monotonically along the curve tangent from 0 deg to 90 deg.
+    float prev_yaw = -1.0f;
+    for (int i = 0; i <= 10; ++i) {
+        const float alpha = static_cast<float>(i) / 10.0f;
+        const auto p = EvaluateSmoothNativeVehiclePose(
+            0.0f, 0.0f, 0.0f, 0.0f,
+            R, R, 0.0f, 90.0f,
+            alpha, true);
+        CHECK(p.yaw_deg >= prev_yaw - 1e-3f);
+        prev_yaw = p.yaw_deg;
+    }
+    CHECK(prev_yaw == Approx(90.0f).margin(0.5f));
+}
+
+TEST_CASE("Train consist curved transition stays continuous with zero snap jumps",
+          "[presentation_3d][native_vehicle_presentation]") {
+    using namespace ttd3d::presentation;
+
+    // 45-degree rail curve transition: (0, 0) heading 0 deg -> (1000, 414.21) heading 45 deg.
+    const auto p0 = EvaluateSmoothNativeVehiclePose(0.0f, 0.0f, 100.0f, 0.0f, 1000.0f, 414.21f, 100.0f, 45.0f, 0.0f, true);
+    const auto p1 = EvaluateSmoothNativeVehiclePose(0.0f, 0.0f, 100.0f, 0.0f, 1000.0f, 414.21f, 100.0f, 45.0f, 1.0f, true);
+    CHECK(p0.x == Approx(0.0f).margin(1e-3f));
+    CHECK(p0.y == Approx(0.0f).margin(1e-3f));
+    CHECK(p0.yaw_deg == Approx(0.0f).margin(0.1f));
+    CHECK(p1.x == Approx(1000.0f).margin(1e-3f));
+    CHECK(p1.y == Approx(414.21f).margin(1e-3f));
+    CHECK(p1.yaw_deg == Approx(45.0f).margin(0.1f));
+
+    auto prev = p0;
+    for (int i = 1; i <= 20; ++i) {
+        const float alpha = static_cast<float>(i) / 20.0f;
+        const auto cur = EvaluateSmoothNativeVehiclePose(0.0f, 0.0f, 100.0f, 0.0f, 1000.0f, 414.21f, 100.0f, 45.0f, alpha, true);
+        const float step_dist = std::hypot(cur.x - prev.x, cur.y - prev.y);
+        CHECK(step_dist > 10.0f);
+        CHECK(step_dist < 100.0f);
+        CHECK(std::abs(ShortestAngleDeltaDeg(prev.yaw_deg, cur.yaw_deg)) < 5.0f);
+        prev = cur;
+    }
+}
