@@ -457,6 +457,63 @@ def find_live_sites(client: ParityBridgeClient) -> tuple[tuple[int, int], tuple[
     return land_origin, water_site
 
 
+def verify_aircraft_and_ship_depots(client: ParityBridgeClient, *, x: int, y: int) -> list[dict[str, int]]:
+    client.send(12, argument=1)
+    client.send(REQ_REGION_SNAPSHOT, x=0, y=0, width=128, height=128, is_query=True)
+    water = {(int(t.x), int(t.y)) for t in client.state.tiles[:client.state.tile_count] if t.tile_type == 6 and t.slope == 0}
+    used = set()
+    for axis in (0, 1):
+        dx, dy = (1, 0) if axis == 0 else (0, 1)
+        pair = next(((a,b) for a,b in sorted(water) if (a+dx,b+dy) in water and not ({(a,b),(a+dx,b+dy)} & used)), None)
+        if pair is None:
+            raise ParityBridgeError(f"No water pair for depot axis {axis}")
+        client.send(41, x=pair[0], y=pair[1], argument=axis)
+        client.send(REQ_REGION_SNAPSHOT, x=0, y=0, width=128, height=128, is_query=True)
+        by_xy = {(int(t.x),int(t.y)): t for t in client.state.tiles[:client.state.tile_count]}
+        a, b = by_xy[pair], by_xy[(pair[0]+dx,pair[1]+dy)]
+        if a.tile_type != 6 or b.tile_type != 6 or (a.reserved & 7) != 3 or (b.reserved & 7) != 3 or a.entity_id != b.entity_id or any(((t.reserved >> 5) & 1) != axis for t in (a,b)):
+            raise ParityBridgeError(f"Ship depot axis {axis} metadata mismatch: {[(t.x,t.y,t.reserved,t.entity_id) for t in (a,b)]}")
+        used.update(((pair[0],pair[1]),(pair[0]+dx,pair[1]+dy)))
+        print(f"PASS: ship depot axis={axis} halves={(pair,(pair[0]+dx,pair[1]+dy))} id={a.entity_id} reserved={(a.reserved,b.reserved)}", flush=True)
+    client.send(47, x=x, y=y, argument=0)
+    client.send(REQ_REGION_SNAPSHOT, x=x, y=y, width=8, height=8, is_query=True)
+    airport_tiles = [(int(t.x), int(t.y)) for t in client.state.tiles[:client.state.tile_count] if t.tile_type == 5 and t.station_type == 1]
+    client.send(REQ_FLEET_SNAPSHOT, is_query=True)
+    engines = [(int(e.id), bytes(e.name).decode("utf-8", "replace")) for e in client.state.engines[:client.state.engine_count] if e.vehicle_type == 3]
+    if not engines or not airport_tiles:
+        raise ParityBridgeError("Airport/aircraft catalog unavailable")
+    for kind in ("plane", "helicopter"):
+        candidates = [(eid,name) for eid,name in engines if ("helicopter" in name.lower()) == (kind == "helicopter")]
+        if not candidates:
+            if kind == "helicopter":
+                print(f"SKIP: no helicopter identified in available native catalog: {engines}", flush=True)
+                continue
+            raise ParityBridgeError("No regular aircraft catalog entry")
+        bought = False
+        before = {int(v.id) for v in client.state.vehicles[:client.state.vehicle_count] if v.vehicle_type == 3}
+        for eid,name in candidates:
+            for tx,ty in airport_tiles:
+                result = client.send(48, x=tx, y=ty, argument=eid, require_success=False)
+                if result["result"] == 1:
+                    bought = True
+                    break
+            if bought:
+                break
+        if not bought:
+            if kind == "helicopter":
+                print("SKIP: available helicopter could not use this airport", flush=True)
+                continue
+            raise ParityBridgeError("Unable to purchase regular aircraft")
+        client.send(REQ_FLEET_SNAPSHOT, is_query=True)
+        aircraft = [v for v in client.state.vehicles[:client.state.vehicle_count] if v.vehicle_type == 3]
+        new = [v for v in aircraft if int(v.id) not in before]
+        primary = {int(d.id) for d in client.state.vehicle_details[:client.state.vehicle_detail_count]}
+        if len(new) != 1 or int(new[0].id) not in primary or any(int(v.id) not in primary for v in aircraft):
+            raise ParityBridgeError(f"{kind} fleet includes unexpected aircraft parts: new={[v.id for v in new]}, fleet={[v.id for v in aircraft]}, primary={primary}")
+        print(f"PASS: {kind} {name} published exactly one primary aircraft id={new[0].id}", flush=True)
+    return [{"kind": 1}]
+
+
 def verify_dock_quote_metadata(client: ParityBridgeClient, *, x: int, y: int, large: bool = False) -> list[dict[str, int]]:
     if large:
         client.send(REQ_REGION_SNAPSHOT, x=2048, y=0, width=128, height=64, is_query=True)
@@ -797,15 +854,15 @@ def run_live_session(
         cfg = tmp_path / f"ttd3d-{token}.cfg"
         cfg.write_text(
             "[difficulty]\nnumber_towns = 3\nterrain_type = 0\nquantity_sea_lakes = 1\n" +
-            ( "[game_creation]\nmap_x = 12\nmap_y = 6\nstarting_year = 1955\n" if mode == "dock-large" else "[game_creation]\nmap_x = 7\nmap_y = 7\nstarting_year = 1955\n" ) +
+            ( "[game_creation]\nmap_x = 12\nmap_y = 6\nstarting_year = 1955\n" if mode == "dock-large" else ("[game_creation]\nmap_x = 7\nmap_y = 7\nstarting_year = 1970\n" if mode == "air-ship" else "[game_creation]\nmap_x = 7\nmap_y = 7\nstarting_year = 1955\n") ) +
             "[graphicsset]\nname = OpenGFX2 Classic\nshortname = 6f676678\n"
             "[misc]\nsoundsset = NoSound\nmusicset = NoMusic\n"
             "[gui]\nautosave = off\nautosave_on_exit = false\n",
             encoding="utf-8",
         )
-        if mode in ("dock", "dock-large"):
+        if mode in ("dock", "dock-large", "air-ship"):
             with cfg.open("a", encoding="utf-8") as file:
-                file.write("\n[construction]\ncommand_pause_level = 3\n")
+                file.write("\n[construction]\ncommand_pause_level = 3\n" + ("\n[station]\nnever_expire_airports = true\n" if mode == "air-ship" else ""))
         if mode == "stops":
             grf = tmp_path / "newgrf" / "ttd3d_stop_tram_intro.grf"
             grf.parent.mkdir(parents=True, exist_ok=True)
@@ -869,7 +926,7 @@ def run_live_session(
             )
             client.send(REQ_INCREASE_LOAN, argument=1)
             (lx, ly), (wx, wy) = ((2048, 0), (0, 0)) if mode == "dock-large" else find_live_sites(client)
-            phase_a = (verify_dock_quote_metadata(client, x=lx, y=ly, large=(mode == "dock-large")) if mode in ("dock", "dock-large") else verify_stop_metadata(client, x=lx, y=ly) if mode == "stops" else verify_phase_a_quotes_and_tram(client, x=lx, y=ly))
+            phase_a = (verify_aircraft_and_ship_depots(client, x=lx, y=ly) if mode == "air-ship" else verify_dock_quote_metadata(client, x=lx, y=ly, large=(mode == "dock-large")) if mode in ("dock", "dock-large") else verify_stop_metadata(client, x=lx, y=ly) if mode == "stops" else verify_phase_a_quotes_and_tram(client, x=lx, y=ly))
             phase_b: list[dict[str, int]] = []
 
             if mode == "all":
@@ -944,7 +1001,7 @@ def run_live_session(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--openttd-exe", default=str(FIXED_OPENTTD_EXE))
-    parser.add_argument("--mode", choices=("phase-a", "all", "stops", "dock", "dock-large"), default="all")
+    parser.add_argument("--mode", choices=("phase-a", "all", "stops", "dock", "dock-large", "air-ship"), default="all")
     args = parser.parse_args(argv)
 
     summary = run_live_session(exe_arg=args.openttd_exe, mode=args.mode)
