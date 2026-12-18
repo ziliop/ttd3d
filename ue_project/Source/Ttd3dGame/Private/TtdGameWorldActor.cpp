@@ -48,6 +48,7 @@
 #include "presentation_3d/NativeRailPath.hpp"
 #include "presentation_3d/NativeRailStationPresentation.hpp"
 #include "presentation_3d/NativeBridgeSpan.hpp"
+#include "presentation_3d/NativeClimatePalette.hpp"
 #include "presentation_3d/NativeCatenary.hpp"
 #include "presentation_3d/NativeTerrainAppearance.hpp"
 #include "presentation_3d/NativeTerrainRefresh.hpp"
@@ -337,16 +338,21 @@ ttd3d::sim::Direction DirectionBetweenTiles(ttd3d::sim::TileCoord A, ttd3d::sim:
     return ttd3d::sim::Direction::NW;
 }
 
-FLinearColor NativeTileColor(const Ttd3dBridge::TileRecord& Tile)
+FLinearColor NativeTileColor(const Ttd3dBridge::TileRecord& Tile, uint8 Landscape = 0)
 {
     // Layered value noise varies native ground smoothly across the map instead
     // of repeating the old four-tile color blocks. OpenTTD's tile classes still
     // select the land cover; noise only supplies low-amplitude natural detail.
     const float Variation = ttd3d::presentation::NativeTerrainColorVariation(Tile.x, Tile.y);
-    if ((Tile.feature_flags & Ttd3dBridge::SurfaceSnow) != 0 && Tile.tile_type != 6)
-        return FLinearColor(0.72f + Variation, 0.80f + Variation, 0.84f + Variation, 1.0f);
-    if ((Tile.feature_flags & Ttd3dBridge::SurfaceDesert) != 0 && Tile.tile_type != 6)
-        return FLinearColor(0.66f + Variation, 0.50f + Variation, 0.29f + Variation * 0.5f, 1.0f);
+    const bool bSnow = (Tile.feature_flags & Ttd3dBridge::SurfaceSnow) != 0 && Tile.tile_type != 6;
+    const bool bDesert = (Tile.feature_flags & Ttd3dBridge::SurfaceDesert) != 0 && Tile.tile_type != 6;
+    const bool bRainforest = (Tile.feature_flags & Ttd3dBridge::SurfaceRainforest) != 0 && Tile.tile_type != 6;
+    if (bSnow || bDesert)
+    {
+        const ttd3d::presentation::Vec3f C = ttd3d::presentation::NativeClimateGroundColor(
+            Landscape, bSnow, bDesert, bRainforest, Tile.height);
+        return FLinearColor(C.x + Variation, C.y + Variation, C.z + Variation * 0.5f, 1.0f);
+    }
     switch (Tile.tile_type)
     {
         case 0:
@@ -367,7 +373,9 @@ FLinearColor NativeTileColor(const Ttd3dBridge::TileRecord& Tile)
             if ((Tile.feature_flags & Ttd3dBridge::SurfaceRainforest) != 0)
                 return FLinearColor(0.12f + Variation, 0.32f + Variation, 0.16f + Variation, 1.0f);
             const float GroundWear = static_cast<float>(Density) * 0.008f;
-            return FLinearColor(0.22f + Variation - GroundWear, 0.42f + Variation - GroundWear, 0.17f + Variation - GroundWear, 1.0f); // Grass
+            const ttd3d::presentation::Vec3f C = ttd3d::presentation::NativeClimateGroundColor(
+                Landscape, false, false, bRainforest, Tile.height);
+            return FLinearColor(C.x + Variation - GroundWear, C.y + Variation - GroundWear, C.z + Variation - GroundWear, 1.0f); // Grass
         }
         // Rail ballast/sleepers and road carriageways/curbs are rendered as 3D
         // geometry on top of the terrain. Keep the underlying terrain continuous
@@ -376,9 +384,11 @@ FLinearColor NativeTileColor(const Ttd3dBridge::TileRecord& Tile)
         case 1:
         case 2:
         case 3:
-            if ((Tile.feature_flags & Ttd3dBridge::SurfaceRainforest) != 0)
-                return FLinearColor(0.12f + Variation, 0.32f + Variation, 0.16f + Variation, 1.0f);
-            return FLinearColor(0.22f + Variation, 0.42f + Variation, 0.17f + Variation, 1.0f);
+        {
+            const ttd3d::presentation::Vec3f C = ttd3d::presentation::NativeClimateGroundColor(
+                Landscape, false, false, bRainforest, Tile.height);
+            return FLinearColor(C.x + Variation, C.y + Variation, C.z + Variation, 1.0f);
+        }
         case 4: return FLinearColor(0.12f, 0.31f, 0.12f, 1.0f); // Trees
         case 5: return FLinearColor(0.40f, 0.39f, 0.35f, 1.0f); // Station
         case 6:
@@ -5893,7 +5903,7 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
         NativeTileByCoordinate.Add(FIntPoint(Tile.x, Tile.y), &Tile);
         if (Tile.tile_type != 7)
         {
-            GroundColorByTile.Add(FIntPoint(Tile.x, Tile.y), NativeTileColor(Tile));
+            GroundColorByTile.Add(FIntPoint(Tile.x, Tile.y), NativeTileColor(Tile, NativeOpenTTDSnapshot.Landscape));
             TileTypeByTile.Add(FIntPoint(Tile.x, Tile.y), Tile.tile_type);
         }
     }
@@ -5969,7 +5979,7 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
         // The terrain detail map should span several tiles; repeating it once
         // per OpenTTD tile creates an artificial checker pattern at distance.
         const float TerrainUVScale = WorldUVScale * 0.25f;
-        const FLinearColor NativeGroundColor = NativeTileColor(Tile);
+        const FLinearColor NativeGroundColor = NativeTileColor(Tile, NativeOpenTTDSnapshot.Landscape);
         const bool bInAuthorityZone = NativeAuthorityZoneTiles.Contains(FIntPoint(Tile.x, Tile.y));
         const bool bTownCatchmentVisible = NativeTownCatchmentTownId != UINT32_MAX &&
             Tile.town_catchment != static_cast<uint8>(Ttd3dBridge::TownCatchmentHighlight::None);
@@ -7387,7 +7397,7 @@ void ATtdGameWorldActor::RebuildNativeOverviewTerrain()
             // Overview flags describe tile classes present in the entire cell.
             // They do not carry the representative tile's climate surface flags.
             ColorSource.slope = Overview.slope;
-            FLinearColor Color = NativeTileColor(ColorSource);
+            FLinearColor Color = NativeTileColor(ColorSource, NativeOpenTTDSnapshot.Landscape);
             if (NativeTownAuthorityZoneTownId != UINT32_MAX &&
                 NativeMapOverviewAuthorityTownId == NativeTownAuthorityZoneTownId && Overview.reserved > 0)
             {
@@ -10239,6 +10249,84 @@ bool ATtdGameWorldActor::GetNativeVehicleWorldLocation(uint32 VehicleId, FVector
         bIsAircraft);
     OutLocation = FVector(Pose.x, Pose.y, Pose.z);
     return true;
+}
+
+void ATtdGameWorldActor::PlayUiAudioCue(uint8 CueKind)
+{
+    if (IsRunningCommandlet() || GIsAutomationTesting || !GetWorld()) return;
+    if (const ATtdPlayerController* PC = Cast<ATtdPlayerController>(GetWorld()->GetFirstPlayerController()))
+    {
+        if (PC->IsAudioMuted() || PC->GetAudioVolume() <= 0.01f) return;
+    }
+    UE_LOG(LogTemp, Verbose, TEXT("TTD3D UI Audio Cue: %u"), static_cast<uint32>(CueKind));
+}
+
+FString ATtdGameWorldActor::GetNativeLatestNewsTickerText() const
+{
+    if (!bNativeOpenTTDViewActive || NativeOpenTTDSnapshot.News.IsEmpty())
+    {
+        return FString();
+    }
+    const Ttd3dBridge::NewsRecord& Latest = NativeOpenTTDSnapshot.News[0];
+    FString Headline = UTF8_TO_TCHAR(Latest.headline);
+    Headline.TrimStartAndEndInline();
+    if (Headline.IsEmpty())
+    {
+        Headline = UTF8_TO_TCHAR(Latest.body);
+        Headline.TrimStartAndEndInline();
+    }
+    if (Headline.Len() > 96)
+    {
+        Headline = Headline.Left(93) + TEXT("...");
+    }
+    return Headline;
+}
+
+FString ATtdGameWorldActor::GetNativeSubsidiesTableText() const
+{
+    if (!bNativeOpenTTDViewActive || NativeOpenTTDSnapshot.Subsidies.IsEmpty())
+    {
+        return TEXT("No active or offered subsidies right now.");
+    }
+    FString Out = TEXT("STATUS     | CARGO        | ROUTE\n");
+    Out += TEXT("-----------+--------------+------------------------------\n");
+    const int32 MaxRows = FMath::Min(NativeOpenTTDSnapshot.Subsidies.Num(), 16);
+    for (int32 i = 0; i < MaxRows; ++i)
+    {
+        const auto& Sub = NativeOpenTTDSnapshot.Subsidies[i];
+        const FString Status = Sub.awarded != 0 ? TEXT("Awarded") : TEXT("Offered");
+        const FString Cargo = UTF8_TO_TCHAR(Sub.cargo_name);
+        const FString Route = FString::Printf(TEXT("%s -> %s"),
+            *FString(UTF8_TO_TCHAR(Sub.source_name)), *FString(UTF8_TO_TCHAR(Sub.destination_name)));
+        Out += FString::Printf(TEXT("%-10s | %-12s | %s\n"), *Status.Left(10), *Cargo.Left(12), *Route.Left(36));
+    }
+    return Out;
+}
+
+FString ATtdGameWorldActor::GetNativeLeagueTableText() const
+{
+    if (!bNativeOpenTTDViewActive)
+    {
+        return TEXT("Company league table unavailable.");
+    }
+    FString Out = TEXT("RANK | COMPANY                  | VALUE\n");
+    Out += TEXT("-----+--------------------------+--------------\n");
+    if (NativeOpenTTDSnapshot.MultiplayerCompanies.IsEmpty())
+    {
+        const FString Name = NativeOpenTTDSnapshot.CompanyName.IsEmpty()
+            ? TEXT("Player Company") : NativeOpenTTDSnapshot.CompanyName;
+        Out += FString::Printf(TEXT("#1   | %-24s | $%lld\n"),
+            *Name.Left(24), static_cast<long long>(NativeOpenTTDSnapshot.CompanyValue));
+        return Out;
+    }
+    for (int32 i = 0; i < NativeOpenTTDSnapshot.MultiplayerCompanies.Num(); ++i)
+    {
+        const auto& Co = NativeOpenTTDSnapshot.MultiplayerCompanies[i];
+        const FString Name = UTF8_TO_TCHAR(Co.name);
+        Out += FString::Printf(TEXT("#%-3d | %-24s | $%lld\n"),
+            i + 1, *Name.Left(24), static_cast<long long>(Co.company_value));
+    }
+    return Out;
 }
 
 bool ATtdGameWorldActor::DismissNativeErrorPresentation()

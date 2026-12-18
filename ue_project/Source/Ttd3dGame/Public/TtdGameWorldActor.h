@@ -682,6 +682,11 @@ public:
 
     UFUNCTION(BlueprintCallable, Category = "TTD|Native")
     FString GetNativeErrorMessage() const { return NativeErrorBannerMessage; }
+
+    void PlayUiAudioCue(uint8 CueKind);
+    FString GetNativeLatestNewsTickerText() const;
+    FString GetNativeSubsidiesTableText() const;
+    FString GetNativeLeagueTableText() const;
     bool HasActiveNativeErrorPresentation() const { return bLastToastIsNativeError && !NativeErrorBannerMessage.IsEmpty(); }
     bool DismissNativeErrorPresentation();
 

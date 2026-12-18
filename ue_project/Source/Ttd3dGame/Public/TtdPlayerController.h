@@ -144,6 +144,14 @@ public:
 
     int32 FollowNativeVehicleId = INDEX_NONE;
 
+    // P3.23 Procedural audio/SFX settings
+    bool bAudioMuted = false;
+    float AudioVolume = 0.7f;
+    void SetAudioMuted(bool bMuted) { bAudioMuted = bMuted; }
+    bool IsAudioMuted() const { return bAudioMuted; }
+    void SetAudioVolume(float Volume) { AudioVolume = FMath::Clamp(Volume, 0.0f, 1.0f); }
+    float GetAudioVolume() const { return AudioVolume; }
+
     bool bNativeDriveThroughRoadStop = false;
     void ToggleNativeDriveThroughRoadStop();
     FString GetActiveModeStatusText() const;

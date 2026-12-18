@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "presentation_3d/NativeClimatePalette.hpp"
 #include "presentation_3d/NativeDiagDirection.hpp"
 #include "presentation_3d/NativePlacementPreview.hpp"
 #include "presentation_3d/ProceduralModels.hpp"
@@ -304,4 +305,35 @@ TEST_CASE("P1.9 block, path, and semaphore 3D signals have distinct valid geomet
     CHECK(sema_r.IsValid());
     CHECK(path_g.positions.size() > block_g.positions.size());
     CHECK(path_r.positions.size() > block_r.positions.size());
+}
+
+TEST_CASE("P2.21 all 4 climate ground palettes produce finite, distinct, in-range RGB colors", "[presentation_3d][climate]") {
+    using namespace ttd3d::presentation;
+
+    auto check_valid = [](const Vec3f& c) {
+        CHECK(std::isfinite(c.x));
+        CHECK(std::isfinite(c.y));
+        CHECK(std::isfinite(c.z));
+        CHECK(c.x >= 0.0f); CHECK(c.x <= 1.0f);
+        CHECK(c.y >= 0.0f); CHECK(c.y <= 1.0f);
+        CHECK(c.z >= 0.0f); CHECK(c.z <= 1.0f);
+    };
+
+    const auto temp = NativeClimateGroundColor(0, false, false, false, 3);
+    const auto arctic_low = NativeClimateGroundColor(1, false, false, false, 2);
+    const auto arctic_snow = NativeClimateGroundColor(1, true, false, false, 8);
+    const auto trop_desert = NativeClimateGroundColor(2, false, true, false, 2);
+    const auto trop_rain = NativeClimateGroundColor(2, false, false, true, 3);
+    const auto toyland = NativeClimateGroundColor(3, false, false, false, 4);
+
+    for (const auto& c : {temp, arctic_low, arctic_snow, trop_desert, trop_rain, toyland}) {
+        check_valid(c);
+    }
+    // Snow is bright white/blue-tinted; desert is warm golden; toyland is brighter than temperate.
+    CHECK(arctic_snow.x > 0.85f);
+    CHECK(arctic_snow.z > arctic_snow.x);
+    CHECK(trop_desert.x > trop_desert.z);
+    CHECK(trop_rain.y > trop_rain.x);
+    CHECK(toyland.y > temp.y);
+    CHECK(arctic_low.y < temp.y);
 }
