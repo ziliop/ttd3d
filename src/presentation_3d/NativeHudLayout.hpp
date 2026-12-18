@@ -80,7 +80,9 @@ inline NativeHudLayoutMetrics ComputeNativeHudLayout(float viewport_width, float
     NativeHudLayoutMetrics m{};
     m.compact = (w <= 1280.0f) || (h <= 768.0f);
     m.margin = m.compact ? 8.0f : 12.0f;
-    m.top_bar_height = m.compact ? 42.0f : 44.0f;
+    // The native toolbar can wrap at compact widths. Reserve a second row so
+    // construction and fleet overlays never cover the wrapped controls.
+    m.top_bar_height = m.compact ? 84.0f : 44.0f;
     m.bottom_status_height = m.compact ? 96.0f : 100.0f;
 
     const float gap = m.compact ? 8.0f : 12.0f;
@@ -202,6 +204,25 @@ inline bool IsEngineCompatibleWithDepot(
         return engine_is_tram == depot_is_tram;
     }
     return true;
+}
+
+inline bool HasValidNativeFleetSelection(const Ttd3dBridge::VehicleRecord* vehicles, size_t vehicle_count,
+    const Ttd3dBridge::VehicleDetailRecord* details, size_t detail_count, int32_t selected_id,
+    uint8_t type, uint8_t company, bool has_company) {
+    if (!has_company || selected_id < 0 || type > 3 || !vehicles || !details) return false;
+    const uint32_t id = static_cast<uint32_t>(selected_id);
+    const auto* vehicle = std::find_if(vehicles, vehicles + vehicle_count,
+        [id](const auto& v) { return v.id == id; });
+    if (vehicle == vehicles + vehicle_count || vehicle->vehicle_type != type || vehicle->owner != company) return false;
+    if (type == 0 && (vehicle->role_flags & 0x01) == 0) return false;
+    return std::any_of(details, details + detail_count, [id](const auto& detail) { return detail.id == id; });
+}
+
+inline bool CanSellNativeTrainPart(const Ttd3dBridge::VehicleRecord* vehicle,
+    const Ttd3dBridge::VehicleDetailRecord* head, uint8_t company, bool has_company) {
+    if (!has_company || !vehicle || vehicle->vehicle_type != 0 || vehicle->owner != company) return false;
+    if ((vehicle->role_flags & 0x08) != 0) return true;
+    return head && head->id == vehicle->consist_head_id && (head->state_flags & 0x10) != 0;
 }
 
 inline bool IsVehicleInSelectedDepot(

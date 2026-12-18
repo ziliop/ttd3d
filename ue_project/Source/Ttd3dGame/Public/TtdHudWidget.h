@@ -72,6 +72,7 @@ private:
     uint8 GetNativeAutoReplaceVehicleType() const;
     void RefreshNativeFleetFilterCache() const;
     const TArray<Ttd3dBridge::VehicleRecord>& GetNativeFleetFilteredRows(uint8 VehicleType) const;
+    bool HasNativeFleetSelection(uint8 VehicleType) const;
     TSharedRef<SWidget> BuildNativeFleetSortControl(uint8 VehicleType);
     void CycleNativeFleetSort(uint8 VehicleType);
     FText GetNativeFleetSortLabel(uint8 VehicleType) const;

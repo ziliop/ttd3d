@@ -34,6 +34,7 @@ TEST_CASE("NativeHudLayout guarantees zero overlap and zero clipping across wind
         REQUIRE_FALSE(RectsOverlap(left, right));
 
         // Vertical non-overlap with bottom status bar.
+        if (vp.w == 1024.0f && vp.h == 600.0f) REQUIRE(m.top_bar_height >= 84.0f);
         REQUIRE(left.top >= m.margin + m.top_bar_height);
         REQUIRE(right.top >= m.margin + m.top_bar_height);
         REQUIRE(left.bottom() <= bottom.top + 0.5f);
@@ -58,6 +59,24 @@ TEST_CASE("NativeHudLayout guarantees zero overlap and zero clipping across wind
         REQUIRE_FALSE(RectsOverlap(air, right));
         REQUIRE_FALSE(RectsOverlap(air, bottom));
     }
+    Ttd3dBridge::VehicleRecord vehicle{};
+    vehicle.id = 7; vehicle.vehicle_type = 0; vehicle.owner = 2; vehicle.role_flags = 1;
+    Ttd3dBridge::VehicleDetailRecord detail{}; detail.id = 7;
+    REQUIRE(HasValidNativeFleetSelection(&vehicle, 1, &detail, 1, 7, 0, 2, true));
+    REQUIRE_FALSE(HasValidNativeFleetSelection(&vehicle, 1, &detail, 1, -1, 0, 2, true));
+    REQUIRE_FALSE(HasValidNativeFleetSelection(&vehicle, 1, &detail, 1, 7, 0, 3, true));
+    REQUIRE_FALSE(HasValidNativeFleetSelection(&vehicle, 1, &detail, 1, 7, 1, 2, true));
+    REQUIRE_FALSE(HasValidNativeFleetSelection(&vehicle, 1, nullptr, 0, 7, 0, 2, true));
+    vehicle.id = 0; vehicle.role_flags = 0x08; vehicle.consist_head_id = 0;
+    REQUIRE(CanSellNativeTrainPart(&vehicle, nullptr, 2, true));
+    REQUIRE_FALSE(CanSellNativeTrainPart(&vehicle, nullptr, 3, true));
+    REQUIRE_FALSE(CanSellNativeTrainPart(&vehicle, nullptr, 2, false));
+    vehicle.id = 7; vehicle.role_flags = 0; vehicle.consist_head_id = 9;
+    detail.id = 9; detail.state_flags = 0x10;
+    REQUIRE(CanSellNativeTrainPart(&vehicle, &detail, 2, true));
+    detail.state_flags = 0;
+    REQUIRE_FALSE(CanSellNativeTrainPart(&vehicle, &detail, 2, true));
+    REQUIRE_FALSE(HasValidNativeFleetSelection(&vehicle, 1, &detail, 1, 7, 0, 2, true));
 }
 
 TEST_CASE("NativeDepotDockFocus prevents depot and fleet panels from stacking in the right dock", "[hud][depot][focus]") {
