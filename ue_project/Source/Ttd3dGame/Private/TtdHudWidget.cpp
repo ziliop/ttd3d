@@ -5914,16 +5914,21 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeDepotInspectionPanel()
                 ? EVisibility::Visible : EVisibility::Collapsed;
         })
         .BorderImage(WhiteBrush)
-        .BorderBackgroundColor(FLinearColor(0.06f, 0.10f, 0.16f, 0.96f))
-        .Padding(FMargin(8.0f, 6.0f))
+        .BorderBackgroundColor(FLinearColor(0.22f, 0.36f, 0.52f, 0.92f))
+        .Padding(1.0f)
         [
+            SNew(SBorder)
+            .BorderImage(WhiteBrush)
+            .BorderBackgroundColor(FLinearColor(0.05f, 0.08f, 0.12f, 0.96f))
+            .Padding(FMargin(10.0f, 8.0f))
+            [
             SNew(SVerticalBox)
-            + SVerticalBox::Slot().AutoHeight()
+            + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 4.0f)
             [
                 SNew(SHorizontalBox)
                 + SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
                 [
-                    SNew(STextBlock).AutoWrapText(true).Text_Lambda([this]()
+                    SNew(STextBlock).ColorAndOpacity(FLinearColor(0.82f, 0.91f, 1.0f)).AutoWrapText(true).Text_Lambda([this]()
                     {
                         const auto* PC = OwnerController.Get();
                         const int32 VType = GetActiveNativeDepotVehicleType();
@@ -5964,6 +5969,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeDepotInspectionPanel()
                 + SHorizontalBox::Slot().AutoWidth().Padding(2.0f, 0.0f)
                 [
                     SNew(SButton)
+                    .ButtonColorAndOpacity(FLinearColor(0.45f, 0.18f, 0.20f, 1.0f))
                     .ToolTipText(FText::FromString(TEXT("Close depot panel and return to Inspect mode")))
                     .OnClicked_Lambda([this]() -> FReply
                     {
@@ -6105,6 +6111,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeDepotInspectionPanel()
                     + SWrapBox::Slot().Padding(1.0f)
                     [
                         SNew(SButton)
+                        .ButtonColorAndOpacity(FLinearColor(0.18f, 0.48f, 0.28f, 1.0f))
                         .IsEnabled_Lambda([this, CollectDepotVehicles]()
                         {
                             TArray<const Ttd3dBridge::VehicleRecord*> Vehicles;
@@ -6147,6 +6154,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeDepotInspectionPanel()
                     + SWrapBox::Slot().Padding(1.0f)
                     [
                         SNew(SButton)
+                        .ButtonColorAndOpacity(FLinearColor(0.52f, 0.22f, 0.22f, 1.0f))
                         .IsEnabled_Lambda([this, CollectDepotVehicles]()
                         {
                             TArray<const Ttd3dBridge::VehicleRecord*> Vehicles;
@@ -6318,6 +6326,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeDepotInspectionPanel()
                     const auto* WA = PC ? PC->GetWorldActor() : nullptr;
                     return WA ? FText::FromString(WA->GetLastToastMessage()) : FText::GetEmpty();
                 })
+            ]
             ]
         ];
 }
@@ -9250,30 +9259,37 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeShipOrdersWidget()
 
 TSharedRef<SWidget> STtdHudWidget::BuildStationWindow(bool bNative)
 {
+    const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("GenericWhiteBox");
     return SNew(SBorder)
         .Visibility_Lambda([this, bNative]()
         {
             return bNative ? GetNativeStationWindowVisibility() : GetStationWindowVisibility();
         })
-        .BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
-        .BorderBackgroundColor(FLinearColor(0.16f, 0.12f, 0.10f, 0.96f))
-        .Padding(FMargin(10.0f, 8.0f))
+        .BorderImage(WhiteBrush)
+        .BorderBackgroundColor(FLinearColor(0.22f, 0.36f, 0.52f, 0.92f))
+        .Padding(1.0f)
         [
+            SNew(SBorder)
+            .BorderImage(WhiteBrush)
+            .BorderBackgroundColor(FLinearColor(0.05f, 0.08f, 0.12f, 0.96f))
+            .Padding(FMargin(10.0f, 8.0f))
+            [
             SNew(SVerticalBox)
-            + SVerticalBox::Slot().AutoHeight()
+            + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 4.0f)
             [
                 SNew(SHorizontalBox)
-                + SHorizontalBox::Slot().FillWidth(1.0f)
-                [ SNew(STextBlock).Text(FText::FromString(TEXT("=== Station ==="))) ]
-                + SHorizontalBox::Slot().AutoWidth()
+                + SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
+                [ SNew(STextBlock).ColorAndOpacity(FLinearColor(0.82f, 0.91f, 1.0f)).Text(FText::FromString(TEXT("STATION"))) ]
+                + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
                 [
                     SNew(SButton)
+                    .ButtonColorAndOpacity(FLinearColor(0.45f, 0.18f, 0.20f, 1.0f))
                     .OnClicked_Lambda([this]() -> FReply
                     {
                         if (ATtdPlayerController* PC = OwnerController.Get()) PC->OpenStationId = -1;
                         return FReply::Handled();
                     })
-                    [ SNew(STextBlock).Text(FText::FromString(TEXT("X"))) ]
+                    [ SNew(STextBlock).Text(FText::FromString(TEXT("×"))) ]
                 ]
             ]
             + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
@@ -9345,6 +9361,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildStationWindow(bool bNative)
                 + SWrapBox::Slot().Padding(2.0f)
                 [
                     SNew(SButton)
+                    .ButtonColorAndOpacity(FLinearColor(0.18f, 0.44f, 0.68f, 1.0f))
                     .ToolTipText(FText::FromString(TEXT("Inspect this airport's hangar to buy and manage aircraft")))
                     .OnClicked_Lambda([this]() -> FReply
                     {
@@ -9364,6 +9381,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildStationWindow(bool bNative)
                                 PC->SelectedNativeDepotTile = { static_cast<int32>(Tile->x), static_cast<int32>(Tile->y), 0 };
                                 PC->SelectedNativeDepotVehicleType = 3;
                                 PC->bHasSelectedNativeDepot = true;
+                                NativeDepotDockFocusState = static_cast<uint8>(ttd3d::presentation::NativeDepotDockFocus::Depot);
                                 PC->OpenStationId = -1;
                             }
                         }
@@ -9384,6 +9402,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildStationWindow(bool bNative)
                     })
                     [ SNew(STextBlock).Text(FText::FromString(TEXT("Open / Close Airport"))) ]
                 ]
+            ]
             ]
         ];
 }
