@@ -7532,7 +7532,7 @@ void ATtdGameWorldActor::SyncNativeOpenTTDVehicles()
         if (const FNativeVehiclePresentation* Previous = NativeVehiclePresentations.Find(Vehicle.id))
         {
             const bool bIdReused = ttd3d::presentation::ShouldResetVehiclePresentation(
-                Previous->VehicleType, Previous->EngineType, Vehicle.vehicle_type, Vehicle.engine_type);
+                Previous->VehicleType, Previous->EngineType, Vehicle.vehicle_type, Vehicle.engine_id);
             // Lock onto authoritative pose only when stopped AND already finished the previous visual segment.
             const bool bStoppedInPlace = (Vehicle.speed == 0) &&
                 (FVector::DistSquared(Previous->TargetLocation, Position) < 25.0f) &&
@@ -7569,7 +7569,7 @@ void ATtdGameWorldActor::SyncNativeOpenTTDVehicles()
         Presentation.Component = Component;
         Presentation.InstanceIndex = InstanceIndex;
         Presentation.VehicleType = Vehicle.vehicle_type;
-        Presentation.EngineType = Vehicle.engine_type;
+        Presentation.EngineType = Vehicle.engine_id;
         Presentation.bIsAirborne = bAirborne;
         Presentation.StartLocation = StartLocation;
         Presentation.TargetLocation = Position;
