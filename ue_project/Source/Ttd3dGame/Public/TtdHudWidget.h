@@ -102,6 +102,7 @@ private:
     bool bShowNativeShipListWindow = false;
     int32 NativeEconomyTab = 0; // 0 Finances, 1 League, 2 Subsidies.
     bool bShowNativeHelpWindow = false;
+    uint64 HiddenNativeMapIndustryMask = 0;
     uint8 NativeDepotDockFocusState = 0; // 0 Auto, 1 Depot, 2 Fleet (ttd3d::presentation::NativeDepotDockFocus).
     bool bLastObservedSelectedDepot = false;
     int32 LastObservedDepotTileX = INT32_MIN;

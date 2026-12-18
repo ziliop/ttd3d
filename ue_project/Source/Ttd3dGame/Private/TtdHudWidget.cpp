@@ -386,6 +386,52 @@ namespace
     }
 }
 
+FLinearColor GetNativeIndustryMinimapColor(uint8 IndustryType)
+{
+    switch (IndustryType)
+    {
+        case 0:  return FLinearColor(0.48f, 0.52f, 0.68f); // Coal Mine (Slate-Violet)
+        case 1:  return FLinearColor(0.95f, 0.22f, 0.18f); // Power Station (Signal Red)
+        case 2:  return FLinearColor(0.82f, 0.48f, 0.18f); // Sawmill (Saddle Amber)
+        case 3:  return FLinearColor(0.18f, 0.85f, 0.32f); // Forest (Emerald Green)
+        case 4:  return FLinearColor(0.88f, 0.24f, 0.82f); // Oil Refinery (Vivid Magenta)
+        case 5:  return FLinearColor(0.16f, 0.86f, 0.94f); // Oil Rig (Bright Cyan)
+        case 6:  return FLinearColor(0.98f, 0.52f, 0.12f); // Factory (Tangerine Orange)
+        case 7:  return FLinearColor(0.96f, 0.38f, 0.64f); // Printing Works (Hot Pink)
+        case 8:  return FLinearColor(0.76f, 0.88f, 0.98f); // Steel Mill (Ice Silver-Blue)
+        case 9:  return FLinearColor(0.96f, 0.86f, 0.18f); // Farm (Golden Yellow)
+        case 10: return FLinearColor(0.86f, 0.42f, 0.26f); // Copper Ore Mine (Terracotta)
+        case 11: return FLinearColor(0.18f, 0.68f, 0.92f); // Oil Wells (Sky Teal)
+        case 12: return FLinearColor(1.00f, 0.78f, 0.22f); // Bank Temperate (Rich Gold)
+        case 13: return FLinearColor(0.64f, 0.92f, 0.20f); // Food Processing Plant (Lime)
+        case 14: return FLinearColor(0.94f, 0.90f, 0.76f); // Paper Mill (Cream Ivory)
+        case 15: return FLinearColor(1.00f, 0.84f, 0.08f); // Gold Mine (Sunburst Gold)
+        case 16: return FLinearColor(0.84f, 0.94f, 0.46f); // Bank Sub-Arctic/Tropical (Mint-Gold)
+        case 17: return FLinearColor(0.82f, 0.98f, 1.00f); // Diamond Mine (Electric Ice)
+        case 18: return FLinearColor(0.82f, 0.26f, 0.28f); // Iron Ore Mine (Crimson Rust)
+        case 19: return FLinearColor(1.00f, 0.46f, 0.38f); // Fruit Plantation (Coral)
+        case 20: return FLinearColor(0.54f, 0.78f, 0.28f); // Rubber Plantation (Olive)
+        case 21: return FLinearColor(0.24f, 0.58f, 1.00f); // Water Supply (Azure)
+        case 22: return FLinearColor(0.56f, 0.68f, 1.00f); // Water Tower (Periwinkle)
+        case 23: return FLinearColor(0.74f, 0.56f, 0.24f); // Lumber Mill (Teak Ochre)
+        // Toyland (24..36)
+        case 24: return FLinearColor(1.00f, 0.56f, 0.80f); // Candyfloss Forest
+        case 25: return FLinearColor(0.96f, 0.34f, 0.48f); // Sweet Factory
+        case 26: return FLinearColor(0.50f, 0.92f, 0.68f); // Battery Farm
+        case 27: return FLinearColor(0.28f, 0.76f, 0.96f); // Cola Wells
+        case 28: return FLinearColor(0.98f, 0.72f, 0.22f); // Toy Shop
+        case 29: return FLinearColor(0.88f, 0.46f, 0.96f); // Toy Factory
+        case 30: return FLinearColor(0.32f, 0.88f, 0.86f); // Plastic Fountains
+        case 31: return FLinearColor(0.64f, 0.68f, 1.00f); // Fizzy Drink Factory
+        case 32: return FLinearColor(0.78f, 0.94f, 0.98f); // Bubble Generator
+        case 33: return FLinearColor(0.86f, 0.62f, 0.34f); // Toffee Quarry
+        case 34: return FLinearColor(0.96f, 0.96f, 0.88f); // Sugar Mine
+        case 35: return FLinearColor(0.94f, 0.64f, 0.54f);
+        case 36: return FLinearColor(0.58f, 0.96f, 0.42f);
+        default: return FLinearColor::MakeFromHSV8(static_cast<uint8>((IndustryType * 47) & 0xFF), 210, 245);
+    }
+}
+
 class STtdNativeMapOverview final : public SLeafWidget
 {
 public:
@@ -394,11 +440,16 @@ public:
         _Clipping = EWidgetClipping::ClipToBounds;
     }
         SLATE_ARGUMENT(ATtdPlayerController*, OwnerController)
+        SLATE_ARGUMENT(TFunction<uint64()>, GetHiddenIndustryMask)
     SLATE_END_ARGS()
 
-    void Construct(const FArguments& Args) { OwnerController = Args._OwnerController; }
+    void Construct(const FArguments& Args)
+    {
+        OwnerController = Args._OwnerController;
+        GetHiddenIndustryMask = Args._GetHiddenIndustryMask;
+    }
 
-    virtual FVector2D ComputeDesiredSize(float) const override { return FVector2D(256.0f, 256.0f); }
+    virtual FVector2D ComputeDesiredSize(float) const override { return FVector2D(300.0f, 300.0f); }
 
     virtual int32 OnPaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& CullRect,
         FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& WidgetStyle,
@@ -448,10 +499,41 @@ public:
         const FVector2f Origin(AbsoluteOrigin);
         const FVector2f AxisX(AbsoluteX);
         const FVector2f AxisY(AbsoluteY);
+        const uint64 HiddenMask = GetHiddenIndustryMask ? GetHiddenIndustryMask() : 0ULL;
         if (!bCachedOverviewValid || CachedOverviewHash != OverviewHash || CachedOverlayMode != PC->NativeMapOverlayMode ||
+            CachedHiddenIndustryMask != HiddenMask ||
             IsDifferent(CachedOverviewSize, LocalSize) || IsDifferent(CachedOverviewOrigin, Origin) ||
             IsDifferent(CachedOverviewAxisX, AxisX) || IsDifferent(CachedOverviewAxisY, AxisY))
         {
+            TArray<uint8> IndustryGrid;
+            if (PC->NativeMapOverlayMode == 2)
+            {
+                IndustryGrid.Init(0xFF, Side * Side);
+                for (int32 Idx = 0; Idx < Side * Side; ++Idx)
+                {
+                    const auto& T = Snapshot.MapOverview[Idx];
+                    if ((T.feature_flags & (1u << 8)) != 0)
+                    {
+                        const uint8 IndType = static_cast<uint8>(((T.feature_flags >> 11) & 0x1Fu) | (((T.slope >> 7) & 0x01u) << 5));
+                        if ((HiddenMask & (1ULL << (IndType & 63u))) == 0)
+                        {
+                            IndustryGrid[Idx] = IndType;
+                        }
+                    }
+                }
+                if (Snapshot.MapWidth > 0 && Snapshot.MapHeight > 0)
+                {
+                    for (const auto& Ent : Snapshot.Entities)
+                    {
+                        if (Ent.kind != static_cast<uint8>(Ttd3dBridge::EntityKind::Industry)) continue;
+                        const uint8 IndType = static_cast<uint8>(Ent.metric_d & 0x3Fu);
+                        if ((HiddenMask & (1ULL << (IndType & 63u))) != 0) continue;
+                        const int32 CX = FMath::Clamp(static_cast<int32>(static_cast<int64>(Ent.x) * Side / Snapshot.MapWidth), 0, Side - 1);
+                        const int32 CY = FMath::Clamp(static_cast<int32>(static_cast<int64>(Ent.y) * Side / Snapshot.MapHeight), 0, Side - 1);
+                        IndustryGrid[CY * Side + CX] = IndType;
+                    }
+                }
+            }
             constexpr int32 RowsPerBatch = 16;
             const int32 BatchCount = (Side + RowsPerBatch - 1) / RowsPerBatch;
             CachedOverviewVertexBatches.SetNum(BatchCount);
@@ -482,10 +564,20 @@ public:
                                 else if (Features & (1u << 9)) Color = FLinearColor(0.66f, 0.70f, 0.73f);
                                 else Color = Tile.tile_type == 6 ? FLinearColor(0.10f, 0.28f, 0.46f) : FLinearColor(0.20f, 0.27f, 0.20f);
                                 break;
-                            case 2: // Industries
-                                Color = (Features & (1u << 8)) ? FLinearColor(1.0f, 0.36f, 0.10f)
-                                    : (Tile.tile_type == 6 ? FLinearColor(0.08f, 0.20f, 0.31f) : FLinearColor(0.17f, 0.23f, 0.17f));
+                            case 2: // Industries (per-industry distinct colors + 4-neighbor expansion)
+                            {
+                                uint8 IndType = IndustryGrid[Y * Side + X];
+                                if (IndType == 0xFF)
+                                {
+                                    if (X > 0 && IndustryGrid[Y * Side + (X - 1)] != 0xFF) IndType = IndustryGrid[Y * Side + (X - 1)];
+                                    else if (X + 1 < Side && IndustryGrid[Y * Side + (X + 1)] != 0xFF) IndType = IndustryGrid[Y * Side + (X + 1)];
+                                    else if (Y > 0 && IndustryGrid[(Y - 1) * Side + X] != 0xFF) IndType = IndustryGrid[(Y - 1) * Side + X];
+                                    else if (Y + 1 < Side && IndustryGrid[(Y + 1) * Side + X] != 0xFF) IndType = IndustryGrid[(Y + 1) * Side + X];
+                                }
+                                Color = IndType != 0xFF ? GetNativeIndustryMinimapColor(IndType)
+                                    : (Tile.tile_type == 6 ? FLinearColor(0.08f, 0.20f, 0.31f) : FLinearColor(0.11f, 0.15f, 0.12f));
                                 break;
+                            }
                             case 3: // Towns
                                 Color = (Features & (1u << 3)) ? FLinearColor(0.96f, 0.70f, 0.25f)
                                     : (Tile.tile_type == 6 ? FLinearColor(0.08f, 0.20f, 0.31f) : FLinearColor(0.17f, 0.23f, 0.17f));
@@ -496,7 +588,7 @@ public:
                                 break;
                             default: break;
                         }
-                        if (Tile.slope != 0) Color *= 1.15f;
+                        if ((Tile.slope & 0x1Fu) != 0 && PC->NativeMapOverlayMode != 2) Color *= 1.15f;
                         const uint32 BaseVertex = static_cast<uint32>(Vertices.Num());
                         const float X0 = static_cast<float>(X) * CellW;
                         const float X1 = static_cast<float>(X + 1) * CellW;
@@ -518,6 +610,7 @@ public:
             }
             CachedOverviewHash = OverviewHash;
             CachedOverlayMode = PC->NativeMapOverlayMode;
+            CachedHiddenIndustryMask = HiddenMask;
             CachedOverviewSize = LocalSize;
             CachedOverviewOrigin = Origin;
             CachedOverviewAxisX = AxisX;
@@ -574,6 +667,7 @@ private:
     mutable bool bCachedOverviewValid = false;
     mutable uint32 CachedOverviewHash = 0;
     mutable int32 CachedOverlayMode = INDEX_NONE;
+    mutable uint64 CachedHiddenIndustryMask = 0;
     mutable FVector2f CachedOverviewSize = FVector2f::ZeroVector;
     mutable FVector2f CachedOverviewOrigin = FVector2f::ZeroVector;
     mutable FVector2f CachedOverviewAxisX = FVector2f::ZeroVector;
@@ -599,6 +693,7 @@ private:
 
 private:
     TWeakObjectPtr<ATtdPlayerController> OwnerController;
+    TFunction<uint64()> GetHiddenIndustryMask;
 };
 
 TSharedRef<SVerticalBox> STtdHudWidget::BuildNativeFileRows()
@@ -11380,7 +11475,14 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMapOverviewPanel()
                     [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(PC && PC->NativeMapOverlayMode == 4 ? TEXT("[Owners]") : TEXT("Owners")); }) ] ]
             ]
             + SVerticalBox::Slot().AutoHeight()
-            [ SNew(SBox).WidthOverride(256.0f).HeightOverride(256.0f) [ SNew(STtdNativeMapOverview).OwnerController(OwnerController.Get()) ] ]
+            [
+                SNew(SBox).WidthOverride(300.0f).HeightOverride(300.0f)
+                [
+                    SNew(STtdNativeMapOverview)
+                    .OwnerController(OwnerController.Get())
+                    .GetHiddenIndustryMask([this]() { return HiddenNativeMapIndustryMask; })
+                ]
+            ]
             + SVerticalBox::Slot().AutoHeight().Padding(2.0f)
             [ BuildNativeMapLegend() ]
             ]
@@ -11452,13 +11554,112 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMapLegend()
         return Rows;
     };
 
+    auto MakeInteractiveIndustryLegend = [this]() -> TSharedRef<SWidget>
+    {
+        auto CollectVisibleTypes = [this](TArray<const Ttd3dBridge::IndustryTypeRecord*>& OutTypes)
+        {
+            OutTypes.Reset();
+            const auto* PC = OwnerController.Get();
+            const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+            if (!WA) return;
+            const auto& All = WA->GetNativeOpenTTDSnapshot().IndustryTypes;
+            for (const auto& E : All) if ((E.flags & 0x02) != 0) OutTypes.Add(&E);
+            if (OutTypes.IsEmpty())
+                for (const auto& E : All) if ((E.flags & 0x01) != 0) OutTypes.Add(&E);
+        };
+
+        TSharedRef<SVerticalBox> GridRows = SNew(SVerticalBox);
+        for (int32 PairIdx = 0; PairIdx < 20; ++PairIdx)
+        {
+            auto MakeCell = [this, CollectVisibleTypes](int32 SlotIdx) -> TSharedRef<SWidget>
+            {
+                return SNew(SButton)
+                    .ContentPadding(FMargin(3.0f, 1.0f))
+                    .Visibility_Lambda([SlotIdx, CollectVisibleTypes]()
+                    {
+                        TArray<const Ttd3dBridge::IndustryTypeRecord*> Types;
+                        CollectVisibleTypes(Types);
+                        return Types.IsValidIndex(SlotIdx) ? EVisibility::Visible : EVisibility::Collapsed;
+                    })
+                    .ColorAndOpacity_Lambda([this, SlotIdx, CollectVisibleTypes]()
+                    {
+                        TArray<const Ttd3dBridge::IndustryTypeRecord*> Types;
+                        CollectVisibleTypes(Types);
+                        if (!Types.IsValidIndex(SlotIdx)) return FSlateColor(FLinearColor::White);
+                        const bool bHidden = (HiddenNativeMapIndustryMask & (1ULL << (Types[SlotIdx]->type & 63u))) != 0;
+                        return FSlateColor(bHidden ? FLinearColor(1.0f, 1.0f, 1.0f, 0.35f) : FLinearColor::White);
+                    })
+                    .OnClicked_Lambda([this, SlotIdx, CollectVisibleTypes]() -> FReply
+                    {
+                        TArray<const Ttd3dBridge::IndustryTypeRecord*> Types;
+                        CollectVisibleTypes(Types);
+                        if (Types.IsValidIndex(SlotIdx))
+                            HiddenNativeMapIndustryMask ^= (1ULL << (Types[SlotIdx]->type & 63u));
+                        return FReply::Handled();
+                    })
+                    [
+                        SNew(SHorizontalBox)
+                        + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 4.0f, 0.0f)
+                        [
+                            SNew(SBorder)
+                            .BorderImage(FCoreStyle::Get().GetBrush("GenericWhiteBox"))
+                            .BorderBackgroundColor_Lambda([SlotIdx, CollectVisibleTypes]()
+                            {
+                                TArray<const Ttd3dBridge::IndustryTypeRecord*> Types;
+                                CollectVisibleTypes(Types);
+                                return Types.IsValidIndex(SlotIdx) ? GetNativeIndustryMinimapColor(Types[SlotIdx]->type) : FLinearColor::Black;
+                            })
+                            .Padding(0.0f)
+                            [ SNew(SBox).WidthOverride(12.0f).HeightOverride(12.0f) ]
+                        ]
+                        + SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
+                        [
+                            SNew(STextBlock)
+                            .Font(FCoreStyle::GetDefaultFontStyle("Regular", 8))
+                            .Text_Lambda([SlotIdx, CollectVisibleTypes]()
+                            {
+                                TArray<const Ttd3dBridge::IndustryTypeRecord*> Types;
+                                CollectVisibleTypes(Types);
+                                if (!Types.IsValidIndex(SlotIdx)) return FText::GetEmpty();
+                                const auto* E = Types[SlotIdx];
+                                const FUTF8ToTCHAR Conv(E->name, static_cast<int32>(std::strlen(E->name)));
+                                return FText::FromString(FString(Conv.Length(), Conv.Get()));
+                            })
+                        ]
+                    ];
+            };
+
+            GridRows->AddSlot().AutoHeight().Padding(0.0f, 1.0f)
+            [
+                SNew(SHorizontalBox)
+                + SHorizontalBox::Slot().FillWidth(1.0f).Padding(1.0f, 0.0f) [ MakeCell(PairIdx * 2) ]
+                + SHorizontalBox::Slot().FillWidth(1.0f).Padding(1.0f, 0.0f) [ MakeCell(PairIdx * 2 + 1) ]
+            ];
+        }
+
+        return SNew(SVerticalBox)
+            + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+            [
+                SNew(SHorizontalBox)
+                + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
+                [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { HiddenNativeMapIndustryMask = 0ULL; return FReply::Handled(); }) [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 8)).Text(FText::FromString(TEXT("Enable All"))) ] ]
+                + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
+                [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { HiddenNativeMapIndustryMask = ~0ULL; return FReply::Handled(); }) [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 8)).Text(FText::FromString(TEXT("Disable All"))) ] ]
+            ]
+            + SVerticalBox::Slot().AutoHeight()
+            [
+                SNew(SBox).MaxDesiredHeight(185.0f)
+                [ SNew(SScrollBox) + SScrollBox::Slot()[ GridRows ] ]
+            ];
+    };
+
     TSharedRef<SVerticalBox> Legend = SNew(SVerticalBox);
     TSharedPtr<SWidgetSwitcher> ModeSwitcher;
     SAssignNew(ModeSwitcher, SWidgetSwitcher)
         .WidgetIndex_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC ? FMath::Clamp(PC->NativeMapOverlayMode, 0, 4) : 0; });
     for (int32 Mode = 0; Mode < 5; ++Mode)
     {
-        ModeSwitcher->AddSlot()[MakeModeLegend(Mode)];
+        ModeSwitcher->AddSlot()[Mode == 2 ? MakeInteractiveIndustryLegend() : MakeModeLegend(Mode)];
     }
     Legend->AddSlot().AutoHeight()[ModeSwitcher.ToSharedRef()];
     Legend->AddSlot().AutoHeight().Padding(2.0f, 2.0f, 0.0f, 0.0f)
