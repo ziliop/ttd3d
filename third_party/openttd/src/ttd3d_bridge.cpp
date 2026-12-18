@@ -2314,6 +2314,7 @@ void ProcessMoveRailVehicleCommand(int32_t sequence) noexcept
 void ProcessSellTrainVehicleCommand(int32_t sequence) noexcept
 {
 	const int32_t vehicle_id = shared_state->request_x;
+	const bool sell_chain = (shared_state->request_argument & Ttd3dBridge::SELL_TRAIN_CHAIN) != 0;
 	shared_state->command_result = 0;
 	shared_state->command_cost = 0;
 	shared_state->command_error = INVALID_STRING_ID.base();
@@ -2328,10 +2329,10 @@ void ProcessSellTrainVehicleCommand(int32_t sequence) noexcept
 		Vehicle *vehicle = Vehicle::GetIfValid(VehicleID{static_cast<uint16_t>(vehicle_id)});
 		if (vehicle != nullptr && vehicle->type == VehicleType::Train) {
 			const CommandCost estimate = Command<Commands::SellVehicle>::Do(
-				DoCommandFlag::QueryCost, vehicle->index, false, false, ClientID::Invalid);
+				DoCommandFlag::QueryCost, vehicle->index, sell_chain, false, ClientID::Invalid);
 			PostNativeCommand(sequence, estimate, [&](auto callback) {
 				return Command<Commands::SellVehicle>::Post(callback, vehicle->tile, vehicle->index,
-					false, false, ClientID::Invalid);
+					sell_chain, false, ClientID::Invalid);
 			});
 			return;
 		}
@@ -2342,7 +2343,10 @@ void ProcessSellTrainVehicleCommand(int32_t sequence) noexcept
 void ProcessCloneVehicleCommand(int32_t sequence) noexcept
 {
 	const int32_t vehicle_value = shared_state->request_x;
-	const bool share_orders = (shared_state->request_argument & 1u) != 0;
+	const bool share_orders = (shared_state->request_argument & Ttd3dBridge::CLONE_VEHICLE_SHARE_ORDERS) != 0;
+	const bool use_explicit_tile = (shared_state->request_argument & Ttd3dBridge::CLONE_VEHICLE_USE_EXPLICIT_TILE) != 0;
+	const uint32_t dest_x = shared_state->request_width;
+	const uint32_t dest_y = shared_state->request_height;
 	shared_state->command_result = 0;
 	shared_state->command_cost = 0;
 	shared_state->command_error = INVALID_STRING_ID.base();
@@ -2356,10 +2360,18 @@ void ProcessCloneVehicleCommand(int32_t sequence) noexcept
 	if (vehicle_value >= 0 && vehicle_value <= UINT16_MAX) {
 		Vehicle *vehicle = Vehicle::GetIfValid(VehicleID{static_cast<uint16_t>(vehicle_value)});
 		if (vehicle != nullptr && vehicle->IsPrimaryVehicle()) {
+			TileIndex dest_tile = vehicle->tile;
+			if (use_explicit_tile) {
+				if (Map::SizeX() == 0 || Map::SizeY() == 0 || dest_x >= Map::SizeX() || dest_y >= Map::SizeY()) {
+					PublishCommandResponse(sequence);
+					return;
+				}
+				dest_tile = TileXY(dest_x, dest_y);
+			}
 			const CommandCost estimate = std::get<0>(Command<Commands::CloneVehicle>::Do(
-				DoCommandFlag::QueryCost, vehicle->tile, vehicle->index, share_orders));
+				DoCommandFlag::QueryCost, dest_tile, vehicle->index, share_orders));
 			PostNativeCommand(sequence, estimate, [&](auto callback) {
-				return Command<Commands::CloneVehicle>::Post(callback, vehicle->tile, vehicle->index, share_orders);
+				return Command<Commands::CloneVehicle>::Post(callback, dest_tile, vehicle->index, share_orders);
 			});
 			return;
 		}
@@ -4748,9 +4760,11 @@ void ProcessReverseTrainCommand(int32_t sequence) noexcept
 void ProcessSendTrainToDepotCommand(int32_t sequence) noexcept
 {
 	const int32_t vehicle_value = shared_state->request_x;
-	const DepotCommandFlags depot_flags = shared_state->request_argument != 0
+	const uint32_t packed = shared_state->request_argument;
+	const DepotCommandFlags base_flags = (packed & Ttd3dBridge::SEND_TO_DEPOT_SERVICE) != 0
 		? DepotCommandFlag::Service
 		: DepotCommandFlags{};
+	const bool mass_send = (packed & Ttd3dBridge::SEND_TO_DEPOT_MASS) != 0;
 	shared_state->command_result = 0;
 	shared_state->command_cost = 0;
 	shared_state->command_error = INVALID_STRING_ID.base();
@@ -4761,14 +4775,45 @@ void ProcessSendTrainToDepotCommand(int32_t sequence) noexcept
 		PublishCommandResponse(sequence);
 		return;
 	}
+	if (mass_send) {
+		const uint32_t raw_vtype = (packed >> Ttd3dBridge::SEND_TO_DEPOT_VTYPE_SHIFT) & 0xFFu;
+		const uint32_t raw_list_type = (packed >> Ttd3dBridge::SEND_TO_DEPOT_LIST_TYPE_SHIFT) & 0xFFu;
+		if (Map::SizeX() == 0 || Map::SizeY() == 0 || raw_vtype >= 4u ||
+			raw_list_type >= to_underlying(VehicleListType::End)) {
+			PublishCommandResponse(sequence);
+			return;
+		}
+		const VehicleListType list_type = static_cast<VehicleListType>(raw_list_type);
+		uint32_t list_index = 0;
+		if (list_type != VehicleListType::Company) {
+			if (vehicle_value < 0 || vehicle_value > UINT16_MAX) {
+				PublishCommandResponse(sequence);
+				return;
+			}
+			list_index = static_cast<uint32_t>(vehicle_value);
+		}
+		const VehicleListIdentifier vli(list_type, static_cast<VehicleType>(raw_vtype), _current_company, list_index);
+		if (vli.Valid()) {
+			const DepotCommandFlags depot_flags = base_flags | DepotCommandFlag::MassSend;
+			const CommandCost estimate = Command<Commands::SendVehicleToDepot>::Do(
+				DoCommandFlag::QueryCost, VehicleID::Invalid(), depot_flags, vli);
+			PostNativeCommand(sequence, estimate, [&](auto callback) {
+				return Command<Commands::SendVehicleToDepot>::Post(
+					callback, VehicleID::Invalid(), depot_flags, vli);
+			});
+			return;
+		}
+		PublishCommandResponse(sequence);
+		return;
+	}
 	if (vehicle_value >= 0 && vehicle_value <= UINT16_MAX) {
 		Vehicle *vehicle = Vehicle::GetIfValid(VehicleID{static_cast<uint16_t>(vehicle_value)});
 		if (vehicle != nullptr && vehicle->IsPrimaryVehicle()) {
 			const CommandCost estimate = Command<Commands::SendVehicleToDepot>::Do(
-				DoCommandFlag::QueryCost, vehicle->index, depot_flags, VehicleListIdentifier{});
+				DoCommandFlag::QueryCost, vehicle->index, base_flags, VehicleListIdentifier{});
 			PostNativeCommand(sequence, estimate, [&](auto callback) {
 				return Command<Commands::SendVehicleToDepot>::Post(
-					callback, vehicle->index, depot_flags, VehicleListIdentifier{});
+					callback, vehicle->index, base_flags, VehicleListIdentifier{});
 			});
 			return;
 		}
@@ -5610,6 +5655,46 @@ void PublishRegionWaypoints(Ttd3dBridge::SharedState &state, uint32_t tile_count
 	}
 }
 
+void AppendRegionDepot(Ttd3dBridge::SharedState &state, const Depot &depot) noexcept
+{
+	const VehicleType vtype = GetDepotVehicleType(depot.xy);
+	auto &out = state.entities[state.entity_count++];
+	std::memset(&out, 0, sizeof(out));
+	out.kind = static_cast<uint8_t>(Ttd3dBridge::EntityKind::Depot);
+	out.id = depot.index.base();
+	out.parent_id = depot.town != nullptr ? depot.town->index.base() : UINT32_MAX;
+	out.metric_a = to_underlying(vtype);
+	out.owner = GetTileOwner(depot.xy).base();
+	out.tile_x = TileX(depot.xy);
+	out.tile_y = TileY(depot.xy);
+	out.reserved = depot.name.empty() ? 0u : Ttd3dBridge::DEPOT_ENTITY_FLAG_CUSTOM_NAME;
+	CopyUtf8Text(out.name, GetString(STR_DEPOT_NAME, vtype, depot.index));
+}
+
+void PublishRegionDepots(Ttd3dBridge::SharedState &state, uint32_t tile_count) noexcept
+{
+	/* Publish visible rail/road/ship depots only in RegionSnapshot, after
+	 * stations, industries, towns and waypoints, so NativeEntityDirectory stays
+	 * unchanged and bounded region buffers keep existing kinds first. */
+	std::bitset<static_cast<size_t>(UINT16_MAX) + 1> published;
+	for (uint32_t i = 0; i < tile_count && state.entity_count < Ttd3dBridge::MAX_REGION_ENTITIES; ++i) {
+		const auto &tile = state.tiles[i];
+		const bool is_depot_tile =
+			(tile.feature_flags & (0x08u | 0x10u)) != 0 ||
+			(tile.tile_type == to_underlying(TileType::Water) &&
+				(tile.reserved & 0x07u) == to_underlying(WaterTileType::Depot));
+		if (!is_depot_tile) continue;
+
+		const auto id = static_cast<uint16_t>(tile.entity_id);
+		if (published.test(id)) continue;
+		const Depot *depot = Depot::GetIfValid(DepotID{id});
+		if (depot == nullptr || !IsDepotTile(depot->xy)) continue;
+
+		published.set(id);
+		AppendRegionDepot(state, *depot);
+	}
+}
+
 void PublishRegionAnchorLabels(int32_t x, int32_t y, uint32_t width, uint32_t height) noexcept
 {
 	if (shared_state->entity_count >= Ttd3dBridge::MAX_REGION_ENTITIES || _game_mode == GameMode::Menu) return;
@@ -5737,6 +5822,7 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 
 	uint32_t tile_count = 0;
 	bool has_waypoint_tiles = false;
+	bool has_depot_tiles = false;
 	shared_state->entity_count = 0;
 	shared_state->station_cargo_count = 0;
 	shared_state->station_cargo_truncated = 0;
@@ -5873,14 +5959,18 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 				out.feature_flags |= 0x08;
 				out.reserved = static_cast<uint8_t>(GetRailDepotDirection(tile));
 				out.entity_id = GetDepotIndex(tile).base();
+				has_depot_tiles = true;
 			}
 			if (IsRoadDepotTile(tile)) {
 				out.feature_flags |= 0x10;
 				out.reserved = static_cast<uint8_t>(GetRoadDepotDirection(tile));
 				out.entity_id = GetDepotIndex(tile).base();
+				has_depot_tiles = true;
 			}
 			if (IsShipDepotTile(tile)) {
+				out.reserved |= static_cast<uint8_t>(to_underlying(GetShipDepotAxis(tile)) << 5);
 				out.entity_id = GetDepotIndex(tile).base();
+				has_depot_tiles = true;
 			}
 			if (tile_type == TileType::TunnelBridge) {
 				/* Tile-specific metadata: low 2 bits direction, next 2 transport,
@@ -6013,12 +6103,14 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 
 	if (has_waypoint_tiles) PublishRegionWaypoints(*shared_state, tile_count);
 	if (!fleet_only) PublishRegionAnchorLabels(x, y, width, height);
+	if (has_depot_tiles) PublishRegionDepots(*shared_state, tile_count);
 
 	uint32_t vehicle_count = 0;
 	bool vehicles_truncated = false;
 	const int32_t max_x = x + static_cast<int32_t>(width);
 	const int32_t max_y = y + static_cast<int32_t>(height);
 	for (Vehicle *vehicle : Vehicle::Iterate()) {
+		if (vehicle->type == VehicleType::Aircraft && !vehicle->IsPrimaryVehicle()) continue;
 		const int32_t tile_x = vehicle->x_pos / static_cast<int32_t>(TILE_SIZE);
 		const int32_t tile_y = vehicle->y_pos / static_cast<int32_t>(TILE_SIZE);
 		if (!fleet_only && (tile_x < x || tile_x >= max_x || tile_y < y || tile_y >= max_y)) continue;
