@@ -457,28 +457,36 @@ def find_live_sites(client: ParityBridgeClient) -> tuple[tuple[int, int], tuple[
     return land_origin, water_site
 
 
-def verify_dock_quote_metadata(client: ParityBridgeClient, *, x: int, y: int) -> list[dict[str, int]]:
+def verify_dock_quote_metadata(client: ParityBridgeClient, *, x: int, y: int, large: bool = False) -> list[dict[str, int]]:
+    if large:
+        client.send(REQ_REGION_SNAPSHOT, x=2048, y=0, width=128, height=64, is_query=True)
+        if (int(client.state.map_width), int(client.state.map_height)) != (4096, 64):
+            raise ParityBridgeError(f"Expected 4096x64 map, got {(client.state.map_width, client.state.map_height)}")
     client.send(12, argument=1)  # Freeze the disposable world for exact no-mutation checks.
-    client.send(REQ_REGION_SNAPSHOT, x=0, y=0, width=128, height=128, is_query=True)
-    tiles = {(int(t.x), int(t.y)): (int(t.tile_type), int(t.slope)) for t in client.state.tiles[:client.state.tile_count]}
-    candidates = [(a, b) for (a, b), (kind, slope) in tiles.items() if kind == 0 and slope != 0 and 1 < a < 126 and 1 < b < 126]
+    region_x, region_y, region_width, region_height = (x, 0, 128, 64) if large else (0, 0, 128, 128)
     def snapshot():
-        client.send(REQ_REGION_SNAPSHOT, x=0, y=0, width=128, height=128, is_query=True)
+        client.send(REQ_REGION_SNAPSHOT, x=region_x, y=region_y, width=region_width, height=region_height, is_query=True)
         return (int(client.state.company_money), tuple((t.x,t.y,t.tile_type,t.slope,t.owner,t.corner_north_height,t.corner_east_height,t.corner_south_height,t.corner_west_height,t.road_bits,t.station_type,t.entity_id) for t in client.state.tiles[:client.state.tile_count]))
     selected = None
-    for shore in candidates:
+    for region_x in (range(2048, 3969, 128) if large else (0,)):
         before = snapshot()
-        result = client.send(40, x=shore[0], y=shore[1], argument=REQUEST_FLAG_QUOTE_ONLY, require_success=False)
-        payload = int(client.state.command_sign_id)
-        after = snapshot()
-        if before != after:
-            raise ParityBridgeError("dock quote mutated cash or map")
-        if result["result"] == 1 and payload & (1 << 30) and payload & 4095 == shore[0] and (payload >> 12) & 4095 == shore[1]:
-            selected = shore, payload, result["cost"]
+        tiles = {(int(t.x), int(t.y)): (int(t.tile_type), int(t.slope)) for t in client.state.tiles[:client.state.tile_count]}
+        candidates = [(a,b) for (a,b),(kind,slope) in tiles.items() if kind == 0 and slope != 0 and region_x + 1 < a < region_x + region_width - 2 and 1 < b < region_height - 2 and any(tiles.get((a+dx,b+dy),(-1,))[0] == 6 and tiles.get((a+2*dx,b+2*dy),(-1,))[0] == 6 for dx,dy in ((-1,0),(0,1),(1,0),(0,-1)))]
+        for shore in candidates:
+            result = client.send(40, x=shore[0], y=shore[1], argument=REQUEST_FLAG_QUOTE_ONLY, require_success=False)
+            payload = int(client.state.command_sign_id)
+            if snapshot() != before:
+                raise ParityBridgeError("dock quote mutated cash or map")
+            if result["result"] == 1 and payload & (1 << 30) and payload & 4095 == shore[0] and (payload >> 12) & 4095 == shore[1]:
+                selected = shore, payload, result["cost"]
+                break
+        if selected is not None:
             break
     if selected is None:
-        raise ParityBridgeError("no valid direct shore quote")
+        raise ParityBridgeError(f"no valid direct shore quote in region {region_x}")
     shore, payload, cost = selected
+    if large and shore[0] <= 2047:
+        raise ParityBridgeError(f"Large-map shore does not exceed 11-bit range: {shore}")
     direction = (payload >> 24) & 3
     dx, dy = ((-1,0),(0,1),(1,0),(0,-1))[direction]
     water = (shore[0]+dx, shore[1]+dy)
@@ -495,7 +503,7 @@ def verify_dock_quote_metadata(client: ParityBridgeClient, *, x: int, y: int) ->
     built = client.send(40, x=water[0], y=water[1])
     if built["cost"] != cost:
         raise ParityBridgeError(f"dock execution cost {built['cost']} differs from quote {cost}")
-    client.send(REQ_REGION_SNAPSHOT, x=0, y=0, width=128, height=128, is_query=True)
+    client.send(REQ_REGION_SNAPSHOT, x=region_x, y=region_y, width=region_width, height=region_height, is_query=True)
     result = {(int(t.x), int(t.y)): t for t in client.state.tiles[:client.state.tile_count]}
     a, b = result[shore], result[water]
     if a.tile_type != 5 or a.station_type != 5 or a.reserved != direction or b.tile_type != 5 or b.station_type != 5 or a.entity_id != b.entity_id:
@@ -788,14 +796,14 @@ def run_live_session(
         tmp_path = pathlib.Path(tmp).resolve()
         cfg = tmp_path / f"ttd3d-{token}.cfg"
         cfg.write_text(
-            "[difficulty]\nnumber_towns = 3\nterrain_type = 0\nquantity_sea_lakes = 1\n"
-            "[game_creation]\nmap_x = 7\nmap_y = 7\nstarting_year = 1955\n"
+            "[difficulty]\nnumber_towns = 3\nterrain_type = 0\nquantity_sea_lakes = 1\n" +
+            ( "[game_creation]\nmap_x = 12\nmap_y = 6\nstarting_year = 1955\n" if mode == "dock-large" else "[game_creation]\nmap_x = 7\nmap_y = 7\nstarting_year = 1955\n" ) +
             "[graphicsset]\nname = OpenGFX2 Classic\nshortname = 6f676678\n"
             "[misc]\nsoundsset = NoSound\nmusicset = NoMusic\n"
             "[gui]\nautosave = off\nautosave_on_exit = false\n",
             encoding="utf-8",
         )
-        if mode == "dock":
+        if mode in ("dock", "dock-large"):
             with cfg.open("a", encoding="utf-8") as file:
                 file.write("\n[construction]\ncommand_pause_level = 3\n")
         if mode == "stops":
@@ -860,8 +868,8 @@ def run_live_session(
                 state, kernel32, mutex, expected_epoch=epoch, proc=proc, clock=clock, sleep=sleep
             )
             client.send(REQ_INCREASE_LOAN, argument=1)
-            (lx, ly), (wx, wy) = find_live_sites(client)
-            phase_a = (verify_dock_quote_metadata(client, x=lx, y=ly) if mode == "dock" else verify_stop_metadata(client, x=lx, y=ly) if mode == "stops" else verify_phase_a_quotes_and_tram(client, x=lx, y=ly))
+            (lx, ly), (wx, wy) = ((2048, 0), (0, 0)) if mode == "dock-large" else find_live_sites(client)
+            phase_a = (verify_dock_quote_metadata(client, x=lx, y=ly, large=(mode == "dock-large")) if mode in ("dock", "dock-large") else verify_stop_metadata(client, x=lx, y=ly) if mode == "stops" else verify_phase_a_quotes_and_tram(client, x=lx, y=ly))
             phase_b: list[dict[str, int]] = []
 
             if mode == "all":
@@ -936,7 +944,7 @@ def run_live_session(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--openttd-exe", default=str(FIXED_OPENTTD_EXE))
-    parser.add_argument("--mode", choices=("phase-a", "all", "stops", "dock"), default="all")
+    parser.add_argument("--mode", choices=("phase-a", "all", "stops", "dock", "dock-large"), default="all")
     args = parser.parse_args(argv)
 
     summary = run_live_session(exe_arg=args.openttd_exe, mode=args.mode)
