@@ -128,7 +128,7 @@ namespace
                 {
                     const int32 Id = (*GetId)();
                     const auto* PC = OwnerPC.Get();
-                    return (PC && Id >= 0 && PC->GetFollowNativeVehicleId() == static_cast<uint32>(Id))
+                    return (PC && Id >= 0 && PC->GetFollowNativeVehicleId() == Id)
                         ? FLinearColor(0.16f, 0.56f, 0.78f, 0.96f)
                         : FLinearColor(0.18f, 0.22f, 0.28f, 0.96f);
                 })
@@ -137,14 +137,13 @@ namespace
                     const int32 Id = (*GetId)();
                     if (auto* PC = OwnerPC.Get(); PC && Id >= 0)
                     {
-                        const uint32 VehId = static_cast<uint32>(Id);
-                        if (PC->GetFollowNativeVehicleId() == VehId)
+                        if (PC->GetFollowNativeVehicleId() == Id)
                         {
                             PC->ClearFollowNativeVehicle();
                         }
                         else
                         {
-                            PC->SetFollowNativeVehicle(VehId);
+                            PC->SetFollowNativeVehicle(Id);
                         }
                     }
                     return FReply::Handled();
@@ -157,7 +156,7 @@ namespace
                     {
                         const int32 Id = (*GetId)();
                         const auto* PC = OwnerPC.Get();
-                        return FText::FromString((PC && Id >= 0 && PC->GetFollowNativeVehicleId() == static_cast<uint32>(Id))
+                        return FText::FromString((PC && Id >= 0 && PC->GetFollowNativeVehicleId() == Id)
                             ? TEXT("Following")
                             : TEXT("Follow"));
                     })
