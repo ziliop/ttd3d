@@ -5,6 +5,7 @@
 #include "Framework/Application/SlateApplication.h"
 #include "Misc/Crc.h"
 #include "Rendering/DrawElementTypes.h"
+#include "Rendering/DrawElements.h"
 #include "Rendering/RenderingCommon.h"
 #include "Rendering/SlateRenderer.h"
 
@@ -43,6 +44,236 @@
 namespace
 {
     constexpr float NativeTransparencyScreenPadding = 12.0f;
+
+    TSharedRef<SWidget> MakeTtdFramedHeader(ETtdHudIcon Icon, const FString& Title, FOnClicked OnClose)
+    {
+        return SNew(SHorizontalBox)
+            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 6.0f, 0.0f)
+            [ SNew(STtdIconGlyph).Icon(Icon).Size(18.0f) ]
+            + SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
+            [
+                SNew(STextBlock)
+                .Font(FCoreStyle::GetDefaultFontStyle("Bold", 11))
+                .ColorAndOpacity(FLinearColor(0.84f, 0.92f, 1.0f))
+                .Text(FText::FromString(Title))
+            ]
+            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+            [
+                SNew(SButton)
+                .ButtonColorAndOpacity(FLinearColor(0.45f, 0.18f, 0.20f, 1.0f))
+                .OnClicked(OnClose)
+                [ SNew(STextBlock).Text(FText::FromString(TEXT("×"))) ]
+            ];
+    }
+
+    TSharedRef<SWidget> MakeTtdVehicleStatusBadge(TWeakObjectPtr<ATtdPlayerController> OwnerPC, TFunction<int32()> SelectedVehicleId)
+    {
+        const auto GetId = MakeShared<TFunction<int32()>>(MoveTemp(SelectedVehicleId));
+        const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("GenericWhiteBox");
+        return SNew(SBorder)
+            .Visibility_Lambda([OwnerPC, GetId]()
+            {
+                const int32 Id = (*GetId)();
+                const auto* PC = OwnerPC.Get();
+                return PC && Id >= 0 ? EVisibility::Visible : EVisibility::Collapsed;
+            })
+            .BorderImage(WhiteBrush)
+            .BorderBackgroundColor_Lambda([OwnerPC, GetId]()
+            {
+                const int32 Id = (*GetId)();
+                const auto* PC = OwnerPC.Get();
+                const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                if (!WA || Id < 0) return FLinearColor(0.25f, 0.28f, 0.34f, 0.95f);
+                const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate(
+                    [Id](const auto& X) { return X.id == static_cast<uint32>(Id); });
+                if (!D) return FLinearColor(0.25f, 0.28f, 0.34f, 0.95f);
+                const uint32 RelPct = ttd3d::presentation::NativeReliabilityToPercent(D->reliability);
+                if ((D->state_flags & 0x04) != 0 || RelPct < 50u)
+                    return FLinearColor(0.66f, 0.18f, 0.18f, 0.96f); // Coral red: crashed / low reliability
+                if ((D->state_flags & 0x10) != 0 || (D->state_flags & 0x01) != 0)
+                    return FLinearColor(0.62f, 0.44f, 0.12f, 0.96f); // Amber: stopped / in depot
+                return FLinearColor(0.14f, 0.52f, 0.28f, 0.96f);     // Emerald green: running
+            })
+            .Padding(FMargin(6.0f, 2.0f))
+            [
+                SNew(STextBlock)
+                .Font(FCoreStyle::GetDefaultFontStyle("Bold", 9))
+                .ColorAndOpacity(FLinearColor(0.98f, 0.99f, 1.0f))
+                .Text_Lambda([OwnerPC, GetId]()
+                {
+                    const int32 Id = (*GetId)();
+                    const auto* PC = OwnerPC.Get();
+                    const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                    if (!WA || Id < 0) return FText::GetEmpty();
+                    const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate(
+                        [Id](const auto& X) { return X.id == static_cast<uint32>(Id); });
+                    if (!D) return FText::FromString(TEXT("STATUS: LOADING"));
+                    const uint32 RelPct = ttd3d::presentation::NativeReliabilityToPercent(D->reliability);
+                    if ((D->state_flags & 0x04) != 0) return FText::FromString(TEXT("CRASHED"));
+                    if ((D->state_flags & 0x10) != 0) return FText::FromString(FString::Printf(TEXT("IN DEPOT · %u%% REL"), RelPct));
+                    if ((D->state_flags & 0x01) != 0) return FText::FromString(FString::Printf(TEXT("STOPPED · %u%% REL"), RelPct));
+                    if (RelPct < 50u) return FText::FromString(FString::Printf(TEXT("LOW RELIABILITY · %u%%"), RelPct));
+                    return FText::FromString(FString::Printf(TEXT("RUNNING · %u%% REL"), RelPct));
+                })
+            ];
+    }
+
+    class STtdFinanceChart : public SLeafWidget
+    {
+    public:
+        SLATE_BEGIN_ARGS(STtdFinanceChart) {}
+            SLATE_ARGUMENT(TWeakObjectPtr<ATtdPlayerController>, OwnerController)
+        SLATE_END_ARGS()
+
+        void Construct(const FArguments& InArgs)
+        {
+            OwnerPC = InArgs._OwnerController;
+        }
+
+        virtual FVector2D ComputeDesiredSize(float /*LayoutScaleMultiplier*/) const override
+        {
+            return FVector2D(360.0f, 110.0f);
+        }
+
+        virtual int32 OnPaint(
+            const FPaintArgs& /*Args*/,
+            const FGeometry& AllottedGeometry,
+            const FSlateRect& /*MyCullingRect*/,
+            FSlateWindowElementList& OutDrawElements,
+            int32 LayerId,
+            const FWidgetStyle& /*InWidgetStyle*/,
+            bool /*bParentEnabled*/) const override
+        {
+            const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("GenericWhiteBox");
+            const FVector2D Size = AllottedGeometry.GetLocalSize();
+            if (Size.X < 60.0f || Size.Y < 40.0f) return LayerId;
+
+            // Dark recessed chart background
+            FSlateDrawElement::MakeBox(
+                OutDrawElements, LayerId,
+                AllottedGeometry.ToPaintGeometry(),
+                WhiteBrush, ESlateDrawEffect::None,
+                FLinearColor(0.03f, 0.05f, 0.08f, 0.94f));
+
+            const FSlateFontInfo SmallFont = FCoreStyle::GetDefaultFontStyle("Mono", 8);
+            const float PadLeft = 10.0f;
+            const float PadRight = 10.0f;
+            const float PadTop = 18.0f;
+            const float PadBottom = 18.0f;
+            const float PlotW = FMath::Max(20.0f, Size.X - PadLeft - PadRight);
+            const float PlotH = FMath::Max(20.0f, Size.Y - PadTop - PadBottom);
+            const float BaseY = PadTop + PlotH * 0.72f;
+
+            // Legend header
+            FSlateDrawElement::MakeText(
+                OutDrawElements, LayerId + 1,
+                AllottedGeometry.ToPaintGeometry(FVector2f(Size.X, 14.0f), FSlateLayoutTransform(FVector2f(PadLeft, 3.0f))),
+                FText::FromString(TEXT("3-Year Chart:  Rev (Green)  Exp (Red)  Net (Gold)")),
+                SmallFont, ESlateDrawEffect::None, FLinearColor(0.74f, 0.82f, 0.90f));
+
+            // Horizontal zero baseline
+            TArray<FVector2D> BasePts;
+            BasePts.Add(FVector2D(PadLeft, BaseY));
+            BasePts.Add(FVector2D(PadLeft + PlotW, BaseY));
+            FSlateDrawElement::MakeLines(
+                OutDrawElements, LayerId + 1,
+                AllottedGeometry.ToPaintGeometry(),
+                BasePts, ESlateDrawEffect::None,
+                FLinearColor(0.32f, 0.42f, 0.54f, 0.85f), true, 1.0f);
+
+            const ATtdPlayerController* PC = OwnerPC.Get();
+            const ATtdGameWorldActor* WA = PC ? PC->GetWorldActor() : nullptr;
+            if (!WA || !WA->GetNativeOpenTTDSnapshot().bCompanyValid) return LayerId + 2;
+            const auto& Years = WA->GetNativeOpenTTDSnapshot().FinanceYears;
+            if (Years.IsEmpty()) return LayerId + 2;
+
+            struct FYearBar
+            {
+                int32 Year = 0;
+                double Revenue = 0.0;
+                double Expenses = 0.0;
+                double Net = 0.0;
+            };
+            TArray<FYearBar> Bars;
+            const int32 Count = FMath::Min(Years.Num(), 3);
+            double MaxMag = 1.0;
+            for (int32 i = Count - 1; i >= 0; --i)
+            {
+                const auto& Y = Years[i];
+                FYearBar B;
+                B.Year = Y.economy_year;
+                // Revenue categories (7..10) are stored negative in OpenTTD; expenses positive.
+                for (int32 c = 7; c <= 10; ++c) B.Revenue += FMath::Max(0.0, static_cast<double>(-Y.category_amounts[c]));
+                static const int32 ExpCats[] = { 0, 1, 2, 3, 4, 5, 6, 11, 12 };
+                for (const int32 c : ExpCats) B.Expenses += FMath::Max(0.0, static_cast<double>(Y.category_amounts[c]));
+                B.Net = B.Revenue - B.Expenses;
+                MaxMag = FMath::Max(MaxMag, FMath::Max3(B.Revenue, B.Expenses, FMath::Abs(B.Net)));
+                Bars.Add(B);
+            }
+
+            const float GroupW = PlotW / FMath::Max(1, Bars.Num());
+            const float BarW = FMath::Clamp(GroupW * 0.22f, 8.0f, 24.0f);
+            const float MaxUpH = BaseY - PadTop - 4.0f;
+            const float MaxDownH = (PadTop + PlotH) - BaseY - 2.0f;
+
+            TArray<FVector2D> NetPts;
+            for (int32 g = 0; g < Bars.Num(); ++g)
+            {
+                const FYearBar& B = Bars[g];
+                const float CenterX = PadLeft + GroupW * (g + 0.5f);
+
+                const float RevH = static_cast<float>((B.Revenue / MaxMag) * MaxUpH);
+                if (RevH >= 1.0f)
+                {
+                    FSlateDrawElement::MakeBox(
+                        OutDrawElements, LayerId + 1,
+                        AllottedGeometry.ToPaintGeometry(FVector2f(BarW, RevH), FSlateLayoutTransform(FVector2f(CenterX - BarW * 1.15f, BaseY - RevH))),
+                        WhiteBrush, ESlateDrawEffect::None,
+                        FLinearColor(0.20f, 0.78f, 0.42f, 0.95f));
+                }
+
+                const float ExpH = static_cast<float>((B.Expenses / MaxMag) * MaxUpH);
+                if (ExpH >= 1.0f)
+                {
+                    FSlateDrawElement::MakeBox(
+                        OutDrawElements, LayerId + 1,
+                        AllottedGeometry.ToPaintGeometry(FVector2f(BarW, ExpH), FSlateLayoutTransform(FVector2f(CenterX + BarW * 0.15f, BaseY - ExpH))),
+                        WhiteBrush, ESlateDrawEffect::None,
+                        FLinearColor(0.88f, 0.30f, 0.28f, 0.95f));
+                }
+
+                const float NetY = B.Net >= 0.0
+                    ? BaseY - static_cast<float>((B.Net / MaxMag) * MaxUpH)
+                    : BaseY + static_cast<float>((FMath::Abs(B.Net) / MaxMag) * MaxDownH);
+                NetPts.Add(FVector2D(CenterX, NetY));
+                FSlateDrawElement::MakeBox(
+                    OutDrawElements, LayerId + 2,
+                    AllottedGeometry.ToPaintGeometry(FVector2f(6.0f, 6.0f), FSlateLayoutTransform(FVector2f(CenterX - 3.0f, NetY - 3.0f))),
+                    WhiteBrush, ESlateDrawEffect::None,
+                    FLinearColor(0.96f, 0.78f, 0.22f, 1.0f));
+
+                FSlateDrawElement::MakeText(
+                    OutDrawElements, LayerId + 2,
+                    AllottedGeometry.ToPaintGeometry(FVector2f(48.0f, 14.0f), FSlateLayoutTransform(FVector2f(CenterX - 16.0f, Size.Y - 15.0f))),
+                    FText::FromString(FString::Printf(TEXT("%d"), B.Year)),
+                    SmallFont, ESlateDrawEffect::None, FLinearColor(0.80f, 0.88f, 0.96f));
+            }
+
+            if (NetPts.Num() >= 2)
+            {
+                FSlateDrawElement::MakeLines(
+                    OutDrawElements, LayerId + 2,
+                    AllottedGeometry.ToPaintGeometry(),
+                    NetPts, ESlateDrawEffect::None,
+                    FLinearColor(0.96f, 0.78f, 0.22f, 0.95f), true, 2.0f);
+            }
+
+            return LayerId + 3;
+        }
+
+    private:
+        TWeakObjectPtr<ATtdPlayerController> OwnerPC;
+    };
 
     FString NativeMultiplayerRecordString(const char* Value, int32 Capacity)
     {
@@ -4274,6 +4505,11 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
                                         .Text(this, &STtdHudWidget::GetNativeFinancesText)
                                     ]
                                 ]
+                                + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)
+                                [
+                                    SNew(STtdFinanceChart)
+                                    .OwnerController(OwnerController)
+                                ]
                                 + SVerticalBox::Slot().AutoHeight()
                                 [ BuildNativeCompanyIdentityEditor() ]
                             + SVerticalBox::Slot().AutoHeight()
@@ -4458,6 +4694,10 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTrainFleetPanel(TSharedRef<SVertic
                 .BorderImage(WhiteBrush).BorderBackgroundColor(FLinearColor(0.05f, 0.08f, 0.12f, 0.96f)).Padding(FMargin(10.0f, 8.0f))
                 [
                     SNew(SVerticalBox)
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 4.0f)
+                    [ MakeTtdFramedHeader(ETtdHudIcon::TrainFleet, TEXT("TRAIN FLEET"), FOnClicked::CreateLambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowTrainListWindow = false; return FReply::Handled(); })) ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 4.0f)
+                    [ MakeTtdVehicleStatusBadge(OwnerController, [this]() { const auto* PC = OwnerController.Get(); return PC ? PC->OpenTrainId : -1; }) ]
                     + SVerticalBox::Slot().AutoHeight()
                     [
                         SNew(SHorizontalBox)
@@ -4603,6 +4843,10 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeShipFleetPanel(TSharedRef<SVertica
                 .BorderImage(WhiteBrush).BorderBackgroundColor(FLinearColor(0.05f, 0.08f, 0.12f, 0.96f)).Padding(FMargin(10.0f, 8.0f))
                 [
                     SNew(SVerticalBox)
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 4.0f)
+                    [ MakeTtdFramedHeader(ETtdHudIcon::ShipFleet, TEXT("SHIP FLEET"), FOnClicked::CreateLambda([this]() -> FReply { bShowNativeShipListWindow = false; return FReply::Handled(); })) ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 4.0f)
+                    [ MakeTtdVehicleStatusBadge(OwnerController, [this]() { const auto* PC = OwnerController.Get(); return PC ? PC->OpenShipId : -1; }) ]
                     + SVerticalBox::Slot().AutoHeight()
                     [
                         SNew(SHorizontalBox)
@@ -4757,6 +5001,10 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeRoadFleetPanel(TSharedRef<SVertica
                 .BorderImage(WhiteBrush).BorderBackgroundColor(FLinearColor(0.05f, 0.08f, 0.12f, 0.96f)).Padding(FMargin(10.0f, 8.0f))
                 [
                     SNew(SVerticalBox)
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 4.0f)
+                    [ MakeTtdFramedHeader(ETtdHudIcon::RoadFleet, TEXT("ROAD & TRAM FLEET"), FOnClicked::CreateLambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowRoadVehListWindow = false; return FReply::Handled(); })) ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 4.0f)
+                    [ MakeTtdVehicleStatusBadge(OwnerController, [this]() { const auto* PC = OwnerController.Get(); return PC ? PC->OpenRoadVehId : -1; }) ]
                     + SVerticalBox::Slot().AutoHeight()
                     [
                         SNew(SHorizontalBox)
@@ -4903,6 +5151,10 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeAircraftOverlay()
                     SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("GenericWhiteBox")).BorderBackgroundColor(FLinearColor(0.05f, 0.08f, 0.12f, 0.96f)).Padding(10.0f)
                     [
                         SNew(SVerticalBox)
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 4.0f)
+                        [ MakeTtdFramedHeader(ETtdHudIcon::AirFleet, TEXT("AIRCRAFT FLEET"), FOnClicked::CreateLambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowAircraftListWindow = false; return FReply::Handled(); })) ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 4.0f)
+                        [ MakeTtdVehicleStatusBadge(OwnerController, [this]() { const auto* PC = OwnerController.Get(); return PC ? PC->OpenAircraftId : -1; }) ]
                         + SVerticalBox::Slot().AutoHeight()
                         [ SNew(SButton).Visibility_Lambda([this]() { const auto* PC = OwnerController.Get(); return PC && PC->bHasSelectedNativeDepot ? EVisibility::Visible : EVisibility::Collapsed; }).OnClicked_Lambda([this]() -> FReply { NativeDepotDockFocusState = static_cast<uint8>(ttd3d::presentation::NativeDepotDockFocus::Depot); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("< Back to Depot"))) ] ]
                         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)
@@ -10418,7 +10670,19 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeTownDetailWindow()
                     [
                         SNew(SVerticalBox)
                         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
-                        [ SNew(STextBlock).Text(this, &STtdHudWidget::GetNativeTownDetailText).AutoWrapText(true) ]
+                        [
+                            SNew(SBorder)
+                            .BorderImage(FCoreStyle::Get().GetBrush("GenericWhiteBox"))
+                            .BorderBackgroundColor(FLinearColor(0.05f, 0.07f, 0.10f, 0.92f))
+                            .Padding(FMargin(8.0f, 6.0f))
+                            [
+                                SNew(STextBlock)
+                                .Font(FCoreStyle::GetDefaultFontStyle("Mono", 9))
+                                .ColorAndOpacity(FLinearColor(0.88f, 0.93f, 0.98f))
+                                .Text(this, &STtdHudWidget::GetNativeTownDetailText)
+                                .AutoWrapText(true)
+                            ]
+                        ]
                         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
                         [
                             SNew(SHorizontalBox)
@@ -10705,7 +10969,19 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeIndustryDetailWindow()
                     [
                         SNew(SVerticalBox)
                         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
-                        [ SNew(STextBlock).Text(this, &STtdHudWidget::GetNativeIndustryDetailText).AutoWrapText(true) ]
+                        [
+                            SNew(SBorder)
+                            .BorderImage(FCoreStyle::Get().GetBrush("GenericWhiteBox"))
+                            .BorderBackgroundColor(FLinearColor(0.05f, 0.07f, 0.10f, 0.92f))
+                            .Padding(FMargin(8.0f, 6.0f))
+                            [
+                                SNew(STextBlock)
+                                .Font(FCoreStyle::GetDefaultFontStyle("Mono", 9))
+                                .ColorAndOpacity(FLinearColor(0.88f, 0.93f, 0.98f))
+                                .Text(this, &STtdHudWidget::GetNativeIndustryDetailText)
+                                .AutoWrapText(true)
+                            ]
+                        ]
                         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f)
                         [
                             SNew(SVerticalBox)
