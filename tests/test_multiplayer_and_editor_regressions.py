@@ -275,9 +275,9 @@ class MultiplayerAndEditorRegressionTests(unittest.TestCase):
         asserts = [node.lineno for node in ast.walk(tree) if isinstance(node, ast.Assert)]
         self.assertEqual(asserts, [])
 
-    def test_dynamic_protocol_version_is_170(self) -> None:
-        self.assertEqual(me.EXPECTED_VERSION, 170)
-        self.assertIn("v170.CommandParity1", me.MAPPING_NAME)
+    def test_dynamic_protocol_version_is_171(self) -> None:
+        self.assertEqual(me.EXPECTED_VERSION, 171)
+        self.assertIn("v171.CommandParity1", me.MAPPING_NAME)
 
     def test_full_offline_mock_groups_editor_and_dedicated(self) -> None:
         kernel = FakeKernel32()

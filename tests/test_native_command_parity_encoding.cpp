@@ -14,7 +14,7 @@ TEST_CASE("Phase A quote flag matches bridge protocol bit", "[parity][encoding]"
 
 TEST_CASE("Protocol 170 preserves request IDs and registers RequestKind 145..157", "[parity][protocol169]") {
     using namespace Ttd3dBridge;
-    STATIC_REQUIRE(VERSION == 170);
+    STATIC_REQUIRE(VERSION == 171);
     STATIC_REQUIRE(sizeof(SharedState) == 31679904);
     STATIC_REQUIRE(static_cast<uint32_t>(RequestKind::RemoveRoadStop) == 145);
     STATIC_REQUIRE(static_cast<uint32_t>(RequestKind::BuildBuoy) == 146);
@@ -124,7 +124,7 @@ TEST_CASE("Protocol-169 Tier 1 command argument codecs round-trip cleanly", "[pa
 
 TEST_CASE("Protocol 170 depot parity flags and EntityKind::Depot stay backward-compatible", "[parity][depot]") {
     using namespace Ttd3dBridge;
-    STATIC_REQUIRE(VERSION == 170);
+    STATIC_REQUIRE(VERSION == 171);
     STATIC_REQUIRE(sizeof(SharedState) == 31679904);
     STATIC_REQUIRE(CLONE_VEHICLE_SHARE_ORDERS == (1u << 0));
     STATIC_REQUIRE(CLONE_VEHICLE_USE_EXPLICIT_TILE == (1u << 1));

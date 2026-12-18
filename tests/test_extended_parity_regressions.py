@@ -261,9 +261,9 @@ class ExtendedParityRegressionTests(unittest.TestCase):
         asserts = [node.lineno for node in ast.walk(tree) if isinstance(node, ast.Assert)]
         self.assertEqual(asserts, [])
 
-    def test_dynamic_protocol_version_is_170(self) -> None:
-        self.assertEqual(ep.EXPECTED_VERSION, 170)
-        self.assertIn("v170.CommandParity1", ep.MAPPING_NAME)
+    def test_dynamic_protocol_version_is_171(self) -> None:
+        self.assertEqual(ep.EXPECTED_VERSION, 171)
+        self.assertIn("v171.CommandParity1", ep.MAPPING_NAME)
 
     def test_full_offline_mock_terrain_economy_and_large_world(self) -> None:
         kernel = FakeKernel32()

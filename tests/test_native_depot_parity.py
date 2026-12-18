@@ -26,9 +26,9 @@ class NativeDepotParityTest(unittest.TestCase):
                     return source[start : idx + 1]
         raise AssertionError(f"Unclosed function body for {signature}")
 
-    def test_protocol_headers_are_byte_identical_and_preserve_v170(self):
+    def test_protocol_headers_are_byte_identical_and_preserve_v171(self):
         self.assertEqual(self.header_a, self.header_b)
-        self.assertIn("VERSION = 170;", self.header_text)
+        self.assertIn("VERSION = 171;", self.header_text)
         for token in (
             "CLONE_VEHICLE_SHARE_ORDERS = 1u << 0;",
             "CLONE_VEHICLE_USE_EXPLICIT_TILE = 1u << 1;",

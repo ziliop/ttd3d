@@ -257,13 +257,21 @@ TEST_CASE("P1.10 station catchment-area tiles cover all 4 station types and clam
     PopulateNativeCatchmentTiles(dock_res, 5, 64, 64);
     CHECK(dock_res.catchment_tiles.size() == 130);
 
-    // Airport catchment radii (4..6)
-    CHECK(NativeAirportCatchmentRadius(0) == 4); // Small
-    CHECK(NativeAirportCatchmentRadius(1) == 5); // City
-    CHECK(NativeAirportCatchmentRadius(2) == 4); // Heliport
-    CHECK(NativeAirportCatchmentRadius(3) == 5); // Metropolitan
-    CHECK(NativeAirportCatchmentRadius(4) == 6); // International
-    CHECK(NativeAirportCatchmentRadius(7) == 6); // Intercontinental
+    // Stock OpenTTD airport catchment radii (modified_catchment = true)
+    CHECK(NativeAirportCatchmentRadius(0) == 4);  // Small
+    CHECK(NativeAirportCatchmentRadius(1) == 5);  // City
+    CHECK(NativeAirportCatchmentRadius(2) == 4);  // Heliport
+    CHECK(NativeAirportCatchmentRadius(3) == 6);  // Metropolitan
+    CHECK(NativeAirportCatchmentRadius(4) == 8);  // International
+    CHECK(NativeAirportCatchmentRadius(5) == 4);  // Commuter
+    CHECK(NativeAirportCatchmentRadius(6) == 4);  // Helidepot
+    CHECK(NativeAirportCatchmentRadius(7) == 10); // Intercontinental
+    CHECK(NativeAirportCatchmentRadius(8) == 4);  // Helistation
+    CHECK(NativeAirportCatchmentRadius(9) == 4);  // OilRig
+    // Uniform radius 4 when modified_catchment = false
+    for (uint8_t at = 0; at <= 9; ++at) {
+        CHECK(NativeAirportCatchmentRadius(at, false) == 4);
+    }
 
     // Map-edge clamping: (0,0) with radius 3 -> 4x4 - 1 = 15 tiles
     NativePlacementPreviewResult corner_res{};

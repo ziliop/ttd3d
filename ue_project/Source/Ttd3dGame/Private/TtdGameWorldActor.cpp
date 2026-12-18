@@ -7526,15 +7526,21 @@ void ATtdGameWorldActor::SyncNativeOpenTTDVehicles()
         FVector StartLocation = Position;
         FQuat StartRotation = TargetRotation;
         float StartYawDeg = Yaw;
+        float StartPitchDeg = 0.0f;
+        float StartRollDeg = 0.0f;
+        const bool bAirborne = (Vehicle.vehicle_type == 3) && (Vehicle.z > 16);
         if (const FNativeVehiclePresentation* Previous = NativeVehiclePresentations.Find(Vehicle.id))
         {
-            // When any vehicle (train, bus/truck, tram, ship, aircraft) is stopped/boarding (speed == 0)
-            // and virtually stationary, lock directly onto its authoritative pose to eliminate micro-jitter.
+            const bool bIdReused = ttd3d::presentation::ShouldResetVehiclePresentation(
+                Previous->VehicleType, Previous->EngineType, Vehicle.vehicle_type, Vehicle.engine_type);
+            // Lock onto authoritative pose only when stopped AND already finished the previous visual segment.
             const bool bStoppedInPlace = (Vehicle.speed == 0) &&
-                (FVector::DistSquared(Previous->TargetLocation, Position) < 25.0f);
-            if (!bStoppedInPlace)
+                (FVector::DistSquared(Previous->TargetLocation, Position) < 25.0f) &&
+                (PreviousAlpha >= 0.99f);
+            if (!bIdReused && !bStoppedInPlace)
             {
                 const bool bUseCurve = (Previous->VehicleType <= 3);
+                const bool bPrevAircraft = (Previous->VehicleType == 3);
                 const auto PrevPose = ttd3d::presentation::EvaluateSmoothNativeVehiclePose(
                     static_cast<float>(Previous->StartLocation.X),
                     static_cast<float>(Previous->StartLocation.Y),
@@ -7546,10 +7552,16 @@ void ATtdGameWorldActor::SyncNativeOpenTTDVehicles()
                     Previous->TargetYawDeg,
                     PreviousAlpha,
                     bUseCurve,
-                    TileSize * 4.0f);
+                    TileSize * 4.0f,
+                    bPrevAircraft,
+                    Previous->bIsAirborne,
+                    Previous->StartPitchDeg,
+                    Previous->StartRollDeg);
                 StartLocation = FVector(PrevPose.x, PrevPose.y, PrevPose.z);
                 StartYawDeg = PrevPose.yaw_deg;
-                StartRotation = FRotator(0.0f, StartYawDeg, 0.0f).Quaternion();
+                StartPitchDeg = PrevPose.pitch_deg;
+                StartRollDeg = PrevPose.roll_deg;
+                StartRotation = FRotator(StartPitchDeg, StartYawDeg, StartRollDeg).Quaternion();
             }
         }
         const int32 InstanceIndex = Component->AddInstance(FTransform(StartRotation, StartLocation, VehicleScale), false);
@@ -7557,12 +7569,16 @@ void ATtdGameWorldActor::SyncNativeOpenTTDVehicles()
         Presentation.Component = Component;
         Presentation.InstanceIndex = InstanceIndex;
         Presentation.VehicleType = Vehicle.vehicle_type;
+        Presentation.EngineType = Vehicle.engine_type;
+        Presentation.bIsAirborne = bAirborne;
         Presentation.StartLocation = StartLocation;
         Presentation.TargetLocation = Position;
         Presentation.StartRotation = StartRotation;
         Presentation.TargetRotation = TargetRotation;
         Presentation.StartYawDeg = StartYawDeg;
         Presentation.TargetYawDeg = Yaw;
+        Presentation.StartPitchDeg = StartPitchDeg;
+        Presentation.StartRollDeg = StartRollDeg;
     }
     NativeVehiclePresentations = MoveTemp(NextPresentations);
     for (UInstancedStaticMeshComponent* Component : VehicleComponents)
@@ -7599,7 +7615,10 @@ void ATtdGameWorldActor::UpdateNativeVehiclePresentation(float DeltaTime)
             Alpha,
             bUseCurve,
             TileSize * 4.0f,
-            bIsAircraft);
+            bIsAircraft,
+            Presentation.bIsAirborne,
+            Presentation.StartPitchDeg,
+            Presentation.StartRollDeg);
         const FVector Location(Pose.x, Pose.y, Pose.z);
         const FQuat Rotation = FRotator(Pose.pitch_deg, Pose.yaw_deg, Pose.roll_deg).Quaternion();
         Presentation.Component->UpdateInstanceTransform(Presentation.InstanceIndex,
@@ -10196,7 +10215,7 @@ void ATtdGameWorldActor::SetNativeConnectionToast(const FString& Msg)
 
 bool ATtdGameWorldActor::GetNativeVehicleWorldLocation(uint32 VehicleId, FVector& OutLocation) const
 {
-    if (!bNativeOpenTTDViewActive || VehicleId == 0) return false;
+    if (!bNativeOpenTTDViewActive) return false;
     const FNativeVehiclePresentation* Presentation = NativeVehiclePresentations.Find(VehicleId);
     if (!Presentation) return false;
     const float Alpha = NativeVehicleInterpolationDuration > 0.0f

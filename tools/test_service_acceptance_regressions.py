@@ -27,9 +27,9 @@ from typing import Any, Callable
 FIXED_OPENTTD_EXE = pathlib.Path(r"D:\Projects\ttd3d\dist\Windows\OpenTTD\openttd.exe")
 
 # Protocol constants read dynamically from src/ttd3d_bridge_protocol.h (no import-time side effects).
-_DEFAULT_MAPPING_NAME = r"Local\TTD3D.OpenTTD.16.0-RC2.v170.CommandParity1"
-_DEFAULT_REQUEST_MUTEX_NAME = r"Local\TTD3D.OpenTTD.16.0-RC2.v170.CommandParity1.RequestMutex"
-_DEFAULT_SERVER_MUTEX_NAME = r"Local\TTD3D.OpenTTD.16.0-RC2.v170.CommandParity1.ServerMutex"
+_DEFAULT_MAPPING_NAME = r"Local\TTD3D.OpenTTD.16.0-RC2.v171.CommandParity1"
+_DEFAULT_REQUEST_MUTEX_NAME = r"Local\TTD3D.OpenTTD.16.0-RC2.v171.CommandParity1.RequestMutex"
+_DEFAULT_SERVER_MUTEX_NAME = r"Local\TTD3D.OpenTTD.16.0-RC2.v171.CommandParity1.ServerMutex"
 EXPECTED_MAGIC = 0x33445454  # "TTD3"
 _DEFAULT_VERSION = 170
 

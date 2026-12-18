@@ -133,14 +133,16 @@ public:
     uint8 SelectedNativeDepotVehicleType = 0; // 0=Train, 1=Road/Tram, 2=Ship, 3=Aircraft hangar
     void ClearSelectedNativeDepot();
 
-    void SetFollowNativeVehicle(uint32 VehicleId) { FollowNativeVehicleId = VehicleId; }
+    UFUNCTION(BlueprintCallable, Category = "TTD|Camera")
+    void SetFollowNativeVehicle(int32 VehicleId) { FollowNativeVehicleId = VehicleId; }
 
     UFUNCTION(BlueprintCallable, Category = "TTD|Camera")
-    void ClearFollowNativeVehicle() { FollowNativeVehicleId = 0; }
+    void ClearFollowNativeVehicle() { FollowNativeVehicleId = INDEX_NONE; }
 
-    uint32 GetFollowNativeVehicleId() const { return FollowNativeVehicleId; }
+    UFUNCTION(BlueprintCallable, Category = "TTD|Camera")
+    int32 GetFollowNativeVehicleId() const { return FollowNativeVehicleId; }
 
-    uint32 FollowNativeVehicleId = 0;
+    int32 FollowNativeVehicleId = INDEX_NONE;
 
     bool bNativeDriveThroughRoadStop = false;
     void ToggleNativeDriveThroughRoadStop();

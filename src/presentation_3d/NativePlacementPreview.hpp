@@ -421,18 +421,23 @@ inline void AppendPreviewWoundQuad(
 }
 
 /**
- * Returns OpenTTD's catchment radius for the given airport_type (4..6).
+ * Returns stock OpenTTD's catchment radius for the given airport_type
+ * (matching third_party/openttd/src/table/airport_defaults.h):
+ *   Small=4, City=5, Heliport=4, Metropolitan=6, International=8,
+ *   Commuter=4, Helidepot=4, Intercontinental=10, Helistation=4, OilRig=4.
+ * When modified_catchment is false, OpenTTD uses a uniform radius of 4.
  */
-[[nodiscard]] constexpr int32_t NativeAirportCatchmentRadius(uint8_t airport_type) noexcept {
+[[nodiscard]] constexpr int32_t NativeAirportCatchmentRadius(
+    uint8_t airport_type, bool modified_catchment = true) noexcept {
+    if (!modified_catchment) {
+        return 4;
+    }
     switch (airport_type) {
-        case 1: // City / Large
-        case 3: // Metropolitan
-            return 5;
-        case 4: // International
-        case 7: // Intercontinental
-            return 6;
-        default: // Small, Heliport, Commuter, Helidepot, Helistation
-            return 4;
+        case 1: return 5;  // City / Large
+        case 3: return 6;  // Metropolitan
+        case 4: return 8;  // International
+        case 7: return 10; // Intercontinental
+        default: return 4; // Small, Heliport, Commuter, Helidepot, Helistation, OilRig
     }
 }
 

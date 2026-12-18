@@ -163,28 +163,50 @@ struct SmoothVehiclePose {
 };
 
 /**
+ * Detects rapid OpenTTD vehicle ID reuse when a different vehicle_type or engine_type
+ * occupies the same slot between snapshots.
+ */
+[[nodiscard]] constexpr bool ShouldResetVehiclePresentation(
+    uint8_t prev_vehicle_type, uint16_t prev_engine_type,
+    uint8_t cur_vehicle_type, uint16_t cur_engine_type) noexcept {
+    return prev_vehicle_type != cur_vehicle_type || prev_engine_type != cur_engine_type;
+}
+
+/**
  * Computes smooth aircraft pitch (from climb/descent dz) and bank/roll (from yaw delta),
- * clamped to +-18 deg pitch and +-22 deg roll, with zero NaN and zero ground-taxi pitch.
+ * clamped to +-18 deg pitch and +-22 deg roll, with zero NaN and zero ground-taxi pitch/bank.
+ * Blends from prev_pitch_deg/prev_roll_deg across snapshot boundaries for continuity.
  */
 inline void ComputeAircraftAttitudeDeg(
     float dx, float dy, float dz, float yaw_delta_deg, float alpha,
-    float& out_pitch_deg, float& out_roll_deg) noexcept {
+    float& out_pitch_deg, float& out_roll_deg,
+    bool is_airborne = true, float prev_pitch_deg = 0.0f, float prev_roll_deg = 0.0f) noexcept {
+    const float t = alpha < 0.0f ? 0.0f : (alpha > 1.0f ? 1.0f : alpha);
     const float horiz = std::sqrt(dx * dx + dy * dy);
-    if (horiz < 10.0f) {
+    if (!is_airborne) {
         out_pitch_deg = 0.0f;
         out_roll_deg = 0.0f;
         return;
     }
-    constexpr float kRadToDeg = 180.0f / 3.14159265358979323846f;
-    const float raw_pitch = std::atan2(dz, horiz) * kRadToDeg;
-    out_pitch_deg = raw_pitch < -18.0f ? -18.0f : (raw_pitch > 18.0f ? 18.0f : raw_pitch);
+    float target_pitch = 0.0f;
+    float target_roll = 0.0f;
+    if (horiz >= 10.0f) {
+        constexpr float kRadToDeg = 180.0f / 3.14159265358979323846f;
+        const float raw_pitch = std::atan2(dz, horiz) * kRadToDeg;
+        target_pitch = raw_pitch < -18.0f ? -18.0f : (raw_pitch > 18.0f ? 18.0f : raw_pitch);
 
-    // Smooth bell-shaped bank envelope sin(pi * alpha) so roll eases in/out of turns.
-    constexpr float kBankPi = 3.14159265358979323846f;
-    const float t = alpha < 0.0f ? 0.0f : (alpha > 1.0f ? 1.0f : alpha);
-    const float env = std::sin(kBankPi * t);
-    const float raw_roll = yaw_delta_deg * 0.45f * env;
-    out_roll_deg = raw_roll < -22.0f ? -22.0f : (raw_roll > 22.0f ? 22.0f : raw_roll);
+        // Smooth bell-shaped bank envelope sin(pi * alpha) so roll eases in/out of turns.
+        constexpr float kBankPi = 3.14159265358979323846f;
+        const float env = std::sin(kBankPi * t);
+        const float raw_roll = yaw_delta_deg * 0.45f * env;
+        target_roll = raw_roll < -22.0f ? -22.0f : (raw_roll > 22.0f ? 22.0f : raw_roll);
+    }
+    out_pitch_deg = prev_pitch_deg + (target_pitch - prev_pitch_deg) * t;
+    out_roll_deg = prev_roll_deg * (1.0f - t) + target_roll;
+    if (out_pitch_deg < -18.0f) out_pitch_deg = -18.0f;
+    if (out_pitch_deg > 18.0f) out_pitch_deg = 18.0f;
+    if (out_roll_deg < -22.0f) out_roll_deg = -22.0f;
+    if (out_roll_deg > 22.0f) out_roll_deg = 22.0f;
 }
 
 [[nodiscard]] inline float ShortestAngleDeltaDeg(float from_deg, float to_deg) noexcept {
@@ -206,7 +228,10 @@ inline void ComputeAircraftAttitudeDeg(
     float alpha,
     bool use_curved_path,
     float max_curve_distance_cm = 6400.0f,
-    bool is_aircraft = false) noexcept {
+    bool is_aircraft = false,
+    bool is_airborne = true,
+    float prev_pitch_deg = 0.0f,
+    float prev_roll_deg = 0.0f) noexcept {
     const float t = alpha < 0.0f ? 0.0f : (alpha > 1.0f ? 1.0f : alpha);
     const float dx = target_x - start_x;
     const float dy = target_y - start_y;
@@ -218,7 +243,8 @@ inline void ComputeAircraftAttitudeDeg(
     SmoothVehiclePose pose{};
     pose.z = start_z + dz * t;
     if (is_aircraft) {
-        ComputeAircraftAttitudeDeg(dx, dy, dz, yaw_delta, t, pose.pitch_deg, pose.roll_deg);
+        ComputeAircraftAttitudeDeg(dx, dy, dz, yaw_delta, t, pose.pitch_deg, pose.roll_deg,
+            is_airborne, prev_pitch_deg, prev_roll_deg);
     }
 
     if (!use_curved_path || dist < 10.0f || dist > max_curve_distance_cm || abs_yaw_delta < 5.0f || abs_yaw_delta > 125.0f) {

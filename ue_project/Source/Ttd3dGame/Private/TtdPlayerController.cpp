@@ -288,9 +288,19 @@ void ATtdPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 void ATtdPlayerController::PlayerTick(float DeltaTime)
 {
     Super::PlayerTick(DeltaTime);
-    if (FollowNativeVehicleId != 0)
+    if (FollowNativeVehicleId != INDEX_NONE)
     {
-        const bool bManualPan = IsInputKeyDown(EKeys::RightMouseButton) || IsInputKeyDown(EKeys::Escape) ||
+        bool bEdgeScroll = false;
+        float MouseX = 0.0f, MouseY = 0.0f;
+        int32 ViewW = 0, ViewH = 0;
+        GetViewportSize(ViewW, ViewH);
+        if (ViewW > 0 && ViewH > 0 && GetMousePosition(MouseX, MouseY))
+        {
+            bEdgeScroll = (MouseX <= 4.0f || MouseX >= static_cast<float>(ViewW - 4) ||
+                           MouseY <= 4.0f || MouseY >= static_cast<float>(ViewH - 4));
+        }
+        const bool bManualPan = bEdgeScroll || IsInputKeyDown(EKeys::RightMouseButton) ||
+            IsInputKeyDown(EKeys::MiddleMouseButton) || IsInputKeyDown(EKeys::Escape) ||
             IsInputKeyDown(EKeys::W) || IsInputKeyDown(EKeys::A) || IsInputKeyDown(EKeys::S) || IsInputKeyDown(EKeys::D) ||
             IsInputKeyDown(EKeys::Up) || IsInputKeyDown(EKeys::Down) || IsInputKeyDown(EKeys::Left) || IsInputKeyDown(EKeys::Right);
         if (bManualPan)
@@ -300,7 +310,7 @@ void ATtdPlayerController::PlayerTick(float DeltaTime)
         else if (const ATtdGameWorldActor* FollowActor = GetWorldActor())
         {
             FVector TargetLoc = FVector::ZeroVector;
-            if (FollowActor->GetNativeVehicleWorldLocation(FollowNativeVehicleId, TargetLoc))
+            if (FollowActor->GetNativeVehicleWorldLocation(static_cast<uint32>(FollowNativeVehicleId), TargetLoc))
             {
                 if (APawn* CamPawn = GetPawn())
                 {

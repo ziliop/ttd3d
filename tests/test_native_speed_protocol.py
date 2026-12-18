@@ -6,7 +6,7 @@ class NativeSpeedProtocolTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         header = (root / "src/ttd3d_bridge_protocol.h").read_text(encoding="utf-8")
         native = (root / "third_party/openttd/src/ttd3d_bridge.cpp").read_text(encoding="utf-8")
-        self.assertIn("VERSION = 170", header)
+        self.assertIn("VERSION = 171", header)
         self.assertIn("char display_speed_text[64]", header)
         self.assertEqual(header.count("char display_max_speed_text[64]"), 2)
         self.assertIn("out.speed = vehicle.cur_speed;", native)

@@ -232,33 +232,46 @@ TEST_CASE("P1.13 aircraft climb/descent pitch and turn banking are clamped and N
           "[presentation_3d][native_vehicle_presentation][aircraft]") {
     using namespace ttd3d::presentation;
 
-    // Steep climb: dz = +1000 over horiz = 1000 -> atan2 = 45 deg, clamped to +18 deg.
+    // Steep climb: dz = +1000 over horiz = 1000 -> atan2 = 45 deg, clamped to +18 deg at alpha=1.
     const auto climb = EvaluateSmoothNativeVehiclePose(
         0.0f, 0.0f, 100.0f, 0.0f,
         1000.0f, 0.0f, 1100.0f, 0.0f,
-        0.5f, true, 6400.0f, true);
+        1.0f, true, 6400.0f, true, true, 0.0f, 0.0f);
     CHECK(climb.pitch_deg == Approx(18.0f).margin(0.01f));
     CHECK(climb.roll_deg == Approx(0.0f).margin(0.01f));
 
-    // Steep descent: clamped to -18 deg.
+    // Steep descent: clamped to -18 deg at alpha=1.
     const auto descent = EvaluateSmoothNativeVehiclePose(
         0.0f, 0.0f, 1100.0f, 0.0f,
         1000.0f, 0.0f, 100.0f, 0.0f,
-        0.5f, true, 6400.0f, true);
+        1.0f, true, 6400.0f, true, true, 0.0f, 0.0f);
     CHECK(descent.pitch_deg == Approx(-18.0f).margin(0.01f));
 
     // Sharp 90-degree turn at level altitude -> roll peaks at +-22 deg mid-turn, 0 at endpoints.
-    const auto turn_start = EvaluateSmoothNativeVehiclePose(0.0f, 0.0f, 500.0f, 0.0f, 800.0f, 800.0f, 500.0f, 90.0f, 0.0f, true, 6400.0f, true);
-    const auto turn_mid   = EvaluateSmoothNativeVehiclePose(0.0f, 0.0f, 500.0f, 0.0f, 800.0f, 800.0f, 500.0f, 90.0f, 0.5f, true, 6400.0f, true);
-    const auto turn_end   = EvaluateSmoothNativeVehiclePose(0.0f, 0.0f, 500.0f, 0.0f, 800.0f, 800.0f, 500.0f, 90.0f, 1.0f, true, 6400.0f, true);
+    const auto turn_start = EvaluateSmoothNativeVehiclePose(0.0f, 0.0f, 500.0f, 0.0f, 800.0f, 800.0f, 500.0f, 90.0f, 0.0f, true, 6400.0f, true, true, 0.0f, 0.0f);
+    const auto turn_mid   = EvaluateSmoothNativeVehiclePose(0.0f, 0.0f, 500.0f, 0.0f, 800.0f, 800.0f, 500.0f, 90.0f, 0.5f, true, 6400.0f, true, true, 0.0f, 0.0f);
+    const auto turn_end   = EvaluateSmoothNativeVehiclePose(0.0f, 0.0f, 500.0f, 0.0f, 800.0f, 800.0f, 500.0f, 90.0f, 1.0f, true, 6400.0f, true, true, 0.0f, 0.0f);
     CHECK(turn_start.roll_deg == Approx(0.0f).margin(0.01f));
     CHECK(turn_mid.roll_deg == Approx(22.0f).margin(0.01f));
     CHECK(turn_end.roll_deg == Approx(0.0f).margin(0.01f));
 
-    // Stationary / ground taxi (horiz < 10 cm): zero pitch and roll, zero NaN.
-    const auto taxi = EvaluateSmoothNativeVehiclePose(100.0f, 100.0f, 0.0f, 0.0f, 100.0f, 100.0f, 0.0f, 45.0f, 0.5f, true, 6400.0f, true);
-    CHECK(taxi.pitch_deg == 0.0f);
-    CHECK(taxi.roll_deg == 0.0f);
+    // Ground taxi (is_airborne = false) on a 90-degree turn: zero pitch and zero bank!
+    const auto taxi_turn = EvaluateSmoothNativeVehiclePose(0.0f, 0.0f, 0.0f, 0.0f, 800.0f, 800.0f, 0.0f, 90.0f, 0.5f, true, 6400.0f, true, false, 12.0f, 15.0f);
+    CHECK(taxi_turn.pitch_deg == 0.0f);
+    CHECK(taxi_turn.roll_deg == 0.0f);
+
+    // Climb-to-level continuity: prev_pitch=18 deg smoothly blends toward 0 deg across alpha=0..1.
+    const auto level_start = EvaluateSmoothNativeVehiclePose(0.0f, 0.0f, 500.0f, 0.0f, 1000.0f, 0.0f, 500.0f, 0.0f, 0.0f, true, 6400.0f, true, true, 18.0f, 0.0f);
+    const auto level_mid   = EvaluateSmoothNativeVehiclePose(0.0f, 0.0f, 500.0f, 0.0f, 1000.0f, 0.0f, 500.0f, 0.0f, 0.5f, true, 6400.0f, true, true, 18.0f, 0.0f);
+    const auto level_end   = EvaluateSmoothNativeVehiclePose(0.0f, 0.0f, 500.0f, 0.0f, 1000.0f, 0.0f, 500.0f, 0.0f, 1.0f, true, 6400.0f, true, true, 18.0f, 0.0f);
+    CHECK(level_start.pitch_deg == Approx(18.0f).margin(0.01f));
+    CHECK(level_mid.pitch_deg == Approx(9.0f).margin(0.01f));
+    CHECK(level_end.pitch_deg == Approx(0.0f).margin(0.01f));
+
+    // Rapid vehicle ID reuse guard: resets when vehicle_type or engine_type changes.
+    CHECK_FALSE(ShouldResetVehiclePresentation(0, 12, 0, 12));
+    CHECK(ShouldResetVehiclePresentation(0, 12, 1, 12));
+    CHECK(ShouldResetVehiclePresentation(0, 12, 0, 13));
 }
 
 TEST_CASE("P1.11/P1.12 buoy and level-crossing 3D procedural meshes are valid and non-empty",

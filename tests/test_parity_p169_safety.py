@@ -131,11 +131,11 @@ class TestParityP169Safety(unittest.TestCase):
 
     def test_private_names_validation(self):
         token = "0123456789abcdef0123456789abcdef"
-        m, r, s = hp.private_names(token, version=170)
+        m, r, s = hp.private_names(token, version=171)
         self.assertTrue(m.endswith(".Test." + token))
         self.assertTrue(r.endswith(".Test." + token))
         self.assertTrue(s.endswith(".Test." + token))
-        self.assertIn("v170.CommandParity1", m)
+        self.assertIn("v171.CommandParity1", m)
         m8, _, _ = hp.private_names(token, version=168)
         self.assertIn("v168.VehicleService", m8)
         for bad_token in ("", "short", token.upper(), "z" * 32):
@@ -173,20 +173,20 @@ class TestParityP169Safety(unittest.TestCase):
                 )
 
     def test_validate_bridge_header_checks(self):
-        state = FakeSharedState(version=170)
-        self.assertEqual(hp.validate_bridge_header(state, expected_version=170), 7)
+        state = FakeSharedState(version=171)
+        self.assertEqual(hp.validate_bridge_header(state, expected_version=171), 7)
         with self.assertRaises(hp.ParityBridgeError):
             hp.validate_bridge_header(state, expected_version=168)
         old_state = FakeSharedState(version=169)
         with self.assertRaises(hp.ParityBridgeError):
-            hp.validate_bridge_header(old_state, expected_version=170)
+            hp.validate_bridge_header(old_state, expected_version=171)
         state.server_epoch = 0
         with self.assertRaises(hp.ParityBridgeError):
-            hp.validate_bridge_header(state, expected_version=170)
+            hp.validate_bridge_header(state, expected_version=171)
 
     def test_constants_match_cpp_protocol_header(self):
         header = PROTOCOL_HEADER.read_text(encoding="utf-8")
-        self.assertRegex(header, r"VERSION\s*=\s*170\s*;")
+        self.assertRegex(header, r"VERSION\s*=\s*171\s*;")
         expected_kinds = {
             "RemoveRoadStop": hp.REQ_REMOVE_ROAD_STOP,
             "BuildBuoy": hp.REQ_BUILD_BUOY,
@@ -207,13 +207,13 @@ class TestParityP169Safety(unittest.TestCase):
 
     def test_bridge_smoke_script_aligned_to_protocol_169(self):
         smoke_text = (REPO_ROOT / "tools" / "ttd3d_bridge_smoke.py").read_text(encoding="utf-8")
-        self.assertIn('MAPPING_NAME = "Local\\\\TTD3D.OpenTTD.16.0-RC2.v170.CommandParity1"', smoke_text)
-        self.assertIn('REQUEST_MUTEX_NAME = "Local\\\\TTD3D.OpenTTD.16.0-RC2.v170.CommandParity1.RequestMutex"', smoke_text)
-        self.assertIn('SERVER_MUTEX_NAME = "Local\\\\TTD3D.OpenTTD.16.0-RC2.v170.CommandParity1.ServerMutex"', smoke_text)
-        self.assertRegex(smoke_text, r"EXPECTED_VERSION\s*=\s*170\b")
+        self.assertIn('MAPPING_NAME = "Local\\\\TTD3D.OpenTTD.16.0-RC2.v171.CommandParity1"', smoke_text)
+        self.assertIn('REQUEST_MUTEX_NAME = "Local\\\\TTD3D.OpenTTD.16.0-RC2.v171.CommandParity1.RequestMutex"', smoke_text)
+        self.assertIn('SERVER_MUTEX_NAME = "Local\\\\TTD3D.OpenTTD.16.0-RC2.v171.CommandParity1.ServerMutex"', smoke_text)
+        self.assertRegex(smoke_text, r"EXPECTED_VERSION\s*=\s*171\b")
 
     def test_mock_phase_a_and_phase_b_end_to_end(self):
-        state = FakeSharedState(version=170)
+        state = FakeSharedState(version=171)
         k = FakeKernel32()
         client = hp.ParityBridgeClient(state, k, 999, expected_epoch=7)
         a_recs = hp.verify_phase_a_quotes_and_tram(client)
@@ -226,7 +226,7 @@ class TestParityP169Safety(unittest.TestCase):
             self.assertIn(required_kind, dispatched_kinds)
 
     def test_quote_mutating_cash_fails_immediately(self):
-        state = FakeSharedState(version=170, mutate_cash_on_quote=True)
+        state = FakeSharedState(version=171, mutate_cash_on_quote=True)
         k = FakeKernel32()
         client = hp.ParityBridgeClient(state, k, 999, expected_epoch=7)
         with self.assertRaises(hp.ParityBridgeError):
@@ -261,7 +261,7 @@ class TestParityP169Safety(unittest.TestCase):
                 self.terminated = True
                 self.returncode = -15
 
-        state = FakeSharedState(version=170)
+        state = FakeSharedState(version=171)
         state.tiles = [FakeTile(x, y, 0) for y in range(4, 20) for x in range(4, 20)] + [
             FakeTile(x, y, 6) for y in range(22, 26) for x in range(22, 26)
         ]
@@ -287,7 +287,7 @@ class TestParityP169Safety(unittest.TestCase):
                     self.entity_count = len(self.entities)
                 orig_setter(self, value)
 
-        tracked = StationTrackingState(version=170)
+        tracked = StationTrackingState(version=171)
         tracked.tiles = state.tiles
         tracked.tile_count = state.tile_count
         tracked.entities = []
@@ -338,7 +338,7 @@ class TestParityP169Safety(unittest.TestCase):
             set_last_error=lambda v: setattr(k, "last_error", v),
             sleep=lambda _s: None,
         )
-        self.assertEqual(summary["version"], 170)
+        self.assertEqual(summary["version"], 171)
         self.assertGreaterEqual(summary["phase_a"], 18)
         self.assertGreaterEqual(summary["phase_b"], 23)
         self.assertIn("TTD3D_BRIDGE_INSTANCE", spawned_env)

@@ -349,8 +349,8 @@ class ServiceAcceptanceRegressionTests(unittest.TestCase):
         self.assertEqual(asserts, [])
 
     def test_dynamic_protocol_version_matches_header(self) -> None:
-        self.assertEqual(sr.EXPECTED_VERSION, 170)
-        self.assertIn("v170.CommandParity1", sr.MAPPING_NAME)
+        self.assertEqual(sr.EXPECTED_VERSION, 171)
+        self.assertIn("v171.CommandParity1", sr.MAPPING_NAME)
 
     def test_bridge_cpp_uses_get_if_valid_and_0xff_append(self) -> None:
         bridge = (REPO_ROOT / "third_party" / "openttd" / "src" / "ttd3d_bridge.cpp").read_text(
