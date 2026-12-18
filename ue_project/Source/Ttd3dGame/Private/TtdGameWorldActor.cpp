@@ -350,7 +350,7 @@ FLinearColor NativeTileColor(const Ttd3dBridge::TileRecord& Tile, uint8 Landscap
     if (bSnow || bDesert)
     {
         const ttd3d::presentation::Vec3f C = ttd3d::presentation::NativeClimateGroundColor(
-            Landscape, bSnow, bDesert, bRainforest, Tile.height);
+            Landscape, bSnow, bDesert, bRainforest, Tile.corner_north_height);
         return FLinearColor(C.x + Variation, C.y + Variation, C.z + Variation * 0.5f, 1.0f);
     }
     switch (Tile.tile_type)
@@ -374,7 +374,7 @@ FLinearColor NativeTileColor(const Ttd3dBridge::TileRecord& Tile, uint8 Landscap
                 return FLinearColor(0.12f + Variation, 0.32f + Variation, 0.16f + Variation, 1.0f);
             const float GroundWear = static_cast<float>(Density) * 0.008f;
             const ttd3d::presentation::Vec3f C = ttd3d::presentation::NativeClimateGroundColor(
-                Landscape, false, false, bRainforest, Tile.height);
+                Landscape, false, false, bRainforest, Tile.corner_north_height);
             return FLinearColor(C.x + Variation - GroundWear, C.y + Variation - GroundWear, C.z + Variation - GroundWear, 1.0f); // Grass
         }
         // Rail ballast/sleepers and road carriageways/curbs are rendered as 3D
@@ -386,7 +386,7 @@ FLinearColor NativeTileColor(const Ttd3dBridge::TileRecord& Tile, uint8 Landscap
         case 3:
         {
             const ttd3d::presentation::Vec3f C = ttd3d::presentation::NativeClimateGroundColor(
-                Landscape, false, false, bRainforest, Tile.height);
+                Landscape, false, false, bRainforest, Tile.corner_north_height);
             return FLinearColor(C.x + Variation, C.y + Variation, C.z + Variation, 1.0f);
         }
         case 4: return FLinearColor(0.12f, 0.31f, 0.12f, 1.0f); // Trees
@@ -10270,11 +10270,6 @@ FString ATtdGameWorldActor::GetNativeLatestNewsTickerText() const
     const Ttd3dBridge::NewsRecord& Latest = NativeOpenTTDSnapshot.News[0];
     FString Headline = UTF8_TO_TCHAR(Latest.headline);
     Headline.TrimStartAndEndInline();
-    if (Headline.IsEmpty())
-    {
-        Headline = UTF8_TO_TCHAR(Latest.body);
-        Headline.TrimStartAndEndInline();
-    }
     if (Headline.Len() > 96)
     {
         Headline = Headline.Left(93) + TEXT("...");
@@ -10294,7 +10289,7 @@ FString ATtdGameWorldActor::GetNativeSubsidiesTableText() const
     for (int32 i = 0; i < MaxRows; ++i)
     {
         const auto& Sub = NativeOpenTTDSnapshot.Subsidies[i];
-        const FString Status = Sub.awarded != 0 ? TEXT("Awarded") : TEXT("Offered");
+        const FString Status = Sub.awarded_company != 0xFF ? TEXT("Awarded") : TEXT("Offered");
         const FString Cargo = UTF8_TO_TCHAR(Sub.cargo_name);
         const FString Route = FString::Printf(TEXT("%s -> %s"),
             *FString(UTF8_TO_TCHAR(Sub.source_name)), *FString(UTF8_TO_TCHAR(Sub.destination_name)));
@@ -10313,8 +10308,8 @@ FString ATtdGameWorldActor::GetNativeLeagueTableText() const
     Out += TEXT("-----+--------------------------+------------------------\n");
     if (NativeOpenTTDSnapshot.MultiplayerCompanies.IsEmpty())
     {
-        const FString Name = NativeOpenTTDSnapshot.CompanyName.IsEmpty()
-            ? TEXT("Player Company") : NativeOpenTTDSnapshot.CompanyName;
+        const FString Name = NativeOpenTTDSnapshot.NativeCompanyName.IsEmpty()
+            ? TEXT("Player Company") : NativeOpenTTDSnapshot.NativeCompanyName;
         const int64 NetWorth = NativeOpenTTDSnapshot.CompanyMoney - NativeOpenTTDSnapshot.CompanyLoan;
         Out += FString::Printf(TEXT("#1   | %-24s | $%lld\n"),
             *Name.Left(24), static_cast<long long>(NetWorth));
