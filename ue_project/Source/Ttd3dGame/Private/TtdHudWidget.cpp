@@ -4106,40 +4106,26 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
                             ]
                         ]
                     ]
-                    // Center: Active Tool, Tile & News/Toast Ticker
-                    + SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center).Padding(4.0f, 0.0f)
+                    // Center: Clean single-line Active Tool / Tile / Live News Ticker
+                    + SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center).Padding(10.0f, 0.0f)
                     [
-                        SNew(SVerticalBox)
-                        + SVerticalBox::Slot().AutoHeight()
-                        [
-                            SNew(STextBlock)
-                            .Font(FCoreStyle::GetDefaultFontStyle("Regular", 11))
-                            .ColorAndOpacity(FLinearColor(0.86f, 0.93f, 0.99f))
-                            .Text_Lambda([this]()
+                        SNew(STextBlock)
+                        .Font(FCoreStyle::GetDefaultFontStyle("Regular", 11))
+                        .ColorAndOpacity(FLinearColor(0.86f, 0.92f, 0.98f))
+                        .Text_Lambda([this]()
+                        {
+                            const auto* PC = OwnerController.Get();
+                            const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                            if (!PC || !WA) return FText::GetEmpty();
+                            const FString Toast = WA->GetLastToastMessage();
+                            const FString Mode = PC->GetActiveModeStatusText();
+                            const auto Tile = PC->GetHoveredTile();
+                            if (!Toast.IsEmpty())
                             {
-                                const auto* PC = OwnerController.Get();
-                                if (!PC) return FText::GetEmpty();
-                                return FText::FromString(FString::Printf(TEXT("%s  |  Tile (%d, %d)"),
-                                    *PC->GetActiveModeStatusText(), PC->GetHoveredTile().x, PC->GetHoveredTile().y));
-                            })
-                        ]
-                        + SVerticalBox::Slot().AutoHeight()
-                        [
-                            SNew(STextBlock)
-                            .Font(FCoreStyle::GetDefaultFontStyle("Regular", 10))
-                            .ColorAndOpacity(FLinearColor(0.68f, 0.78f, 0.88f))
-                            .AutoWrapText(true)
-                            .Text_Lambda([this]()
-                            {
-                                const auto* PC = OwnerController.Get();
-                                const auto* WA = PC ? PC->GetWorldActor() : nullptr;
-                                if (!WA) return FText::GetEmpty();
-                                const FString Toast = WA->GetLastToastMessage();
-                                return FText::FromString(Toast.IsEmpty()
-                                    ? TEXT("Left-click: inspect/build | Right-drag: pan | Wheel: zoom | Shift+X: rotate | Esc: cancel")
-                                    : Toast);
-                            })
-                        ]
+                                return FText::FromString(FString::Printf(TEXT("%s  •  (%d, %d)  •  %s"), *Mode, Tile.x, Tile.y, *Toast));
+                            }
+                            return FText::FromString(FString::Printf(TEXT("%s  •  Tile (%d, %d)"), *Mode, Tile.x, Tile.y));
+                        })
                     ]
                     // Right: Company Cash & Loan badge (click opens Finances & HQ)
                     + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(10.0f, 0.0f, 0.0f, 0.0f)
@@ -4196,8 +4182,7 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
                 + SScrollBox::Slot()
                 [
                     SNew(SVerticalBox)
-                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right)
-                    [ BuildNativeGameMenuButton() ]
+                    // Redundant right-hand text stack removed — all management actions live in the 3D icon Top Toolbar.
                     + SVerticalBox::Slot().AutoHeight()
                     [
                         SNew(SHorizontalBox)
@@ -4230,92 +4215,6 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
                             [ SNew(STextBlock).Text(NSLOCTEXT("TtdService", "Close", "Close")) ]
                         ]
                     ]
-                    + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right).Padding(0.0f, 2.0f)
-                    [
-                        SNew(SWrapBox)
-                        .UseAllottedSize(true)
-                        .Visibility(this, &STtdHudWidget::GetNativeHudVisibility)
-                        + SWrapBox::Slot().Padding(2.0f)
-                        [
-                            SNew(SButton)
-                            .ToolTipText(NSLOCTEXT("TtdTransparency", "OpenTip", "Open or close the transparency toolbar (Ctrl+X)"))
-                            .OnClicked_Lambda([this]()
-                            {
-                                if (ATtdPlayerController* PC = OwnerController.Get())
-                                    PC->bShowNativeTransparencyToolbar = !PC->bShowNativeTransparencyToolbar;
-                                return FReply::Handled();
-                            })
-                            [ SNew(STextBlock).Text(NSLOCTEXT("TtdTransparency", "Title", "Transparency")) ]
-                        ]
-                        + SWrapBox::Slot().Padding(2.0f)
-                        [
-                            SNew(SButton)
-                            .ToolTipText(FText::FromString(TEXT("View company news and alerts (N)")))
-                            .OnClicked_Lambda([this]() -> FReply
-                            {
-                                if (ATtdPlayerController* PC = OwnerController.Get()) PC->bShowNativeNewsWindow = !PC->bShowNativeNewsWindow;
-                                return FReply::Handled();
-                            })
-                            [ SNew(STextBlock).Text_Lambda([this]()
-                                {
-                                    const auto* PC = OwnerController.Get();
-                                    const auto* WA = PC ? PC->GetWorldActor() : nullptr;
-                                    return FText::FromString(FString::Printf(TEXT("News (%d)"), WA ? WA->GetNativeOpenTTDSnapshot().News.Num() : 0));
-                                }) ]
-                        ]
-                        + SWrapBox::Slot().Padding(2.0f)
-                        [
-                            SNew(SButton)
-                            .Visibility(this, &STtdHudWidget::GetNativeCompanyHudVisibility)
-                            .ToolTipText(FText::FromString(TEXT("Open company finances and loan controls (F8)")))
-                            .OnClicked_Lambda([this]() -> FReply
-                            {
-                                if (ATtdPlayerController* PC = OwnerController.Get()) PC->SetFinancesWindowVisible(!PC->bShowFinancesWindow);
-                                return FReply::Handled();
-                            })
-                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Finances (F8)"))) ]
-                        ]
-                        + SWrapBox::Slot().Padding(2.0f)
-                        [
-                            SNew(SButton)
-                            .ToolTipText(FText::FromString(TEXT("Browse towns, industries, and stations")))
-                            .OnClicked_Lambda([this]() -> FReply
-                            {
-                                if (auto* PC = OwnerController.Get())
-                                {
-                                    PC->bShowNativeEntityDirectory = !PC->bShowNativeEntityDirectory;
-                                    if (PC->bShowNativeEntityDirectory)
-                                        if (auto* WA = PC->GetWorldActor(); WA && !WA->IsNativeEntityDirectoryComplete()) WA->RequestNativeEntityDirectory();
-                                }
-                                return FReply::Handled();
-                            })
-                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Directory"))) ]
-                        ]
-                        + SWrapBox::Slot().Padding(2.0f)
-                        [
-                            SNew(SButton)
-                            .ToolTipText(FText::FromString(TEXT("Open or hide the small overview map (M / F4)")))
-                            .OnClicked_Lambda([this]() -> FReply
-                            {
-                                if (auto* PC = OwnerController.Get())
-                                {
-                                    PC->SetNativeMapWindowVisible(!PC->bShowNativeMapWindow);
-                                    if (PC->bShowNativeMapWindow)
-                                        if (auto* WA = PC->GetWorldActor(); WA && WA->GetNativeOpenTTDSnapshot().MapOverview.IsEmpty())
-                                            WA->RequestNativeMapOverview();
-                                }
-                                return FReply::Handled();
-                            })
-                            [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(PC && PC->bShowNativeMapWindow ? TEXT("Hide Map") : TEXT("Map (M)")); }) ]
-                        ]
-                        + SWrapBox::Slot().Padding(2.0f)
-                        [
-                            SNew(SButton)
-                            .ToolTipText(FText::FromString(TEXT("Toggle the Construction Tools palette")))
-                            .OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowNativeConstructionWindow = !PC->bShowNativeConstructionWindow; return FReply::Handled(); })
-                            [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(PC && PC->bShowNativeConstructionWindow ? TEXT("Hide Build") : TEXT("Build Tools")); }) ]
-                        ]
-                    ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
                     [ BuildNativeDepotInspectionPanel() ]
                     + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right).Padding(0.0f, 3.0f)
@@ -4343,14 +4242,40 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
                         SNew(SBorder)
                         .Visibility(this, &STtdHudWidget::GetNativeFinancesVisibility)
                         .BorderImage(WhiteBrush)
-                        .BorderBackgroundColor(FLinearColor(0.08f, 0.12f, 0.18f, 0.96f))
-                        .Padding(FMargin(10.0f, 8.0f))
+                        .BorderBackgroundColor(FLinearColor(0.22f, 0.36f, 0.52f, 0.92f))
+                        .Padding(1.0f)
                         [
-                            SNew(SVerticalBox)
-                            + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 5.0f)
-                            [ SNew(STextBlock).Text(this, &STtdHudWidget::GetNativeFinancesText) ]
-                            + SVerticalBox::Slot().AutoHeight()
-                            [ BuildNativeCompanyIdentityEditor() ]
+                            SNew(SBorder)
+                            .BorderImage(WhiteBrush)
+                            .BorderBackgroundColor(FLinearColor(0.05f, 0.08f, 0.12f, 0.96f))
+                            .Padding(FMargin(10.0f, 8.0f))
+                            [
+                                SNew(SVerticalBox)
+                                + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)
+                                [
+                                    SNew(SHorizontalBox)
+                                    + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 6.0f, 0.0f)
+                                    [ SNew(STtdIconGlyph).Icon(ETtdHudIcon::Finances).Size(18.0f) ]
+                                    + SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
+                                    [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold", 11)).ColorAndOpacity(FLinearColor(0.84f, 0.92f, 1.0f)).Text(FText::FromString(TEXT("COMPANY FINANCES & HQ"))) ]
+                                    + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+                                    [ SNew(SButton).ButtonColorAndOpacity(FLinearColor(0.45f, 0.18f, 0.20f, 1.0f)).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->SetFinancesWindowVisible(false); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("×"))) ] ]
+                                ]
+                                + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)
+                                [
+                                    SNew(SBorder)
+                                    .BorderImage(WhiteBrush)
+                                    .BorderBackgroundColor(FLinearColor(0.03f, 0.05f, 0.08f, 0.94f))
+                                    .Padding(FMargin(8.0f, 6.0f))
+                                    [
+                                        SNew(STextBlock)
+                                        .Font(FCoreStyle::GetDefaultFontStyle("Mono", 9))
+                                        .ColorAndOpacity(FLinearColor(0.88f, 0.93f, 0.98f))
+                                        .Text(this, &STtdHudWidget::GetNativeFinancesText)
+                                    ]
+                                ]
+                                + SVerticalBox::Slot().AutoHeight()
+                                [ BuildNativeCompanyIdentityEditor() ]
                             + SVerticalBox::Slot().AutoHeight()
                             [
                                 SNew(SHorizontalBox)
@@ -4428,6 +4353,7 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
                                         [ SNew(STextBlock).Text(FText::FromString(TEXT("Locate HQ"))) ]
                                     ]
                                 ]
+                            ]
                             ]
                         ]
                     ]
