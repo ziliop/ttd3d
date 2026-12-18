@@ -1041,18 +1041,27 @@ bool FTtdOpenTTDClient::RequestMoveRailVehicle(uint32 SourceId, uint32 Destinati
 		static_cast<int32>(SourceId), static_cast<int32>(DestinationId), (bMoveChain ? 1u : 0u) | (bDetach ? 2u : 0u));
 }
 
-bool FTtdOpenTTDClient::RequestSellTrainVehicle(uint32 VehicleId)
+bool FTtdOpenTTDClient::RequestSellTrainVehicle(uint32 VehicleId, bool bSellChain)
 {
 	if (VehicleId > UINT16_MAX) return false;
 	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::SellTrainVehicle,
-		static_cast<int32>(VehicleId), 0, 0);
+		static_cast<int32>(VehicleId), 0, bSellChain ? Ttd3dBridge::SELL_TRAIN_CHAIN : 0u);
 }
 
 bool FTtdOpenTTDClient::RequestCloneVehicle(uint32 VehicleId, bool bShareOrders)
 {
 	if (VehicleId > UINT16_MAX) return false;
 	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::CloneVehicle,
-		static_cast<int32>(VehicleId), 0, bShareOrders ? 1u : 0u);
+		static_cast<int32>(VehicleId), 0, bShareOrders ? Ttd3dBridge::CLONE_VEHICLE_SHARE_ORDERS : 0u);
+}
+
+bool FTtdOpenTTDClient::RequestCloneVehicleToDepot(uint32 VehicleId, int32 DepotX, int32 DepotY, bool bShareOrders)
+{
+	if (VehicleId > UINT16_MAX || DepotX < 0 || DepotY < 0) return false;
+	const uint32 Flags = (bShareOrders ? Ttd3dBridge::CLONE_VEHICLE_SHARE_ORDERS : 0u) |
+		Ttd3dBridge::CLONE_VEHICLE_USE_EXPLICIT_TILE;
+	return RequestAreaCommand(Ttd3dBridge::RequestKind::CloneVehicle,
+		static_cast<int32>(VehicleId), 0, DepotX, DepotY, Flags);
 }
 
 bool FTtdOpenTTDClient::RequestBuildRoadDepot(int32 X, int32 Y, uint8 Direction, uint8 RoadType, bool bQuoteOnly)
@@ -1679,7 +1688,16 @@ bool FTtdOpenTTDClient::RequestSendTrainToDepot(uint32 VehicleId, bool bService)
 {
 	if (VehicleId > UINT16_MAX) return false;
 	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::SendTrainToDepot,
-		static_cast<int32>(VehicleId), 0, bService ? 1u : 0u);
+		static_cast<int32>(VehicleId), 0, bService ? Ttd3dBridge::SEND_TO_DEPOT_SERVICE : 0u);
+}
+
+bool FTtdOpenTTDClient::RequestMassSendToDepot(uint8 VehicleType, bool bService)
+{
+	if (VehicleType >= 4) return false;
+	const uint32 Arg = Ttd3dBridge::SEND_TO_DEPOT_MASS |
+		(bService ? Ttd3dBridge::SEND_TO_DEPOT_SERVICE : 0u) |
+		(static_cast<uint32>(VehicleType) << Ttd3dBridge::SEND_TO_DEPOT_VTYPE_SHIFT);
+	return RequestCoordinateCommand(Ttd3dBridge::RequestKind::SendTrainToDepot, 0, 0, Arg);
 }
 
 bool FTtdOpenTTDClient::RequestRenameVehicle(uint32 VehicleId, const FString& Name)
