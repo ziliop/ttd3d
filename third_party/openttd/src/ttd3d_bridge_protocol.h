@@ -28,6 +28,24 @@ inline constexpr char REQUEST_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v171
 inline constexpr char SERVER_MUTEX_NAME[] = "Local\\TTD3D.OpenTTD.16.0-RC2.v171.CommandParity1.ServerMutex";
 inline constexpr uint32_t MAGIC = 0x33445454; // "TTD3"
 inline constexpr uint32_t VERSION = 171;
+
+/**
+ * Packs a 6-bit OpenTTD IndustryType (0..63) into MapOverviewRecord's unused
+ * feature_flags bits 11..15 (low 5 bits) and slope bit 7 (bit 5) without
+ * changing MapOverviewRecord's size or protocol 171 binary layout.
+ */
+constexpr void PackOverviewIndustryType(uint16_t& feature_flags, uint8_t& slope, uint8_t industry_type) noexcept {
+	feature_flags = static_cast<uint16_t>((feature_flags & 0x07FFu) | ((static_cast<uint16_t>(industry_type) & 0x1Fu) << 11));
+	slope = static_cast<uint8_t>((slope & 0x7Fu) | (((industry_type >> 5) & 0x01u) << 7));
+}
+
+/**
+ * Unpacks the 6-bit OpenTTD IndustryType (0..63) from MapOverviewRecord
+ * (valid when (feature_flags & (1u << 8)) != 0).
+ */
+constexpr uint8_t UnpackOverviewIndustryType(uint16_t feature_flags, uint8_t slope) noexcept {
+	return static_cast<uint8_t>(((feature_flags >> 11) & 0x1Fu) | (((slope >> 7) & 0x01u) << 5));
+}
 /** request_argument bit used by native build requests that should only quote QueryCost. */
 inline constexpr uint32_t REQUEST_FLAG_QUOTE_ONLY = 1u << 16;
 /** BuildRailStation / BuildRoadWaypoint: ctrl/distant-join placement permits selected adjacent join semantics. */

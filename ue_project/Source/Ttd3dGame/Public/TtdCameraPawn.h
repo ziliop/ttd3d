@@ -30,7 +30,7 @@ public:
     float ZoomStep = 1400.0f;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TTD3D|Camera")
-    float MinZoom = 1500.0f;
+    float MinZoom = 650.0f;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TTD3D|Camera")
     float MaxZoom = 26000.0f;

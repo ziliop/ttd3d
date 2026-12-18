@@ -2,8 +2,10 @@
 
 #include "presentation_3d/NativeClimatePalette.hpp"
 #include "presentation_3d/NativeDiagDirection.hpp"
+#include "presentation_3d/NativeIndustryVisual.hpp"
 #include "presentation_3d/NativePlacementPreview.hpp"
 #include "presentation_3d/ProceduralModels.hpp"
+#include "ttd3d_bridge_protocol.h"
 #include "presentation_3d/NativeRailPath.hpp"
 
 using namespace ttd3d::presentation;
@@ -336,4 +338,33 @@ TEST_CASE("P2.21 all 4 climate ground palettes produce finite, distinct, in-rang
     CHECK(trop_rain.y > trop_rain.x);
     CHECK(toyland.y > temp.y);
     CHECK(arctic_low.y < temp.y);
+}
+
+TEST_CASE("Multi-tile 3D industry compound scaling clamps cleanly across 1x1..6x6 footprints", "[presentation_3d][industry]") {
+    using namespace ttd3d::presentation;
+
+    const auto s1 = ComputeNativeIndustryCompoundScale(1, 1, 1600.0f);
+    CHECK(s1.scale_xy >= 3.4f);
+    CHECK(s1.scale_xy <= 5.2f);
+    CHECK(s1.scale_z >= 3.1f);
+    CHECK(s1.scale_z <= 4.8f);
+
+    const auto s3 = ComputeNativeIndustryCompoundScale(3, 4, 1600.0f);
+    CHECK(s3.scale_xy > s1.scale_xy);
+    CHECK(s3.scale_z > s1.scale_z);
+
+    const auto s6 = ComputeNativeIndustryCompoundScale(6, 6, 1600.0f);
+    CHECK(s6.scale_xy == 5.2f);
+    CHECK(s6.scale_z <= 4.8f);
+}
+
+TEST_CASE("PackOverviewIndustryType and UnpackOverviewIndustryType round-trip all 0..63 values", "[bridge][overview]") {
+    for (uint8_t ind = 0; ind < 64; ++ind) {
+        uint16_t flags = static_cast<uint16_t>((1u << 8) | (1u << 0)); // Industry + Clear bits preserved
+        uint8_t slope = 0x1Fu;                                         // Low 7 bits preserved
+        Ttd3dBridge::PackOverviewIndustryType(flags, slope, ind);
+        CHECK(Ttd3dBridge::UnpackOverviewIndustryType(flags, slope) == ind);
+        CHECK((flags & 0x07FFu) == ((1u << 8) | (1u << 0)));
+        CHECK((slope & 0x7Fu) == 0x1Fu);
+    }
 }

@@ -74,4 +74,26 @@ struct NativeForestTree {
     return trees;
 }
 
+struct NativeIndustryCompoundScale {
+    float scale_xy = 3.4f;
+    float scale_z = 3.1f;
+};
+
+/**
+ * Computes monumental 3D compound scaling for multi-tile OpenTTD industries
+ * (2x2..4x4 tiles) whose base procedural meshes span ~900x600 cm on 1600 cm tiles.
+ */
+[[nodiscard]] inline NativeIndustryCompoundScale ComputeNativeIndustryCompoundScale(
+    int span_tiles_x, int span_tiles_y, float tile_size_cm) noexcept {
+    const int min_span = span_tiles_x < span_tiles_y ? span_tiles_x : span_tiles_y;
+    const float effective_span = min_span > 2 ? static_cast<float>(min_span) : 2.4f;
+    float scale_xy = effective_span * (tile_size_cm / 1100.0f);
+    if (scale_xy < 3.4f) scale_xy = 3.4f;
+    if (scale_xy > 5.2f) scale_xy = 5.2f;
+    float scale_z = scale_xy * 0.92f;
+    if (scale_z < 3.1f) scale_z = 3.1f;
+    if (scale_z > 4.8f) scale_z = 4.8f;
+    return {scale_xy, scale_z};
+}
+
 }  // namespace ttd3d::presentation

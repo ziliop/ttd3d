@@ -399,7 +399,7 @@ FLinearColor NativeTileColor(const Ttd3dBridge::TileRecord& Tile, uint8 Landscap
             if (WaterClass == 2) return FLinearColor(0.08f, 0.31f, 0.38f, 1.0f); // River
             return FLinearColor(0.07f, 0.28f, 0.46f, 1.0f); // Canal
         }
-        case 8: return FLinearColor(0.43f, 0.34f, 0.23f, 1.0f); // Industry
+        case 8: return FLinearColor(0.45f + Variation * 0.5f, 0.44f + Variation * 0.5f, 0.42f + Variation * 0.5f, 1.0f); // Industry compound apron
         case 9: return FLinearColor(0.36f, 0.34f, 0.31f, 1.0f); // Tunnel / bridge head
         case 10: return FLinearColor(0.33f, 0.38f, 0.32f, 1.0f); // Object
         default: return FLinearColor(0.35f, 0.35f, 0.35f, 1.0f);
@@ -6634,6 +6634,16 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
         float GroundZCm = 0.0f;
     };
     TMap<uint32, FObservedOilRigIndustry> ObservedOilRigIndustries;
+    struct FObservedIndustryCompound
+    {
+        int32 MinTileX = 0;
+        int32 MaxTileX = 0;
+        int32 MinTileY = 0;
+        int32 MaxTileY = 0;
+        float MaxGroundZCm = 0.0f;
+        ttd3d::presentation::NativeIndustryVisual Kind = ttd3d::presentation::NativeIndustryVisual::GenericFactory;
+    };
+    TMap<uint32, FObservedIndustryCompound> ObservedIndustries;
     std::vector<ttd3d::presentation::OilRigStationInput> ObservedOilRigStations;
     TSet<uint8> SeenHeadquarters;
     using ttd3d::presentation::NativeIndustryVisual;
@@ -7056,32 +7066,28 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
                 Agg.GroundZCm = Z;
             }
         }
-        else if (bIndustryTile && !SeenIndustries.Contains(Tile.entity_id))
+        else if (bIndustryTile)
         {
-            SeenIndustries.Add(Tile.entity_id);
-            UInstancedStaticMeshComponent* IndustryVisual = IndustryFactoryInstances;
-            switch (IndustryKind)
+            const int32 TileX = static_cast<int32>(Tile.x);
+            const int32 TileY = static_cast<int32>(Tile.y);
+            if (FObservedIndustryCompound* Existing = ObservedIndustries.Find(Tile.entity_id))
             {
-                case NativeIndustryVisual::CoalMine: IndustryVisual = IndustryCoalInstances; break;
-                case NativeIndustryVisual::IronMine: IndustryVisual = IndustryIronInstances; break;
-                case NativeIndustryVisual::PowerStation: IndustryVisual = IndustryPowerInstances; break;
-                case NativeIndustryVisual::Sawmill: IndustryVisual = IndustryWoodInstances; break;
-                case NativeIndustryVisual::SteelMill: IndustryVisual = IndustrySteelInstances; break;
-                case NativeIndustryVisual::Farm: IndustryVisual = IndustryFarmInstances; break;
-                default: break;
+                Existing->MinTileX = FMath::Min(Existing->MinTileX, TileX);
+                Existing->MinTileY = FMath::Min(Existing->MinTileY, TileY);
+                Existing->MaxTileX = FMath::Max(Existing->MaxTileX, TileX);
+                Existing->MaxTileY = FMath::Max(Existing->MaxTileY, TileY);
+                Existing->MaxGroundZCm = FMath::Max(Existing->MaxGroundZCm, Z);
             }
-            FTransform IndustryTransform = Transform;
-            if (const auto* IndustryEntity = NativeOpenTTDSnapshot.Entities.FindByPredicate([&Tile](const auto& Entity)
-                { return Entity.kind == static_cast<uint8>(Ttd3dBridge::EntityKind::Industry) && Entity.id == Tile.entity_id; }))
+            else
             {
-                const ttd3d::sim::TileCoord Location{IndustryEntity->tile_x, IndustryEntity->tile_y};
-                const bool bCanonicalTileLoaded = NativeOpenTTDSnapshot.Tiles.ContainsByPredicate([IndustryEntity](const auto& NativeTile)
-                    { return NativeTile.x == IndustryEntity->tile_x && NativeTile.y == IndustryEntity->tile_y; });
-                if (bCanonicalTileLoaded)
-                    IndustryTransform.SetLocation(FVector((IndustryEntity->tile_x + 0.5f) * TileSize,
-                        (IndustryEntity->tile_y + 0.5f) * TileSize, GetTerrainWorldZ(Location)));
+                FObservedIndustryCompound& Agg = ObservedIndustries.Add(Tile.entity_id);
+                Agg.MinTileX = TileX;
+                Agg.MinTileY = TileY;
+                Agg.MaxTileX = TileX;
+                Agg.MaxTileY = TileY;
+                Agg.MaxGroundZCm = Z;
+                Agg.Kind = IndustryKind;
             }
-            if (IndustryVisual) IndustryVisual->AddInstance(IndustryTransform, false);
         }
 
         // Render signal objects from OpenTTD's per-trackdir presence and aspect snapshot.
@@ -7179,6 +7185,33 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
 
     // Place each observed OpenTTD 2x3 offshore oil rig once using IT_OIL_RIG
     // industry tiles/anchors deduplicated against StationType::Oilrig / AT_OILRIG.
+    // Place each observed multi-tile industry once at the center of its compound
+    // bounding box with monumental scaling so 3D complexes fill their yards cleanly.
+    for (const TPair<uint32, FObservedIndustryCompound>& Entry : ObservedIndustries)
+    {
+        const FObservedIndustryCompound& Agg = Entry.Value;
+        UInstancedStaticMeshComponent* IndustryVisual = IndustryFactoryInstances;
+        switch (Agg.Kind)
+        {
+            case ttd3d::presentation::NativeIndustryVisual::CoalMine: IndustryVisual = IndustryCoalInstances; break;
+            case ttd3d::presentation::NativeIndustryVisual::IronMine: IndustryVisual = IndustryIronInstances; break;
+            case ttd3d::presentation::NativeIndustryVisual::PowerStation: IndustryVisual = IndustryPowerInstances; break;
+            case ttd3d::presentation::NativeIndustryVisual::Sawmill: IndustryVisual = IndustryWoodInstances; break;
+            case ttd3d::presentation::NativeIndustryVisual::SteelMill: IndustryVisual = IndustrySteelInstances; break;
+            case ttd3d::presentation::NativeIndustryVisual::Farm: IndustryVisual = IndustryFarmInstances; break;
+            default: break;
+        }
+        if (!IndustryVisual) continue;
+        const int32 SpanX = Agg.MaxTileX - Agg.MinTileX + 1;
+        const int32 SpanY = Agg.MaxTileY - Agg.MinTileY + 1;
+        const auto Scale = ttd3d::presentation::ComputeNativeIndustryCompoundScale(SpanX, SpanY, TileSize);
+        const FVector CenterPos(
+            static_cast<float>(Agg.MinTileX + Agg.MaxTileX + 1) * 0.5f * TileSize,
+            static_cast<float>(Agg.MinTileY + Agg.MaxTileY + 1) * 0.5f * TileSize,
+            Agg.MaxGroundZCm);
+        IndustryVisual->AddInstance(FTransform(FRotator::ZeroRotator, CenterPos, FVector(Scale.scale_xy, Scale.scale_xy, Scale.scale_z)), false);
+    }
+
     if (OilRigInstances && (!ObservedOilRigIndustries.IsEmpty() || !ObservedOilRigStations.empty()))
     {
         std::vector<ttd3d::presentation::OilRigIndustryInput> RigIndustries;

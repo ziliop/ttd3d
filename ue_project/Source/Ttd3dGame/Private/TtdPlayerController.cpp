@@ -3319,6 +3319,10 @@ void ATtdPlayerController::HandleLeftPressed()
                     {
                         OpenNativeWaypointDetail(LabelEntityId, true);
                     }
+                    else if (LabelKind == static_cast<uint8>(Ttd3dBridge::EntityKind::Industry))
+                    {
+                        OpenNativeIndustryDetail(LabelEntityId, false);
+                    }
                     else if (LabelKind == static_cast<uint8>(Ttd3dBridge::EntityKind::Station))
                     {
                         CloseNativeTownDetail();

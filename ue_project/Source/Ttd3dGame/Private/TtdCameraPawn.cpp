@@ -230,8 +230,9 @@ void ATtdCameraPawn::SetMapBounds(float WidthCm, float HeightCm)
 
 void ATtdCameraPawn::AdjustZoom(float WheelDelta)
 {
+    const float EffectiveStep = FMath::Clamp(SpringArm->TargetArmLength * 0.20f, 220.0f, ZoomStep * 1.5f);
     SpringArm->TargetArmLength = FMath::Clamp(
-        SpringArm->TargetArmLength - WheelDelta * ZoomStep,
+        SpringArm->TargetArmLength - WheelDelta * EffectiveStep,
         MinZoom,
         MaxZoom);
 }

@@ -6315,6 +6315,7 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 			out.layout_count = static_cast<uint8_t>(std::min<size_t>(spec->layouts.size(), UINT8_MAX));
 			out.flags = (spec->enabled ? 0x01 : 0x00) |
 				((spec->enabled && (spec->climate_availability.Test(_settings_game.game_creation.landscape))) ? 0x02 : 0x00);
+			out.reserved = spec->map_colour.p;
 			const std::string name = GetString(spec->name);
 			const size_t length = std::min(name.size(), static_cast<size_t>(Ttd3dBridge::MAX_INDUSTRY_TYPE_NAME_BYTES - 1));
 			std::memcpy(out.name, name.data(), length);
@@ -7144,13 +7145,17 @@ void PublishMapOverview(int32_t sequence) noexcept
 			/* Aggregate every tile in this display cell. Sparse infrastructure and
 			 * town/industry tiles must not disappear because a fixed sample missed them. */
 			record.feature_flags = 0;
+			uint8_t industry_type_seen = 0xFFu;
 			uint32_t authority_zone_tile_count = 0;
 			uint32_t cell_tile_count = 0;
 			for (uint32_t tile_y = cell_y_start; tile_y < cell_y_end; ++tile_y) {
 				for (uint32_t tile_x = cell_x_start; tile_x < cell_x_end; ++tile_x) {
 					const TileIndex covered_tile = TileXY(tile_x, tile_y);
 					const uint8_t tile_type = static_cast<uint8_t>(GetTileType(covered_tile));
-					if (tile_type < 16) record.feature_flags |= static_cast<uint16_t>(1u << tile_type);
+					if (tile_type < 11) record.feature_flags |= static_cast<uint16_t>(1u << tile_type);
+					if (tile_type == static_cast<uint8_t>(TileType::Industry) && industry_type_seen == 0xFFu) {
+						industry_type_seen = static_cast<uint8_t>(GetIndustryType(covered_tile));
+					}
 					++cell_tile_count;
 					if (authority_town != nullptr &&
 						ClosestTownFromTile(covered_tile, authority_distance) == authority_town) {
@@ -7164,7 +7169,10 @@ void PublishMapOverview(int32_t sequence) noexcept
 			}
 			record.tile_type = static_cast<uint8_t>(GetTileType(tile));
 			/* Keep the representative tile explicit if display and map dimensions differ. */
-			if (record.tile_type < 16) record.feature_flags |= static_cast<uint16_t>(1u << record.tile_type);
+			if (record.tile_type < 11) record.feature_flags |= static_cast<uint16_t>(1u << record.tile_type);
+			if (record.tile_type == static_cast<uint8_t>(TileType::Industry)) {
+				industry_type_seen = static_cast<uint8_t>(GetIndustryType(tile));
+			}
 			const uint32_t east_x = std::min(tile_x + 1, Map::MaxX());
 			const uint32_t south_y = std::min(tile_y + 1, Map::MaxY());
 			record.elevation_quarters = static_cast<uint16_t>(
@@ -7176,6 +7184,9 @@ void PublishMapOverview(int32_t sequence) noexcept
 			record.corner_west_height = static_cast<uint8_t>(TileHeight(TileXY(east_x, tile_y)));
 			record.slope = record.tile_type == static_cast<uint8_t>(TileType::Void)
 				? 0 : static_cast<uint8_t>(GetTileSlope(tile));
+			if (industry_type_seen != 0xFFu) {
+				Ttd3dBridge::PackOverviewIndustryType(record.feature_flags, record.slope, industry_type_seen);
+			}
 			record.owner = record.tile_type != static_cast<uint8_t>(TileType::Void) &&
 				record.tile_type != static_cast<uint8_t>(TileType::House) &&
 				record.tile_type != static_cast<uint8_t>(TileType::Industry)
