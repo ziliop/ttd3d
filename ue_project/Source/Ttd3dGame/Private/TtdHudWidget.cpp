@@ -7973,6 +7973,28 @@ TSharedRef<SWidget> STtdHudWidget::BuildGameMenu()
                         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
                         [
                             SNew(SButton)
+                            .OnClicked_Lambda([this]() -> FReply
+                            {
+                                if (auto* PC = OwnerController.Get())
+                                {
+                                    PC->SetAudioMuted(!PC->IsAudioMuted());
+                                }
+                                return FReply::Handled();
+                            })
+                            [
+                                SNew(STextBlock)
+                                .Text_Lambda([this]()
+                                {
+                                    const auto* PC = OwnerController.Get();
+                                    return FText::FromString((PC && PC->IsAudioMuted())
+                                        ? TEXT("UI Audio Cues: Muted")
+                                        : TEXT("UI Audio Cues: On"));
+                                })
+                            ]
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+                        [
+                            SNew(SButton)
                             .Visibility_Lambda([this]()
                             {
                                 const auto* PC = OwnerController.Get();
