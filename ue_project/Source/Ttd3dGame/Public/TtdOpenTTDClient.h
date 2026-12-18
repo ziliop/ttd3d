@@ -380,8 +380,9 @@ public:
 	bool RequestBridgeSpec(uint8 BridgeType, bool bRoad);
 	bool RequestBuyTrain(int32 DepotX, int32 DepotY, uint32 EngineId = UINT32_MAX);
 	bool RequestMoveRailVehicle(uint32 SourceId, uint32 DestinationId, bool bMoveChain = false, bool bDetach = false);
-	bool RequestSellTrainVehicle(uint32 VehicleId);
+	bool RequestSellTrainVehicle(uint32 VehicleId, bool bSellChain = false);
 	bool RequestCloneVehicle(uint32 VehicleId, bool bShareOrders);
+	bool RequestCloneVehicleToDepot(uint32 VehicleId, int32 DepotX, int32 DepotY, bool bShareOrders);
 	bool RequestBuildRoadDepot(int32 X, int32 Y, uint8 Direction, uint8 RoadType = 0, bool bQuoteOnly = false);
 	bool RequestBuyRoadVehicle(int32 DepotX, int32 DepotY, uint32 EngineId = UINT32_MAX);
 	bool RequestBuildRoadStop(int32 X, int32 Y, bool bTruckStop, uint8 Direction, uint8 RoadType = 0, bool bQuoteOnly = false, bool bDriveThrough = false);
@@ -439,6 +440,7 @@ public:
 	bool RequestStartStopVehicle(uint32 VehicleId);
 	bool RequestReverseTrain(uint32 VehicleId);
 	bool RequestSendTrainToDepot(uint32 VehicleId, bool bService);
+	bool RequestMassSendToDepot(uint8 VehicleType, bool bService);
 	bool RequestRenameVehicle(uint32 VehicleId, const FString& Name);
 	bool RequestClearVehicleOrders(uint32 VehicleId);
 	bool RequestMoveVehicleOrder(uint32 VehicleId, uint16 FromIndex, uint16 ToIndex);

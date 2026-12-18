@@ -444,6 +444,7 @@ public:
     bool RequestNativeMoveTrainPart(uint32 VehicleId, uint32 DestinationVehicleId);
     bool RequestNativeDetachTrainPart(uint32 VehicleId);
     bool RequestNativeSellTrainPart(uint32 VehicleId);
+    bool RequestNativeSellTrainChain(uint32 VehicleId);
     bool RequestNativeRoadDepot(ttd3d::sim::TileCoord Tile, uint8 Direction, uint8 RoadType = 0, bool bQuoteOnly = false);
     bool RequestNativeBuyRoadVehicle(ttd3d::sim::TileCoord DepotTile, uint32 EngineId = UINT32_MAX);
     bool RequestNativeRoadStop(ttd3d::sim::TileCoord Tile, bool bTruckStop, uint8 Direction, uint8 RoadType = 0, bool bQuoteOnly = false, bool bDriveThrough = false);
@@ -459,6 +460,7 @@ public:
     bool RequestNativeSellRoadVehicle(uint32 VehicleId);
     bool RequestNativeSellShip(uint32 VehicleId);
     bool RequestNativeCloneVehicle(uint32 VehicleId, bool bShareOrders);
+    bool RequestNativeCloneVehicleToDepot(uint32 VehicleId, ttd3d::sim::TileCoord DepotTile, bool bShareOrders);
     bool RequestNativeRefitVehicle(uint32 VehicleId, uint8 CargoType, uint8 Subtype = 0);
     bool RequestNativeStationOrder(uint32 VehicleId, uint32 StationId, uint8 OrderIndex, uint64 CorrelationRequestId = 0);
     TFunction<void(uint64 RequestId, bool bSucceeded)> OnNativeStationOrderComplete;
@@ -467,6 +469,7 @@ public:
     bool RequestNativeVehicleStartStop(uint32 VehicleId);
     bool RequestNativeTrainReverse(uint32 VehicleId);
     bool RequestNativeSendTrainToDepot(uint32 VehicleId, bool bService);
+    bool RequestNativeMassSendToDepot(uint8 VehicleType, bool bService);
     bool RequestNativeRenameVehicle(uint32 VehicleId, const FString& Name);
     bool RequestNativeCreateVehicleGroup(uint8 VehicleType, uint16 ParentGroup = UINT16_MAX);
     bool RequestNativeRenameVehicleGroup(uint16 GroupId, const FString& Name);

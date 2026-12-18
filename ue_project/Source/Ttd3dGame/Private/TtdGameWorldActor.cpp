@@ -3868,6 +3868,14 @@ bool ATtdGameWorldActor::RequestNativeSellTrainPart(uint32 VehicleId)
     return true;
 }
 
+bool ATtdGameWorldActor::RequestNativeSellTrainChain(uint32 VehicleId)
+{
+    return SubmitOrQueueNativeAction(
+        [this, VehicleId]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestSellTrainVehicle(VehicleId, true); },
+        TEXT("Sent native train chain sale request."),
+        TEXT("OpenTTD is busy or the train chain sale request is invalid."));
+}
+
 bool ATtdGameWorldActor::RequestNativeRoadDepot(ttd3d::sim::TileCoord Tile, uint8 Direction, uint8 RoadType, bool bQuoteOnly)
 {
     if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient) return false;
@@ -4089,6 +4097,17 @@ bool ATtdGameWorldActor::RequestNativeCloneVehicle(uint32 VehicleId, bool bShare
     return true;
 }
 
+bool ATtdGameWorldActor::RequestNativeCloneVehicleToDepot(uint32 VehicleId, ttd3d::sim::TileCoord DepotTile, bool bShareOrders)
+{
+    return SubmitOrQueueNativeAction(
+        [this, VehicleId, DepotTile, bShareOrders]()
+        {
+            return NativeOpenTTDClient && NativeOpenTTDClient->RequestCloneVehicleToDepot(VehicleId, DepotTile.x, DepotTile.y, bShareOrders);
+        },
+        bShareOrders ? TEXT("Sent native clone-to-depot request (share orders).") : TEXT("Sent native clone-to-depot request (copy orders)."),
+        TEXT("OpenTTD is busy or the clone-to-depot request is invalid."));
+}
+
 bool ATtdGameWorldActor::RequestNativeTrainReverse(uint32 VehicleId)
 {
     if (!bNativeOpenTTDViewActive || !NativeOpenTTDClient) return false;
@@ -4115,6 +4134,14 @@ bool ATtdGameWorldActor::RequestNativeSendTrainToDepot(uint32 VehicleId, bool bS
     }
         SetToast(bService ? TEXT("Sent native vehicle service request.") : TEXT("Sent native vehicle to depot request."));
     return true;
+}
+
+bool ATtdGameWorldActor::RequestNativeMassSendToDepot(uint8 VehicleType, bool bService)
+{
+    return SubmitOrQueueNativeAction(
+        [this, VehicleType, bService]() { return NativeOpenTTDClient && NativeOpenTTDClient->RequestMassSendToDepot(VehicleType, bService); },
+        bService ? TEXT("Sent all vehicles of this type for service.") : TEXT("Sent all vehicles of this type to depot."),
+        TEXT("OpenTTD is busy or the mass send-to-depot request is invalid."));
 }
 
 bool ATtdGameWorldActor::RequestNativeRenameVehicle(uint32 VehicleId, const FString& Name)

@@ -1,4 +1,5 @@
 #include "TtdHudWidget.h"
+#include "TtdHudIcons.h"
 #include "Misc/MessageDialog.h"
 #include "Misc/Paths.h"
 #include "Framework/Application/SlateApplication.h"
@@ -4246,6 +4247,68 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
                                 + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
                                 [ SNew(SButton).IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->GetNativeOpenTTDSnapshot().bCompanyValid; }).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) if (auto* WA = PC->GetWorldActor()) WA->RequestNativeLoan(false, true); return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Repay max"))) ] ]
                             ]
+                            + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f, 0.0f, 0.0f)
+                            [
+                                SNew(SHorizontalBox)
+                                + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+                                [
+                                    SNew(SButton)
+                                    .IsEnabled_Lambda([this]() { const auto* PC = OwnerController.Get(); const auto* WA = PC ? PC->GetWorldActor() : nullptr; return WA && WA->GetNativeOpenTTDSnapshot().bCompanyValid; })
+                                    .ToolTipText(FText::FromString(TEXT("Build or relocate your Company Headquarters (click a clear 2x2 site on the map)")))
+                                    .ButtonColorAndOpacity(this, &STtdHudWidget::GetToolButtonColor, static_cast<uint8>(ETtdToolMode::BuildHQ))
+                                    .OnClicked_Lambda([this]() -> FReply
+                                    {
+                                        if (auto* PC = OwnerController.Get()) PC->SetToolMode(ETtdToolMode::BuildHQ);
+                                        return FReply::Handled();
+                                    })
+                                    [
+                                        SNew(SHorizontalBox)
+                                        + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 4.0f, 0.0f)
+                                        [ SNew(STtdIconGlyph).Icon(ETtdHudIcon::Headquarters).Size(16.0f) ]
+                                        + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+                                        [ SNew(STextBlock).Text(FText::FromString(TEXT("Build HQ"))) ]
+                                    ]
+                                ]
+                                + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+                                [
+                                    SNew(SButton)
+                                    .IsEnabled_Lambda([this]()
+                                    {
+                                        const auto* PC = OwnerController.Get();
+                                        const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                                        if (!WA || !WA->GetNativeOpenTTDSnapshot().bCompanyValid) return false;
+                                        const auto& Snap = WA->GetNativeOpenTTDSnapshot();
+                                        return Snap.Tiles.ContainsByPredicate([&Snap](const Ttd3dBridge::TileRecord& T)
+                                        {
+                                            return T.tile_type == 10 && T.owner == Snap.LocalCompany;
+                                        });
+                                    })
+                                    .ToolTipText(FText::FromString(TEXT("Center camera on your Company Headquarters")))
+                                    .OnClicked_Lambda([this]() -> FReply
+                                    {
+                                        if (auto* PC = OwnerController.Get())
+                                            if (const auto* WA = PC->GetWorldActor())
+                                            {
+                                                const auto& Snap = WA->GetNativeOpenTTDSnapshot();
+                                                if (const auto* HqTile = Snap.Tiles.FindByPredicate([&Snap](const Ttd3dBridge::TileRecord& T)
+                                                {
+                                                    return T.tile_type == 10 && T.owner == Snap.LocalCompany;
+                                                }))
+                                                {
+                                                    PC->JumpCameraToTile({ static_cast<int32>(HqTile->x), static_cast<int32>(HqTile->y), 0 });
+                                                }
+                                            }
+                                        return FReply::Handled();
+                                    })
+                                    [
+                                        SNew(SHorizontalBox)
+                                        + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 4.0f, 0.0f)
+                                        [ SNew(STtdIconGlyph).Icon(ETtdHudIcon::Locate).Size(16.0f) ]
+                                        + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+                                        [ SNew(STextBlock).Text(FText::FromString(TEXT("Locate HQ"))) ]
+                                    ]
+                                ]
+                            ]
                         ]
                     ]
                     + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right).Padding(0.0f, 3.0f)
@@ -5356,16 +5419,49 @@ int32 STtdHudWidget::GetActiveNativeDepotVehicleType() const
 TSharedRef<SWidget> STtdHudWidget::BuildNativeQuickAccessBar()
 {
     const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("GenericWhiteBox");
-    auto MakeCategoryBtn = [this](const TCHAR* Label, const TCHAR* Tip, int32 CategoryIndex, bool bPreferTram = false)
+
+    auto MakeDivider = [WhiteBrush]()
     {
-        return SNew(SButton)
-            .ToolTipText(FText::FromString(Tip))
-            .ButtonColorAndOpacity_Lambda([this, CategoryIndex]()
+        return SNew(SBox)
+            .WidthOverride(2.0f)
+            .HeightOverride(22.0f)
+            .Padding(FMargin(0.0f, 3.0f))
+            [
+                SNew(SBorder)
+                .BorderImage(WhiteBrush)
+                .BorderBackgroundColor(FLinearColor(0.32f, 0.42f, 0.52f, 0.65f))
+            ];
+    };
+
+    auto MakeIconBtn = [](ETtdHudIcon Icon, const TCHAR* Tip, TAttribute<FSlateColor> BgColor, FOnClicked OnClicked, TAttribute<EVisibility> Vis = EVisibility::Visible)
+    {
+        return SNew(SBox)
+            .WidthOverride(30.0f)
+            .HeightOverride(30.0f)
+            .Visibility(Vis)
+            [
+                SNew(SButton)
+                .ContentPadding(FMargin(3.0f))
+                .HAlign(HAlign_Center)
+                .VAlign(VAlign_Center)
+                .ToolTipText(FText::FromString(Tip))
+                .ButtonColorAndOpacity(BgColor)
+                .OnClicked(OnClicked)
+                [ SNew(STtdIconGlyph).Icon(Icon).Size(22.0f) ]
+            ];
+    };
+
+    auto MakeCategoryBtn = [this, MakeIconBtn](ETtdHudIcon Icon, const TCHAR* Tip, int32 CategoryIndex, bool bPreferTram = false)
+    {
+        return MakeIconBtn(
+            Icon,
+            Tip,
+            TAttribute<FSlateColor>::Create([this, CategoryIndex]()
             {
                 const auto* PC = OwnerController.Get();
                 return GetToggleColor(PC && PC->bShowNativeConstructionWindow && NativeConstructionCategory == CategoryIndex);
-            })
-            .OnClicked_Lambda([this, CategoryIndex, bPreferTram]() -> FReply
+            }),
+            FOnClicked::CreateLambda([this, CategoryIndex, bPreferTram]() -> FReply
             {
                 ATtdPlayerController* PC = OwnerController.Get();
                 if (PC && PC->bShowNativeConstructionWindow && NativeConstructionCategory == CategoryIndex)
@@ -5377,16 +5473,15 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeQuickAccessBar()
                     OpenNativeConstructionCategory(CategoryIndex, bPreferTram);
                 }
                 return FReply::Handled();
-            })
-            [ SNew(STextBlock).Text(FText::FromString(Label)) ];
+            }));
     };
 
-    auto MakeFleetBtn = [this](const TCHAR* Label, const TCHAR* Tip, uint8 VehicleType)
+    auto MakeFleetBtn = [this, MakeIconBtn](ETtdHudIcon Icon, const TCHAR* Tip, uint8 VehicleType)
     {
-        return SNew(SButton)
-            .Visibility(this, &STtdHudWidget::GetNativeCompanyHudVisibility)
-            .ToolTipText(FText::FromString(Tip))
-            .ButtonColorAndOpacity_Lambda([this, VehicleType]()
+        return MakeIconBtn(
+            Icon,
+            Tip,
+            TAttribute<FSlateColor>::Create([this, VehicleType]()
             {
                 const auto* PC = OwnerController.Get();
                 const bool bActive = PC && (
@@ -5395,93 +5490,31 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeQuickAccessBar()
                     (VehicleType == 2 && bShowNativeShipListWindow) ||
                     (VehicleType == 3 && PC->bShowAircraftListWindow));
                 return GetToggleColor(bActive);
-            })
-            .OnClicked_Lambda([this, VehicleType]() -> FReply
+            }),
+            FOnClicked::CreateLambda([this, VehicleType]() -> FReply
             {
                 OpenNativeFleetPanel(VehicleType);
                 return FReply::Handled();
-            })
-            [ SNew(STextBlock).Text(FText::FromString(Label)) ];
+            }),
+            TAttribute<EVisibility>::Create(TAttribute<EVisibility>::FGetter::CreateSP(this, &STtdHudWidget::GetNativeCompanyHudVisibility)));
     };
 
-    return SNew(SBox)
-        .MaxDesiredWidth_Lambda([this]() { return ttd3d::presentation::ComputeNativeHudLayout(CachedViewportSize.X, CachedViewportSize.Y).top_bar_max_width; })
+    return SNew(SBorder)
+        .Visibility(this, &STtdHudWidget::GetNativeHudVisibility)
+        .BorderImage(WhiteBrush)
+        .BorderBackgroundColor(FLinearColor(0.035f, 0.055f, 0.075f, 0.95f))
+        .Padding(FMargin(6.0f, 4.0f))
         [
-            SNew(SBorder)
-            .Visibility(this, &STtdHudWidget::GetNativeHudVisibility)
-            .BorderImage(WhiteBrush)
-            .BorderBackgroundColor(FLinearColor(0.035f, 0.055f, 0.075f, 0.94f))
-            .Padding(FMargin(6.0f, 4.0f))
+            SNew(SHorizontalBox)
+            // --- Time controls ---
+            + SHorizontalBox::Slot().AutoWidth().Padding(1.5f)
             [
-                SNew(SWrapBox)
-                .UseAllottedSize(true)
-                + SWrapBox::Slot().Padding(2.0f)
-                [ MakeCategoryBtn(TEXT("Rail"), TEXT("Open Rail construction tools (tracks, signals, stations, depots, buy trains)"), 0) ]
-                + SWrapBox::Slot().Padding(2.0f)
-                [ MakeCategoryBtn(TEXT("Road"), TEXT("Open Road construction tools (roads, bus/truck stops, depots, buy road vehicles)"), 1, false) ]
-                + SWrapBox::Slot().Padding(2.0f)
-                [ MakeCategoryBtn(TEXT("Tram"), TEXT("Open Tram construction tools (tram tracks, stops, depots, buy trams)"), 2, true) ]
-                + SWrapBox::Slot().Padding(2.0f)
-                [ MakeCategoryBtn(TEXT("Ship"), TEXT("Open Ship & Waterway construction tools (docks, ship depots, canals, buy ships)"), 3) ]
-                + SWrapBox::Slot().Padding(2.0f)
-                [ MakeCategoryBtn(TEXT("Air"), TEXT("Open Airport & Aircraft tools (airports/hangars, buy aircraft)"), 4) ]
-                + SWrapBox::Slot().Padding(2.0f)
-                [ MakeCategoryBtn(TEXT("Terrain"), TEXT("Open Terrain & Landscape tools (raise, lower, level, demolish, signs)"), 5) ]
-                + SWrapBox::Slot().Padding(2.0f)
+                SNew(SBox).WidthOverride(30.0f).HeightOverride(30.0f)
                 [
                     SNew(SButton)
-                    .ToolTipText(FText::FromString(TEXT("Demolish tiles or structures (drag area; Shift quotes cost)")))
-                    .ButtonColorAndOpacity(this, &STtdHudWidget::GetToolButtonColor, static_cast<uint8>(ETtdToolMode::Dynamite))
-                    .OnClicked_Lambda([this]() -> FReply
-                    {
-                        if (ATtdPlayerController* PC = OwnerController.Get()) PC->SetToolMode(ETtdToolMode::Dynamite);
-                        return FReply::Handled();
-                    })
-                    [ SNew(STextBlock).Text(FText::FromString(TEXT("Demolish"))) ]
-                ]
-                + SWrapBox::Slot().Padding(2.0f)
-                [
-                    SNew(SButton)
-                    .Visibility_Lambda([this]()
-                    {
-                        const auto* PC = OwnerController.Get();
-                        return PC && (PC->GetToolMode() != ETtdToolMode::Inspect || PC->bHasSelectedNativeDepot)
-                            ? EVisibility::Visible : EVisibility::Collapsed;
-                    })
-                    .ToolTipText(FText::FromString(TEXT("Cancel active tool and return to Inspect mode (Esc or Right-Click)")))
-                    .ButtonColorAndOpacity(FLinearColor(0.65f, 0.22f, 0.22f, 1.0f))
-                    .OnClicked_Lambda([this]() -> FReply
-                    {
-                        if (ATtdPlayerController* PC = OwnerController.Get())
-                        {
-                            PC->ClearSelectedNativeDepot();
-                            PC->SetToolMode(ETtdToolMode::Inspect);
-                        }
-                        return FReply::Handled();
-                    })
-                    [ SNew(STextBlock).Text(FText::FromString(TEXT("Cancel"))) ]
-                ]
-                + SWrapBox::Slot().Padding(6.0f, 2.0f, 2.0f, 2.0f)
-                [ MakeFleetBtn(TEXT("Trains"), TEXT("Open Train fleet, orders, refit, and start/stop controls"), 0) ]
-                + SWrapBox::Slot().Padding(2.0f)
-                [ MakeFleetBtn(TEXT("Road/Tram"), TEXT("Open Road & Tram fleet, orders, refit, and start/stop controls"), 1) ]
-                + SWrapBox::Slot().Padding(2.0f)
-                [ MakeFleetBtn(TEXT("Ships"), TEXT("Open Ship fleet, orders, refit, and start/stop controls"), 2) ]
-                + SWrapBox::Slot().Padding(2.0f)
-                [ MakeFleetBtn(TEXT("Air"), TEXT("Open Aircraft fleet, orders, refit, and start/stop controls"), 3) ]
-                + SWrapBox::Slot().Padding(2.0f)
-                [
-                    SNew(SButton)
-                    .Visibility(this, &STtdHudWidget::GetNativeCompanyHudVisibility)
-                    .ToolTipText(FText::FromString(TEXT("Manage vehicle groups and autoreplace")))
-                    .ButtonColorAndOpacity_Lambda([this]() { const auto* PC = OwnerController.Get(); return GetToggleColor(PC && PC->bShowNativeGroupWindow); })
-                    .OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowNativeGroupWindow = !PC->bShowNativeGroupWindow; return FReply::Handled(); })
-                    [ SNew(STextBlock).Text(FText::FromString(TEXT("Groups"))) ]
-                ]
-                + SWrapBox::Slot().Padding(2.0f)
-                [
-                    SNew(SButton)
-                    .ToolTipText(FText::FromString(TEXT("Pause or resume simulation (F1)")))
+                    .ContentPadding(FMargin(3.0f))
+                    .HAlign(HAlign_Center).VAlign(VAlign_Center)
+                    .ToolTipText(FText::FromString(TEXT("Pause / Play simulation (F1)")))
                     .ButtonColorAndOpacity_Lambda([this]()
                     {
                         const auto* PC = OwnerController.Get();
@@ -5496,33 +5529,172 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeQuickAccessBar()
                                 WA->RequestNativePause(!WA->GetNativeOpenTTDSnapshot().bPaused);
                         return FReply::Handled();
                     })
-                    [ SNew(STextBlock).Text_Lambda([this]()
+                    [
+                        SNew(STtdIconGlyph).Size(22.0f).Icon_Lambda([this]()
                         {
                             const auto* PC = OwnerController.Get();
                             const auto* WA = PC ? PC->GetWorldActor() : nullptr;
-                            return FText::FromString(WA && WA->GetNativeOpenTTDSnapshot().bPaused ? TEXT("Play") : TEXT("Pause"));
-                        }) ]
+                            return (WA && WA->GetNativeOpenTTDSnapshot().bPaused) ? ETtdHudIcon::Play : ETtdHudIcon::Pause;
+                        })
+                    ]
                 ]
-                + SWrapBox::Slot().Padding(2.0f)
-                [
-                    SNew(SButton)
-                    .ToolTipText(FText::FromString(TEXT("Toggle Fast Forward simulation speed")))
-                    .ButtonColorAndOpacity_Lambda([this]()
+            ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(1.5f)
+            [
+                MakeIconBtn(
+                    ETtdHudIcon::FastForward,
+                    TEXT("Toggle Fast Forward simulation speed"),
+                    TAttribute<FSlateColor>::Create([this]()
                     {
                         const auto* PC = OwnerController.Get();
                         const auto* WA = PC ? PC->GetWorldActor() : nullptr;
                         const bool bFF = WA && WA->GetNativeOpenTTDSnapshot().bFastForward;
                         return bFF ? FLinearColor(0.16f, 0.54f, 0.34f, 1.0f) : FLinearColor(0.18f, 0.24f, 0.32f, 1.0f);
-                    })
-                    .OnClicked_Lambda([this]() -> FReply
+                    }),
+                    FOnClicked::CreateLambda([this]() -> FReply
                     {
                         if (auto* PC = OwnerController.Get())
                             if (auto* WA = PC->GetWorldActor())
                                 WA->RequestNativeFastForward(!WA->GetNativeOpenTTDSnapshot().bFastForward);
                         return FReply::Handled();
-                    })
-                    [ SNew(STextBlock).Text(FText::FromString(TEXT(">> FF"))) ]
-                ]
+                    }))
+            ]
+            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(4.0f, 0.0f) [ MakeDivider() ]
+            // --- Construction categories ---
+            + SHorizontalBox::Slot().AutoWidth().Padding(1.5f)
+            [ MakeCategoryBtn(ETtdHudIcon::Rail, TEXT("Rail Construction (tracks, signals, stations, depots, trains)"), 0) ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(1.5f)
+            [ MakeCategoryBtn(ETtdHudIcon::Road, TEXT("Road Construction (roads, bay & drive-through stops, depots, vehicles)"), 1, false) ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(1.5f)
+            [ MakeCategoryBtn(ETtdHudIcon::Tram, TEXT("Tram Construction (tramways, stops, depots, trams)"), 2, true) ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(1.5f)
+            [ MakeCategoryBtn(ETtdHudIcon::Ship, TEXT("Waterways & Ship Construction (docks, ship depots, canals, locks, ships)"), 3) ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(1.5f)
+            [ MakeCategoryBtn(ETtdHudIcon::Air, TEXT("Airports & Aircraft (airports, hangars, aircraft)"), 4) ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(1.5f)
+            [ MakeCategoryBtn(ETtdHudIcon::Terrain, TEXT("Landscaping & Terrain (raise, lower, level, trees, signs)"), 5) ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(1.5f)
+            [
+                MakeIconBtn(
+                    ETtdHudIcon::Demolish,
+                    TEXT("Demolish tiles or structures (drag area; Shift quotes cost)"),
+                    TAttribute<FSlateColor>::Create([this]() { return GetToolButtonColor(static_cast<uint8>(ETtdToolMode::Dynamite)); }),
+                    FOnClicked::CreateLambda([this]() -> FReply
+                    {
+                        if (ATtdPlayerController* PC = OwnerController.Get()) PC->SetToolMode(ETtdToolMode::Dynamite);
+                        return FReply::Handled();
+                    }))
+            ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(1.5f)
+            [
+                MakeIconBtn(
+                    ETtdHudIcon::Cancel,
+                    TEXT("Cancel active tool and return to Inspect mode (Esc / Right-Click)"),
+                    FLinearColor(0.65f, 0.20f, 0.20f, 1.0f),
+                    FOnClicked::CreateLambda([this]() -> FReply
+                    {
+                        if (ATtdPlayerController* PC = OwnerController.Get())
+                        {
+                            PC->ClearSelectedNativeDepot();
+                            PC->SetToolMode(ETtdToolMode::Inspect);
+                        }
+                        return FReply::Handled();
+                    }),
+                    TAttribute<EVisibility>::Create([this]()
+                    {
+                        const auto* PC = OwnerController.Get();
+                        return PC && (PC->GetToolMode() != ETtdToolMode::Inspect || PC->bHasSelectedNativeDepot)
+                            ? EVisibility::Visible : EVisibility::Collapsed;
+                    }))
+            ]
+            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(4.0f, 0.0f) [ MakeDivider() ]
+            // --- Fleets ---
+            + SHorizontalBox::Slot().AutoWidth().Padding(1.5f)
+            [ MakeFleetBtn(ETtdHudIcon::TrainFleet, TEXT("Train Fleet (orders, refit, timetables, start/stop)"), 0) ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(1.5f)
+            [ MakeFleetBtn(ETtdHudIcon::RoadFleet, TEXT("Road & Tram Fleet (orders, refit, timetables, start/stop)"), 1) ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(1.5f)
+            [ MakeFleetBtn(ETtdHudIcon::ShipFleet, TEXT("Ship Fleet (orders, refit, timetables, start/stop)"), 2) ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(1.5f)
+            [ MakeFleetBtn(ETtdHudIcon::AirFleet, TEXT("Aircraft Fleet (orders, refit, timetables, start/stop)"), 3) ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(1.5f)
+            [
+                MakeIconBtn(
+                    ETtdHudIcon::Groups,
+                    TEXT("Vehicle Groups & Autoreplace"),
+                    TAttribute<FSlateColor>::Create([this]() { const auto* PC = OwnerController.Get(); return GetToggleColor(PC && PC->bShowNativeGroupWindow); }),
+                    FOnClicked::CreateLambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowNativeGroupWindow = !PC->bShowNativeGroupWindow; return FReply::Handled(); }),
+                    TAttribute<EVisibility>::Create(TAttribute<EVisibility>::FGetter::CreateSP(this, &STtdHudWidget::GetNativeCompanyHudVisibility)))
+            ]
+            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(4.0f, 0.0f) [ MakeDivider() ]
+            // --- Management ---
+            + SHorizontalBox::Slot().AutoWidth().Padding(1.5f)
+            [
+                MakeIconBtn(
+                    ETtdHudIcon::Finances,
+                    TEXT("Company Finances, Loans & Headquarters (F8)"),
+                    TAttribute<FSlateColor>::Create([this]() { const auto* PC = OwnerController.Get(); return GetToggleColor(PC && PC->bShowFinancesWindow); }),
+                    FOnClicked::CreateLambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->SetFinancesWindowVisible(!PC->bShowFinancesWindow); return FReply::Handled(); }),
+                    TAttribute<EVisibility>::Create(TAttribute<EVisibility>::FGetter::CreateSP(this, &STtdHudWidget::GetNativeCompanyHudVisibility)))
+            ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(1.5f)
+            [
+                MakeIconBtn(
+                    ETtdHudIcon::Map,
+                    TEXT("Small Overview Map (M / F4)"),
+                    TAttribute<FSlateColor>::Create([this]() { const auto* PC = OwnerController.Get(); return GetToggleColor(PC && PC->bShowNativeMapWindow); }),
+                    FOnClicked::CreateLambda([this]() -> FReply
+                    {
+                        if (auto* PC = OwnerController.Get())
+                        {
+                            PC->SetNativeMapWindowVisible(!PC->bShowNativeMapWindow);
+                            if (PC->bShowNativeMapWindow)
+                                if (auto* WA = PC->GetWorldActor(); WA && WA->GetNativeOpenTTDSnapshot().MapOverview.IsEmpty())
+                                    WA->RequestNativeMapOverview();
+                        }
+                        return FReply::Handled();
+                    }))
+            ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(1.5f)
+            [
+                MakeIconBtn(
+                    ETtdHudIcon::Directory,
+                    TEXT("Towns, Industries & Stations Directory"),
+                    TAttribute<FSlateColor>::Create([this]() { const auto* PC = OwnerController.Get(); return GetToggleColor(PC && PC->bShowNativeEntityDirectory); }),
+                    FOnClicked::CreateLambda([this]() -> FReply
+                    {
+                        if (auto* PC = OwnerController.Get())
+                        {
+                            PC->bShowNativeEntityDirectory = !PC->bShowNativeEntityDirectory;
+                            if (PC->bShowNativeEntityDirectory)
+                                if (auto* WA = PC->GetWorldActor(); WA && !WA->IsNativeEntityDirectoryComplete()) WA->RequestNativeEntityDirectory();
+                        }
+                        return FReply::Handled();
+                    }))
+            ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(1.5f)
+            [
+                MakeIconBtn(
+                    ETtdHudIcon::News,
+                    TEXT("Company News & Alerts (N)"),
+                    TAttribute<FSlateColor>::Create([this]() { const auto* PC = OwnerController.Get(); return GetToggleColor(PC && PC->bShowNativeNewsWindow); }),
+                    FOnClicked::CreateLambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowNativeNewsWindow = !PC->bShowNativeNewsWindow; return FReply::Handled(); }))
+            ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(1.5f)
+            [
+                MakeIconBtn(
+                    ETtdHudIcon::Transparency,
+                    TEXT("Transparency Toolbar (Ctrl+X)"),
+                    TAttribute<FSlateColor>::Create([this]() { const auto* PC = OwnerController.Get(); return GetToggleColor(PC && PC->bShowNativeTransparencyToolbar); }),
+                    FOnClicked::CreateLambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowNativeTransparencyToolbar = !PC->bShowNativeTransparencyToolbar; return FReply::Handled(); }))
+            ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(1.5f)
+            [
+                MakeIconBtn(
+                    ETtdHudIcon::Menu,
+                    TEXT("Game Menu — Save, Load, Options, Quit (Esc)"),
+                    TAttribute<FSlateColor>::Create([this]() { const auto* PC = OwnerController.Get(); return GetToggleColor(PC && PC->bShowGameMenu); }),
+                    FOnClicked::CreateLambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowGameMenu = !PC->bShowGameMenu; return FReply::Handled(); }))
             ]
         ];
 }
@@ -5747,6 +5919,47 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeDepotInspectionPanel()
                 + SWrapBox::Slot().Padding(1.0f)
                 [
                     SNew(SButton)
+                    .ToolTipText(FText::FromString(TEXT("Clone this vehicle directly into this depot (with shared orders)")))
+                    .OnClicked_Lambda([this, Row, DepotVehiclesPerPage, CollectDepotVehicles, ClampedDepotVehiclePage]() -> FReply
+                    {
+                        auto* PC = OwnerController.Get();
+                        auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                        const int32 VType = GetActiveNativeDepotVehicleType();
+                        TArray<const Ttd3dBridge::VehicleRecord*> Vehicles;
+                        CollectDepotVehicles(VType, Vehicles);
+                        const int32 Index = ClampedDepotVehiclePage(Vehicles.Num()) * DepotVehiclesPerPage + Row;
+                        if (PC && WA && PC->bHasSelectedNativeDepot && Vehicles.IsValidIndex(Index))
+                        {
+                            WA->RequestNativeCloneVehicleToDepot(Vehicles[Index]->id, PC->SelectedNativeDepotTile, true);
+                        }
+                        return FReply::Handled();
+                    })
+                    [ SNew(STextBlock).Text(FText::FromString(TEXT("Clone"))) ]
+                ]
+                + SWrapBox::Slot().Padding(1.0f)
+                [
+                    SNew(SButton)
+                    .Visibility_Lambda([this]() { return GetActiveNativeDepotVehicleType() == 0 ? EVisibility::Visible : EVisibility::Collapsed; })
+                    .ToolTipText(FText::FromString(TEXT("Sell this entire train consist chain in depot")))
+                    .OnClicked_Lambda([this, Row, DepotVehiclesPerPage, CollectDepotVehicles, ClampedDepotVehiclePage]() -> FReply
+                    {
+                        auto* PC = OwnerController.Get();
+                        auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                        const int32 VType = GetActiveNativeDepotVehicleType();
+                        TArray<const Ttd3dBridge::VehicleRecord*> Vehicles;
+                        CollectDepotVehicles(VType, Vehicles);
+                        const int32 Index = ClampedDepotVehiclePage(Vehicles.Num()) * DepotVehiclesPerPage + Row;
+                        if (PC && WA && Vehicles.IsValidIndex(Index))
+                        {
+                            WA->RequestNativeSellTrainChain(Vehicles[Index]->id);
+                        }
+                        return FReply::Handled();
+                    })
+                    [ SNew(STextBlock).Text(FText::FromString(TEXT("Sell Chain"))) ]
+                ]
+                + SWrapBox::Slot().Padding(1.0f)
+                [
+                    SNew(SButton)
                     .ToolTipText(FText::FromString(TEXT("Start or stop this vehicle")))
                     .OnClicked_Lambda([this, Row, DepotVehiclesPerPage, CollectDepotVehicles, ClampedDepotVehiclePage]() -> FReply
                     {
@@ -5936,6 +6149,22 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeDepotInspectionPanel()
                         const FString KindLabel = UTF8_TO_TCHAR(ttd3d::presentation::FormatDepotKindLabel(static_cast<uint8>(VType), IsSelectedNativeDepotTram()));
                         if (PC->bHasSelectedNativeDepot && PC->SelectedNativeDepotVehicleType == static_cast<uint8>(VType))
                         {
+                            if (const auto* WA = PC->GetWorldActor())
+                            {
+                                const auto& Snap = WA->GetNativeOpenTTDSnapshot();
+                                const auto* DepotEntity = Snap.Entities.FindByPredicate([PC](const Ttd3dBridge::NativeEntityRecord& E)
+                                {
+                                    return E.kind == static_cast<uint8>(Ttd3dBridge::EntityKind::Depot) &&
+                                        static_cast<int32>(E.x) == PC->SelectedNativeDepotTile.x &&
+                                        static_cast<int32>(E.y) == PC->SelectedNativeDepotTile.y;
+                                });
+                                if (DepotEntity && DepotEntity->name[0] != '\0')
+                                {
+                                    const FUTF8ToTCHAR Conv(DepotEntity->name, static_cast<int32>(std::strlen(DepotEntity->name)));
+                                    return FText::FromString(FString::Printf(TEXT("%s (%d, %d)"),
+                                        *FString(Conv.Length(), Conv.Get()), PC->SelectedNativeDepotTile.x, PC->SelectedNativeDepotTile.y));
+                                }
+                            }
                             return FText::FromString(FString::Printf(TEXT("%s (%d, %d)"), *KindLabel, PC->SelectedNativeDepotTile.x, PC->SelectedNativeDepotTile.y));
                         }
                         return FText::FromString(FString::Printf(TEXT("Buy Vehicle — %s"), *KindLabel));
@@ -6176,6 +6405,21 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeDepotInspectionPanel()
                     + SWrapBox::Slot().Padding(1.0f)
                     [
                         SNew(SButton)
+                        .ToolTipText(FText::FromString(TEXT("Send all company vehicles of this type to their nearest depot")))
+                        .OnClicked_Lambda([this]() -> FReply
+                        {
+                            auto* PC = OwnerController.Get();
+                            auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                            const int32 VType = GetActiveNativeDepotVehicleType();
+                            if (PC && WA && VType >= 0)
+                                WA->RequestNativeMassSendToDepot(static_cast<uint8>(VType), false);
+                            return FReply::Handled();
+                        })
+                        [ SNew(STextBlock).Text(FText::FromString(TEXT("Send All to Depot"))) ]
+                    ]
+                    + SWrapBox::Slot().Padding(1.0f)
+                    [
+                        SNew(SButton)
                         .Visibility_Lambda([this]() { return GetActiveNativeDepotVehicleType() == 3 ? EVisibility::Visible : EVisibility::Collapsed; })
                         .ToolTipText(FText::FromString(TEXT("Close or reopen this airport to incoming landings")))
                         .OnClicked_Lambda([this]() -> FReply
@@ -6334,13 +6578,20 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeDepotInspectionPanel()
 TSharedRef<SWidget> STtdHudWidget::BuildNativeConstructionPalette()
 {
     TArray<TSharedRef<SVerticalBox>, TInlineAllocator<6>> Categories;
-    for (int32 Index = 0; Index < 6; ++Index) Categories.Add(SNew(SVerticalBox));
-    auto AddTool = [this](TSharedRef<SVerticalBox>& Tools, const TCHAR* Label, ETtdToolMode Mode, const TCHAR* Tip = TEXT(""), bool bEditorOnly = false)
+    TArray<TSharedRef<SWrapBox>, TInlineAllocator<6>> IconGrids;
+    for (int32 Index = 0; Index < 6; ++Index)
     {
-        Tools->AddSlot().AutoHeight().Padding(1.0f)
+        Categories.Add(SNew(SVerticalBox));
+        IconGrids.Add(SNew(SWrapBox).UseAllottedSize(true));
+    }
+
+    auto AddIconTool = [this](TSharedRef<SWrapBox>& Grid, ETtdHudIcon Icon, const TCHAR* Tip, ETtdToolMode Mode, bool bEditorOnly = false, int8 DriveThroughOverride = -1)
+    {
+        Grid->AddSlot().Padding(2.0f)
         [
-            SNew(SButton)
-            .ToolTipText(FText::FromString(Tip[0] != TEXT('\0') ? Tip : Label))
+            SNew(SBox)
+            .WidthOverride(36.0f)
+            .HeightOverride(36.0f)
             .Visibility_Lambda([this, Mode, bEditorOnly]()
             {
                 const auto* PC = OwnerController.Get();
@@ -6353,101 +6604,137 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeConstructionPalette()
                     WA->GetNativeOpenTTDSnapshot().bCompanyValid)
                     ? EVisibility::Visible : EVisibility::Collapsed;
             })
-            .ButtonColorAndOpacity(this, &STtdHudWidget::GetToolButtonColor, static_cast<uint8>(Mode))
-            .OnClicked_Lambda([this, Mode]() -> FReply
-            {
-                if (ATtdPlayerController* PC = OwnerController.Get())
+            [
+                SNew(SButton)
+                .ContentPadding(FMargin(4.0f))
+                .HAlign(HAlign_Center)
+                .VAlign(VAlign_Center)
+                .ToolTipText(FText::FromString(Tip))
+                .ButtonColorAndOpacity_Lambda([this, Mode, DriveThroughOverride]()
                 {
-                    if (Mode == ETtdToolMode::BuyTrain || Mode == ETtdToolMode::BuyRoadVehicle ||
-                        Mode == ETtdToolMode::BuyShip || Mode == ETtdToolMode::BuyAircraft)
+                    const auto* PC = OwnerController.Get();
+                    if (!PC) return FSlateColor(FLinearColor(0.18f, 0.24f, 0.32f, 1.0f));
+                    if (DriveThroughOverride >= 0 && PC->GetToolMode() == Mode)
                     {
-                        PC->ClearSelectedNativeDepot();
-                        NativeDepotDockFocusState = static_cast<uint8>(ttd3d::presentation::NativeDepotDockFocus::Depot);
+                        const bool bWantDT = DriveThroughOverride != 0;
+                        return GetToggleColor(PC->bNativeDriveThroughRoadStop == bWantDT);
                     }
-                    PC->SetToolMode(Mode);
-                }
-                return FReply::Handled();
-            })
-            [ SNew(STextBlock).AutoWrapText(true).Text(FText::FromString(Label)) ]
+                    return GetToolButtonColor(static_cast<uint8>(Mode));
+                })
+                .OnClicked_Lambda([this, Mode, DriveThroughOverride]() -> FReply
+                {
+                    if (ATtdPlayerController* PC = OwnerController.Get())
+                    {
+                        if (Mode == ETtdToolMode::BuyTrain || Mode == ETtdToolMode::BuyRoadVehicle ||
+                            Mode == ETtdToolMode::BuyShip || Mode == ETtdToolMode::BuyAircraft)
+                        {
+                            PC->ClearSelectedNativeDepot();
+                            NativeDepotDockFocusState = static_cast<uint8>(ttd3d::presentation::NativeDepotDockFocus::Depot);
+                        }
+                        if (DriveThroughOverride >= 0)
+                        {
+                            PC->bNativeDriveThroughRoadStop = (DriveThroughOverride != 0);
+                        }
+                        PC->SetToolMode(Mode);
+                    }
+                    return FReply::Handled();
+                })
+                [ SNew(STtdIconGlyph).Icon(Icon).Size(24.0f) ]
+            ]
         ];
     };
 
     // Category 0: Rail
     {
         auto& Tools = Categories[0];
+        auto& Grid = IconGrids[0];
         Tools->AddSlot().AutoHeight().Padding(0.0f, 2.0f) [ BuildNativeRailTypePicker() ];
-        AddTool(Tools, TEXT("Autorail (drag straight & diagonal)"), ETtdToolMode::AutoRail, TEXT("Drag to build straight or 45-deg diagonal rail lines automatically; hold Shift to quote"));
-        AddTool(Tools, TEXT("Place rail depot"), ETtdToolMode::Depot, TEXT("Place a train depot; rotate entrance with Shift+X or Rotate button"));
-        AddTool(Tools, TEXT("Buy train / wagon"), ETtdToolMode::BuyTrain, TEXT("Choose a locomotive or wagon, then click your rail depot (or inspect a depot first)"));
-        AddTool(Tools, TEXT("Rail: X / NE-SW (click or drag)"), ETtdToolMode::RailNS);
-        AddTool(Tools, TEXT("Rail: Y / NW-SE (click or drag)"), ETtdToolMode::RailEW);
-        AddTool(Tools, TEXT("Rail: N-S Upper diag (click or drag)"), ETtdToolMode::RailNE);
-        AddTool(Tools, TEXT("Rail: N-S Lower diag (click or drag)"), ETtdToolMode::RailNW);
-        AddTool(Tools, TEXT("Rail: E-W Left diag (click or drag)"), ETtdToolMode::RailLeft);
-        AddTool(Tools, TEXT("Rail: E-W Right diag (click or drag)"), ETtdToolMode::RailRight);
-        AddTool(Tools, TEXT("Rail station (drag)"), ETtdToolMode::Station, TEXT("Drag to place a rail station; Shift+X rotates platform axis; Shift quotes"));
-        AddTool(Tools, TEXT("Signal / cycle type"), ETtdToolMode::Signal, TEXT("Place or cycle rail signals along tracks; R toggles remove"));
-        AddTool(Tools, TEXT("Rail waypoint (drag)"), ETtdToolMode::Waypoint, TEXT("Drag across parallel straight rail tiles to place a waypoint; Shift quotes"));
-        AddTool(Tools, TEXT("Rail tunnel"), ETtdToolMode::TunnelRail);
-        AddTool(Tools, TEXT("Rail bridge (drag banks)"), ETtdToolMode::BridgeRail);
-        AddTool(Tools, TEXT("Convert rail type (drag)"), ETtdToolMode::ConvertRail);
+        AddIconTool(Grid, ETtdHudIcon::AutoRail, TEXT("Autorail (drag straight & 45-deg diagonal tracks; Shift quotes)"), ETtdToolMode::AutoRail);
+        AddIconTool(Grid, ETtdHudIcon::RailNS, TEXT("Rail: X / NE-SW (click or drag)"), ETtdToolMode::RailNS);
+        AddIconTool(Grid, ETtdHudIcon::RailEW, TEXT("Rail: Y / NW-SE (click or drag)"), ETtdToolMode::RailEW);
+        AddIconTool(Grid, ETtdHudIcon::RailNE, TEXT("Rail: N-S Upper diagonal"), ETtdToolMode::RailNE);
+        AddIconTool(Grid, ETtdHudIcon::RailNW, TEXT("Rail: N-S Lower diagonal"), ETtdToolMode::RailNW);
+        AddIconTool(Grid, ETtdHudIcon::RailLeft, TEXT("Rail: E-W Left diagonal"), ETtdToolMode::RailLeft);
+        AddIconTool(Grid, ETtdHudIcon::RailRight, TEXT("Rail: E-W Right diagonal"), ETtdToolMode::RailRight);
+        AddIconTool(Grid, ETtdHudIcon::Station, TEXT("Rail Station (drag; Shift+X rotates platforms; Shift quotes)"), ETtdToolMode::Station);
+        AddIconTool(Grid, ETtdHudIcon::Depot, TEXT("Rail Depot (Shift+X rotates entrance; Shift quotes)"), ETtdToolMode::Depot);
+        AddIconTool(Grid, ETtdHudIcon::Signal, TEXT("Rail Signal / cycle type (R toggles remove)"), ETtdToolMode::Signal);
+        AddIconTool(Grid, ETtdHudIcon::Waypoint, TEXT("Rail Waypoint (drag parallel tracks; Shift quotes)"), ETtdToolMode::Waypoint);
+        AddIconTool(Grid, ETtdHudIcon::Tunnel, TEXT("Rail Tunnel"), ETtdToolMode::TunnelRail);
+        AddIconTool(Grid, ETtdHudIcon::Bridge, TEXT("Rail Bridge (drag between banks)"), ETtdToolMode::BridgeRail);
+        AddIconTool(Grid, ETtdHudIcon::Convert, TEXT("Convert Rail Type (drag)"), ETtdToolMode::ConvertRail);
+        AddIconTool(Grid, ETtdHudIcon::BuyVehicle, TEXT("Buy Train / Wagon (choose engine, click depot)"), ETtdToolMode::BuyTrain);
+        Tools->AddSlot().AutoHeight().Padding(0.0f, 2.0f) [ Grid ];
     }
     // Category 1: Road
     {
         auto& Tools = Categories[1];
+        auto& Grid = IconGrids[1];
         Tools->AddSlot().AutoHeight().Padding(0.0f, 2.0f) [ BuildNativeRoadTypePicker() ];
-        AddTool(Tools, TEXT("Place road depot"), ETtdToolMode::RoadDepot, TEXT("Place a road depot; rotate entrance with Shift+X or Rotate button"));
-        AddTool(Tools, TEXT("Buy road vehicle"), ETtdToolMode::BuyRoadVehicle, TEXT("Choose a bus or truck, then click your road depot (or inspect a depot first)"));
-        AddTool(Tools, TEXT("Road (drag)"), ETtdToolMode::BuildRoad, TEXT("Drag to build road segments; R toggles remove; Shift quotes"));
-        AddTool(Tools, TEXT("Bus stop (bay / drive-through)"), ETtdToolMode::BusStop, TEXT("Place a bus stop; toggle Drive-Through or Rotate facing before clicking"));
-        AddTool(Tools, TEXT("Truck stop (bay / drive-through)"), ETtdToolMode::TruckStop, TEXT("Place a truck loading bay; toggle Drive-Through or Rotate facing before clicking"));
-        AddTool(Tools, TEXT("Road tunnel"), ETtdToolMode::TunnelRoad);
-        AddTool(Tools, TEXT("Road bridge (drag banks)"), ETtdToolMode::BridgeRoad);
-        AddTool(Tools, TEXT("Convert road type (drag)"), ETtdToolMode::ConvertRoad);
+        AddIconTool(Grid, ETtdHudIcon::Road, TEXT("Build Road (click or drag; Shift+X rotates axis; R removes)"), ETtdToolMode::BuildRoad);
+        AddIconTool(Grid, ETtdHudIcon::Depot, TEXT("Road Depot (Shift+X rotates entrance; auto-connects to adjacent road)"), ETtdToolMode::RoadDepot);
+        AddIconTool(Grid, ETtdHudIcon::BusStopBay, TEXT("Bus Stop — Bay (click grass beside road; auto-faces road)"), ETtdToolMode::BusStop, false, 0);
+        AddIconTool(Grid, ETtdHudIcon::BusStopDriveThrough, TEXT("Bus Stop — Drive-Through (click directly on straight road)"), ETtdToolMode::BusStop, false, 1);
+        AddIconTool(Grid, ETtdHudIcon::TruckStopBay, TEXT("Truck Loading Bay (click grass beside road; auto-faces road)"), ETtdToolMode::TruckStop, false, 0);
+        AddIconTool(Grid, ETtdHudIcon::TruckStopDriveThrough, TEXT("Truck Stop — Drive-Through (click directly on straight road)"), ETtdToolMode::TruckStop, false, 1);
+        AddIconTool(Grid, ETtdHudIcon::Tunnel, TEXT("Road Tunnel"), ETtdToolMode::TunnelRoad);
+        AddIconTool(Grid, ETtdHudIcon::Bridge, TEXT("Road Bridge (drag between banks)"), ETtdToolMode::BridgeRoad);
+        AddIconTool(Grid, ETtdHudIcon::Convert, TEXT("Convert Road Type (drag)"), ETtdToolMode::ConvertRoad);
+        AddIconTool(Grid, ETtdHudIcon::BuyVehicle, TEXT("Buy Road Vehicle (choose bus/truck, click depot)"), ETtdToolMode::BuyRoadVehicle);
+        Tools->AddSlot().AutoHeight().Padding(0.0f, 2.0f) [ Grid ];
     }
     // Category 2: Tram
     {
         auto& Tools = Categories[2];
+        auto& Grid = IconGrids[2];
         Tools->AddSlot().AutoHeight().Padding(0.0f, 2.0f) [ BuildNativeRoadTypePicker() ];
-        AddTool(Tools, TEXT("Place tram depot"), ETtdToolMode::RoadDepot, TEXT("Place a tram depot (ensure a Tram road type is selected above); Shift+X rotates"));
-        AddTool(Tools, TEXT("Buy tram"), ETtdToolMode::BuyRoadVehicle, TEXT("Choose a tram, then click your tram depot (or inspect a tram depot first)"));
-        AddTool(Tools, TEXT("Tramway (drag)"), ETtdToolMode::BuildRoad, TEXT("Drag to build tram tracks; R toggles remove; Shift quotes"));
-        AddTool(Tools, TEXT("Tram passenger stop"), ETtdToolMode::BusStop, TEXT("Place a tram passenger stop (drive-through recommended for trams)"));
-        AddTool(Tools, TEXT("Tram freight stop"), ETtdToolMode::TruckStop, TEXT("Place a tram cargo stop (drive-through recommended for trams)"));
-        AddTool(Tools, TEXT("Tram tunnel"), ETtdToolMode::TunnelRoad);
-        AddTool(Tools, TEXT("Tram bridge (drag banks)"), ETtdToolMode::BridgeRoad);
-        AddTool(Tools, TEXT("Convert tram type (drag)"), ETtdToolMode::ConvertRoad);
+        AddIconTool(Grid, ETtdHudIcon::Tram, TEXT("Build Tramway (click or drag; Shift+X rotates axis; R removes)"), ETtdToolMode::BuildRoad);
+        AddIconTool(Grid, ETtdHudIcon::Depot, TEXT("Tram Depot (Shift+X rotates entrance)"), ETtdToolMode::RoadDepot);
+        AddIconTool(Grid, ETtdHudIcon::BusStopDriveThrough, TEXT("Tram Passenger Stop (drive-through)"), ETtdToolMode::BusStop, false, 1);
+        AddIconTool(Grid, ETtdHudIcon::TruckStopDriveThrough, TEXT("Tram Freight Stop (drive-through)"), ETtdToolMode::TruckStop, false, 1);
+        AddIconTool(Grid, ETtdHudIcon::Tunnel, TEXT("Tram Tunnel"), ETtdToolMode::TunnelRoad);
+        AddIconTool(Grid, ETtdHudIcon::Bridge, TEXT("Tram Bridge (drag between banks)"), ETtdToolMode::BridgeRoad);
+        AddIconTool(Grid, ETtdHudIcon::Convert, TEXT("Convert Tram Type (drag)"), ETtdToolMode::ConvertRoad);
+        AddIconTool(Grid, ETtdHudIcon::BuyVehicle, TEXT("Buy Tram (choose tram, click depot)"), ETtdToolMode::BuyRoadVehicle);
+        Tools->AddSlot().AutoHeight().Padding(0.0f, 2.0f) [ Grid ];
     }
     // Category 3: Ship
     {
         auto& Tools = Categories[3];
-        AddTool(Tools, TEXT("Place ship depot (2-tile)"), ETtdToolMode::ShipDepot, TEXT("Place a 2-tile ship depot on water; Shift+X rotates X/Y axis"));
-        AddTool(Tools, TEXT("Dock (coastal slope)"), ETtdToolMode::Dock, TEXT("Place a dock on a sloped coastal tile adjacent to water"));
-        AddTool(Tools, TEXT("Buy ship"), ETtdToolMode::BuyShip, TEXT("Choose a ship, then click your ship depot (or inspect a ship depot first)"));
-        AddTool(Tools, TEXT("Canal (drag; Ctrl diagonal)"), ETtdToolMode::BuildCanal);
-        AddTool(Tools, TEXT("Lock (sloped tile)"), ETtdToolMode::BuildLock);
-        AddTool(Tools, TEXT("Sea (Editor; drag)"), ETtdToolMode::BuildSea, TEXT(""), true);
-        AddTool(Tools, TEXT("River (Editor; drag)"), ETtdToolMode::BuildRiver, TEXT(""), true);
+        auto& Grid = IconGrids[3];
+        AddIconTool(Grid, ETtdHudIcon::Depot, TEXT("Ship Depot (2-tile on water; Shift+X rotates X/Y axis)"), ETtdToolMode::ShipDepot);
+        AddIconTool(Grid, ETtdHudIcon::Dock, TEXT("Dock (click sloped coastal tile adjacent to water)"), ETtdToolMode::Dock);
+        AddIconTool(Grid, ETtdHudIcon::Canal, TEXT("Canal (drag; Ctrl diagonal)"), ETtdToolMode::BuildCanal);
+        AddIconTool(Grid, ETtdHudIcon::Lock, TEXT("Canal Lock (click sloped tile)"), ETtdToolMode::BuildLock);
+        AddIconTool(Grid, ETtdHudIcon::BuyVehicle, TEXT("Buy Ship (choose ship, click ship depot)"), ETtdToolMode::BuyShip);
+        AddIconTool(Grid, ETtdHudIcon::Canal, TEXT("Sea (Scenario Editor; drag)"), ETtdToolMode::BuildSea, true);
+        AddIconTool(Grid, ETtdHudIcon::Canal, TEXT("River (Scenario Editor; drag)"), ETtdToolMode::BuildRiver, true);
+        Tools->AddSlot().AutoHeight().Padding(0.0f, 2.0f) [ Grid ];
     }
     // Category 4: Air
     {
         auto& Tools = Categories[4];
+        auto& Grid = IconGrids[4];
         Tools->AddSlot().AutoHeight().Padding(0.0f, 2.0f) [ BuildNativeAirportPicker() ];
-        AddTool(Tools, TEXT("Place airport (with hangar)"), ETtdToolMode::BuildAirport, TEXT("Place an airport (includes aircraft hangar); choose type/layout above"));
-        AddTool(Tools, TEXT("Buy aircraft (hangar)"), ETtdToolMode::BuyAircraft, TEXT("Choose an aircraft, then click your airport/hangar (or inspect an airport first)"));
+        AddIconTool(Grid, ETtdHudIcon::Airport, TEXT("Place Airport (includes aircraft hangar)"), ETtdToolMode::BuildAirport);
+        AddIconTool(Grid, ETtdHudIcon::BuyVehicle, TEXT("Buy Aircraft (choose aircraft, click airport/hangar)"), ETtdToolMode::BuyAircraft);
+        Tools->AddSlot().AutoHeight().Padding(0.0f, 2.0f) [ Grid ];
     }
     // Category 5: Terrain
     {
         auto& Tools = Categories[5];
-        AddTool(Tools, TEXT("Raise land"), ETtdToolMode::RaiseLand);
-        AddTool(Tools, TEXT("Lower land"), ETtdToolMode::LowerLand);
-        AddTool(Tools, TEXT("Level land (drag)"), ETtdToolMode::LevelLand);
-        AddTool(Tools, TEXT("Plant trees (drag)"), ETtdToolMode::PlantTrees);
-        AddTool(Tools, TEXT("Demolish (drag)"), ETtdToolMode::Dynamite);
-        AddTool(Tools, TEXT("Buy land (drag)"), ETtdToolMode::BuyLand);
-        AddTool(Tools, TEXT("Place sign"), ETtdToolMode::PlaceMapSign);
-        AddTool(Tools, TEXT("Place industry (Editor; G/L)"), ETtdToolMode::BuildIndustry, TEXT(""), true);
-        AddTool(Tools, TEXT("Place map object (Editor; O/V)"), ETtdToolMode::BuildEditorObject, TEXT(""), true);
+        auto& Grid = IconGrids[5];
+        AddIconTool(Grid, ETtdHudIcon::RaiseLand, TEXT("Raise Land (click tile corner)"), ETtdToolMode::RaiseLand);
+        AddIconTool(Grid, ETtdHudIcon::LowerLand, TEXT("Lower Land (click tile corner)"), ETtdToolMode::LowerLand);
+        AddIconTool(Grid, ETtdHudIcon::LevelLand, TEXT("Level Land (drag area)"), ETtdToolMode::LevelLand);
+        AddIconTool(Grid, ETtdHudIcon::PlantTrees, TEXT("Plant Trees (drag area)"), ETtdToolMode::PlantTrees);
+        AddIconTool(Grid, ETtdHudIcon::Demolish, TEXT("Demolish (drag area)"), ETtdToolMode::Dynamite);
+        AddIconTool(Grid, ETtdHudIcon::BuyLand, TEXT("Buy Land (drag area)"), ETtdToolMode::BuyLand);
+        AddIconTool(Grid, ETtdHudIcon::Sign, TEXT("Place Map Sign"), ETtdToolMode::PlaceMapSign);
+        AddIconTool(Grid, ETtdHudIcon::Headquarters, TEXT("Build / Relocate Company Headquarters"), ETtdToolMode::BuildHQ);
+        AddIconTool(Grid, ETtdHudIcon::Station, TEXT("Place Industry (Scenario Editor; G/L)"), ETtdToolMode::BuildIndustry, true);
+        AddIconTool(Grid, ETtdHudIcon::Waypoint, TEXT("Place Map Object (Scenario Editor; O/V)"), ETtdToolMode::BuildEditorObject, true);
+        Tools->AddSlot().AutoHeight().Padding(0.0f, 2.0f) [ Grid ];
         Tools->AddSlot().AutoHeight().Padding(1.0f)
         [
             SNew(SButton)
