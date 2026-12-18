@@ -4442,6 +4442,14 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
                             ]
                         ]
                     ]
+                    + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(6.0f, 0.0f, 0.0f, 0.0f)
+                    [
+                        SNew(SButton)
+                        .ToolTipText(FText::FromString(TEXT("Show Controls & Hotkeys Quick Reference (?)")))
+                        .ButtonColorAndOpacity_Lambda([this]() { return GetToggleColor(bShowNativeHelpWindow); })
+                        .OnClicked_Lambda([this]() -> FReply { bShowNativeHelpWindow = !bShowNativeHelpWindow; return FReply::Handled(); })
+                        [ SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold", 11)).Text(FText::FromString(TEXT("?"))) ]
+                    ]
                 ]
             ]
         ]
@@ -4546,7 +4554,86 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
                                 ]
                                 + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)
                                 [
+                                    SNew(SHorizontalBox)
+                                    + SHorizontalBox::Slot().FillWidth(1.0f).Padding(1.0f)
+                                    [ SNew(SButton).HAlign(HAlign_Center).ButtonColorAndOpacity_Lambda([this]() { return GetToggleColor(NativeEconomyTab == 0); }).OnClicked_Lambda([this]() -> FReply { NativeEconomyTab = 0; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Finances"))) ] ]
+                                    + SHorizontalBox::Slot().FillWidth(1.0f).Padding(1.0f)
+                                    [ SNew(SButton).HAlign(HAlign_Center).ButtonColorAndOpacity_Lambda([this]() { return GetToggleColor(NativeEconomyTab == 1); }).OnClicked_Lambda([this]() -> FReply { NativeEconomyTab = 1; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("League"))) ] ]
+                                    + SHorizontalBox::Slot().FillWidth(1.0f).Padding(1.0f)
+                                    [ SNew(SButton).HAlign(HAlign_Center).ButtonColorAndOpacity_Lambda([this]() { return GetToggleColor(NativeEconomyTab == 2); }).OnClicked_Lambda([this]() -> FReply { NativeEconomyTab = 2; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Subsidies"))) ] ]
+                                ]
+                                + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)
+                                [
                                     SNew(SBorder)
+                                    .Visibility_Lambda([this]() { return NativeEconomyTab == 1 ? EVisibility::Visible : EVisibility::Collapsed; })
+                                    .BorderImage(WhiteBrush)
+                                    .BorderBackgroundColor(FLinearColor(0.05f, 0.07f, 0.10f, 0.92f))
+                                    .Padding(FMargin(8.0f, 6.0f))
+                                    [
+                                        SNew(STextBlock)
+                                        .Font(FCoreStyle::GetDefaultFontStyle("Mono", 8.5f))
+                                        .ColorAndOpacity(FLinearColor(0.88f, 0.93f, 0.98f))
+                                        .AutoWrapText(true)
+                                        .Text_Lambda([this]()
+                                        {
+                                            const auto* PC = OwnerController.Get();
+                                            const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                                            if (!WA || !WA->GetNativeOpenTTDSnapshot().bCompanyValid) return FText::FromString(TEXT("No active company."));
+                                            const auto& S = WA->GetNativeOpenTTDSnapshot();
+                                            int32 OwnedVehs = 0;
+                                            for (const auto& V : S.Vehicles)
+                                                if (V.owner == S.LocalCompany && (V.vehicle_type != 0 || (V.role_flags & 0x01) != 0)) ++OwnedVehs;
+                                            const int64 NetWorth = S.CompanyMoney - S.CompanyLoan;
+                                            return FText::FromString(FString::Printf(
+                                                TEXT("COMPANY PERFORMANCE LEAGUE\n"
+                                                     "Company     : %s\n"
+                                                     "President   : %s\n"
+                                                     "Year        : %04d\n"
+                                                     "Cash        : $%lld\n"
+                                                     "Loan        : $%lld\n"
+                                                     "Net Worth   : $%lld\n"
+                                                     "Active Fleet: %d vehicles"),
+                                                *S.NativeCompanyName, *S.NativePresidentName, S.CalendarYear,
+                                                S.CompanyMoney, S.CompanyLoan, NetWorth, OwnedVehs));
+                                        })
+                                    ]
+                                ]
+                                + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)
+                                [
+                                    SNew(SBorder)
+                                    .Visibility_Lambda([this]() { return NativeEconomyTab == 2 ? EVisibility::Visible : EVisibility::Collapsed; })
+                                    .BorderImage(WhiteBrush)
+                                    .BorderBackgroundColor(FLinearColor(0.05f, 0.07f, 0.10f, 0.92f))
+                                    .Padding(FMargin(8.0f, 6.0f))
+                                    [
+                                        SNew(STextBlock)
+                                        .Font(FCoreStyle::GetDefaultFontStyle("Mono", 8.5f))
+                                        .ColorAndOpacity(FLinearColor(0.88f, 0.93f, 0.98f))
+                                        .AutoWrapText(true)
+                                        .Text_Lambda([this]()
+                                        {
+                                            const auto* PC = OwnerController.Get();
+                                            const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                                            if (!WA) return FText::FromString(TEXT("No subsidy data."));
+                                            const auto& Subs = WA->GetNativeOpenTTDSnapshot().Subsidies;
+                                            if (Subs.IsEmpty()) return FText::FromString(TEXT("SUBSIDIES\nNo active or awarded subsidies yet.\nNew subsidy offers appear periodically in News."));
+                                            FString Out = FString::Printf(TEXT("SUBSIDIES (%d active/awarded)\n"), Subs.Num());
+                                            const int32 Show = FMath::Min(Subs.Num(), 8);
+                                            for (int32 i = 0; i < Show; ++i)
+                                            {
+                                                const auto& Sub = Subs[i];
+                                                Out += FString::Printf(TEXT("  #%u  %s: %s -> %s  (%s, %um)\n"),
+                                                    Sub.id, UTF8_TO_TCHAR(Sub.cargo_name), UTF8_TO_TCHAR(Sub.source_name), UTF8_TO_TCHAR(Sub.destination_name),
+                                                    Sub.awarded_company != 0xFF ? TEXT("Awarded") : TEXT("Open offer"), Sub.remaining_months);
+                                            }
+                                            return FText::FromString(Out);
+                                        })
+                                    ]
+                                ]
+                                + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)
+                                [
+                                    SNew(SBorder)
+                                    .Visibility_Lambda([this]() { return NativeEconomyTab == 0 ? EVisibility::Visible : EVisibility::Collapsed; })
                                     .BorderImage(WhiteBrush)
                                     .BorderBackgroundColor(FLinearColor(0.03f, 0.05f, 0.08f, 0.94f))
                                     .Padding(FMargin(8.0f, 6.0f))
@@ -4560,6 +4647,7 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
                                 + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)
                                 [
                                     SNew(STtdFinanceChart)
+                                    .Visibility_Lambda([this]() { return NativeEconomyTab == 0 ? EVisibility::Visible : EVisibility::Collapsed; })
                                     .OwnerController(OwnerController)
                                 ]
                                 + SVerticalBox::Slot().AutoHeight()
@@ -4672,6 +4760,8 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
         [ BuildNativeConstructionPalette() ]
         + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Top).Padding(0.0f, 56.0f, 0.0f, 0.0f)
         [ BuildNativeErrorBanner() ]
+        + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center)
+        [ BuildNativeHelpOverlay() ]
         ]
         + SOverlay::Slot()
         [ BuildQuitConfirmationWidget() ]
@@ -6174,6 +6264,60 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeErrorBanner()
                         return FReply::Handled();
                     })
                     [ SNew(STextBlock).Text(FText::FromString(TEXT("×"))) ]
+                ]
+            ]
+        ];
+}
+
+TSharedRef<SWidget> STtdHudWidget::BuildNativeHelpOverlay()
+{
+    const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("GenericWhiteBox");
+    return SNew(SBorder)
+        .Visibility_Lambda([this]()
+        {
+            const auto* PC = OwnerController.Get();
+            return PC && PC->IsNativeOpenTTDViewportMode() && bShowNativeHelpWindow
+                ? EVisibility::Visible : EVisibility::Collapsed;
+        })
+        .BorderImage(WhiteBrush)
+        .BorderBackgroundColor(FLinearColor(0.22f, 0.36f, 0.52f, 0.92f))
+        .Padding(1.0f)
+        [
+            SNew(SBorder)
+            .BorderImage(WhiteBrush)
+            .BorderBackgroundColor(FLinearColor(0.05f, 0.08f, 0.12f, 0.97f))
+            .Padding(FMargin(12.0f, 10.0f))
+            [
+                SNew(SBox).WidthOverride(460.0f)
+                [
+                    SNew(SVerticalBox)
+                    + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)
+                    [ MakeTtdFramedHeader(ETtdHudIcon::Menu, TEXT("HELP & CONTROLS"), FOnClicked::CreateLambda([this]() -> FReply { bShowNativeHelpWindow = false; return FReply::Handled(); })) ]
+                    + SVerticalBox::Slot().AutoHeight()
+                    [
+                        SNew(SBorder)
+                        .BorderImage(WhiteBrush)
+                        .BorderBackgroundColor(FLinearColor(0.05f, 0.07f, 0.10f, 0.92f))
+                        .Padding(FMargin(10.0f, 8.0f))
+                        [
+                            SNew(STextBlock)
+                            .Font(FCoreStyle::GetDefaultFontStyle("Mono", 9))
+                            .ColorAndOpacity(FLinearColor(0.88f, 0.93f, 0.98f))
+                            .Text(FText::FromString(TEXT(
+                                "WASD / Arrows  : Pan camera\n"
+                                "Right-Drag     : Pan / Orbit camera\n"
+                                "Mouse Wheel    : Zoom in / out\n"
+                                "Shift + Click  : Estimate construction cost\n"
+                                "Shift + X      : Rotate track / road / depot / station\n"
+                                "R              : Toggle Remove mode\n"
+                                "F1             : Pause / Resume simulation\n"
+                                "F5 / F9        : Quick Save / Quick Load\n"
+                                "F8             : Company Finances, League & HQ\n"
+                                "M / F4         : Toggle World Map\n"
+                                "Space          : Dismiss News / Error banner\n"
+                                "Esc            : Cancel tool / Game Menu")))
+                        ]
+                    ]
                 ]
             ]
         ];
@@ -7807,17 +7951,24 @@ TSharedRef<SWidget> STtdHudWidget::BuildGameMenu()
                 .Padding(FMargin(22.0f, 18.0f))
                 [
                     SNew(SVerticalBox)
-                        + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 0.0f, 0.0f, 4.0f)
-                        [
-                            SNew(STextBlock)
-                            .Text(FText::FromString(TEXT("TTD3D  —  TRANSPORT TYCOON 3D")))
-                            .ColorAndOpacity(FLinearColor(0.98f, 0.84f, 0.34f))
-                        ]
-                        + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 0.0f, 0.0f, 14.0f)
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 8.0f)
+                        [ MakeTtdFramedHeader(ETtdHudIcon::Menu, TEXT("TTD3D  —  GAME MENU"), FOnClicked::CreateLambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowGameMenu = false; return FReply::Handled(); })) ]
+                        + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0.0f, 0.0f, 0.0f, 10.0f)
                         [
                             SNew(STextBlock)
                             .Text(this, &STtdHudWidget::GetMenuSubtitleText)
                             .ColorAndOpacity(FLinearColor(0.75f, 0.82f, 0.86f))
+                        ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
+                        [
+                            SNew(SButton)
+                            .OnClicked_Lambda([this]() -> FReply
+                            {
+                                if (auto* PC = OwnerController.Get()) PC->bShowGameMenu = false;
+                                bShowNativeHelpWindow = true;
+                                return FReply::Handled();
+                            })
+                            [ SNew(STextBlock).Text(FText::FromString(TEXT("Controls & Hotkeys (?)"))) ]
                         ]
                         + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 3.0f)
                         [
@@ -11155,32 +11306,38 @@ EVisibility STtdHudWidget::GetNativeRoadVehListVisibility() const
 
 TSharedRef<SWidget> STtdHudWidget::BuildNativeMapOverviewPanel()
 {
+    const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("GenericWhiteBox");
     return SNew(SBorder)
         .Visibility(this, &STtdHudWidget::GetNativeMapOverviewVisibility)
-        .BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
-        .BorderBackgroundColor(FLinearColor(0.035f, 0.055f, 0.075f, 0.96f))
-        .Padding(FMargin(6.0f))
+        .BorderImage(WhiteBrush)
+        .BorderBackgroundColor(FLinearColor(0.22f, 0.36f, 0.52f, 0.92f))
+        .Padding(1.0f)
         [
-            SNew(SVerticalBox)
-            + SVerticalBox::Slot().AutoHeight()
+            SNew(SBorder)
+            .BorderImage(WhiteBrush)
+            .BorderBackgroundColor(FLinearColor(0.05f, 0.08f, 0.12f, 0.96f))
+            .Padding(FMargin(8.0f))
             [
-                SNew(SHorizontalBox)
-                + SHorizontalBox::Slot().FillWidth(1.0f).HAlign(HAlign_Left)
+                SNew(SVerticalBox)
+                + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 4.0f)
+                [ MakeTtdFramedHeader(ETtdHudIcon::Map, TEXT("WORLD MAP"), FOnClicked::CreateLambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowNativeMapWindow = false; return FReply::Handled(); })) ]
+                + SVerticalBox::Slot().AutoHeight()
                 [
-                    SNew(SButton)
-                    .OnClicked_Lambda([this]()
-                    {
-                        if (auto* PC = OwnerController.Get()) PC->bShowNativeMapSignList = !PC->bShowNativeMapSignList;
-                        return FReply::Handled();
-                    })
-                    [ SNew(STextBlock).Text(NSLOCTEXT("TtdMapSigns", "SignList", "Sign list")) ]
+                    SNew(SHorizontalBox)
+                    + SHorizontalBox::Slot().FillWidth(1.0f).HAlign(HAlign_Left)
+                    [
+                        SNew(SButton)
+                        .OnClicked_Lambda([this]()
+                        {
+                            if (auto* PC = OwnerController.Get()) PC->bShowNativeMapSignList = !PC->bShowNativeMapSignList;
+                            return FReply::Handled();
+                        })
+                        [ SNew(STextBlock).Text(NSLOCTEXT("TtdMapSigns", "SignList", "Sign list")) ]
+                    ]
+                    + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
+                    [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowNativeMapVehicles = !PC->bShowNativeMapVehicles; return FReply::Handled(); })
+                        [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(PC && PC->bShowNativeMapVehicles ? TEXT("Vehicles on") : TEXT("Vehicles off")); }) ] ]
                 ]
-                + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
-                [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowNativeMapVehicles = !PC->bShowNativeMapVehicles; return FReply::Handled(); })
-                    [ SNew(STextBlock).Text_Lambda([this]() { const auto* PC = OwnerController.Get(); return FText::FromString(PC && PC->bShowNativeMapVehicles ? TEXT("Vehicles on") : TEXT("Vehicles off")); }) ] ]
-                + SHorizontalBox::Slot().AutoWidth()
-                [ SNew(SButton).OnClicked_Lambda([this]() -> FReply { if (auto* PC = OwnerController.Get()) PC->bShowNativeMapWindow = false; return FReply::Handled(); }) [ SNew(STextBlock).Text(FText::FromString(TEXT("Close map"))) ] ]
-            ]
             + SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
             [
                 SNew(SHorizontalBox)
@@ -11204,6 +11361,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMapOverviewPanel()
             [ SNew(SBox).WidthOverride(256.0f).HeightOverride(256.0f) [ SNew(STtdNativeMapOverview).OwnerController(OwnerController.Get()) ] ]
             + SVerticalBox::Slot().AutoHeight().Padding(2.0f)
             [ BuildNativeMapLegend() ]
+            ]
         ];
 }
 

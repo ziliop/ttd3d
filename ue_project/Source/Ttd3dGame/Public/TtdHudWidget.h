@@ -100,6 +100,8 @@ private:
     int32 NativeTrainEngineSubFilter = 0; // 0 All, 1 Engines, 2 Wagons.
     int32 NativeDepotVehiclePage = 0;
     bool bShowNativeShipListWindow = false;
+    int32 NativeEconomyTab = 0; // 0 Finances, 1 League, 2 Subsidies.
+    bool bShowNativeHelpWindow = false;
     uint8 NativeDepotDockFocusState = 0; // 0 Auto, 1 Depot, 2 Fleet (ttd3d::presentation::NativeDepotDockFocus).
     bool bLastObservedSelectedDepot = false;
     int32 LastObservedDepotTileX = INT32_MIN;
@@ -222,6 +224,7 @@ private:
     TSharedRef<SWidget> BuildHighScoreButton();
     TSharedRef<SWidget> BuildNativeQuickAccessBar();
     TSharedRef<SWidget> BuildNativeErrorBanner();
+    TSharedRef<SWidget> BuildNativeHelpOverlay();
     TSharedRef<SWidget> BuildNativeDepotInspectionPanel();
     TSharedRef<SWidget> BuildNativeConstructionPalette();
     void OpenNativeConstructionCategory(int32 CategoryIndex, bool bPreferTram = false);
