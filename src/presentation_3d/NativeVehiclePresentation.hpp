@@ -158,7 +158,34 @@ struct SmoothVehiclePose {
     float y = 0.0f;
     float z = 0.0f;
     float yaw_deg = 0.0f;
+    float pitch_deg = 0.0f;
+    float roll_deg = 0.0f;
 };
+
+/**
+ * Computes smooth aircraft pitch (from climb/descent dz) and bank/roll (from yaw delta),
+ * clamped to +-18 deg pitch and +-22 deg roll, with zero NaN and zero ground-taxi pitch.
+ */
+inline void ComputeAircraftAttitudeDeg(
+    float dx, float dy, float dz, float yaw_delta_deg, float alpha,
+    float& out_pitch_deg, float& out_roll_deg) noexcept {
+    const float horiz = std::sqrt(dx * dx + dy * dy);
+    if (horiz < 10.0f) {
+        out_pitch_deg = 0.0f;
+        out_roll_deg = 0.0f;
+        return;
+    }
+    constexpr float kRadToDeg = 180.0f / 3.14159265358979323846f;
+    const float raw_pitch = std::atan2(dz, horiz) * kRadToDeg;
+    out_pitch_deg = raw_pitch < -18.0f ? -18.0f : (raw_pitch > 18.0f ? 18.0f : raw_pitch);
+
+    // Smooth bell-shaped bank envelope sin(pi * alpha) so roll eases in/out of turns.
+    constexpr float kBankPi = 3.14159265358979323846f;
+    const float t = alpha < 0.0f ? 0.0f : (alpha > 1.0f ? 1.0f : alpha);
+    const float env = std::sin(kBankPi * t);
+    const float raw_roll = yaw_delta_deg * 0.45f * env;
+    out_roll_deg = raw_roll < -22.0f ? -22.0f : (raw_roll > 22.0f ? 22.0f : raw_roll);
+}
 
 [[nodiscard]] inline float ShortestAngleDeltaDeg(float from_deg, float to_deg) noexcept {
     float delta = to_deg - from_deg;
@@ -178,7 +205,8 @@ struct SmoothVehiclePose {
     float target_x, float target_y, float target_z, float target_yaw_deg,
     float alpha,
     bool use_curved_path,
-    float max_curve_distance_cm = 6400.0f) noexcept {
+    float max_curve_distance_cm = 6400.0f,
+    bool is_aircraft = false) noexcept {
     const float t = alpha < 0.0f ? 0.0f : (alpha > 1.0f ? 1.0f : alpha);
     const float dx = target_x - start_x;
     const float dy = target_y - start_y;
@@ -189,6 +217,9 @@ struct SmoothVehiclePose {
 
     SmoothVehiclePose pose{};
     pose.z = start_z + dz * t;
+    if (is_aircraft) {
+        ComputeAircraftAttitudeDeg(dx, dy, dz, yaw_delta, t, pose.pitch_deg, pose.roll_deg);
+    }
 
     if (!use_curved_path || dist < 10.0f || dist > max_curve_distance_cm || abs_yaw_delta < 5.0f || abs_yaw_delta > 125.0f) {
         pose.x = start_x + dx * t;

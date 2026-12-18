@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "presentation_3d/NativeVehiclePresentation.hpp"
+#include "presentation_3d/ProceduralModels.hpp"
 #include "presentation_3d/PresentationTypes.hpp"
 #include "presentation_3d/ProceduralModels.hpp"
 
@@ -225,4 +226,49 @@ TEST_CASE("Train consist curved transition stays continuous with zero snap jumps
         CHECK(std::abs(ShortestAngleDeltaDeg(prev.yaw_deg, cur.yaw_deg)) < 5.0f);
         prev = cur;
     }
+}
+
+TEST_CASE("P1.13 aircraft climb/descent pitch and turn banking are clamped and NaN-free",
+          "[presentation_3d][native_vehicle_presentation][aircraft]") {
+    using namespace ttd3d::presentation;
+
+    // Steep climb: dz = +1000 over horiz = 1000 -> atan2 = 45 deg, clamped to +18 deg.
+    const auto climb = EvaluateSmoothNativeVehiclePose(
+        0.0f, 0.0f, 100.0f, 0.0f,
+        1000.0f, 0.0f, 1100.0f, 0.0f,
+        0.5f, true, 6400.0f, true);
+    CHECK(climb.pitch_deg == Approx(18.0f).margin(0.01f));
+    CHECK(climb.roll_deg == Approx(0.0f).margin(0.01f));
+
+    // Steep descent: clamped to -18 deg.
+    const auto descent = EvaluateSmoothNativeVehiclePose(
+        0.0f, 0.0f, 1100.0f, 0.0f,
+        1000.0f, 0.0f, 100.0f, 0.0f,
+        0.5f, true, 6400.0f, true);
+    CHECK(descent.pitch_deg == Approx(-18.0f).margin(0.01f));
+
+    // Sharp 90-degree turn at level altitude -> roll peaks at +-22 deg mid-turn, 0 at endpoints.
+    const auto turn_start = EvaluateSmoothNativeVehiclePose(0.0f, 0.0f, 500.0f, 0.0f, 800.0f, 800.0f, 500.0f, 90.0f, 0.0f, true, 6400.0f, true);
+    const auto turn_mid   = EvaluateSmoothNativeVehiclePose(0.0f, 0.0f, 500.0f, 0.0f, 800.0f, 800.0f, 500.0f, 90.0f, 0.5f, true, 6400.0f, true);
+    const auto turn_end   = EvaluateSmoothNativeVehiclePose(0.0f, 0.0f, 500.0f, 0.0f, 800.0f, 800.0f, 500.0f, 90.0f, 1.0f, true, 6400.0f, true);
+    CHECK(turn_start.roll_deg == Approx(0.0f).margin(0.01f));
+    CHECK(turn_mid.roll_deg == Approx(22.0f).margin(0.01f));
+    CHECK(turn_end.roll_deg == Approx(0.0f).margin(0.01f));
+
+    // Stationary / ground taxi (horiz < 10 cm): zero pitch and roll, zero NaN.
+    const auto taxi = EvaluateSmoothNativeVehiclePose(100.0f, 100.0f, 0.0f, 0.0f, 100.0f, 100.0f, 0.0f, 45.0f, 0.5f, true, 6400.0f, true);
+    CHECK(taxi.pitch_deg == 0.0f);
+    CHECK(taxi.roll_deg == 0.0f);
+}
+
+TEST_CASE("P1.11/P1.12 buoy and level-crossing 3D procedural meshes are valid and non-empty",
+          "[presentation_3d][buoy][crossing]") {
+    using namespace ttd3d::presentation;
+
+    const auto buoy = ProceduralModels::BuildBuoyMesh();
+    const auto crossing = ProceduralModels::BuildLevelCrossingMesh();
+    CHECK(buoy.IsValid());
+    CHECK(crossing.IsValid());
+    CHECK(buoy.positions.size() > 40);
+    CHECK(crossing.positions.size() > 100);
 }

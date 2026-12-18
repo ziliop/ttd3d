@@ -2193,6 +2193,43 @@ MeshData ProceduralModels::BuildSemaphoreSignalMesh(bool green_aspect) {
     return m;
 }
 
+MeshData ProceduralModels::BuildBuoyMesh() {
+    MeshData m;
+    const Vec3f hull_red{0.86f, 0.16f, 0.14f};
+    const Vec3f stripe_white{0.95f, 0.96f, 0.97f};
+    const Vec3f beacon_amber{0.98f, 0.82f, 0.16f};
+    // Floating cylindrical maritime float + red/white striped tower + top beacon lamp
+    AppendCylinderZ(m, {0.0f, 0.0f, 0.0f}, 115.0f, 95.0f, 70.0f, 12, hull_red);
+    AppendCylinderZ(m, {0.0f, 0.0f, 70.0f}, 72.0f, 56.0f, 65.0f, 10, stripe_white);
+    AppendCylinderZ(m, {0.0f, 0.0f, 135.0f}, 48.0f, 34.0f, 65.0f, 10, hull_red);
+    AppendBox(m, {0.0f, 0.0f, 220.0f}, {52.0f, 52.0f, 44.0f}, beacon_amber);
+    return m;
+}
+
+MeshData ProceduralModels::BuildLevelCrossingMesh() {
+    MeshData m;
+    const Vec3f post_dark{0.20f, 0.22f, 0.25f};
+    const Vec3f stripe_red{0.92f, 0.16f, 0.14f};
+    const Vec3f stripe_white{0.95f, 0.95f, 0.95f};
+    const Vec3f lamp_red{0.98f, 0.18f, 0.12f};
+    // Two opposite corner crossing posts with red/white striped barrier arms and twin warning lights
+    const float offsets[2][2] = {{-380.0f, -380.0f}, {380.0f, 380.0f}};
+    for (int i = 0; i < 2; ++i) {
+        const float ox = offsets[i][0];
+        const float oy = offsets[i][1];
+        const float dir = (i == 0) ? 1.0f : -1.0f;
+        AppendCylinderZ(m, {ox, oy, 0.0f}, 24.0f, 18.0f, 260.0f, 8, post_dark);
+        // Warning light housing & twin red lamps
+        AppendBox(m, {ox, oy, 240.0f}, {36.0f, 92.0f, 46.0f}, post_dark);
+        AppendBox(m, {ox + dir * 20.0f, oy - 24.0f, 240.0f}, {16.0f, 26.0f, 26.0f}, lamp_red);
+        AppendBox(m, {ox + dir * 20.0f, oy + 24.0f, 240.0f}, {16.0f, 26.0f, 26.0f}, lamp_red);
+        // Striped barrier arm extending across half the road
+        AppendBox(m, {ox + dir * 95.0f, oy, 115.0f}, {150.0f, 22.0f, 22.0f}, stripe_red);
+        AppendBox(m, {ox + dir * 245.0f, oy, 115.0f}, {150.0f, 22.0f, 22.0f}, stripe_white);
+    }
+    return m;
+}
+
 MeshData ProceduralModels::BuildTownHouseMesh(uint32_t variant) {
     MeshData m;
     const uint32_t v = variant % 6u;

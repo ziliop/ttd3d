@@ -288,6 +288,33 @@ void ATtdPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 void ATtdPlayerController::PlayerTick(float DeltaTime)
 {
     Super::PlayerTick(DeltaTime);
+    if (FollowNativeVehicleId != 0)
+    {
+        const bool bManualPan = IsInputKeyDown(EKeys::RightMouseButton) || IsInputKeyDown(EKeys::Escape) ||
+            IsInputKeyDown(EKeys::W) || IsInputKeyDown(EKeys::A) || IsInputKeyDown(EKeys::S) || IsInputKeyDown(EKeys::D) ||
+            IsInputKeyDown(EKeys::Up) || IsInputKeyDown(EKeys::Down) || IsInputKeyDown(EKeys::Left) || IsInputKeyDown(EKeys::Right);
+        if (bManualPan)
+        {
+            ClearFollowNativeVehicle();
+        }
+        else if (const ATtdGameWorldActor* FollowActor = GetWorldActor())
+        {
+            FVector TargetLoc = FVector::ZeroVector;
+            if (FollowActor->GetNativeVehicleWorldLocation(FollowNativeVehicleId, TargetLoc))
+            {
+                if (APawn* CamPawn = GetPawn())
+                {
+                    const FVector CurLoc = CamPawn->GetActorLocation();
+                    const FVector GoalLoc(TargetLoc.X, TargetLoc.Y, CurLoc.Z);
+                    CamPawn->SetActorLocation(FMath::VInterpTo(CurLoc, GoalLoc, FMath::Max(DeltaTime, 0.001f), 6.0f));
+                }
+            }
+            else
+            {
+                ClearFollowNativeVehicle();
+            }
+        }
+    }
     if (bShowNativeMapWindow)
     {
         const ATtdGameWorldActor* WorldActor = GetWorldActor();
@@ -1852,6 +1879,8 @@ FString ATtdPlayerController::GetEstimatedToolCostText() const
         case ETtdToolMode::PlaceMapSign: return TEXT("Click a map tile to place a sign.");
         case ETtdToolMode::BuildIndustry: return FString::Printf(TEXT("OpenTTD validates industry placement | %s"), *GetNativeIndustryLayoutLabel());
         case ETtdToolMode::BuildEditorObject: return FString::Printf(TEXT("OpenTTD validates native object footprint and view | %s"), *GetNativeEditorObjectLabel());
+        case ETtdToolMode::BuildBuoy: return TEXT("Click open water to place a Ship Buoy (Shift=quote, Remove=demolish)");
+        case ETtdToolMode::BuildRoadWaypoint: return TEXT("Click a straight road to place a Road Waypoint (Shift=quote, Remove=remove)");
         case ETtdToolMode::Dynamite:   return TEXT("Cost: $200");
         default:                       return TEXT("");
     }
@@ -1910,6 +1939,8 @@ FString ATtdPlayerController::GetToolModeName() const
         case ETtdToolMode::FoundTown: return TEXT("Found Town");
         case ETtdToolMode::BuildIndustry: return FString::Printf(TEXT("Place Industry: %s (G type, L layout)"), *GetNativeIndustryLayoutLabel());
         case ETtdToolMode::BuildEditorObject: return FString::Printf(TEXT("Place Scenario Object: %s (O type, V view)"), *GetNativeEditorObjectLabel());
+        case ETtdToolMode::BuildBuoy: return TEXT("Build Ship Buoy");
+        case ETtdToolMode::BuildRoadWaypoint: return TEXT("Build Road Waypoint");
         case ETtdToolMode::PlaceMapSign: return TEXT("Place Sign");
         case ETtdToolMode::PickRoadOrder: return TEXT("Click Destination (Road/Town/Station)");
         default: return TEXT("Inspect");
@@ -2384,8 +2415,9 @@ void ATtdPlayerController::UpdateHoverTile()
             ToolMode == ETtdToolMode::TruckStop || ToolMode == ETtdToolMode::BuildAirport ||
             ToolMode == ETtdToolMode::TunnelRail || ToolMode == ETtdToolMode::TunnelRoad ||
             ToolMode == ETtdToolMode::FoundTown || ToolMode == ETtdToolMode::BuildIndustry ||
-            ToolMode == ETtdToolMode::BuildEditorObject || ToolMode == ETtdToolMode::BuildHQ;
-        if (Preview.in_bounds && !PreviewIn.remove_mode && (bLandOnlyTool || ToolMode == ETtdToolMode::ShipDepot || ToolMode == ETtdToolMode::Dock))
+            ToolMode == ETtdToolMode::BuildEditorObject || ToolMode == ETtdToolMode::BuildHQ ||
+            ToolMode == ETtdToolMode::BuildRoadWaypoint;
+        if (Preview.in_bounds && !PreviewIn.remove_mode && (bLandOnlyTool || ToolMode == ETtdToolMode::ShipDepot || ToolMode == ETtdToolMode::Dock || ToolMode == ETtdToolMode::BuildBuoy))
         {
             const auto& SnapTiles = WorldActor->GetNativeOpenTTDSnapshot().Tiles;
             const int32 NumSnapTiles = SnapTiles.Num();
@@ -2409,7 +2441,7 @@ void ATtdPlayerController::UpdateHoverTile()
                         const Ttd3dBridge::TileRecord* It = FindSnapTile(PT.x, PT.y);
                         if (!It) continue;
                         const bool bIsWater = It->tile_type == 6;
-                        if ((bLandOnlyTool && bIsWater) || (ToolMode == ETtdToolMode::ShipDepot && !bIsWater))
+                        if ((bLandOnlyTool && bIsWater) || ((ToolMode == ETtdToolMode::ShipDepot || ToolMode == ETtdToolMode::BuildBuoy) && !bIsWater))
                         {
                             Preview.color = NativePreviewColorKind::ConfirmedInvalid;
                             break;
@@ -3538,6 +3570,18 @@ void ATtdPlayerController::HandleLeftPressed()
         }
         if (ToolMode == ETtdToolMode::RoadDepot) { WorldActor->RequestNativeRoadDepot(HoveredTile, GetNativeDepotDirection(), SelectedNativeRoadType, bPressShift); return; }
         if (ToolMode == ETtdToolMode::Dock) { WorldActor->InvalidateNativeDockPreview(); WorldActor->RequestNativeDock(HoveredTile, bPressShift); return; }
+        if (ToolMode == ETtdToolMode::BuildBuoy)
+        {
+            if (bRemoveMode) WorldActor->DemolishTile(HoveredTile);
+            else WorldActor->RequestNativeBuildBuoy(HoveredTile, bPressShift);
+            return;
+        }
+        if (ToolMode == ETtdToolMode::BuildRoadWaypoint)
+        {
+            if (bRemoveMode) WorldActor->RequestNativeRemoveRoadWaypoint(HoveredTile, HoveredTile, bPressShift);
+            else WorldActor->RequestNativeBuildRoadWaypoint(HoveredTile, NativeRoadAxis, 1, 1, UINT32_MAX, false, bPressShift);
+            return;
+        }
         if (ToolMode == ETtdToolMode::ShipDepot) { WorldActor->RequestNativeShipDepot(HoveredTile, GetNativeShipDepotAxis(), bPressShift); return; }
         if (ToolMode == ETtdToolMode::BuyShip)
         {

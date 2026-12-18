@@ -765,6 +765,8 @@ ATtdGameWorldActor::ATtdGameWorldActor()
     PathSignalRedInstances = make_ism(TEXT("PathSignalRedInstances"));
     SemaphoreGreenInstances = make_ism(TEXT("SemaphoreGreenInstances"));
     SemaphoreRedInstances = make_ism(TEXT("SemaphoreRedInstances"));
+    BuoyInstances = make_ism(TEXT("BuoyInstances"));
+    LevelCrossingInstances = make_ism(TEXT("LevelCrossingInstances"));
     TownHouse0Instances = make_ism(TEXT("TownHouse0Instances"));
     TownHouse1Instances = make_ism(TEXT("TownHouse1Instances"));
     TownHouse2Instances = make_ism(TEXT("TownHouse2Instances"));
@@ -5587,6 +5589,8 @@ void ATtdGameWorldActor::SetupProceduralVisuals()
     bind_proc(PathSignalRedInstances, ttd3d::presentation::ProceduralModels::BuildPathSignalPostMesh(false));
     bind_proc(SemaphoreGreenInstances, ttd3d::presentation::ProceduralModels::BuildSemaphoreSignalMesh(true));
     bind_proc(SemaphoreRedInstances, ttd3d::presentation::ProceduralModels::BuildSemaphoreSignalMesh(false));
+    bind_proc(BuoyInstances, ttd3d::presentation::ProceduralModels::BuildBuoyMesh());
+    bind_proc(LevelCrossingInstances, ttd3d::presentation::ProceduralModels::BuildLevelCrossingMesh());
     bind_proc(TownHouse0Instances, ttd3d::presentation::TownBuildingModels::BuildMesh(ttd3d::presentation::TownBuildingArchetype::DetachedHome));
     bind_proc(TownHouse1Instances, ttd3d::presentation::TownBuildingModels::BuildMesh(ttd3d::presentation::TownBuildingArchetype::Terrace));
     bind_proc(TownHouse2Instances, ttd3d::presentation::TownBuildingModels::BuildMesh(ttd3d::presentation::TownBuildingArchetype::Manor));
@@ -6575,7 +6579,7 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
         RoadDepotInstances, BusStopInstances, DriveThroughBusStopInstances, TruckStopInstances, DriveThroughTruckStopInstances, HqInstances, StationPlatformInstances, WaypointInstances, DockInstances, ShipDepotInstances,
         AirportInstances, AirportCityInstances, AirportInternationalInstances, AirportIntercontinentalInstances,
         HeliportInstances, HelidepotInstances, HelistationInstances, OilRigInstances,
-        StationPropInstances, SignalGreenInstances, SignalRedInstances, PathSignalGreenInstances, PathSignalRedInstances, SemaphoreGreenInstances, SemaphoreRedInstances,
+        StationPropInstances, SignalGreenInstances, SignalRedInstances, PathSignalGreenInstances, PathSignalRedInstances, SemaphoreGreenInstances, SemaphoreRedInstances, BuoyInstances, LevelCrossingInstances,
         TransmitterInstances, LighthouseInstances, StatueInstances, NativeObjectProxyInstances,
         TownHouse0Instances, TownHouse1Instances, TownHouse2Instances, TownHouse3Instances, TownHouse4Instances,
         TownHouse5Instances, TownHouseSnow0Instances, TownHouseSnow1Instances, TownHouseSnow2Instances,
@@ -6859,6 +6863,10 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
                 Transform.GetScale3D());
             StationPlatformInstances->AddInstance(StationTransform, false);
         }
+        else if (Tile.tile_type == 5 && Tile.station_type == 6 && BuoyInstances)
+        {
+            BuoyInstances->AddInstance(FTransform(FRotator::ZeroRotator, Transform.GetLocation(), FVector::OneVector), false);
+        }
         else if (Tile.tile_type == 5 && Tile.station_type == 7 && WaypointInstances)
         {
             const bool bXAxis = Tile.rail_track_bits == 0x01;
@@ -6961,6 +6969,11 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
                 StopComponent->AddInstance(
                     FTransform(FRotator(0.0f, Placement.yaw_degrees, 0.0f), Transform.GetLocation(), FVector::OneVector), false);
             }
+        }
+        if (Tile.tile_type == 2 && Tile.rail_track_bits != 0 && LevelCrossingInstances)
+        {
+            const float CrossYaw = (Tile.rail_track_bits & 0x01) != 0 ? 0.0f : 90.0f;
+            LevelCrossingInstances->AddInstance(FTransform(FRotator(0.0f, CrossYaw, 0.0f), Transform.GetLocation(), FVector::OneVector), false);
         }
         if ((Tile.feature_flags & 0x08) != 0 && DepotInstances)
         {
@@ -7573,6 +7586,7 @@ void ATtdGameWorldActor::UpdateNativeVehiclePresentation(float DeltaTime)
         const FNativeVehiclePresentation& Presentation = Pair.Value;
         if (!Presentation.Component || Presentation.InstanceIndex == INDEX_NONE) continue;
         const bool bUseCurve = (Presentation.VehicleType <= 3);
+        const bool bIsAircraft = (Presentation.VehicleType == 3);
         const auto Pose = ttd3d::presentation::EvaluateSmoothNativeVehiclePose(
             static_cast<float>(Presentation.StartLocation.X),
             static_cast<float>(Presentation.StartLocation.Y),
@@ -7584,9 +7598,10 @@ void ATtdGameWorldActor::UpdateNativeVehiclePresentation(float DeltaTime)
             Presentation.TargetYawDeg,
             Alpha,
             bUseCurve,
-            TileSize * 4.0f);
+            TileSize * 4.0f,
+            bIsAircraft);
         const FVector Location(Pose.x, Pose.y, Pose.z);
-        const FQuat Rotation = FRotator(0.0f, Pose.yaw_deg, 0.0f).Quaternion();
+        const FQuat Rotation = FRotator(Pose.pitch_deg, Pose.yaw_deg, Pose.roll_deg).Quaternion();
         Presentation.Component->UpdateInstanceTransform(Presentation.InstanceIndex,
             FTransform(Rotation, Location, FVector(ttd3d::presentation::kNativeVehicleInstanceScale)), false, false, true);
         DirtyComponents.Add(Presentation.Component);
@@ -10177,6 +10192,34 @@ void ATtdGameWorldActor::SetNativeConnectionToast(const FString& Msg)
     NativeSubmissionToast = {};
     LastToastMessage = Msg;
     bLastToastIsNativeConnectionStatus = true;
+}
+
+bool ATtdGameWorldActor::GetNativeVehicleWorldLocation(uint32 VehicleId, FVector& OutLocation) const
+{
+    if (!bNativeOpenTTDViewActive || VehicleId == 0) return false;
+    const FNativeVehiclePresentation* Presentation = NativeVehiclePresentations.Find(VehicleId);
+    if (!Presentation) return false;
+    const float Alpha = NativeVehicleInterpolationDuration > 0.0f
+        ? FMath::Clamp(NativeVehicleInterpolationElapsed / NativeVehicleInterpolationDuration, 0.0f, 1.0f)
+        : 1.0f;
+    const float TileSize = TrainController.Config().tile_size_cm;
+    const bool bUseCurve = (Presentation->VehicleType <= 3);
+    const bool bIsAircraft = (Presentation->VehicleType == 3);
+    const auto Pose = ttd3d::presentation::EvaluateSmoothNativeVehiclePose(
+        static_cast<float>(Presentation->StartLocation.X),
+        static_cast<float>(Presentation->StartLocation.Y),
+        static_cast<float>(Presentation->StartLocation.Z),
+        Presentation->StartYawDeg,
+        static_cast<float>(Presentation->TargetLocation.X),
+        static_cast<float>(Presentation->TargetLocation.Y),
+        static_cast<float>(Presentation->TargetLocation.Z),
+        Presentation->TargetYawDeg,
+        Alpha,
+        bUseCurve,
+        TileSize * 4.0f,
+        bIsAircraft);
+    OutLocation = FVector(Pose.x, Pose.y, Pose.z);
+    return true;
 }
 
 bool ATtdGameWorldActor::DismissNativeErrorPresentation()

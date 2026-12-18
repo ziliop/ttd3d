@@ -230,6 +230,12 @@ public:
     TObjectPtr<UInstancedStaticMeshComponent> SemaphoreRedInstances;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> BuoyInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
+    TObjectPtr<UInstancedStaticMeshComponent> LevelCrossingInstances;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
     TObjectPtr<UInstancedStaticMeshComponent> TownHouse0Instances;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TTD3D|World")
@@ -672,6 +678,9 @@ public:
     void SetToast(const FString& Msg);
     void SetNativeErrorToast(const FString& Msg);
     void SetNativeConnectionToast(const FString& Msg);
+    UFUNCTION(BlueprintCallable, Category = "TTD|Native")
+    bool GetNativeVehicleWorldLocation(uint32 VehicleId, FVector& OutLocation) const;
+
     UFUNCTION(BlueprintCallable, Category = "TTD|Native")
     FString GetNativeErrorMessage() const { return NativeErrorBannerMessage; }
     bool HasActiveNativeErrorPresentation() const { return bLastToastIsNativeError && !NativeErrorBannerMessage.IsEmpty(); }
