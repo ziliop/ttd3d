@@ -36,6 +36,17 @@ inline constexpr uint32_t REQUEST_FLAG_JOIN_ADJACENT = 1u << 17;
 inline constexpr uint32_t REQUEST_FLAG_REMOVE_ROAD = 1u << 18;
 /** BuildObjectArea: use diagonal area drag when set. */
 inline constexpr uint32_t REQUEST_FLAG_DIAGONAL = 1u << 19;
+/** CloneVehicle: share orders with the source vehicle when set. */
+inline constexpr uint32_t CLONE_VEHICLE_SHARE_ORDERS = 1u << 0;
+/** CloneVehicle: clone into explicit (request_width, request_height) depot/hangar tile instead of source vehicle tile. */
+inline constexpr uint32_t CLONE_VEHICLE_USE_EXPLICIT_TILE = 1u << 1;
+/** SellTrainVehicle: sell the selected train car and every car behind it in the chain when set. */
+inline constexpr uint32_t SELL_TRAIN_CHAIN = 1u << 0;
+/** SendTrainToDepot: service-only flag (bit 0); mass-send flag (bit 1) with VehicleType in bits 8..15 and VehicleListType in bits 16..23. */
+inline constexpr uint32_t SEND_TO_DEPOT_SERVICE = 1u << 0;
+inline constexpr uint32_t SEND_TO_DEPOT_MASS = 1u << 1;
+inline constexpr uint32_t SEND_TO_DEPOT_VTYPE_SHIFT = 8;
+inline constexpr uint32_t SEND_TO_DEPOT_LIST_TYPE_SHIFT = 16;
 /** Explicit picker choice: create a new station, with Ctrl/adjacent semantics. */
 inline constexpr uint32_t RAIL_STATION_JOIN_CREATE_NEW = UINT32_MAX - 1u;
 inline constexpr uint32_t REQUEST_FLAG_TOWN_AUTHORITY_OVERVIEW = 1u << 31;
@@ -477,8 +488,11 @@ struct NewsRecord {
 	char headline[MAX_NEWS_HEADLINE_BYTES];
 };
 
-/** Waypoint entities are published only with a region snapshot, after the other kinds. */
-enum class EntityKind : uint8_t { Station = 1, Industry = 2, Town = 3, Waypoint = 4 };
+/** Waypoint and Depot entities are published only with a region snapshot, after the other kinds. */
+enum class EntityKind : uint8_t { Station = 1, Industry = 2, Town = 3, Waypoint = 4, Depot = 5 };
+
+/** Depot entity flags published in NativeEntityRecord::reserved for EntityKind::Depot. */
+inline constexpr uint16_t DEPOT_ENTITY_FLAG_CUSTOM_NAME = 1u << 0;
 
 /** Town entity flags published in NativeEntityRecord::reserved and TownDetailRecord::flags. */
 inline constexpr uint16_t TOWN_ENTITY_FLAG_IS_GROWING = 1u << 0;
