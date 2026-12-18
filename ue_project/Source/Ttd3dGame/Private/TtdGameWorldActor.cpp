@@ -10309,22 +10309,24 @@ FString ATtdGameWorldActor::GetNativeLeagueTableText() const
     {
         return TEXT("Company league table unavailable.");
     }
-    FString Out = TEXT("RANK | COMPANY                  | VALUE\n");
-    Out += TEXT("-----+--------------------------+--------------\n");
+    FString Out = TEXT("RANK | COMPANY                  | PRESIDENT / NET WORTH\n");
+    Out += TEXT("-----+--------------------------+------------------------\n");
     if (NativeOpenTTDSnapshot.MultiplayerCompanies.IsEmpty())
     {
         const FString Name = NativeOpenTTDSnapshot.CompanyName.IsEmpty()
             ? TEXT("Player Company") : NativeOpenTTDSnapshot.CompanyName;
+        const int64 NetWorth = NativeOpenTTDSnapshot.CompanyMoney - NativeOpenTTDSnapshot.CompanyLoan;
         Out += FString::Printf(TEXT("#1   | %-24s | $%lld\n"),
-            *Name.Left(24), static_cast<long long>(NativeOpenTTDSnapshot.CompanyValue));
+            *Name.Left(24), static_cast<long long>(NetWorth));
         return Out;
     }
     for (int32 i = 0; i < NativeOpenTTDSnapshot.MultiplayerCompanies.Num(); ++i)
     {
         const auto& Co = NativeOpenTTDSnapshot.MultiplayerCompanies[i];
         const FString Name = UTF8_TO_TCHAR(Co.name);
-        Out += FString::Printf(TEXT("#%-3d | %-24s | $%lld\n"),
-            i + 1, *Name.Left(24), static_cast<long long>(Co.company_value));
+        const FString Pres = UTF8_TO_TCHAR(Co.president_name);
+        Out += FString::Printf(TEXT("#%-3d | %-24s | %s\n"),
+            i + 1, *Name.Left(24), *Pres.Left(24));
     }
     return Out;
 }
