@@ -678,7 +678,6 @@ public:
     void SetToast(const FString& Msg);
     void SetNativeErrorToast(const FString& Msg);
     void SetNativeConnectionToast(const FString& Msg);
-    UFUNCTION(BlueprintCallable, Category = "TTD|Native")
     bool GetNativeVehicleWorldLocation(uint32 VehicleId, FVector& OutLocation) const;
 
     UFUNCTION(BlueprintCallable, Category = "TTD|Native")

@@ -133,13 +133,11 @@ public:
     uint8 SelectedNativeDepotVehicleType = 0; // 0=Train, 1=Road/Tram, 2=Ship, 3=Aircraft hangar
     void ClearSelectedNativeDepot();
 
-    UFUNCTION(BlueprintCallable, Category = "TTD|Camera")
     void SetFollowNativeVehicle(uint32 VehicleId) { FollowNativeVehicleId = VehicleId; }
 
     UFUNCTION(BlueprintCallable, Category = "TTD|Camera")
     void ClearFollowNativeVehicle() { FollowNativeVehicleId = 0; }
 
-    UFUNCTION(BlueprintCallable, Category = "TTD|Camera")
     uint32 GetFollowNativeVehicleId() const { return FollowNativeVehicleId; }
 
     uint32 FollowNativeVehicleId = 0;
