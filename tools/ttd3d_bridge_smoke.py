@@ -5014,8 +5014,9 @@ RegisterGS(WaypointFixtureInfo());
                     raise TimeoutError(f"Native map overview incomplete: ready={ready} response={state.response_sequence}/{sequence} status={state.status} count={state.map_overview_count}")
                 invalid_overview = [(index, cell.feature_flags, cell.elevation_quarters, cell.tile_type, cell.slope, cell.owner, cell.reserved)
                     for index, cell in enumerate(state.map_overview)
-                    if cell.tile_type > 10 or cell.slope > 31 or cell.feature_flags & ~0x07FF or
-                       cell.elevation_quarters > 4 * 255 or not (cell.feature_flags & (1 << cell.tile_type)) or
+                    if cell.tile_type > 10 or (cell.slope & 0x7F) > 31 or
+                       ((cell.feature_flags & (1 << 8)) == 0 and ((cell.feature_flags & ~0x07FF) != 0 or (cell.slope & 0x80) != 0)) or
+                       cell.elevation_quarters > 4 * 255 or not ((cell.feature_flags & 0x07FF) & (1 << cell.tile_type)) or
                        (authority_town_id is None and cell.reserved != 0) or
                        max(cell.corner_north_height, cell.corner_east_height, cell.corner_south_height, cell.corner_west_height) > 255 or
                        cell.elevation_quarters != cell.corner_north_height + cell.corner_east_height + cell.corner_south_height + cell.corner_west_height]
@@ -5040,17 +5041,17 @@ RegisterGS(WaypointFixtureInfo());
                                     if tile_type < 16:
                                         expected_types |= 1 << tile_type
                             cell = state.map_overview[cell_y * side + cell_x]
-                            if cell.feature_flags != expected_types:
+                            if (cell.feature_flags & 0x07FF) != expected_types:
                                 raise RuntimeError(
                                     f"Native map overview cell ({cell_x},{cell_y}) has feature mask "
-                                    f"{cell.feature_flags:#06x}; complete tile coverage requires {expected_types:#06x}"
+                                    f"{(cell.feature_flags & 0x07FF):#06x}; complete tile coverage requires {expected_types:#06x}"
                                 )
                         center_x = min(state.map_width - 1, ((2 * cell_x + 1) * state.map_width) // (2 * side))
                         center_y = min(state.map_height - 1, ((2 * cell_y + 1) * state.map_height) // (2 * side))
                         center_tile = native_tile_records.get((center_x, center_y))
                         if center_tile is None:
                             raise RuntimeError(f"Complete native map snapshot lacks overview center tile ({center_x},{center_y})")
-                        if (cell.tile_type, cell.slope, cell.corner_north_height, cell.corner_east_height,
+                        if (cell.tile_type, cell.slope & 0x1F, cell.corner_north_height, cell.corner_east_height,
                             cell.corner_south_height, cell.corner_west_height) != (
                                 center_tile.tile_type, center_tile.slope, center_tile.corner_north_height,
                                 center_tile.corner_east_height, center_tile.corner_south_height,
@@ -5064,7 +5065,7 @@ RegisterGS(WaypointFixtureInfo());
                                           if tile.x == sample_x and tile.y == sample_y), None)
                     if region_sample is not None:
                         overview_sample = state.map_overview[0]
-                        if (overview_sample.tile_type, overview_sample.slope) != (region_sample.tile_type, region_sample.slope):
+                        if (overview_sample.tile_type, overview_sample.slope & 0x1F) != (region_sample.tile_type, region_sample.slope):
                             raise RuntimeError("Native map overview sample disagrees with its corresponding authoritative region tile")
                         region_elevation_quarters = (region_sample.corner_north_height + region_sample.corner_east_height +
                                                      region_sample.corner_south_height + region_sample.corner_west_height)
