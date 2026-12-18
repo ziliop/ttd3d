@@ -2434,6 +2434,20 @@ void ATtdPlayerController::UpdateHoverTile()
                 }
             }
         }
+        // P1.10: Populate OpenTTD station catchment-area tiles for all 4 station types
+        // (Rail Station: 4, Bus/Truck Stop Road & Tram: 3, Ship Dock: 5, Airport: 4..6).
+        if (!PreviewIn.remove_mode && !Preview.tiles.empty())
+        {
+            int32 CatchmentRadius = 0;
+            if (ToolMode == ETtdToolMode::Station) CatchmentRadius = 4;
+            else if (ToolMode == ETtdToolMode::BusStop || ToolMode == ETtdToolMode::TruckStop) CatchmentRadius = 3;
+            else if (ToolMode == ETtdToolMode::Dock) CatchmentRadius = 5;
+            else if (ToolMode == ETtdToolMode::BuildAirport) CatchmentRadius = NativeAirportCatchmentRadius(PreviewIn.airport_type);
+            if (CatchmentRadius > 0)
+            {
+                PopulateNativeCatchmentTiles(Preview, CatchmentRadius, PreviewIn.map_width, PreviewIn.map_height);
+            }
+        }
         // Render the authoritative 3D footprint frame + direction arrow directly on
         // ATtdGameWorldActor's visible UProceduralMeshComponent (CookedVertexColorMat),
         // avoiding APlayerController's default bHidden=true actor flag in Shipping.

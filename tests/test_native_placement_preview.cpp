@@ -2,6 +2,7 @@
 
 #include "presentation_3d/NativeDiagDirection.hpp"
 #include "presentation_3d/NativePlacementPreview.hpp"
+#include "presentation_3d/ProceduralModels.hpp"
 #include "presentation_3d/NativeRailPath.hpp"
 
 using namespace ttd3d::presentation;
@@ -230,4 +231,69 @@ TEST_CASE("All four OpenTTD DiagDirections align preview arrow, tile delta, and 
         CHECK(res.arrow_dx == c.dx);
         CHECK(res.arrow_dy == c.dy);
     }
+}
+
+TEST_CASE("P1.10 station catchment-area tiles cover all 4 station types and clamp to map bounds", "[presentation_3d][preview][catchment]") {
+    using namespace ttd3d::presentation;
+
+    // Bus/Truck Stop (Road & Tram): 1x1 footprint, radius 3 -> 7x7 - 1 = 48 tiles
+    NativePlacementPreviewResult stop_res{};
+    stop_res.tiles.push_back({20, 20});
+    PopulateNativeCatchmentTiles(stop_res, 3, 64, 64);
+    CHECK(stop_res.catchment_radius == 3);
+    CHECK(stop_res.catchment_tiles.size() == 48);
+
+    // Rail Station: 2x1 footprint, radius 4 -> 10x9 - 2 = 88 tiles
+    NativePlacementPreviewResult rail_res{};
+    rail_res.tiles.push_back({20, 20});
+    rail_res.tiles.push_back({21, 20});
+    PopulateNativeCatchmentTiles(rail_res, 4, 64, 64);
+    CHECK(rail_res.catchment_tiles.size() == 88);
+
+    // Ship Dock: 2x1 footprint, radius 5 -> 12x11 - 2 = 130 tiles
+    NativePlacementPreviewResult dock_res{};
+    dock_res.tiles.push_back({20, 20});
+    dock_res.tiles.push_back({21, 20});
+    PopulateNativeCatchmentTiles(dock_res, 5, 64, 64);
+    CHECK(dock_res.catchment_tiles.size() == 130);
+
+    // Airport catchment radii (4..6)
+    CHECK(NativeAirportCatchmentRadius(0) == 4); // Small
+    CHECK(NativeAirportCatchmentRadius(1) == 5); // City
+    CHECK(NativeAirportCatchmentRadius(2) == 4); // Heliport
+    CHECK(NativeAirportCatchmentRadius(3) == 5); // Metropolitan
+    CHECK(NativeAirportCatchmentRadius(4) == 6); // International
+    CHECK(NativeAirportCatchmentRadius(7) == 6); // Intercontinental
+
+    // Map-edge clamping: (0,0) with radius 3 -> 4x4 - 1 = 15 tiles
+    NativePlacementPreviewResult corner_res{};
+    corner_res.tiles.push_back({0, 0});
+    PopulateNativeCatchmentTiles(corner_res, 3, 64, 64);
+    CHECK(corner_res.catchment_tiles.size() == 15);
+
+    // Catchment tile mesh builder produces valid non-empty geometry
+    MeshData cm;
+    AppendPreviewCatchmentTile(cm, 1600.0f, 1600.0f, 100.0f, 1600.0f, {0.18f, 0.86f, 0.52f});
+    CHECK(cm.positions.size() == 24);
+    CHECK(cm.indices.size() == 24);
+}
+
+TEST_CASE("P1.9 block, path, and semaphore 3D signals have distinct valid geometry", "[presentation_3d][signals]") {
+    using namespace ttd3d::presentation;
+
+    const auto block_g = ProceduralModels::BuildSignalPostMesh(true);
+    const auto block_r = ProceduralModels::BuildSignalPostMesh(false);
+    const auto path_g = ProceduralModels::BuildPathSignalPostMesh(true);
+    const auto path_r = ProceduralModels::BuildPathSignalPostMesh(false);
+    const auto sema_g = ProceduralModels::BuildSemaphoreSignalMesh(true);
+    const auto sema_r = ProceduralModels::BuildSemaphoreSignalMesh(false);
+
+    CHECK(block_g.IsValid());
+    CHECK(block_r.IsValid());
+    CHECK(path_g.IsValid());
+    CHECK(path_r.IsValid());
+    CHECK(sema_g.IsValid());
+    CHECK(sema_r.IsValid());
+    CHECK(path_g.positions.size() > block_g.positions.size());
+    CHECK(path_r.positions.size() > block_r.positions.size());
 }

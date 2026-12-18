@@ -64,6 +64,8 @@ struct NativePlacementPreviewInput {
 
 struct NativePlacementPreviewResult {
     std::vector<NativePreviewTile> tiles;
+    std::vector<NativePreviewTile> catchment_tiles;
+    int32_t catchment_radius = 0;
     bool has_direction_arrow = false;
     bool bidirectional_arrow = false;
     int32_t arrow_dx = 0;          // Connection edge unit X (-1, 0, +1)
@@ -416,6 +418,99 @@ inline void AppendPreviewWoundQuad(
 {
     AppendPreviewWoundTri(m, a, b, c, desired_n, col);
     AppendPreviewWoundTri(m, a, c, d, desired_n, col);
+}
+
+/**
+ * Returns OpenTTD's catchment radius for the given airport_type (4..6).
+ */
+[[nodiscard]] constexpr int32_t NativeAirportCatchmentRadius(uint8_t airport_type) noexcept {
+    switch (airport_type) {
+        case 1: // City / Large
+        case 3: // Metropolitan
+            return 5;
+        case 4: // International
+        case 7: // Intercontinental
+            return 6;
+        default: // Small, Heliport, Commuter, Helidepot, Helistation
+            return 4;
+    }
+}
+
+/**
+ * Populates catchment_tiles with the OpenTTD rectangular catchment area around
+ * the station footprint in out.tiles (expanded by radius tiles on all 4 sides,
+ * clamped to map bounds, excluding the station footprint tiles themselves).
+ */
+inline void PopulateNativeCatchmentTiles(
+    NativePlacementPreviewResult& out, int32_t radius, uint32_t map_width, uint32_t map_height)
+{
+    out.catchment_tiles.clear();
+    out.catchment_radius = radius;
+    if (radius <= 0 || out.tiles.empty() || map_width == 0 || map_height == 0) {
+        return;
+    }
+    int32_t min_x = out.tiles.front().x;
+    int32_t max_x = out.tiles.front().x;
+    int32_t min_y = out.tiles.front().y;
+    int32_t max_y = out.tiles.front().y;
+    for (const auto& t : out.tiles) {
+        min_x = std::min(min_x, t.x);
+        max_x = std::max(max_x, t.x);
+        min_y = std::min(min_y, t.y);
+        max_y = std::max(max_y, t.y);
+    }
+    const int32_t c_min_x = std::max<int32_t>(0, min_x - radius);
+    const int32_t c_max_x = std::min<int32_t>(static_cast<int32_t>(map_width) - 1, max_x + radius);
+    const int32_t c_min_y = std::max<int32_t>(0, min_y - radius);
+    const int32_t c_max_y = std::min<int32_t>(static_cast<int32_t>(map_height) - 1, max_y + radius);
+    for (int32_t y = c_min_y; y <= c_max_y; ++y) {
+        for (int32_t x = c_min_x; x <= c_max_x; ++x) {
+            bool in_footprint = false;
+            for (const auto& ft : out.tiles) {
+                if (ft.x == x && ft.y == y) {
+                    in_footprint = true;
+                    break;
+                }
+            }
+            if (!in_footprint) {
+                out.catchment_tiles.push_back({x, y});
+            }
+        }
+    }
+}
+
+/**
+ * Appends a subtle green/cyan 3D catchment tile frame slightly below the main
+ * station footprint overlay so catchment coverage reads clearly without clutter.
+ */
+inline void AppendPreviewCatchmentTile(
+    MeshData& m, float center_x, float center_y, float base_z, float tile_size_cm, const Vec3f& col)
+{
+    const float half = tile_size_cm * 0.46f;
+    const float thick = tile_size_cm * 0.045f;
+    const float z = base_z + 24.0f;
+    const Vec3f up{0.0f, 0.0f, 1.0f};
+    // Four thin perimeter strips around the catchment tile
+    AppendPreviewWoundQuad(m,
+        {center_x - half, center_y - half, z},
+        {center_x + half, center_y - half, z},
+        {center_x + half, center_y - half + thick, z},
+        {center_x - half, center_y - half + thick, z}, up, col);
+    AppendPreviewWoundQuad(m,
+        {center_x - half, center_y + half - thick, z},
+        {center_x + half, center_y + half - thick, z},
+        {center_x + half, center_y + half, z},
+        {center_x - half, center_y + half, z}, up, col);
+    AppendPreviewWoundQuad(m,
+        {center_x - half, center_y - half + thick, z},
+        {center_x - half + thick, center_y - half + thick, z},
+        {center_x - half + thick, center_y + half - thick, z},
+        {center_x - half, center_y + half - thick, z}, up, col);
+    AppendPreviewWoundQuad(m,
+        {center_x + half - thick, center_y - half + thick, z},
+        {center_x + half, center_y - half + thick, z},
+        {center_x + half, center_y + half - thick, z},
+        {center_x + half - thick, center_y + half - thick, z}, up, col);
 }
 
 /**

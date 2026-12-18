@@ -43,6 +43,7 @@ public:
     [[nodiscard]] static MeshData BuildDockMesh();
     [[nodiscard]] static MeshData BuildAirportMesh();
     [[nodiscard]] static MeshData BuildSignalPostMesh(bool green_aspect);
+    [[nodiscard]] static MeshData BuildPathSignalPostMesh(bool green_aspect);
     [[nodiscard]] static MeshData BuildSemaphoreSignalMesh(bool green_aspect);
     [[nodiscard]] static MeshData BuildTownHouseMesh(uint32_t variant = 0);
     [[nodiscard]] static MeshData BuildIndustryMesh(uint8_t cargo_slot = 1);

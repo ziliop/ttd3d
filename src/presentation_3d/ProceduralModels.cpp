@@ -2148,6 +2148,27 @@ MeshData ProceduralModels::BuildSignalPostMesh(bool green_aspect) {
     return m;
 }
 
+MeshData ProceduralModels::BuildPathSignalPostMesh(bool green_aspect) {
+    MeshData m;
+    const Vec3f post_col{0.34f, 0.38f, 0.44f};
+    const Vec3f collar_col{0.94f, 0.86f, 0.24f}; // High-contrast yellow PBS collar
+    const Vec3f hood_col{0.12f, 0.14f, 0.18f};
+    const Vec3f lamp_col = green_aspect ? Vec3f{0.12f, 0.98f, 0.36f} : Vec3f{0.98f, 0.14f, 0.14f};
+
+    // Taller mast with bright yellow path-signal identification band
+    AppendCylinderZ(m, {0.0f, 0.0f, 0.0f}, 17.0f, 13.0f, 320.0f, 8, post_col);
+    AppendBox(m, {0.0f, 0.0f, 170.0f}, {36.0f, 36.0f, 44.0f}, collar_col);
+    // Wider twin-aspect hooded path-signal head + white border plate
+    AppendBox(m, {-4.0f, 0.0f, 308.0f}, {16.0f, 84.0f, 124.0f}, {0.90f, 0.92f, 0.95f});
+    AppendBox(m, {6.0f, 0.0f, 308.0f}, {44.0f, 68.0f, 108.0f}, hood_col);
+    // Active aspect lamp (top for green/clear, bottom for red/stop)
+    const float lamp_z = green_aspect ? 330.0f : 284.0f;
+    AppendBox(m, {28.0f, 0.0f, lamp_z}, {18.0f, 40.0f, 40.0f}, lamp_col);
+    // Visor hood above the active lamp
+    AppendBox(m, {34.0f, 0.0f, lamp_z + 24.0f}, {32.0f, 46.0f, 10.0f}, hood_col);
+    return m;
+}
+
 MeshData ProceduralModels::BuildSemaphoreSignalMesh(bool green_aspect) {
     MeshData m;
     const Vec3f post_col{0.22f, 0.24f, 0.27f};

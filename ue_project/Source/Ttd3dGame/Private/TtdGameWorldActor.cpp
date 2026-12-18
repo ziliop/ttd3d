@@ -761,6 +761,8 @@ ATtdGameWorldActor::ATtdGameWorldActor()
     StationPropInstances = make_ism(TEXT("StationPropInstances"));
     SignalGreenInstances = make_ism(TEXT("SignalGreenInstances"));
     SignalRedInstances = make_ism(TEXT("SignalRedInstances"));
+    PathSignalGreenInstances = make_ism(TEXT("PathSignalGreenInstances"));
+    PathSignalRedInstances = make_ism(TEXT("PathSignalRedInstances"));
     SemaphoreGreenInstances = make_ism(TEXT("SemaphoreGreenInstances"));
     SemaphoreRedInstances = make_ism(TEXT("SemaphoreRedInstances"));
     TownHouse0Instances = make_ism(TEXT("TownHouse0Instances"));
@@ -5581,6 +5583,8 @@ void ATtdGameWorldActor::SetupProceduralVisuals()
     bind_proc(OilRigInstances, ttd3d::presentation::FacilityModels::BuildAirportMesh(ttd3d::presentation::AirportArchetype::OilRig));
     bind_proc(SignalGreenInstances, ttd3d::presentation::ProceduralModels::BuildSignalPostMesh(true));
     bind_proc(SignalRedInstances, ttd3d::presentation::ProceduralModels::BuildSignalPostMesh(false));
+    bind_proc(PathSignalGreenInstances, ttd3d::presentation::ProceduralModels::BuildPathSignalPostMesh(true));
+    bind_proc(PathSignalRedInstances, ttd3d::presentation::ProceduralModels::BuildPathSignalPostMesh(false));
     bind_proc(SemaphoreGreenInstances, ttd3d::presentation::ProceduralModels::BuildSemaphoreSignalMesh(true));
     bind_proc(SemaphoreRedInstances, ttd3d::presentation::ProceduralModels::BuildSemaphoreSignalMesh(false));
     bind_proc(TownHouse0Instances, ttd3d::presentation::TownBuildingModels::BuildMesh(ttd3d::presentation::TownBuildingArchetype::DetachedHome));
@@ -6312,15 +6316,21 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
             const uint32 EndY = Tile.entity_id / NativeOpenTTDSnapshot.MapWidth;
             const bool bAlongX = FMath::Abs(static_cast<int32>(EndX) - static_cast<int32>(Tile.x)) >=
                                  FMath::Abs(static_cast<int32>(EndY) - static_cast<int32>(Tile.y));
+            const float IntoHillSign = bAlongX
+                ? (static_cast<int32>(EndX) >= static_cast<int32>(Tile.x) ? 1.0f : -1.0f)
+                : (static_cast<int32>(EndY) >= static_cast<int32>(Tile.y) ? 1.0f : -1.0f);
             const float HalfW = TileSize * 0.31f;
             const float Spring = CenterZ + TileSize * 0.30f;
             const float Crown = CenterZ + TileSize * 0.57f;
             const float Face = bAlongX ? Center.X : Center.Y;
-            const float Depth = 34.0f;
+            const float Depth = 38.0f * IntoHillSign;
+            const float BackWall = 120.0f * IntoHillSign;
+            const float WingOut = -140.0f * IntoHillSign;
             const FLinearColor Stone = (Tile.reserved & 0x20) != 0
-                ? FLinearColor(0.43f, 0.45f, 0.43f, 1.0f)
+                ? FLinearColor(0.46f, 0.48f, 0.47f, 1.0f)
                 : FLinearColor(0.39f, 0.33f, 0.26f, 1.0f);
-            const FLinearColor Keystone(0.53f, 0.45f, 0.35f, 1.0f);
+            const FLinearColor Coping = Stone * 0.85f;
+            const FLinearColor Keystone(0.56f, 0.48f, 0.37f, 1.0f);
             const FLinearColor Darkness(0.018f, 0.022f, 0.026f, 1.0f);
             auto Point = [=](float Across, float Height, float Offset)
             {
@@ -6331,24 +6341,36 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
             {
                 AppendNativeTriangle(NativeStructureMesh, A, B, C, Color, 1.0f / TileSize);
                 AppendNativeTriangle(NativeStructureMesh, A, C, D, Color, 1.0f / TileSize);
+                AppendNativeTriangle(NativeStructureMesh, A, C, B, Color, 1.0f / TileSize);
+                AppendNativeTriangle(NativeStructureMesh, A, D, C, Color, 1.0f / TileSize);
             };
-            // Recessed dark aperture and two substantial stone jambs.
-            Quad(Point(-HalfW, CenterZ + 25.0f, -Depth), Point(HalfW, CenterZ + 25.0f, -Depth),
-                 Point(HalfW, Spring, -Depth), Point(-HalfW, Spring, -Depth), Darkness);
-            const FVector ApertureCenter = Point(0.0f, Spring, -Depth);
+            // Recessed dark aperture into the hill and two substantial stone/concrete jambs.
+            Quad(Point(-HalfW, CenterZ + 25.0f, Depth), Point(HalfW, CenterZ + 25.0f, Depth),
+                 Point(HalfW, Spring, Depth), Point(-HalfW, Spring, Depth), Darkness);
+            const FVector ApertureCenter = Point(0.0f, Spring, Depth);
             for (int32 Seg = 0; Seg < 8; ++Seg)
             {
                 const float A0 = PI * static_cast<float>(Seg) / 8.0f;
                 const float A1 = PI * static_cast<float>(Seg + 1) / 8.0f;
-                AppendNativeTriangle(NativeStructureMesh, ApertureCenter,
-                    Point(FMath::Cos(A0) * HalfW, Spring + FMath::Sin(A0) * (Crown - Spring), -Depth),
-                    Point(FMath::Cos(A1) * HalfW, Spring + FMath::Sin(A1) * (Crown - Spring), -Depth),
-                    Darkness, 1.0f / TileSize);
+                const FVector P0 = Point(FMath::Cos(A0) * HalfW, Spring + FMath::Sin(A0) * (Crown - Spring), Depth);
+                const FVector P1 = Point(FMath::Cos(A1) * HalfW, Spring + FMath::Sin(A1) * (Crown - Spring), Depth);
+                AppendNativeTriangle(NativeStructureMesh, ApertureCenter, P0, P1, Darkness, 1.0f / TileSize);
+                AppendNativeTriangle(NativeStructureMesh, ApertureCenter, P1, P0, Darkness, 1.0f / TileSize);
             }
+            // Front portal jambs
             Quad(Point(-HalfW - 95.0f, CenterZ, 0), Point(-HalfW, CenterZ, 0),
                  Point(-HalfW, Spring + 20.0f, 0), Point(-HalfW - 95.0f, Spring + 20.0f, 0), Stone);
             Quad(Point(HalfW, CenterZ, 0), Point(HalfW + 95.0f, CenterZ, 0),
                  Point(HalfW + 95.0f, Spring + 20.0f, 0), Point(HalfW, Spring + 20.0f, 0), Stone);
+            // 3D top coping parapet & retaining wing walls on both sides of the portal
+            const float ParapetZ = Crown + 95.0f;
+            Quad(Point(-HalfW - 110.0f, ParapetZ, 0), Point(HalfW + 110.0f, ParapetZ, 0),
+                 Point(HalfW + 110.0f, ParapetZ, BackWall), Point(-HalfW - 110.0f, ParapetZ, BackWall), Coping);
+            // Left and right retaining wing walls sloping down toward approach
+            Quad(Point(-HalfW - 95.0f, CenterZ, 0), Point(-HalfW - 95.0f, Spring + 20.0f, 0),
+                 Point(-HalfW - 135.0f, CenterZ + 60.0f, WingOut), Point(-HalfW - 135.0f, CenterZ, WingOut), Coping);
+            Quad(Point(HalfW + 95.0f, CenterZ, 0), Point(HalfW + 95.0f, Spring + 20.0f, 0),
+                 Point(HalfW + 135.0f, CenterZ + 60.0f, WingOut), Point(HalfW + 135.0f, CenterZ, WingOut), Coping);
             // Segment the arch ring so it reads as masonry rather than a flat decal.
             constexpr int32 Segments = 8;
             for (int32 Seg = 0; Seg < Segments; ++Seg)
@@ -6553,7 +6575,7 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
         RoadDepotInstances, BusStopInstances, DriveThroughBusStopInstances, TruckStopInstances, DriveThroughTruckStopInstances, HqInstances, StationPlatformInstances, WaypointInstances, DockInstances, ShipDepotInstances,
         AirportInstances, AirportCityInstances, AirportInternationalInstances, AirportIntercontinentalInstances,
         HeliportInstances, HelidepotInstances, HelistationInstances, OilRigInstances,
-        StationPropInstances, SignalGreenInstances, SignalRedInstances, SemaphoreGreenInstances, SemaphoreRedInstances,
+        StationPropInstances, SignalGreenInstances, SignalRedInstances, PathSignalGreenInstances, PathSignalRedInstances, SemaphoreGreenInstances, SemaphoreRedInstances,
         TransmitterInstances, LighthouseInstances, StatueInstances, NativeObjectProxyInstances,
         TownHouse0Instances, TownHouse1Instances, TownHouse2Instances, TownHouse3Instances, TownHouse4Instances,
         TownHouse5Instances, TownHouseSnow0Instances, TownHouseSnow1Instances, TownHouseSnow2Instances,
@@ -7059,9 +7081,13 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
             const FTransform SignalTransform(SignalRotation, SignalLocation, FVector::OneVector);
             const bool bGreen = (Tile.signal_green_trackdirs & Bit) != 0;
             const bool bSemaphore = (Tile.signal_semaphore_trackdirs & Bit) != 0;
+            const uint8 SignalType = static_cast<uint8>((Tile.signal_type_by_trackdir >> (Trackdir * 3)) & 0x07u);
+            const bool bPathSignal = (SignalType == 4u || SignalType == 5u);
             UInstancedStaticMeshComponent* SignalInstances = bSemaphore
                 ? (bGreen ? SemaphoreGreenInstances : SemaphoreRedInstances)
-                : (bGreen ? SignalGreenInstances : SignalRedInstances);
+                : (bPathSignal
+                    ? (bGreen ? PathSignalGreenInstances : PathSignalRedInstances)
+                    : (bGreen ? SignalGreenInstances : SignalRedInstances));
             if (SignalInstances) SignalInstances->AddInstance(SignalTransform, false);
         }
     }
@@ -10065,6 +10091,21 @@ void ATtdGameWorldActor::UpdateNativePreviewOverlay(
                 static_cast<float>(Center.Z),
                 TileSizeCm,
                 Col);
+        }
+    }
+    if (!Preview.catchment_tiles.empty())
+    {
+        const ttd3d::presentation::Vec3f CatchmentCol{0.18f, 0.86f, 0.52f};
+        for (const ttd3d::presentation::NativePreviewTile& CT : Preview.catchment_tiles)
+        {
+            const FVector CCenter = TileToWorldCenter({CT.x, CT.y, 0});
+            ttd3d::presentation::AppendPreviewCatchmentTile(
+                PreviewMesh,
+                static_cast<float>(CCenter.X),
+                static_cast<float>(CCenter.Y),
+                static_cast<float>(CCenter.Z),
+                TileSizeCm,
+                CatchmentCol);
         }
     }
     if (Preview.has_direction_arrow)
