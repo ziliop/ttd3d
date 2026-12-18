@@ -6155,8 +6155,8 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeDepotInspectionPanel()
                                 const auto* DepotEntity = Snap.Entities.FindByPredicate([PC](const Ttd3dBridge::NativeEntityRecord& E)
                                 {
                                     return E.kind == static_cast<uint8>(Ttd3dBridge::EntityKind::Depot) &&
-                                        static_cast<int32>(E.x) == PC->SelectedNativeDepotTile.x &&
-                                        static_cast<int32>(E.y) == PC->SelectedNativeDepotTile.y;
+                                        E.tile_x == PC->SelectedNativeDepotTile.x &&
+                                        E.tile_y == PC->SelectedNativeDepotTile.y;
                                 });
                                 if (DepotEntity && DepotEntity->name[0] != '\0')
                                 {

@@ -1057,11 +1057,27 @@ bool FTtdOpenTTDClient::RequestCloneVehicle(uint32 VehicleId, bool bShareOrders)
 
 bool FTtdOpenTTDClient::RequestCloneVehicleToDepot(uint32 VehicleId, int32 DepotX, int32 DepotY, bool bShareOrders)
 {
-	if (VehicleId > UINT16_MAX || DepotX < 0 || DepotY < 0) return false;
+#if !PLATFORM_WINDOWS
+	return false;
+#else
+	if (SharedState == nullptr || OutstandingSequence != 0 || VehicleId > UINT16_MAX || DepotX < 0 || DepotY < 0 || !AcquireRequestMutex()) return false;
 	const uint32 Flags = (bShareOrders ? Ttd3dBridge::CLONE_VEHICLE_SHARE_ORDERS : 0u) |
 		Ttd3dBridge::CLONE_VEHICLE_USE_EXPLICIT_TILE;
-	return RequestAreaCommand(Ttd3dBridge::RequestKind::CloneVehicle,
-		static_cast<int32>(VehicleId), 0, DepotX, DepotY, Flags);
+	const int32 Sequence = AllocateSequence();
+	SharedState->request_x = static_cast<int32>(VehicleId);
+	SharedState->request_y = 0;
+	SharedState->request_width = static_cast<uint32>(DepotX);
+	SharedState->request_height = static_cast<uint32>(DepotY);
+	SharedState->request_argument = Flags;
+	SharedState->request_expected_map_generation = 0;
+	FMemory::Memzero(SharedState->request_filename, sizeof(SharedState->request_filename));
+	SharedState->request_kind = static_cast<uint32>(Ttd3dBridge::RequestKind::CloneVehicle);
+	std::atomic_ref<int32>(SharedState->request_sequence).store(Sequence, std::memory_order_release);
+	OutstandingSequence = Sequence;
+	OutstandingSinceSeconds = FPlatformTime::Seconds();
+	OutstandingKind = Ttd3dBridge::RequestKind::CloneVehicle;
+	return true;
+#endif
 }
 
 bool FTtdOpenTTDClient::RequestBuildRoadDepot(int32 X, int32 Y, uint8 Direction, uint8 RoadType, bool bQuoteOnly)
