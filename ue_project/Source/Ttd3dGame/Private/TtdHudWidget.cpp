@@ -5433,21 +5433,30 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeQuickAccessBar()
             ];
     };
 
+    static const FButtonStyle IconButtonStyle = []()
+    {
+        FButtonStyle Style = FCoreStyle::Get().GetWidgetStyle<FButtonStyle>("Button");
+        Style.SetNormalPadding(FMargin(0.0f));
+        Style.SetPressedPadding(FMargin(0.0f, 1.0f, 0.0f, 0.0f));
+        return Style;
+    }();
+
     auto MakeIconBtn = [](ETtdHudIcon Icon, const TCHAR* Tip, TAttribute<FSlateColor> BgColor, FOnClicked OnClicked, TAttribute<EVisibility> Vis = EVisibility::Visible)
     {
         return SNew(SBox)
-            .WidthOverride(30.0f)
-            .HeightOverride(30.0f)
+            .WidthOverride(34.0f)
+            .HeightOverride(34.0f)
             .Visibility(Vis)
             [
                 SNew(SButton)
+                .ButtonStyle(&IconButtonStyle)
                 .ContentPadding(FMargin(3.0f))
                 .HAlign(HAlign_Center)
                 .VAlign(VAlign_Center)
                 .ToolTipText(FText::FromString(Tip))
                 .ButtonColorAndOpacity(BgColor)
                 .OnClicked(OnClicked)
-                [ SNew(STtdIconGlyph).Icon(Icon).Size(22.0f) ]
+                [ SNew(STtdIconGlyph).Icon(Icon).Size(24.0f) ]
             ];
     };
 
@@ -5509,9 +5518,10 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeQuickAccessBar()
             // --- Time controls ---
             + SHorizontalBox::Slot().AutoWidth().Padding(1.5f)
             [
-                SNew(SBox).WidthOverride(30.0f).HeightOverride(30.0f)
+                SNew(SBox).WidthOverride(34.0f).HeightOverride(34.0f)
                 [
                     SNew(SButton)
+                    .ButtonStyle(&IconButtonStyle)
                     .ContentPadding(FMargin(3.0f))
                     .HAlign(HAlign_Center).VAlign(VAlign_Center)
                     .ToolTipText(FText::FromString(TEXT("Pause / Play simulation (F1)")))
@@ -5530,7 +5540,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeQuickAccessBar()
                         return FReply::Handled();
                     })
                     [
-                        SNew(STtdIconGlyph).Size(22.0f).Icon_Lambda([this]()
+                        SNew(STtdIconGlyph).Size(24.0f).Icon_Lambda([this]()
                         {
                             const auto* PC = OwnerController.Get();
                             const auto* WA = PC ? PC->GetWorldActor() : nullptr;
@@ -6606,7 +6616,18 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeConstructionPalette()
             })
             [
                 SNew(SButton)
-                .ContentPadding(FMargin(4.0f))
+                .ButtonStyle([]() -> const FButtonStyle*
+                {
+                    static const FButtonStyle PaletteIconStyle = []()
+                    {
+                        FButtonStyle Style = FCoreStyle::Get().GetWidgetStyle<FButtonStyle>("Button");
+                        Style.SetNormalPadding(FMargin(0.0f));
+                        Style.SetPressedPadding(FMargin(0.0f, 1.0f, 0.0f, 0.0f));
+                        return Style;
+                    }();
+                    return &PaletteIconStyle;
+                }())
+                .ContentPadding(FMargin(3.0f))
                 .HAlign(HAlign_Center)
                 .VAlign(VAlign_Center)
                 .ToolTipText(FText::FromString(Tip))
