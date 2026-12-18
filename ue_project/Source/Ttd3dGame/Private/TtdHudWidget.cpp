@@ -4100,7 +4100,7 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
                                     if (!WA) return FText::FromString(TEXT("1950-01-01"));
                                     const auto& N = WA->GetNativeOpenTTDSnapshot();
                                     return FText::FromString(FString::Printf(TEXT("%04d-%02u-%02u%s"),
-                                        N.Year, N.Month, N.Day,
+                                        N.CalendarYear, static_cast<uint32>(N.CalendarMonth) + 1, static_cast<uint32>(N.CalendarDay),
                                         N.bPaused ? TEXT(" [PAUSED]") : (N.bFastForward ? TEXT(" [FF]") : TEXT(""))));
                                 })
                             ]
@@ -4134,7 +4134,7 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
                                 const auto* PC = OwnerController.Get();
                                 const auto* WA = PC ? PC->GetWorldActor() : nullptr;
                                 if (!WA) return FText::GetEmpty();
-                                const FString Toast = WA->GetToastText();
+                                const FString Toast = WA->GetLastToastMessage();
                                 return FText::FromString(Toast.IsEmpty()
                                     ? TEXT("Left-click: inspect/build | Right-drag: pan | Wheel: zoom | Shift+X: rotate | Esc: cancel")
                                     : Toast);
@@ -5564,19 +5564,19 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeQuickAccessBar()
     auto MakeIconBtn = [](ETtdHudIcon Icon, const TCHAR* Tip, TAttribute<FSlateColor> BgColor, FOnClicked OnClicked, TAttribute<EVisibility> Vis = EVisibility::Visible)
     {
         return SNew(SBox)
-            .WidthOverride(34.0f)
-            .HeightOverride(34.0f)
+            .WidthOverride(38.0f)
+            .HeightOverride(38.0f)
             .Visibility(Vis)
             [
                 SNew(SButton)
                 .ButtonStyle(&IconButtonStyle)
-                .ContentPadding(FMargin(3.0f))
+                .ContentPadding(FMargin(2.0f))
                 .HAlign(HAlign_Center)
                 .VAlign(VAlign_Center)
                 .ToolTipText(FText::FromString(Tip))
                 .ButtonColorAndOpacity(BgColor)
                 .OnClicked(OnClicked)
-                [ SNew(STtdIconGlyph).Icon(Icon).Size(24.0f) ]
+                [ SNew(STtdIconGlyph).Icon(Icon).Size(32.0f) ]
             ];
     };
 
@@ -5638,11 +5638,11 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeQuickAccessBar()
             // --- Time controls ---
             + SHorizontalBox::Slot().AutoWidth().Padding(1.5f)
             [
-                SNew(SBox).WidthOverride(34.0f).HeightOverride(34.0f)
+                SNew(SBox).WidthOverride(38.0f).HeightOverride(38.0f)
                 [
                     SNew(SButton)
                     .ButtonStyle(&IconButtonStyle)
-                    .ContentPadding(FMargin(3.0f))
+                    .ContentPadding(FMargin(2.0f))
                     .HAlign(HAlign_Center).VAlign(VAlign_Center)
                     .ToolTipText(FText::FromString(TEXT("Pause / Play simulation (F1)")))
                     .ButtonColorAndOpacity_Lambda([this]()
@@ -5660,7 +5660,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeQuickAccessBar()
                         return FReply::Handled();
                     })
                     [
-                        SNew(STtdIconGlyph).Size(24.0f).Icon_Lambda([this]()
+                        SNew(STtdIconGlyph).Size(32.0f).Icon_Lambda([this]()
                         {
                             const auto* PC = OwnerController.Get();
                             const auto* WA = PC ? PC->GetWorldActor() : nullptr;
