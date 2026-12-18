@@ -380,32 +380,30 @@ void ATtdGameHud::RebuildNativeTownViewportLabelCache(ATtdGameWorldActor* WorldA
     }
 
     // Also emit clickable floating Industry name signs above scaled-up 3D industry complexes.
-    const bool bHideIndustrySigns = (WA->GetNativeTransparencyInvisibilityMask() & (1u << 0)) != 0;
-    if (!bHideIndustrySigns)
+    for (const Ttd3dBridge::NativeEntityRecord& Entity : Snapshot.Entities)
     {
-        for (const Ttd3dBridge::NativeEntityRecord& Entity : Snapshot.Entities)
-        {
-            if (Entity.kind != static_cast<uint8>(Ttd3dBridge::EntityKind::Industry)) continue;
-            if (Entity.tile_x >= Snapshot.MapWidth || Entity.tile_y >= Snapshot.MapHeight) continue;
-            const uint64 SeenKey = (static_cast<uint64>(Entity.kind) << 32) | Entity.id;
-            if (SeenEntities.Contains(SeenKey)) continue;
-            SeenEntities.Add(SeenKey);
-            const FString Name(UTF8_TO_TCHAR(Entity.name));
-            if (Name.IsEmpty()) continue;
-            const uint64 AnchorTileIndex = static_cast<uint64>(Entity.tile_y) * Snapshot.MapWidth + Entity.tile_x;
-            const float* GroundZ = AnchorGroundHeights.Find(AnchorTileIndex);
-            if (!GroundZ) continue;
-            FNativeStationWaypointLabelCacheEntry Cached;
-            Cached.EntityId = Entity.id;
-            Cached.Kind = Entity.kind;
-            Cached.WorldPosition = FVector((static_cast<float>(Entity.tile_x) + 0.5f) * TileSizeCm,
-                (static_cast<float>(Entity.tile_y) + 0.5f) * TileSizeCm, *GroundZ + 1750.0f);
-            Cached.Label = Name;
-            Cached.FrameColor = FLinearColor(0.90f, 0.55f, 0.14f, 0.96f);
-            Cached.TextColor = FLinearColor(1.0f, 0.96f, 0.84f, 1.0f);
-            Cached.bClickable = true;
-            NativeStationWaypointLabelCache.Add(MoveTemp(Cached));
-        }
+        if (Entity.kind != static_cast<uint8>(Ttd3dBridge::EntityKind::Industry)) continue;
+        if (Entity.tile_x < 0 || Entity.tile_y < 0 ||
+            static_cast<uint32>(Entity.tile_x) >= Snapshot.MapWidth ||
+            static_cast<uint32>(Entity.tile_y) >= Snapshot.MapHeight) continue;
+        const uint64 SeenKey = (static_cast<uint64>(Entity.kind) << 32) | Entity.id;
+        if (SeenEntities.Contains(SeenKey)) continue;
+        SeenEntities.Add(SeenKey);
+        const FString Name(UTF8_TO_TCHAR(Entity.name));
+        if (Name.IsEmpty()) continue;
+        const uint64 AnchorTileIndex = static_cast<uint64>(Entity.tile_y) * Snapshot.MapWidth + Entity.tile_x;
+        const float* GroundZ = AnchorGroundHeights.Find(AnchorTileIndex);
+        if (!GroundZ) continue;
+        FNativeStationWaypointLabelCacheEntry Cached;
+        Cached.EntityId = Entity.id;
+        Cached.Kind = Entity.kind;
+        Cached.WorldPosition = FVector((static_cast<float>(Entity.tile_x) + 1.5f) * TileSizeCm,
+            (static_cast<float>(Entity.tile_y) + 1.5f) * TileSizeCm, *GroundZ + 1750.0f);
+        Cached.Label = Name;
+        Cached.FrameColor = FLinearColor(0.90f, 0.55f, 0.14f, 0.96f);
+        Cached.TextColor = FLinearColor(1.0f, 0.96f, 0.84f, 1.0f);
+        Cached.bClickable = true;
+        NativeStationWaypointLabelCache.Add(MoveTemp(Cached));
     }
 }
 

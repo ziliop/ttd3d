@@ -528,8 +528,9 @@ public:
                         if (Ent.kind != static_cast<uint8>(Ttd3dBridge::EntityKind::Industry)) continue;
                         const uint8 IndType = static_cast<uint8>(Ent.metric_d & 0x3Fu);
                         if ((HiddenMask & (1ULL << (IndType & 63u))) != 0) continue;
-                        const int32 CX = FMath::Clamp(static_cast<int32>(static_cast<int64>(Ent.x) * Side / Snapshot.MapWidth), 0, Side - 1);
-                        const int32 CY = FMath::Clamp(static_cast<int32>(static_cast<int64>(Ent.y) * Side / Snapshot.MapHeight), 0, Side - 1);
+                        if (Ent.tile_x < 0 || Ent.tile_y < 0) continue;
+                        const int32 CX = FMath::Clamp(static_cast<int32>(static_cast<int64>(Ent.tile_x) * Side / Snapshot.MapWidth), 0, Side - 1);
+                        const int32 CY = FMath::Clamp(static_cast<int32>(static_cast<int64>(Ent.tile_y) * Side / Snapshot.MapHeight), 0, Side - 1);
                         IndustryGrid[CY * Side + CX] = IndType;
                     }
                 }
@@ -11581,13 +11582,13 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeMapLegend()
                         CollectVisibleTypes(Types);
                         return Types.IsValidIndex(SlotIdx) ? EVisibility::Visible : EVisibility::Collapsed;
                     })
-                    .ColorAndOpacity_Lambda([this, SlotIdx, CollectVisibleTypes]()
+                    .ButtonColorAndOpacity_Lambda([this, SlotIdx, CollectVisibleTypes]()
                     {
                         TArray<const Ttd3dBridge::IndustryTypeRecord*> Types;
                         CollectVisibleTypes(Types);
-                        if (!Types.IsValidIndex(SlotIdx)) return FSlateColor(FLinearColor::White);
+                        if (!Types.IsValidIndex(SlotIdx)) return FSlateColor(FLinearColor(0.16f, 0.20f, 0.26f, 0.95f));
                         const bool bHidden = (HiddenNativeMapIndustryMask & (1ULL << (Types[SlotIdx]->type & 63u))) != 0;
-                        return FSlateColor(bHidden ? FLinearColor(1.0f, 1.0f, 1.0f, 0.35f) : FLinearColor::White);
+                        return FSlateColor(bHidden ? FLinearColor(0.10f, 0.12f, 0.15f, 0.45f) : FLinearColor(0.18f, 0.23f, 0.30f, 0.96f));
                     })
                     .OnClicked_Lambda([this, SlotIdx, CollectVisibleTypes]() -> FReply
                     {

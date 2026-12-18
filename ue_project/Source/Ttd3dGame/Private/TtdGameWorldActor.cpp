@@ -6641,7 +6641,7 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
         int32 MinTileY = 0;
         int32 MaxTileY = 0;
         float MaxGroundZCm = 0.0f;
-        ttd3d::presentation::NativeIndustryVisual Kind = ttd3d::presentation::NativeIndustryVisual::GenericFactory;
+        ttd3d::presentation::NativeIndustryVisual Kind = ttd3d::presentation::NativeIndustryVisual::Factory;
     };
     TMap<uint32, FObservedIndustryCompound> ObservedIndustries;
     std::vector<ttd3d::presentation::OilRigStationInput> ObservedOilRigStations;
