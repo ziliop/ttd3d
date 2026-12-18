@@ -54,6 +54,7 @@ enum class ETtdHudIcon : uint8
     TruckStopBay,
     TruckStopDriveThrough,
     Dock,
+    ShipDepot,
     Canal,
     Lock,
     Airport,
@@ -63,6 +64,20 @@ enum class ETtdHudIcon : uint8
     PlantTrees,
     BuyLand,
     Sign,
+
+    // Depot vehicle purchase thumbnails
+    VehSteam,
+    VehDiesel,
+    VehElectric,
+    VehCoach,
+    VehFreight,
+    VehTanker,
+    VehBus,
+    VehTruck,
+    VehTram,
+    VehShip,
+    VehPropPlane,
+    VehJet,
 
     // Actions
     BuyVehicle,

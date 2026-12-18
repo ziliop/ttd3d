@@ -2343,6 +2343,11 @@ void ATtdPlayerController::UpdateHoverTile()
             case ETtdToolMode::BuildAirport:
                 PreviewIn.kind = NativePreviewKind::Airport;
                 break;
+            case ETtdToolMode::BuildHQ:
+                PreviewIn.kind = NativePreviewKind::ObjectFootprint;
+                PreviewIn.object_width = 2;
+                PreviewIn.object_height = 2;
+                break;
             case ETtdToolMode::BuildEditorObject:
                 PreviewIn.kind = NativePreviewKind::ObjectFootprint;
                 break;
@@ -2379,7 +2384,7 @@ void ATtdPlayerController::UpdateHoverTile()
             ToolMode == ETtdToolMode::TruckStop || ToolMode == ETtdToolMode::BuildAirport ||
             ToolMode == ETtdToolMode::TunnelRail || ToolMode == ETtdToolMode::TunnelRoad ||
             ToolMode == ETtdToolMode::FoundTown || ToolMode == ETtdToolMode::BuildIndustry ||
-            ToolMode == ETtdToolMode::BuildEditorObject;
+            ToolMode == ETtdToolMode::BuildEditorObject || ToolMode == ETtdToolMode::BuildHQ;
         if (Preview.in_bounds && !PreviewIn.remove_mode && (bLandOnlyTool || ToolMode == ETtdToolMode::ShipDepot || ToolMode == ETtdToolMode::Dock))
         {
             const auto& SnapTiles = WorldActor->GetNativeOpenTTDSnapshot().Tiles;
@@ -3307,6 +3312,7 @@ void ATtdPlayerController::HandleLeftPressed()
         }
         if (ToolMode == ETtdToolMode::BuildHQ)
         {
+            WorldActor->NativeHqYawDegrees = ttd3d::presentation::NativeDiagDirectionToUnrealYawDegrees(GetNativeDepotDirection());
             WorldActor->BuildHqAtTile(HoveredTile);
             SetToolMode(ETtdToolMode::Inspect);
             return;

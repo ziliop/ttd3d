@@ -22,6 +22,7 @@ public class Ttd3dGame : ModuleRules
             "InputCore",
             "Slate",
             "SlateCore",
+            "ImageWrapper",
             "UMG",
             "ProceduralMeshComponent",
             "MeshDescription",

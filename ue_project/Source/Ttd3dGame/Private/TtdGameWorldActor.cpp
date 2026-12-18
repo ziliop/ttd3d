@@ -2939,10 +2939,13 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
             const FIntPoint Key(X, Y);
             return NativeChunkCache.Contains(Key) && !NativeDirtyChunks.Contains(Key);
         });
-    const bool bFastFleetCycle = bFastFleetMotion && !Next.refill;
-    const bool bFastFleetCandidate = bFastFleetCycle && ((NativeFastFleetPollCounter % 10) != 9);
+    // When vehicles are moving in an active unpaused world, poll FleetSnapshot steadily at 20 Hz (0.05s)
+    // and only run a background RegionSnapshot every 50th cycle (~2.5s) unless chunks are actually dirty.
+    // This eliminates the periodic 0.6s freeze/lurch across ALL 5 vehicle types (trains, road, trams, ships, aircraft).
+    const bool bFastFleetCycle = bFastFleetMotion && !Next.refill && NativeDirtyChunks.IsEmpty();
+    const bool bFastFleetCandidate = bFastFleetCycle && ((NativeFastFleetPollCounter % 50) != 49);
     const float PollInterval = bFastFleetCycle
-        ? 0.06f
+        ? 0.05f
         : NativeRegionPacing.IntervalSeconds(
             bNativeOpenTTDViewActive && !IsNativeMainMenu(),
             NativeOpenTTDSnapshot.MapOverview.Num() == Ttd3dBridge::MAP_OVERVIEW_CELLS,
@@ -6801,7 +6804,7 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
                 const uint32 AnchorY = Tile.parent_id / NativeOpenTTDSnapshot.MapWidth;
                 const ttd3d::sim::TileCoord Anchor{static_cast<int32>(AnchorX), static_cast<int32>(AnchorY)};
                 const FVector Location((AnchorX + 1.0f) * TileSize, (AnchorY + 1.0f) * TileSize, GetTerrainWorldZ(Anchor));
-                HqInstances->AddInstance(FTransform(FRotator::ZeroRotator, Location, FVector::OneVector), false);
+                HqInstances->AddInstance(FTransform(FRotator(0.0f, NativeHqYawDegrees, 0.0f), Location, FVector::OneVector), false);
             }
         }
         else if (Tile.tile_type == 10 && Tile.raw_type != 4 && NativeOpenTTDSnapshot.MapWidth > 0 &&
@@ -7385,11 +7388,13 @@ void ATtdGameWorldActor::SyncNativeOpenTTDVehicles()
         : 1.0f;
     if (NativeVehiclePresentations.IsEmpty())
     {
-        NativeVehicleInterpolationDuration = 0.08f;
+        NativeVehicleInterpolationDuration = 0.06f;
     }
     else
     {
-        const float MeasuredCadence = FMath::Clamp(NativeVehicleInterpolationElapsed * 1.15f, 0.05f, 1.25f);
+        // Tight cadence clamp (45ms..160ms) ensures an occasional background region sync
+        // never stretches interpolation and causes stop-and-go lurches on any vehicle type.
+        const float MeasuredCadence = FMath::Clamp(NativeVehicleInterpolationElapsed * 1.15f, 0.045f, 0.16f);
         NativeVehicleInterpolationDuration = FMath::Lerp(NativeVehicleInterpolationDuration, MeasuredCadence, 0.35f);
     }
     NativeVehicleInterpolationElapsed = 0.0f;
@@ -7484,22 +7489,29 @@ void ATtdGameWorldActor::SyncNativeOpenTTDVehicles()
         float StartYawDeg = Yaw;
         if (const FNativeVehiclePresentation* Previous = NativeVehiclePresentations.Find(Vehicle.id))
         {
-            const bool bUseCurve = (Previous->VehicleType == 0 || Previous->VehicleType == 1);
-            const auto PrevPose = ttd3d::presentation::EvaluateSmoothNativeVehiclePose(
-                static_cast<float>(Previous->StartLocation.X),
-                static_cast<float>(Previous->StartLocation.Y),
-                static_cast<float>(Previous->StartLocation.Z),
-                Previous->StartYawDeg,
-                static_cast<float>(Previous->TargetLocation.X),
-                static_cast<float>(Previous->TargetLocation.Y),
-                static_cast<float>(Previous->TargetLocation.Z),
-                Previous->TargetYawDeg,
-                PreviousAlpha,
-                bUseCurve,
-                TileSize * 4.0f);
-            StartLocation = FVector(PrevPose.x, PrevPose.y, PrevPose.z);
-            StartYawDeg = PrevPose.yaw_deg;
-            StartRotation = FRotator(0.0f, StartYawDeg, 0.0f).Quaternion();
+            // When any vehicle (train, bus/truck, tram, ship, aircraft) is stopped/boarding (speed == 0)
+            // and virtually stationary, lock directly onto its authoritative pose to eliminate micro-jitter.
+            const bool bStoppedInPlace = (Vehicle.speed == 0) &&
+                (FVector::DistSquared(Previous->TargetLocation, Position) < 25.0f);
+            if (!bStoppedInPlace)
+            {
+                const bool bUseCurve = (Previous->VehicleType <= 3);
+                const auto PrevPose = ttd3d::presentation::EvaluateSmoothNativeVehiclePose(
+                    static_cast<float>(Previous->StartLocation.X),
+                    static_cast<float>(Previous->StartLocation.Y),
+                    static_cast<float>(Previous->StartLocation.Z),
+                    Previous->StartYawDeg,
+                    static_cast<float>(Previous->TargetLocation.X),
+                    static_cast<float>(Previous->TargetLocation.Y),
+                    static_cast<float>(Previous->TargetLocation.Z),
+                    Previous->TargetYawDeg,
+                    PreviousAlpha,
+                    bUseCurve,
+                    TileSize * 4.0f);
+                StartLocation = FVector(PrevPose.x, PrevPose.y, PrevPose.z);
+                StartYawDeg = PrevPose.yaw_deg;
+                StartRotation = FRotator(0.0f, StartYawDeg, 0.0f).Quaternion();
+            }
         }
         const int32 InstanceIndex = Component->AddInstance(FTransform(StartRotation, StartLocation, VehicleScale), false);
         FNativeVehiclePresentation& Presentation = NextPresentations.Add(Vehicle.id);
@@ -7534,7 +7546,7 @@ void ATtdGameWorldActor::UpdateNativeVehiclePresentation(float DeltaTime)
     {
         const FNativeVehiclePresentation& Presentation = Pair.Value;
         if (!Presentation.Component || Presentation.InstanceIndex == INDEX_NONE) continue;
-        const bool bUseCurve = (Presentation.VehicleType == 0 || Presentation.VehicleType == 1);
+        const bool bUseCurve = (Presentation.VehicleType <= 3);
         const auto Pose = ttd3d::presentation::EvaluateSmoothNativeVehiclePose(
             static_cast<float>(Presentation.StartLocation.X),
             static_cast<float>(Presentation.StartLocation.Y),

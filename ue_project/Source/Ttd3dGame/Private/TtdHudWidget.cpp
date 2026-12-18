@@ -4041,19 +4041,139 @@ void STtdHudWidget::Construct(const FArguments& InArgs)
         [ BuildNativeNewsAlert() ]
         + SOverlay::Slot()
         .VAlign(VAlign_Bottom)
-        .Padding(12.0f, 0.0f, 12.0f, 12.0f)
+        .Padding(12.0f, 0.0f, 12.0f, 10.0f)
         [
             SNew(SBorder)
             .Visibility(this, &STtdHudWidget::GetNativeHudVisibility)
             .BorderImage(WhiteBrush)
-            .BorderBackgroundColor(FLinearColor(0.035f, 0.055f, 0.075f, 0.93f))
-            .Padding(FMargin(14.0f, 8.0f))
+            .BorderBackgroundColor(FLinearColor(0.22f, 0.36f, 0.52f, 0.92f))
+            .Padding(1.0f)
             [
-                SNew(STextBlock)
-                .Text(this, &STtdHudWidget::GetNativeStatusText)
-                .Font(FCoreStyle::GetDefaultFontStyle("Regular", 14))
-                .ColorAndOpacity(FLinearColor(0.93f, 0.96f, 0.98f))
-                .AutoWrapText(true)
+                SNew(SBorder)
+                .BorderImage(WhiteBrush)
+                .BorderBackgroundColor(FLinearColor(0.04f, 0.065f, 0.10f, 0.96f))
+                .Padding(FMargin(10.0f, 5.0f))
+                [
+                    SNew(SHorizontalBox)
+                    // Left: Date & Simulation State pill (click toggles pause)
+                    + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 10.0f, 0.0f)
+                    [
+                        SNew(SButton)
+                        .ToolTipText(FText::FromString(TEXT("Click to Pause / Resume simulation (F1)")))
+                        .ButtonColorAndOpacity_Lambda([this]()
+                        {
+                            const auto* PC = OwnerController.Get();
+                            const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                            if (WA && WA->GetNativeOpenTTDSnapshot().bPaused) return FLinearColor(0.55f, 0.36f, 0.10f, 1.0f);
+                            if (WA && WA->GetNativeOpenTTDSnapshot().bFastForward) return FLinearColor(0.14f, 0.44f, 0.28f, 1.0f);
+                            return FLinearColor(0.10f, 0.16f, 0.24f, 1.0f);
+                        })
+                        .OnClicked_Lambda([this]() -> FReply
+                        {
+                            if (auto* PC = OwnerController.Get())
+                                if (auto* WA = PC->GetWorldActor())
+                                    WA->RequestNativePause(!WA->GetNativeOpenTTDSnapshot().bPaused);
+                            return FReply::Handled();
+                        })
+                        [
+                            SNew(SHorizontalBox)
+                            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 6.0f, 0.0f)
+                            [
+                                SNew(STtdIconGlyph).Size(16.0f).Icon_Lambda([this]()
+                                {
+                                    const auto* PC = OwnerController.Get();
+                                    const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                                    if (WA && WA->GetNativeOpenTTDSnapshot().bPaused) return ETtdHudIcon::Pause;
+                                    if (WA && WA->GetNativeOpenTTDSnapshot().bFastForward) return ETtdHudIcon::FastForward;
+                                    return ETtdHudIcon::Play;
+                                })
+                            ]
+                            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+                            [
+                                SNew(STextBlock)
+                                .Font(FCoreStyle::GetDefaultFontStyle("Bold", 11))
+                                .ColorAndOpacity(FLinearColor(0.98f, 0.86f, 0.44f))
+                                .Text_Lambda([this]()
+                                {
+                                    const auto* PC = OwnerController.Get();
+                                    const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                                    if (!WA) return FText::FromString(TEXT("1950-01-01"));
+                                    const auto& N = WA->GetNativeOpenTTDSnapshot();
+                                    return FText::FromString(FString::Printf(TEXT("%04d-%02u-%02u%s"),
+                                        N.Year, N.Month, N.Day,
+                                        N.bPaused ? TEXT(" [PAUSED]") : (N.bFastForward ? TEXT(" [FF]") : TEXT(""))));
+                                })
+                            ]
+                        ]
+                    ]
+                    // Center: Active Tool, Tile & News/Toast Ticker
+                    + SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center).Padding(4.0f, 0.0f)
+                    [
+                        SNew(SVerticalBox)
+                        + SVerticalBox::Slot().AutoHeight()
+                        [
+                            SNew(STextBlock)
+                            .Font(FCoreStyle::GetDefaultFontStyle("Regular", 11))
+                            .ColorAndOpacity(FLinearColor(0.86f, 0.93f, 0.99f))
+                            .Text_Lambda([this]()
+                            {
+                                const auto* PC = OwnerController.Get();
+                                if (!PC) return FText::GetEmpty();
+                                return FText::FromString(FString::Printf(TEXT("%s  |  Tile (%d, %d)"),
+                                    *PC->GetActiveModeStatusText(), PC->GetHoveredTile().x, PC->GetHoveredTile().y));
+                            })
+                        ]
+                        + SVerticalBox::Slot().AutoHeight()
+                        [
+                            SNew(STextBlock)
+                            .Font(FCoreStyle::GetDefaultFontStyle("Regular", 10))
+                            .ColorAndOpacity(FLinearColor(0.68f, 0.78f, 0.88f))
+                            .AutoWrapText(true)
+                            .Text_Lambda([this]()
+                            {
+                                const auto* PC = OwnerController.Get();
+                                const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                                if (!WA) return FText::GetEmpty();
+                                const FString Toast = WA->GetToastText();
+                                return FText::FromString(Toast.IsEmpty()
+                                    ? TEXT("Left-click: inspect/build | Right-drag: pan | Wheel: zoom | Shift+X: rotate | Esc: cancel")
+                                    : Toast);
+                            })
+                        ]
+                    ]
+                    // Right: Company Cash & Loan badge (click opens Finances & HQ)
+                    + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(10.0f, 0.0f, 0.0f, 0.0f)
+                    [
+                        SNew(SButton)
+                        .ToolTipText(FText::FromString(TEXT("Click to open Company Finances & Build HQ (F8)")))
+                        .ButtonColorAndOpacity(FLinearColor(0.10f, 0.19f, 0.16f, 1.0f))
+                        .OnClicked_Lambda([this]() -> FReply
+                        {
+                            if (auto* PC = OwnerController.Get()) PC->bShowFinancesWindow = !PC->bShowFinancesWindow;
+                            return FReply::Handled();
+                        })
+                        [
+                            SNew(SHorizontalBox)
+                            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 6.0f, 0.0f)
+                            [ SNew(STtdIconGlyph).Icon(ETtdHudIcon::Finances).Size(18.0f) ]
+                            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+                            [
+                                SNew(STextBlock)
+                                .Font(FCoreStyle::GetDefaultFontStyle("Bold", 11))
+                                .ColorAndOpacity(FLinearColor(0.36f, 0.95f, 0.56f))
+                                .Text_Lambda([this]()
+                                {
+                                    const auto* PC = OwnerController.Get();
+                                    const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                                    if (!WA) return FText::FromString(TEXT("$0"));
+                                    const auto& N = WA->GetNativeOpenTTDSnapshot();
+                                    return FText::FromString(FString::Printf(TEXT("$%lld  (Loan $%lld)"),
+                                        static_cast<long long>(N.CompanyMoney), static_cast<long long>(N.CompanyLoan)));
+                                })
+                            ]
+                        ]
+                    ]
+                ]
             ]
         ]
 
@@ -6096,34 +6216,75 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeDepotInspectionPanel()
                 return FReply::Handled();
             })
             [
-                SNew(STextBlock).AutoWrapText(true).Text_Lambda([this, RowIndex, CollectCompatibleEngines]()
-                {
-                    const auto* PC = OwnerController.Get();
-                    const auto* WA = PC ? PC->GetWorldActor() : nullptr;
-                    const int32 VType = GetActiveNativeDepotVehicleType();
-                    if (!PC || !WA || VType < 0) return FText::GetEmpty();
-                    TArray<const Ttd3dBridge::EngineRecord*> Engines;
-                    CollectCompatibleEngines(VType, Engines);
-                    const int32 Page = VType == 0 ? NativeTrainEnginePage : VType == 1 ? NativeRoadEnginePage : VType == 2 ? NativeShipEnginePage : NativeAircraftEnginePage;
-                    if (!Engines.IsValidIndex(Page * 64 + RowIndex)) return FText::GetEmpty();
-                    const auto& E = *Engines[Page * 64 + RowIndex];
-                    const auto& Snap = WA->GetNativeOpenTTDSnapshot();
-                    const int32 NameLength = static_cast<int32>(std::strlen(E.name));
-                    FUTF8ToTCHAR Name(E.name, NameLength);
-                    const bool bIsTram = VType == 1 && ttd3d::presentation::IsRoadTypeTram(Snap.RoadTypes.GetData(), static_cast<size_t>(Snap.RoadTypes.Num()), E.reserved[1]);
-                    const TCHAR* Kind =
-                        VType == 0 ? ((E.flags & 0x01) ? TEXT("Wagon") : TEXT("Engine")) :
-                        VType == 1 ? (bIsTram ? TEXT("Tram") : TEXT("Road")) :
-                        VType == 2 ? TEXT("Ship") : TEXT("Aircraft");
-                    const int32 SelectedEngineId =
-                        VType == 0 ? PC->SelectedNativeTrainEngineId :
-                        VType == 1 ? PC->SelectedNativeRoadEngineId :
-                        VType == 2 ? PC->SelectedNativeShipEngineId : PC->SelectedNativeAircraftEngineId;
-                    const bool bSelected = SelectedEngineId == E.id;
-                    return FText::FromString(FString::Printf(TEXT("%s[%s] %s | %s | %u cap | $%lld"),
-                        bSelected ? TEXT("* ") : TEXT(""), Kind, *FString(Name.Length(), Name.Get()),
-                        *TtdNativeSpeedText(E.display_max_speed_text), E.capacity, static_cast<long long>(E.purchase_cost)));
-                })
+                SNew(SHorizontalBox)
+                + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 8.0f, 0.0f)
+                [
+                    SNew(STtdIconGlyph)
+                    .Size(34.0f)
+                    .Icon_Lambda([this, RowIndex, CollectCompatibleEngines]()
+                    {
+                        const auto* PC = OwnerController.Get();
+                        const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                        const int32 VType = GetActiveNativeDepotVehicleType();
+                        if (!PC || !WA || VType < 0) return ETtdHudIcon::VehBus;
+                        TArray<const Ttd3dBridge::EngineRecord*> Engines;
+                        CollectCompatibleEngines(VType, Engines);
+                        const int32 Page = VType == 0 ? NativeTrainEnginePage : VType == 1 ? NativeRoadEnginePage : VType == 2 ? NativeShipEnginePage : NativeAircraftEnginePage;
+                        if (!Engines.IsValidIndex(Page * 64 + RowIndex)) return ETtdHudIcon::VehBus;
+                        const auto& E = *Engines[Page * 64 + RowIndex];
+                        const auto& Snap = WA->GetNativeOpenTTDSnapshot();
+                        if (VType == 0)
+                        {
+                            if ((E.flags & 0x01) != 0)
+                            {
+                                const auto* Cargo = Snap.Cargos.FindByPredicate([&E](const auto& C) { return C.cargo_type == E.cargo_type; });
+                                const uint16 CargoClasses = Cargo ? static_cast<uint16>(Cargo->reserved[0] | (static_cast<uint16>(Cargo->reserved[1]) << 8)) : 0;
+                                if ((CargoClasses & (1u << 0)) != 0) return ETtdHudIcon::VehCoach;
+                                if ((CargoClasses & (1u << 6)) != 0) return ETtdHudIcon::VehTanker;
+                                return ETtdHudIcon::VehFreight;
+                            }
+                            if (E.reserved[0] == 0) return ETtdHudIcon::VehSteam;
+                            if (E.reserved[0] == 1) return ETtdHudIcon::VehDiesel;
+                            return ETtdHudIcon::VehElectric;
+                        }
+                        if (VType == 1)
+                        {
+                            const bool bIsTram = ttd3d::presentation::IsRoadTypeTram(Snap.RoadTypes.GetData(), static_cast<size_t>(Snap.RoadTypes.Num()), E.reserved[1]);
+                            if (bIsTram) return ETtdHudIcon::VehTram;
+                            const auto* Cargo = Snap.Cargos.FindByPredicate([&E](const auto& C) { return C.cargo_type == E.cargo_type; });
+                            const uint16 CargoClasses = Cargo ? static_cast<uint16>(Cargo->reserved[0] | (static_cast<uint16>(Cargo->reserved[1]) << 8)) : 0;
+                            if ((CargoClasses & (1u << 0)) != 0) return ETtdHudIcon::VehBus;
+                            return ETtdHudIcon::VehTruck;
+                        }
+                        if (VType == 2) return ETtdHudIcon::VehShip;
+                        return E.max_speed >= 400 ? ETtdHudIcon::VehJet : ETtdHudIcon::VehPropPlane;
+                    })
+                ]
+                + SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
+                [
+                    SNew(STextBlock).AutoWrapText(true).Text_Lambda([this, RowIndex, CollectCompatibleEngines]()
+                    {
+                        const auto* PC = OwnerController.Get();
+                        const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                        const int32 VType = GetActiveNativeDepotVehicleType();
+                        if (!PC || !WA || VType < 0) return FText::GetEmpty();
+                        TArray<const Ttd3dBridge::EngineRecord*> Engines;
+                        CollectCompatibleEngines(VType, Engines);
+                        const int32 Page = VType == 0 ? NativeTrainEnginePage : VType == 1 ? NativeRoadEnginePage : VType == 2 ? NativeShipEnginePage : NativeAircraftEnginePage;
+                        if (!Engines.IsValidIndex(Page * 64 + RowIndex)) return FText::GetEmpty();
+                        const auto& E = *Engines[Page * 64 + RowIndex];
+                        const int32 NameLength = static_cast<int32>(std::strlen(E.name));
+                        FUTF8ToTCHAR Name(E.name, NameLength);
+                        const int32 SelectedEngineId =
+                            VType == 0 ? PC->SelectedNativeTrainEngineId :
+                            VType == 1 ? PC->SelectedNativeRoadEngineId :
+                            VType == 2 ? PC->SelectedNativeShipEngineId : PC->SelectedNativeAircraftEngineId;
+                        const bool bSelected = SelectedEngineId == E.id;
+                        return FText::FromString(FString::Printf(TEXT("%s%s\n%s  |  %u cap  |  $%lld"),
+                            bSelected ? TEXT("★ ") : TEXT(""), *FString(Name.Length(), Name.Get()),
+                            *TtdNativeSpeedText(E.display_max_speed_text), E.capacity, static_cast<long long>(E.purchase_cost)));
+                    })
+                ]
             ]
         ];
     }

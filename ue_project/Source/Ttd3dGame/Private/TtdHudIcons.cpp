@@ -1,7 +1,144 @@
 #include "TtdHudIcons.h"
 
+#include "Engine/Texture2D.h"
+#include "IImageWrapper.h"
+#include "IImageWrapperModule.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Modules/ModuleManager.h"
 #include "Rendering/DrawElements.h"
 #include "Styling/CoreStyle.h"
+#include "TextureResource.h"
+
+namespace
+{
+    const TCHAR* GetHudIconFilename(ETtdHudIcon Icon)
+    {
+        switch (Icon)
+        {
+            case ETtdHudIcon::Pause: return TEXT("pause");
+            case ETtdHudIcon::Play: return TEXT("play");
+            case ETtdHudIcon::FastForward: return TEXT("fast_forward");
+            case ETtdHudIcon::Rail: return TEXT("rail");
+            case ETtdHudIcon::Road: return TEXT("road");
+            case ETtdHudIcon::Tram: return TEXT("tram");
+            case ETtdHudIcon::Ship: return TEXT("ship");
+            case ETtdHudIcon::Air: return TEXT("air");
+            case ETtdHudIcon::Terrain: return TEXT("terrain");
+            case ETtdHudIcon::Demolish: return TEXT("demolish");
+            case ETtdHudIcon::TrainFleet: return TEXT("fleet_train");
+            case ETtdHudIcon::RoadFleet: return TEXT("fleet_road");
+            case ETtdHudIcon::ShipFleet: return TEXT("fleet_ship");
+            case ETtdHudIcon::AirFleet: return TEXT("fleet_air");
+            case ETtdHudIcon::Groups: return TEXT("groups");
+            case ETtdHudIcon::Finances: return TEXT("finances");
+            case ETtdHudIcon::Headquarters: return TEXT("hq");
+            case ETtdHudIcon::Map: return TEXT("map");
+            case ETtdHudIcon::Directory: return TEXT("directory");
+            case ETtdHudIcon::News: return TEXT("news");
+            case ETtdHudIcon::Menu: return TEXT("menu");
+            case ETtdHudIcon::AutoRail: return TEXT("autorail");
+            case ETtdHudIcon::Depot: return TEXT("depot_rail");
+            case ETtdHudIcon::Station: return TEXT("station_rail");
+            case ETtdHudIcon::Signal: return TEXT("signal");
+            case ETtdHudIcon::Bridge: return TEXT("bridge");
+            case ETtdHudIcon::Tunnel: return TEXT("tunnel");
+            case ETtdHudIcon::BusStopBay: return TEXT("bus_stop_bay");
+            case ETtdHudIcon::BusStopDriveThrough: return TEXT("bus_stop_dt");
+            case ETtdHudIcon::TruckStopBay: return TEXT("truck_stop_bay");
+            case ETtdHudIcon::TruckStopDriveThrough: return TEXT("truck_stop_dt");
+            case ETtdHudIcon::Dock: return TEXT("dock");
+            case ETtdHudIcon::ShipDepot: return TEXT("depot_ship");
+            case ETtdHudIcon::Canal:
+            case ETtdHudIcon::Lock: return TEXT("canal");
+            case ETtdHudIcon::Airport: return TEXT("airport");
+            case ETtdHudIcon::RaiseLand: return TEXT("raise_land");
+            case ETtdHudIcon::LowerLand: return TEXT("lower_land");
+            case ETtdHudIcon::LevelLand: return TEXT("level_land");
+            case ETtdHudIcon::PlantTrees: return TEXT("trees");
+            case ETtdHudIcon::Rotate: return TEXT("rotate");
+            case ETtdHudIcon::VehSteam: return TEXT("veh_steam");
+            case ETtdHudIcon::VehDiesel: return TEXT("veh_diesel");
+            case ETtdHudIcon::VehElectric: return TEXT("veh_electric");
+            case ETtdHudIcon::VehCoach: return TEXT("veh_coach");
+            case ETtdHudIcon::VehFreight: return TEXT("veh_freight");
+            case ETtdHudIcon::VehTanker: return TEXT("veh_tanker");
+            case ETtdHudIcon::VehBus: return TEXT("veh_bus");
+            case ETtdHudIcon::VehTruck: return TEXT("veh_truck");
+            case ETtdHudIcon::VehTram: return TEXT("veh_tram");
+            case ETtdHudIcon::VehShip: return TEXT("veh_ship");
+            case ETtdHudIcon::VehPropPlane: return TEXT("veh_prop_plane");
+            case ETtdHudIcon::VehJet: return TEXT("veh_jet");
+            default: return nullptr;
+        }
+    }
+
+    const FSlateBrush* GetOrLoadHudIconBrush(ETtdHudIcon Icon)
+    {
+        const TCHAR* Name = GetHudIconFilename(Icon);
+        if (!Name) return nullptr;
+
+        struct FCachedIcon
+        {
+            bool bAttempted = false;
+            UTexture2D* Texture = nullptr;
+            FSlateBrush Brush;
+        };
+        static TMap<uint8, FCachedIcon> Cache;
+        FCachedIcon& Entry = Cache.FindOrAdd(static_cast<uint8>(Icon));
+        if (Entry.bAttempted)
+        {
+            return Entry.Texture ? &Entry.Brush : nullptr;
+        }
+        Entry.bAttempted = true;
+
+        const FString RelPath = FString::Printf(TEXT("UI/Icons/%s.png"), Name);
+        TArray<FString> Candidates;
+        Candidates.Add(FPaths::Combine(FPaths::ProjectContentDir(), RelPath));
+        Candidates.Add(FPaths::Combine(FPaths::LaunchDir(), TEXT("Ttd3dGame/Content"), RelPath));
+        Candidates.Add(FPaths::Combine(FPaths::RootDir(), TEXT("Ttd3dGame/Content"), RelPath));
+
+        TArray<uint8> FileBytes;
+        for (const FString& Path : Candidates)
+        {
+            if (FPaths::FileExists(Path) && FFileHelper::LoadFileToArray(FileBytes, *Path))
+            {
+                break;
+            }
+        }
+        if (FileBytes.IsEmpty()) return nullptr;
+
+        IImageWrapperModule& ImageWrapperModule = FModuleManager::LoadModuleChecked<IImageWrapperModule>(TEXT("ImageWrapper"));
+        TSharedPtr<IImageWrapper> ImageWrapper = ImageWrapperModule.CreateImageWrapper(EImageFormat::PNG);
+        if (!ImageWrapper.IsValid() || !ImageWrapper->SetCompressed(FileBytes.GetData(), FileBytes.Num())) return nullptr;
+
+        TArray<uint8> UncompressedBGRA;
+        if (!ImageWrapper->GetRaw(ERGBFormat::BGRA, 8, UncompressedBGRA)) return nullptr;
+
+        const int32 Width = ImageWrapper->GetWidth();
+        const int32 Height = ImageWrapper->GetHeight();
+        if (Width <= 0 || Height <= 0) return nullptr;
+
+        UTexture2D* Texture = UTexture2D::CreateTransient(Width, Height, PF_B8G8R8A8);
+        if (!Texture || !Texture->GetPlatformData() || Texture->GetPlatformData()->Mips.IsEmpty()) return nullptr;
+
+        void* MipData = Texture->GetPlatformData()->Mips[0].BulkData.Lock(LOCK_READ_WRITE);
+        FMemory::Memcpy(MipData, UncompressedBGRA.GetData(), UncompressedBGRA.Num());
+        Texture->GetPlatformData()->Mips[0].BulkData.Unlock();
+        Texture->SRGB = true;
+        Texture->Filter = TF_Bilinear;
+        Texture->NeverStream = true;
+        Texture->AddToRoot();
+        Texture->UpdateResource();
+
+        Entry.Texture = Texture;
+        Entry.Brush.SetResourceObject(Texture);
+        Entry.Brush.ImageSize = FVector2D(Width, Height);
+        Entry.Brush.DrawAs = ESlateBrushDrawType::Image;
+        Entry.Brush.Tiling = ESlateBrushTileType::NoTile;
+        return &Entry.Brush;
+    }
+}
 
 void STtdIconGlyph::Construct(const FArguments& InArgs)
 {
@@ -24,7 +161,6 @@ int32 STtdIconGlyph::OnPaint(
     const FWidgetStyle& /*InWidgetStyle*/,
     bool bParentEnabled) const
 {
-    const FSlateBrush* Brush = FCoreStyle::Get().GetBrush("GenericWhiteBox");
     const FVector2D Size = AllottedGeometry.GetLocalSize();
     const float W = Size.X;
     const float H = Size.Y;
@@ -32,6 +168,25 @@ int32 STtdIconGlyph::OnPaint(
     const FVector2D Origin((W - S) * 0.5f, (H - S) * 0.5f);
     const float Alpha = bParentEnabled ? 1.0f : 0.40f;
     const FLinearColor BaseTint = TintAttr.Get(FLinearColor::White);
+
+    const ETtdHudIcon Icon = IconAttr.Get(ETtdHudIcon::Rail);
+    if (const FSlateBrush* TextureBrush = GetOrLoadHudIconBrush(Icon))
+    {
+        FLinearColor ImgTint = BaseTint;
+        ImgTint.A *= Alpha;
+        FSlateDrawElement::MakeBox(
+            OutDrawElements,
+            LayerId,
+            AllottedGeometry.ToPaintGeometry(
+                FVector2f(S, S),
+                FSlateLayoutTransform(FVector2f(Origin.X, Origin.Y))),
+            TextureBrush,
+            ESlateDrawEffect::None,
+            ImgTint);
+        return LayerId + 1;
+    }
+
+    const FSlateBrush* Brush = FCoreStyle::Get().GetBrush("GenericWhiteBox");
 
     auto Col = [Alpha](float R, float G, float B, float A = 1.0f) -> FLinearColor
     {

@@ -1021,6 +1021,7 @@ private:
     bool bNativeOpenTTDLaunchTimeoutReported = false;
     float NativeRequestIntervalSeconds = 0.0f;
     int32 NativeFastFleetPollCounter = 0;
+    float NativeHqYawDegrees = 0.0f;
     float NativeMultiplayerServerPollSeconds = -1.0f;
     float NativeVehicleInterpolationElapsed = 0.0f;
     float NativeVehicleInterpolationDuration = 1.0f;

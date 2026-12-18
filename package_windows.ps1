@@ -100,6 +100,13 @@ if (Test-Path -LiteralPath $installedBaseSet) {
     Write-Warning "No local OpenTTD base set found at $installedBaseSet. The packaged helper will need base-set files from its normal user data path."
 }
 
+$uiIconsSource = Join-Path $workspaceRoot "ue_project\Content\UI\Icons"
+if (Test-Path -LiteralPath $uiIconsSource) {
+    $uiIconsDest = Join-Path $archive "Ttd3dGame\Content\UI\Icons"
+    New-Item -ItemType Directory -Path $uiIconsDest -Force | Out-Null
+    Get-ChildItem -LiteralPath $uiIconsSource -Filter "*.png" -Force | Copy-Item -Destination $uiIconsDest -Force
+}
+
 $nativeProtocol = Get-NativeBridgeProtocolVersion `
     -PrimaryHeaderPath $primaryProtocolHeader `
     -VendorHeaderPath $vendorProtocolHeader
