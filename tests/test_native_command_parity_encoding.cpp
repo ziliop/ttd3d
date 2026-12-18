@@ -121,3 +121,18 @@ TEST_CASE("Protocol-169 Tier 1 command argument codecs round-trip cleanly", "[pa
     CHECK(obj.diagonal);
     CHECK(obj.quote_only);
 }
+
+TEST_CASE("Protocol 170 depot parity flags and EntityKind::Depot stay backward-compatible", "[parity][depot]") {
+    using namespace Ttd3dBridge;
+    STATIC_REQUIRE(VERSION == 170);
+    STATIC_REQUIRE(sizeof(SharedState) == 31679904);
+    STATIC_REQUIRE(CLONE_VEHICLE_SHARE_ORDERS == (1u << 0));
+    STATIC_REQUIRE(CLONE_VEHICLE_USE_EXPLICIT_TILE == (1u << 1));
+    STATIC_REQUIRE(SELL_TRAIN_CHAIN == (1u << 0));
+    STATIC_REQUIRE(SEND_TO_DEPOT_SERVICE == (1u << 0));
+    STATIC_REQUIRE(SEND_TO_DEPOT_MASS == (1u << 1));
+    STATIC_REQUIRE(SEND_TO_DEPOT_VTYPE_SHIFT == 8);
+    STATIC_REQUIRE(SEND_TO_DEPOT_LIST_TYPE_SHIFT == 16);
+    STATIC_REQUIRE(static_cast<uint8_t>(EntityKind::Depot) == 5);
+    STATIC_REQUIRE(DEPOT_ENTITY_FLAG_CUSTOM_NAME == (1u << 0));
+}
