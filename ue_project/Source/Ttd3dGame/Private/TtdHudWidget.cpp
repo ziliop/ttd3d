@@ -70,51 +70,98 @@ namespace
     {
         const auto GetId = MakeShared<TFunction<int32()>>(MoveTemp(SelectedVehicleId));
         const FSlateBrush* WhiteBrush = FCoreStyle::Get().GetBrush("GenericWhiteBox");
-        return SNew(SBorder)
+        return SNew(SHorizontalBox)
             .Visibility_Lambda([OwnerPC, GetId]()
             {
                 const int32 Id = (*GetId)();
                 const auto* PC = OwnerPC.Get();
                 return PC && Id >= 0 ? EVisibility::Visible : EVisibility::Collapsed;
             })
-            .BorderImage(WhiteBrush)
-            .BorderBackgroundColor_Lambda([OwnerPC, GetId]()
-            {
-                const int32 Id = (*GetId)();
-                const auto* PC = OwnerPC.Get();
-                const auto* WA = PC ? PC->GetWorldActor() : nullptr;
-                if (!WA || Id < 0) return FLinearColor(0.25f, 0.28f, 0.34f, 0.95f);
-                const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate(
-                    [Id](const auto& X) { return X.id == static_cast<uint32>(Id); });
-                if (!D) return FLinearColor(0.25f, 0.28f, 0.34f, 0.95f);
-                const uint32 RelPct = ttd3d::presentation::NativeReliabilityToPercent(D->reliability);
-                if ((D->state_flags & 0x04) != 0 || RelPct < 50u)
-                    return FLinearColor(0.66f, 0.18f, 0.18f, 0.96f); // Coral red: crashed / low reliability
-                if ((D->state_flags & 0x10) != 0 || (D->state_flags & 0x01) != 0)
-                    return FLinearColor(0.62f, 0.44f, 0.12f, 0.96f); // Amber: stopped / in depot
-                return FLinearColor(0.14f, 0.52f, 0.28f, 0.96f);     // Emerald green: running
-            })
-            .Padding(FMargin(6.0f, 2.0f))
+            + SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
             [
-                SNew(STextBlock)
-                .Font(FCoreStyle::GetDefaultFontStyle("Bold", 9))
-                .ColorAndOpacity(FLinearColor(0.98f, 0.99f, 1.0f))
-                .Text_Lambda([OwnerPC, GetId]()
+                SNew(SBorder)
+                .BorderImage(WhiteBrush)
+                .BorderBackgroundColor_Lambda([OwnerPC, GetId]()
                 {
                     const int32 Id = (*GetId)();
                     const auto* PC = OwnerPC.Get();
                     const auto* WA = PC ? PC->GetWorldActor() : nullptr;
-                    if (!WA || Id < 0) return FText::GetEmpty();
+                    if (!WA || Id < 0) return FLinearColor(0.25f, 0.28f, 0.34f, 0.95f);
                     const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate(
                         [Id](const auto& X) { return X.id == static_cast<uint32>(Id); });
-                    if (!D) return FText::FromString(TEXT("STATUS: LOADING"));
+                    if (!D) return FLinearColor(0.25f, 0.28f, 0.34f, 0.95f);
                     const uint32 RelPct = ttd3d::presentation::NativeReliabilityToPercent(D->reliability);
-                    if ((D->state_flags & 0x04) != 0) return FText::FromString(TEXT("CRASHED"));
-                    if ((D->state_flags & 0x10) != 0) return FText::FromString(FString::Printf(TEXT("IN DEPOT · %u%% REL"), RelPct));
-                    if ((D->state_flags & 0x01) != 0) return FText::FromString(FString::Printf(TEXT("STOPPED · %u%% REL"), RelPct));
-                    if (RelPct < 50u) return FText::FromString(FString::Printf(TEXT("LOW RELIABILITY · %u%%"), RelPct));
-                    return FText::FromString(FString::Printf(TEXT("RUNNING · %u%% REL"), RelPct));
+                    if ((D->state_flags & 0x04) != 0 || RelPct < 50u)
+                        return FLinearColor(0.66f, 0.18f, 0.18f, 0.96f); // Coral red: crashed / low reliability
+                    if ((D->state_flags & 0x10) != 0 || (D->state_flags & 0x01) != 0)
+                        return FLinearColor(0.62f, 0.44f, 0.12f, 0.96f); // Amber: stopped / in depot
+                    return FLinearColor(0.14f, 0.52f, 0.28f, 0.96f);     // Emerald green: running
                 })
+                .Padding(FMargin(6.0f, 2.0f))
+                [
+                    SNew(STextBlock)
+                    .Font(FCoreStyle::GetDefaultFontStyle("Bold", 9))
+                    .ColorAndOpacity(FLinearColor(0.98f, 0.99f, 1.0f))
+                    .Text_Lambda([OwnerPC, GetId]()
+                    {
+                        const int32 Id = (*GetId)();
+                        const auto* PC = OwnerPC.Get();
+                        const auto* WA = PC ? PC->GetWorldActor() : nullptr;
+                        if (!WA || Id < 0) return FText::GetEmpty();
+                        const auto* D = WA->GetNativeOpenTTDSnapshot().VehicleDetails.FindByPredicate(
+                            [Id](const auto& X) { return X.id == static_cast<uint32>(Id); });
+                        if (!D) return FText::FromString(TEXT("STATUS: LOADING"));
+                        const uint32 RelPct = ttd3d::presentation::NativeReliabilityToPercent(D->reliability);
+                        if ((D->state_flags & 0x04) != 0) return FText::FromString(TEXT("CRASHED"));
+                        if ((D->state_flags & 0x10) != 0) return FText::FromString(FString::Printf(TEXT("IN DEPOT · %u%% REL"), RelPct));
+                        if ((D->state_flags & 0x01) != 0) return FText::FromString(FString::Printf(TEXT("STOPPED · %u%% REL"), RelPct));
+                        if (RelPct < 50u) return FText::FromString(FString::Printf(TEXT("LOW RELIABILITY · %u%%"), RelPct));
+                        return FText::FromString(FString::Printf(TEXT("RUNNING · %u%% REL"), RelPct));
+                    })
+                ]
+            ]
+            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(4.0f, 0.0f, 0.0f, 0.0f)
+            [
+                SNew(SButton)
+                .ToolTipText(FText::FromString(TEXT("Follow selected vehicle with the camera (pan or Esc to stop following)")))
+                .ButtonColorAndOpacity_Lambda([OwnerPC, GetId]()
+                {
+                    const int32 Id = (*GetId)();
+                    const auto* PC = OwnerPC.Get();
+                    return (PC && Id >= 0 && PC->GetFollowNativeVehicleId() == static_cast<uint32>(Id))
+                        ? FLinearColor(0.16f, 0.56f, 0.78f, 0.96f)
+                        : FLinearColor(0.18f, 0.22f, 0.28f, 0.96f);
+                })
+                .OnClicked_Lambda([OwnerPC, GetId]()
+                {
+                    const int32 Id = (*GetId)();
+                    if (auto* PC = OwnerPC.Get(); PC && Id >= 0)
+                    {
+                        const uint32 VehId = static_cast<uint32>(Id);
+                        if (PC->GetFollowNativeVehicleId() == VehId)
+                        {
+                            PC->ClearFollowNativeVehicle();
+                        }
+                        else
+                        {
+                            PC->SetFollowNativeVehicle(VehId);
+                        }
+                    }
+                    return FReply::Handled();
+                })
+                [
+                    SNew(STextBlock)
+                    .Font(FCoreStyle::GetDefaultFontStyle("Bold", 9))
+                    .ColorAndOpacity(FLinearColor(0.96f, 0.98f, 1.0f))
+                    .Text_Lambda([OwnerPC, GetId]()
+                    {
+                        const int32 Id = (*GetId)();
+                        const auto* PC = OwnerPC.Get();
+                        return FText::FromString((PC && Id >= 0 && PC->GetFollowNativeVehicleId() == static_cast<uint32>(Id))
+                            ? TEXT("Following")
+                            : TEXT("Follow"));
+                    })
+                ]
             ];
     }
 
@@ -7107,6 +7154,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeConstructionPalette()
         AddIconTool(Grid, ETtdHudIcon::Tunnel, TEXT("Road Tunnel"), ETtdToolMode::TunnelRoad);
         AddIconTool(Grid, ETtdHudIcon::Bridge, TEXT("Road Bridge (drag between banks)"), ETtdToolMode::BridgeRoad);
         AddIconTool(Grid, ETtdHudIcon::Convert, TEXT("Convert Road Type (drag)"), ETtdToolMode::ConvertRoad);
+        AddIconTool(Grid, ETtdHudIcon::Waypoint, TEXT("Road Waypoint (click road tile; R removes)"), ETtdToolMode::BuildRoadWaypoint);
         AddIconTool(Grid, ETtdHudIcon::BuyVehicle, TEXT("Buy Road Vehicle (choose bus/truck, click depot)"), ETtdToolMode::BuyRoadVehicle);
         Tools->AddSlot().AutoHeight().Padding(0.0f, 2.0f) [ Grid ];
     }
@@ -7122,6 +7170,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeConstructionPalette()
         AddIconTool(Grid, ETtdHudIcon::Tunnel, TEXT("Tram Tunnel"), ETtdToolMode::TunnelRoad);
         AddIconTool(Grid, ETtdHudIcon::Bridge, TEXT("Tram Bridge (drag between banks)"), ETtdToolMode::BridgeRoad);
         AddIconTool(Grid, ETtdHudIcon::Convert, TEXT("Convert Tram Type (drag)"), ETtdToolMode::ConvertRoad);
+        AddIconTool(Grid, ETtdHudIcon::Waypoint, TEXT("Tram Waypoint (click tram tile; R removes)"), ETtdToolMode::BuildRoadWaypoint);
         AddIconTool(Grid, ETtdHudIcon::BuyVehicle, TEXT("Buy Tram (choose tram, click depot)"), ETtdToolMode::BuyRoadVehicle);
         Tools->AddSlot().AutoHeight().Padding(0.0f, 2.0f) [ Grid ];
     }
@@ -7133,6 +7182,7 @@ TSharedRef<SWidget> STtdHudWidget::BuildNativeConstructionPalette()
         AddIconTool(Grid, ETtdHudIcon::Dock, TEXT("Dock (click sloped coastal tile adjacent to water)"), ETtdToolMode::Dock);
         AddIconTool(Grid, ETtdHudIcon::Canal, TEXT("Canal (drag; Ctrl diagonal)"), ETtdToolMode::BuildCanal);
         AddIconTool(Grid, ETtdHudIcon::Lock, TEXT("Canal Lock (click sloped tile)"), ETtdToolMode::BuildLock);
+        AddIconTool(Grid, ETtdHudIcon::Waypoint, TEXT("Ship Buoy (click water tile; R removes)"), ETtdToolMode::BuildBuoy);
         AddIconTool(Grid, ETtdHudIcon::BuyVehicle, TEXT("Buy Ship (choose ship, click ship depot)"), ETtdToolMode::BuyShip);
         AddIconTool(Grid, ETtdHudIcon::Canal, TEXT("Sea (Scenario Editor; drag)"), ETtdToolMode::BuildSea, true);
         AddIconTool(Grid, ETtdHudIcon::Canal, TEXT("River (Scenario Editor; drag)"), ETtdToolMode::BuildRiver, true);
