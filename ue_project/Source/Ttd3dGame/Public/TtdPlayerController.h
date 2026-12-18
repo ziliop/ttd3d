@@ -74,9 +74,9 @@ enum class ETtdToolMode : uint8
     ConvertRoad = 42,
     BuildIndustry = 43,
     BuildEditorObject = 44,
-    BuildBuoy = 45,
-    BuildRoadWaypoint = 46,
     PlaceMapSign = 45,
+    BuildBuoy = 46,
+    BuildRoadWaypoint = 47,
 };
 
 UCLASS()

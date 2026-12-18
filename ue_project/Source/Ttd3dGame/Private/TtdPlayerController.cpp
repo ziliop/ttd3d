@@ -3572,7 +3572,7 @@ void ATtdPlayerController::HandleLeftPressed()
         if (ToolMode == ETtdToolMode::Dock) { WorldActor->InvalidateNativeDockPreview(); WorldActor->RequestNativeDock(HoveredTile, bPressShift); return; }
         if (ToolMode == ETtdToolMode::BuildBuoy)
         {
-            if (bRemoveMode) WorldActor->DemolishTile(HoveredTile);
+            if (bRemoveMode) WorldActor->DemolishAtTile(HoveredTile);
             else WorldActor->RequestNativeBuildBuoy(HoveredTile, bPressShift);
             return;
         }
