@@ -3423,9 +3423,15 @@ void ATtdPlayerController::HandleLeftPressed()
                     return;
                 }
             }
-            const auto* StationTile = (HoveredNativeTile && HoveredNativeTile->station_type != 0xFF && HoveredNativeTile->station_type != 7)
+            const bool bIsWaypointTile = HoveredNativeTile &&
+                (HoveredNativeTile->station_type == 6 || HoveredNativeTile->station_type == 7 || HoveredNativeTile->station_type == 8);
+            const auto* StationTile = (HoveredNativeTile && HoveredNativeTile->station_type != 0xFF && !bIsWaypointTile)
                 ? HoveredNativeTile : nullptr;
-            if (StationTile)
+            if (bIsWaypointTile)
+            {
+                OpenNativeWaypointDetail(HoveredNativeTile->entity_id, false);
+            }
+            else if (StationTile)
             {
                 CloseNativeTownDetail();
                 OpenStationId = static_cast<int32>(StationTile->entity_id);
@@ -3703,16 +3709,23 @@ void ATtdPlayerController::HandleLeftPressed()
                 });
                 if (NativeTile)
                 {
-                    CloseNativeTownDetail();
-                    OpenNativeTownId = -1;
-                    OpenNativeIndustryId = -1;
-                    OpenNativeWaypointId = -1;
-                    OpenStationId = static_cast<int32>(NativeTile->entity_id);
-                    SelectedNativeEntityKind = 1;
-                    SelectedNativeEntityId = NativeTile->entity_id;
-                    if (!WorldActor->IsNativeEntityDirectoryComplete())
+                    if (NativeTile->station_type == 6 || NativeTile->station_type == 7 || NativeTile->station_type == 8)
                     {
-                        WorldActor->RequestNativeEntityDirectory();
+                        OpenNativeWaypointDetail(NativeTile->entity_id, false);
+                    }
+                    else
+                    {
+                        CloseNativeTownDetail();
+                        OpenNativeTownId = -1;
+                        OpenNativeIndustryId = -1;
+                        OpenNativeWaypointId = -1;
+                        OpenStationId = static_cast<int32>(NativeTile->entity_id);
+                        SelectedNativeEntityKind = 1;
+                        SelectedNativeEntityId = NativeTile->entity_id;
+                        if (!WorldActor->IsNativeEntityDirectoryComplete())
+                        {
+                            WorldActor->RequestNativeEntityDirectory();
+                        }
                     }
                 }
                 else if (!WorldActor->IsNativeEntityDirectoryComplete())

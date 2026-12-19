@@ -2698,16 +2698,46 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                 {
                     return A.Y == B.Y ? A.X < B.X : A.Y < B.Y;
                 });
-                TSet<uint64> SeenStationCargo;
-                TSet<uint32> SeenVehicleDetails;
-                TSet<uint64> SeenVehicleOrders;
                 for (const FIntPoint& Key : ChunkKeys)
                 {
                     if (const FTtdOpenTTDRegionSnapshot* Chunk = NativeChunkCache.Find(Key))
                     {
                         NativeOpenTTDSnapshot.Tiles.Append(Chunk->Tiles);
                         NativeOpenTTDSnapshot.Vehicles.Append(Chunk->Vehicles);
-                        NativeOpenTTDSnapshot.Entities.Append(Chunk->Entities);
+                        NativeOpenTTDSnapshot.bVehiclesTruncated |= Chunk->bVehiclesTruncated;
+                        NativeOpenTTDSnapshot.bStationCargoTruncated |= Chunk->bStationCargoTruncated;
+                        NativeOpenTTDSnapshot.bVehicleDetailsTruncated |= Chunk->bVehicleDetailsTruncated;
+                        NativeOpenTTDSnapshot.bVehicleOrdersTruncated |= Chunk->bVehicleOrdersTruncated;
+                    }
+                }
+                // Process the freshly updated ChunkKey (and FocusChunk) FIRST when merging Entities and StationCargo,
+                // so multi-tile Rail Stations, Airports, Docks, and spread Bus/Truck stations straddling chunk boundaries
+                // always expose the freshest live cargo waiting & rating instead of stale neighbor-chunk copies.
+                TArray<FIntPoint> FreshFirstChunkKeys = ChunkKeys;
+                FreshFirstChunkKeys.Sort([&ChunkKey, &FocusChunk](const FIntPoint& A, const FIntPoint& B)
+                {
+                    const int32 RankA = (A == ChunkKey) ? 0 : ((A == FocusChunk) ? 1 : 2);
+                    const int32 RankB = (B == ChunkKey) ? 0 : ((B == FocusChunk) ? 1 : 2);
+                    if (RankA != RankB) return RankA < RankB;
+                    return A.Y == B.Y ? A.X < B.X : A.Y < B.Y;
+                });
+                TSet<uint64> SeenEntities;
+                TSet<uint64> SeenStationCargo;
+                TSet<uint32> SeenVehicleDetails;
+                TSet<uint64> SeenVehicleOrders;
+                for (const FIntPoint& Key : FreshFirstChunkKeys)
+                {
+                    if (const FTtdOpenTTDRegionSnapshot* Chunk = NativeChunkCache.Find(Key))
+                    {
+                        for (const Ttd3dBridge::NativeEntityRecord& Ent : Chunk->Entities)
+                        {
+                            const uint64 EntKey = (static_cast<uint64>(Ent.kind) << 32) | Ent.id;
+                            if (!SeenEntities.Contains(EntKey))
+                            {
+                                SeenEntities.Add(EntKey);
+                                NativeOpenTTDSnapshot.Entities.Add(Ent);
+                            }
+                        }
                         for (const Ttd3dBridge::StationCargoRecord& Cargo : Chunk->StationCargo)
                         {
                             const uint64 CargoKey = (static_cast<uint64>(Cargo.station_id) << 8) | Cargo.cargo_type;
@@ -2734,10 +2764,6 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
                                 NativeOpenTTDSnapshot.VehicleOrders.Add(Order);
                             }
                         }
-                        NativeOpenTTDSnapshot.bVehiclesTruncated |= Chunk->bVehiclesTruncated;
-                        NativeOpenTTDSnapshot.bStationCargoTruncated |= Chunk->bStationCargoTruncated;
-                        NativeOpenTTDSnapshot.bVehicleDetailsTruncated |= Chunk->bVehicleDetailsTruncated;
-                        NativeOpenTTDSnapshot.bVehicleOrdersTruncated |= Chunk->bVehicleOrdersTruncated;
                     }
                 }
                 if (bHasNativeFleetSnapshot)

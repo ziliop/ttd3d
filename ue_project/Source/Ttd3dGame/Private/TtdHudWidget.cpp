@@ -10337,8 +10337,14 @@ TSharedRef<SWidget> STtdHudWidget::BuildStationWindow(bool bNative)
                     if (!bNative) return EVisibility::Collapsed;
                     const auto* PC = OwnerController.Get();
                     const auto* WA = PC ? PC->GetWorldActor() : nullptr;
-                    return PC && WA && PC->OpenStationId >= 0 && WA->GetNativeOpenTTDSnapshot().bCompanyValid
-                        ? EVisibility::Visible : EVisibility::Collapsed;
+                    if (!PC || !WA || PC->OpenStationId < 0) return EVisibility::Collapsed;
+                    const auto& Snap = WA->GetNativeOpenTTDSnapshot();
+                    if (!Snap.bCompanyValid) return EVisibility::Collapsed;
+                    const uint32 StId = static_cast<uint32>(PC->OpenStationId);
+                    const auto MatchSt = [StId](const auto& E) { return E.kind == 1 && E.id == StId; };
+                    const auto* St = Snap.Entities.FindByPredicate(MatchSt);
+                    if (!St) St = WA->GetNativeEntityDirectory().FindByPredicate(MatchSt);
+                    return (!St || St->owner == Snap.LocalCompany) ? EVisibility::Visible : EVisibility::Collapsed;
                 })
                 + SHorizontalBox::Slot().FillWidth(1.0f).Padding(1.0f)
                 [ SAssignNew(NativeStationNameBox, SEditableTextBox).HintText(FText::FromString(TEXT("Station name (empty resets)"))) ]
@@ -13424,9 +13430,15 @@ FText STtdHudWidget::GetStationWindowText() const
             ? FString::Printf(TEXT("%u%%"), (Station->metric_c * 101u) >> 8)
             : TEXT("No service yet");
 
+        const FString OwnerSuffix = (Station->owner == 0x10)
+            ? TEXT("  [Neutral]")
+            : (Snapshot.bCompanyValid && Station->owner != Snapshot.LocalCompany
+                ? FString::Printf(TEXT("  [Company %u]"), static_cast<uint32>(Station->owner) + 1u)
+                : FString());
+
         FString Details = FString::Printf(
-            TEXT("%s\nTown: %s  |  Facilities: %s\nTotal Waiting: %u  |  Avg Rating: %s\nAccepts: %s\n\nCARGO          | WAITING | RATING / STATUS\n---------------+---------+--------------------------"),
-            UTF8_TO_TCHAR(Station->name), *ParentName, *FacilitiesLabel,
+            TEXT("%s%s\nTown: %s  |  Facilities: %s\nTotal Waiting: %u  |  Avg Rating: %s\nAccepts: %s\n\nCARGO          | WAITING | RATING / STATUS\n---------------+---------+--------------------------"),
+            UTF8_TO_TCHAR(Station->name), *OwnerSuffix, *ParentName, *FacilitiesLabel,
             Station->metric_b, *AvgRatingLabel, *AcceptedLabel);
 
         uint32 CargoRows = 0;

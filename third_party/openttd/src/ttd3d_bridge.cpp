@@ -5600,7 +5600,7 @@ void PublishRegionStation(const Station &station) noexcept
 	if (publish_cargo_details) {
 		Station *mutable_st = const_cast<Station *>(&station);
 		for (const Industry *ind : Industry::Iterate()) {
-			if (!ind->stations_near.contains(mutable_st)) continue;
+			if (ind != station.industry && !ind->stations_near.contains(mutable_st)) continue;
 			for (const auto &prod : ind->produced) {
 				if (IsValidCargoType(prod.cargo) && prod.cargo < 64) {
 					supplied_mask |= (uint64_t{1} << prod.cargo);
