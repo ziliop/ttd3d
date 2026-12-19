@@ -74,6 +74,7 @@ void ATtdGameHud::DrawNativeMapSigns(const ATtdGameWorldActor& WorldActor)
 
     for (const auto& Sign : WorldActor.GetNativeMapSigns())
     {
+        if ((Sign.flags & Ttd3dBridge::MAP_SIGN_AI_OWNER) != 0) continue;
         const bool bDeity = (Sign.flags & Ttd3dBridge::MAP_SIGN_DEITY) != 0;
         if (!TtdNativeStationWaypointLabels::ShouldShowMapSign(Sign.owner, Snapshot.LocalCompany, bShowCompetitors, bDeity)) continue;
         const FVector Position(Sign.x * Horizontal, Sign.y * Horizontal, Sign.z * Vertical + 540.0f);

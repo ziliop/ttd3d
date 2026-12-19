@@ -6054,11 +6054,78 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
             : (Tile.tile_type == 6 ? GroundColor : SouthColor);
         const FLinearColor EastSurfaceColor = bTintWaterCorners ? NativeWaterCornerColor(Tile.x, Tile.y + 1)
             : (Tile.tile_type == 6 ? GroundColor : EastColor);
+        const auto ApplySlopeReliefTint = [](const FLinearColor& C, const FVector& TriA, const FVector& TriB, const FVector& TriC)
+        {
+            FVector N = FVector::CrossProduct(TriB - TriA, TriC - TriA).GetSafeNormal();
+            if (N.Z < 0.0f) N *= -1.0f;
+            const float TiltXY = FMath::Sqrt(N.X * N.X + N.Y * N.Y);
+            if (TiltXY < 0.01f) return C;
+            const float ReliefStrength = FMath::Clamp(TiltXY * 5.6f, 0.0f, 1.0f);
+            const FVector2D HorizDir(N.X / TiltXY, N.Y / TiltXY);
+            const float SunAlignment = HorizDir.X * (-0.848f) + HorizDir.Y * (-0.530f);
+            const float Brightness = SunAlignment >= 0.0f
+                ? (1.0f + ReliefStrength * (0.26f * SunAlignment - 0.05f * (1.0f - SunAlignment)))
+                : (1.0f + ReliefStrength * (0.32f * SunAlignment - 0.07f * (1.0f + SunAlignment)));
+            const float WarmCool = ReliefStrength * SunAlignment * 0.045f;
+            return FLinearColor(
+                FMath::Clamp(C.R * Brightness + WarmCool, 0.0f, 1.0f),
+                FMath::Clamp(C.G * Brightness + WarmCool * 0.45f, 0.0f, 1.0f),
+                FMath::Clamp(C.B * Brightness - WarmCool * 0.55f, 0.0f, 1.0f),
+                C.A);
+        };
+        const bool bApplyTerrainSlopeRelief = Tile.tile_type != 6;
         ttd3d::presentation::MeshData& SurfaceMesh = Tile.tile_type == 6 ? NativeWaterMesh : NativeTerrainMesh;
         AppendNativeTriangle(SurfaceMesh, North, West, South,
-            NorthSurfaceColor, WestSurfaceColor, SouthSurfaceColor, TerrainUVScale);
+            bApplyTerrainSlopeRelief ? ApplySlopeReliefTint(NorthSurfaceColor, North, West, South) : NorthSurfaceColor,
+            bApplyTerrainSlopeRelief ? ApplySlopeReliefTint(WestSurfaceColor, North, West, South) : WestSurfaceColor,
+            bApplyTerrainSlopeRelief ? ApplySlopeReliefTint(SouthSurfaceColor, North, West, South) : SouthSurfaceColor,
+            TerrainUVScale);
         AppendNativeTriangle(SurfaceMesh, North, South, East,
-            NorthSurfaceColor, SouthSurfaceColor, EastSurfaceColor, TerrainUVScale);
+            bApplyTerrainSlopeRelief ? ApplySlopeReliefTint(NorthSurfaceColor, North, South, East) : NorthSurfaceColor,
+            bApplyTerrainSlopeRelief ? ApplySlopeReliefTint(SouthSurfaceColor, North, South, East) : SouthSurfaceColor,
+            bApplyTerrainSlopeRelief ? ApplySlopeReliefTint(EastSurfaceColor, North, South, East) : EastSurfaceColor,
+            TerrainUVScale);
+        const bool bIsSlopedTerrainTile = Tile.tile_type != 6 &&
+            (!FMath::IsNearlyEqual(ZN, ZE, 0.5f) || !FMath::IsNearlyEqual(ZN, ZS, 0.5f) || !FMath::IsNearlyEqual(ZN, ZW, 0.5f));
+        if (bIsSlopedTerrainTile && !bTownCatchmentVisible && !bWaypointCatchmentVisible)
+        {
+            constexpr float ContourOuter = 0.002f;
+            constexpr float ContourInner = 0.013f;
+            constexpr float ContourLiftCm = 3.2f;
+            const bool bSnowSurface = (Tile.feature_flags & Ttd3dBridge::SurfaceSnow) != 0;
+            const FLinearColor ContourColor = bSnowSurface
+                ? FLinearColor(GroundColor.R * 0.62f, GroundColor.G * 0.68f, GroundColor.B * 0.78f, 1.0f)
+                : FLinearColor(GroundColor.R * 0.62f, GroundColor.G * 0.64f, GroundColor.B * 0.58f, 1.0f);
+            const auto AtSlopeHeight = [&](float U, float V)
+            {
+                const float SideH = U >= V ? (ZW - ZN) * (U - V) : (ZE - ZN) * (V - U);
+                const float SampleZ = ZN + SideH + (ZS - ZN) * FMath::Min(U, V);
+                return FVector(X + TileSize * U, Y + TileSize * V, SampleZ + ContourLiftCm);
+            };
+            const auto EmitContourQuad = [&](float U0, float V0, float U1, float V1, float U2, float V2, float U3, float V3)
+            {
+                const FVector P0 = AtSlopeHeight(U0, V0);
+                const FVector P1 = AtSlopeHeight(U1, V1);
+                const FVector P2 = AtSlopeHeight(U2, V2);
+                const FVector P3 = AtSlopeHeight(U3, V3);
+                AppendNativeTriangle(NativeTerrainMesh, P0, P1, P2, ContourColor, ContourColor, ContourColor, TerrainUVScale);
+                AppendNativeTriangle(NativeTerrainMesh, P0, P2, P3, ContourColor, ContourColor, ContourColor, TerrainUVScale);
+            };
+            EmitContourQuad(ContourOuter, ContourOuter, 1.0f - ContourOuter, ContourOuter,
+                1.0f - ContourInner, ContourInner, ContourInner, ContourInner);
+            EmitContourQuad(1.0f - ContourOuter, ContourOuter, 1.0f - ContourOuter, 1.0f - ContourOuter,
+                1.0f - ContourInner, 1.0f - ContourInner, 1.0f - ContourInner, ContourInner);
+            EmitContourQuad(1.0f - ContourOuter, 1.0f - ContourOuter, ContourOuter, 1.0f - ContourOuter,
+                ContourInner, 1.0f - ContourInner, 1.0f - ContourInner, 1.0f - ContourInner);
+            EmitContourQuad(ContourOuter, 1.0f - ContourOuter, ContourOuter, ContourOuter,
+                ContourInner, ContourInner, ContourInner, 1.0f - ContourInner);
+            if (FMath::Abs((ZN + ZS) - (ZE + ZW)) > 1.0f)
+            {
+                constexpr float CreaseHalf = 0.006f;
+                EmitContourQuad(0.02f, 0.02f - CreaseHalf, 0.98f, 0.98f - CreaseHalf,
+                    0.98f, 0.98f + CreaseHalf, 0.02f, 0.02f + CreaseHalf);
+            }
+        }
         if (bTownCatchmentVisible || bWaypointCatchmentVisible)
         {
             // The edge shows service status over the authority zone tint and
@@ -6518,6 +6585,9 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
                 ZN, ZE, ZS, ZW, CenterZOffset, 300.0f, WorldUVScale, BallastColor);
 
         }
+        const bool bIsBayRoadStop = Tile.tile_type == 5 &&
+            (Tile.station_type == 2 || Tile.station_type == 3) &&
+            (Tile.reserved & Ttd3dBridge::ROAD_STOP_DRIVE_THROUGH) == 0;
         const bool bHasRoad = Tile.road_bits != 0 || ((Tile.feature_flags & ttd3d::presentation::kNativeRoadFeatureTram) != 0 &&
             (Tile.signal_reserved & 0x0Fu) != 0);
         const bool bHasGroundCatenary = bRebuildCatenary && Tile.tile_type != 9 &&
@@ -6544,7 +6614,7 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
             RoadInput.feature_flags = Tile.feature_flags;
             RoadInput.is_town_owned = (Tile.parent_id & Ttd3dBridge::ROAD_PARENT_TOWN_OWNED_FLAG) != 0;
 
-            if (bHasRoad)
+            if (bHasRoad && !bIsBayRoadStop)
                 ttd3d::presentation::AppendNativeRoadTileSurface(RoadInput, NativeRoadMesh, &NativeTrackMesh);
             if (bHasGroundCatenary)
             {
@@ -6573,8 +6643,8 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
 
     }
 
-    // Keep land and water shading smooth independently so shorelines stay crisp.
-    auto SmoothMapCornerNormals = [](ttd3d::presentation::MeshData& Mesh)
+    // Keep water smooth while preserving crisp directional facet lighting on sloped terrain tiles.
+    auto SmoothMapCornerNormals = [](ttd3d::presentation::MeshData& Mesh, float SlopeSmoothWeight)
     {
         TMap<FIntPoint, FVector> CornerNormals;
         for (size_t Index = 0; Index + 2 < Mesh.indices.size(); Index += 3)
@@ -6601,13 +6671,17 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
             const FIntPoint Key(FMath::RoundToInt(P.x), FMath::RoundToInt(P.y));
             if (const FVector* SmoothNormal = CornerNormals.Find(Key))
             {
-                const FVector N = SmoothNormal->GetSafeNormal();
+                const auto& Orig = Mesh.normals[Index];
+                const FVector OrigNormal(Orig.x, Orig.y, Orig.z);
+                const FVector SmoothDir = SmoothNormal->GetSafeNormal();
+                const float Blend = OrigNormal.Z < 0.9985f ? SlopeSmoothWeight : 0.75f;
+                const FVector N = FMath::Lerp(OrigNormal, SmoothDir, Blend).GetSafeNormal();
                 Mesh.normals[Index] = {static_cast<float>(N.X), static_cast<float>(N.Y), static_cast<float>(N.Z)};
             }
         }
     };
-    SmoothMapCornerNormals(NativeTerrainMesh);
-    SmoothMapCornerNormals(NativeWaterMesh);
+    SmoothMapCornerNormals(NativeTerrainMesh, 0.25f);
+    SmoothMapCornerNormals(NativeWaterMesh, 1.0f);
 
     TArray<UInstancedStaticMeshComponent*> NativeInstances = {
         LocomotiveInstances, LocomotiveDieselInstances, LocomotiveElectricInstances,
@@ -7013,8 +7087,67 @@ void ATtdGameWorldActor::RebuildNativeOpenTTDWorld()
             }
             if (StopComponent)
             {
+                const FRotator StopRot(0.0f, Placement.yaw_degrees, 0.0f);
+                FVector StopLocation = Transform.GetLocation();
+                if (!Placement.is_drive_through)
+                {
+                    // Build an off-street pull-in asphalt bay entering seamlessly from the +X road edge
+                    // (kNativeRoadHalfWidthCm = 250 cm, curb = 42 cm) with a raised terminal platform
+                    // along -Y so the bus shelter / truck loading dock stands beside the bay rather than
+                    // in the middle of the road lane.
+                    const bool bSnowStop = (Tile.feature_flags & Ttd3dBridge::SurfaceSnow) != 0;
+                    const bool bDesertStop = (Tile.feature_flags & Ttd3dBridge::SurfaceDesert) != 0;
+                    const FLinearColor AsphaltCol = bSnowStop
+                        ? FLinearColor(0.220f, 0.233f, 0.250f, 1.0f)
+                        : (bDesertStop ? FLinearColor(0.198f, 0.189f, 0.173f, 1.0f) : FLinearColor(0.158f, 0.165f, 0.170f, 1.0f));
+                    const FLinearColor CurbCol = bSnowStop
+                        ? FLinearColor(0.54f, 0.56f, 0.58f, 1.0f)
+                        : (bDesertStop ? FLinearColor(0.52f, 0.48f, 0.42f, 1.0f) : FLinearColor(0.48f, 0.49f, 0.47f, 1.0f));
+                    const FLinearColor PlazaCol = bSnowStop
+                        ? FLinearColor(0.62f, 0.64f, 0.66f, 1.0f)
+                        : (bDesertStop ? FLinearColor(0.60f, 0.56f, 0.49f, 1.0f) : FLinearColor(0.56f, 0.57f, 0.55f, 1.0f));
+                    const FLinearColor LineCol(0.64f, 0.65f, 0.62f, 1.0f);
+                    const FLinearColor HazardCol(0.88f, 0.70f, 0.16f, 1.0f);
+                    const float BayUVScale = 1.0f / TileSize;
+                    const FVector Origin = Transform.GetLocation();
+                    const auto EmitBayLocalQuad = [&](float MinLX, float MaxLX, float MinLY, float MaxLY, float LZ, const FLinearColor& Col)
+                    {
+                        const FVector P0 = Origin + StopRot.RotateVector(FVector(MinLX, MinLY, LZ));
+                        const FVector P1 = Origin + StopRot.RotateVector(FVector(MaxLX, MinLY, LZ));
+                        const FVector P2 = Origin + StopRot.RotateVector(FVector(MaxLX, MaxLY, LZ));
+                        const FVector P3 = Origin + StopRot.RotateVector(FVector(MinLX, MaxLY, LZ));
+                        AppendNativeTriangle(NativeRoadMesh, P0, P1, P2, Col, Col, Col, BayUVScale);
+                        AppendNativeTriangle(NativeRoadMesh, P0, P2, P3, Col, Col, Col, BayUVScale);
+                    };
+
+                    const float RoadZ = CenterZOffset;
+                    const float CurbZ = CenterZOffset + 8.0f;
+                    const float MarkZ = CenterZOffset + 2.0f;
+                    // Asphalt turnaround bay continuous with adjacent road carriageway [-250, +250] at LX = +800
+                    EmitBayLocalQuad(-380.0f, 800.0f, -250.0f, 250.0f, RoadZ, AsphaltCol);
+                    // Continuous perimeter stone curbs matching adjacent road curbs [-292..-250] and [+250..+292]
+                    EmitBayLocalQuad(500.0f, 800.0f, -292.0f, -250.0f, CurbZ, CurbCol);
+                    EmitBayLocalQuad(-422.0f, 800.0f, 250.0f, 292.0f, CurbZ, CurbCol);
+                    EmitBayLocalQuad(-422.0f, -380.0f, -292.0f, 292.0f, CurbZ, CurbCol);
+                    // Raised concrete terminal platform beside the bay (-Y side) where shelter / freight dock stands
+                    EmitBayLocalQuad(-460.0f, 500.0f, -630.0f, -250.0f, CurbZ - 1.0f, CurbCol);
+                    EmitBayLocalQuad(-436.0f, 476.0f, -606.0f, -274.0f, CurbZ, PlazaCol);
+                    // Bay lane markings, stop bar, and end wheel-stops
+                    EmitBayLocalQuad(-340.0f, 770.0f, -234.0f, -222.0f, MarkZ, LineCol);
+                    EmitBayLocalQuad(-340.0f, 770.0f, 222.0f, 234.0f, MarkZ, LineCol);
+                    EmitBayLocalQuad(-340.0f, -322.0f, -222.0f, 222.0f, MarkZ, LineCol);
+                    EmitBayLocalQuad(520.0f, 640.0f, -7.0f, 7.0f, MarkZ, LineCol);
+                    EmitBayLocalQuad(690.0f, 785.0f, -7.0f, 7.0f, MarkZ, LineCol);
+                    EmitBayLocalQuad(-372.0f, -356.0f, -150.0f, -40.0f, CurbZ + 3.0f, HazardCol);
+                    EmitBayLocalQuad(-372.0f, -356.0f, 40.0f, 150.0f, CurbZ + 3.0f, HazardCol);
+
+                    const FVector LocalStopOffset = (Placement.archetype == ttd3d::presentation::NativeRoadStopArchetype::BusBay)
+                        ? FVector(-20.0f, -364.0f, CenterZOffset - 14.0f)
+                        : FVector(-20.0f, -242.0f, CenterZOffset - 25.0f);
+                    StopLocation += StopRot.RotateVector(LocalStopOffset);
+                }
                 StopComponent->AddInstance(
-                    FTransform(FRotator(0.0f, Placement.yaw_degrees, 0.0f), Transform.GetLocation(), FVector::OneVector), false);
+                    FTransform(StopRot, StopLocation, FVector::OneVector), false);
             }
         }
         if (Tile.tile_type == 2 && Tile.rail_track_bits != 0 && LevelCrossingInstances)

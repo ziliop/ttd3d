@@ -1747,7 +1747,7 @@ new file mode 100644
 index 000000000..111111111
 --- /dev/null
 +++ b/src/ttd3d_bridge.cpp
-@@ -0,0 +1,8933 @@
+@@ -0,0 +1,8934 @@
 +/*
 + * This file is part of OpenTTD.
 + * OpenTTD is free software; you can redistribute it and/or modify it
@@ -5234,6 +5234,7 @@ index 000000000..111111111
 +					Company::IsValidID(sign->owner) ? _company_colours[sign->owner] : Colours::Grey;
 +			record.colour = to_underlying(colour);
 +			if (deity) record.flags |= Ttd3dBridge::MAP_SIGN_DEITY;
++			if (!deity && Company::IsValidAiID(sign->owner)) record.flags |= Ttd3dBridge::MAP_SIGN_AI_OWNER;
 +			if (can_edit && CompanyCanEditSign(sign)) record.flags |= Ttd3dBridge::MAP_SIGN_EDITABLE;
 +			if (sign->name.empty()) record.flags |= Ttd3dBridge::MAP_SIGN_DEFAULT_NAME;
 +			CopyUtf8Text(record.name, sign->name.empty() ? default_name : sign->name);
@@ -10774,7 +10775,7 @@ new file mode 100644
 index 000000000..111111111
 --- /dev/null
 +++ b/src/ttd3d_bridge_protocol.h
-@@ -0,0 +1,1658 @@
+@@ -0,0 +1,1659 @@
 +/*
 + * TTD3D/OpenTTD local snapshot protocol.
 + * This header is included by both the OpenTTD process and the Unreal client.
@@ -11994,6 +11995,7 @@ index 000000000..111111111
 +inline constexpr uint8_t MAP_SIGN_EDITABLE = 1u << 0;
 +inline constexpr uint8_t MAP_SIGN_DEFAULT_NAME = 1u << 1;
 +inline constexpr uint8_t MAP_SIGN_DEITY = 1u << 2;
++inline constexpr uint8_t MAP_SIGN_AI_OWNER = 1u << 3;
 +
 +struct MapSignRecord {
 +	uint32_t id;

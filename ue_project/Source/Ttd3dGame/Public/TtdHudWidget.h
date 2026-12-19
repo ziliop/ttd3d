@@ -337,11 +337,14 @@ private:
     mutable uint16 NativeFleetFilterCacheGroupId = UINT16_MAX;
     mutable bool bNativeFleetFilterCacheActive = false;
     mutable bool bNativeFleetFilterCacheIncludeSubgroups = false;
+    mutable bool bNativeFleetFilterCacheShowCoupledWagons = false;
     mutable int32 NativeFleetFilterCacheSortModes[4] = {MAX_int32, MAX_int32, MAX_int32, MAX_int32};
     mutable TArray<Ttd3dBridge::VehicleRecord> NativeFilteredTrainRows;
     mutable TArray<Ttd3dBridge::VehicleRecord> NativeFilteredRoadRows;
     mutable TArray<Ttd3dBridge::VehicleRecord> NativeFilteredShipRows;
     mutable TArray<Ttd3dBridge::VehicleRecord> NativeFilteredAircraftRows;
+    bool bShowNativeCoupledWagonsInFleet = false;
+    bool bShowNativeAdvancedOrderControls = false;
     TSharedPtr<class SEditableTextBox> NativeTrainNameBox;
     TSharedPtr<class SEditableTextBox> NativeGroupNameBox;
     TSharedPtr<class SEditableTextBox> NativeCompanyNameBox;

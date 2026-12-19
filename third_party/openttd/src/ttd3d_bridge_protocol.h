@@ -1217,6 +1217,7 @@ inline constexpr uint32_t DOCK_QUOTE_DIRECTION_SHIFT = 24u;
 inline constexpr uint8_t MAP_SIGN_EDITABLE = 1u << 0;
 inline constexpr uint8_t MAP_SIGN_DEFAULT_NAME = 1u << 1;
 inline constexpr uint8_t MAP_SIGN_DEITY = 1u << 2;
+inline constexpr uint8_t MAP_SIGN_AI_OWNER = 1u << 3;
 
 struct MapSignRecord {
 	uint32_t id;

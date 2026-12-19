@@ -3484,6 +3484,7 @@ void PublishMapSigns(int32_t sequence) noexcept
 					Company::IsValidID(sign->owner) ? _company_colours[sign->owner] : Colours::Grey;
 			record.colour = to_underlying(colour);
 			if (deity) record.flags |= Ttd3dBridge::MAP_SIGN_DEITY;
+			if (!deity && Company::IsValidAiID(sign->owner)) record.flags |= Ttd3dBridge::MAP_SIGN_AI_OWNER;
 			if (can_edit && CompanyCanEditSign(sign)) record.flags |= Ttd3dBridge::MAP_SIGN_EDITABLE;
 			if (sign->name.empty()) record.flags |= Ttd3dBridge::MAP_SIGN_DEFAULT_NAME;
 			CopyUtf8Text(record.name, sign->name.empty() ? default_name : sign->name);
