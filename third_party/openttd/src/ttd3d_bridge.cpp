@@ -5596,6 +5596,26 @@ bool IsWaypointLabelStationType(StationType type) noexcept
 void PublishRegionStation(const Station &station) noexcept
 {
 	const bool publish_cargo_details = !HasNativeEntity(Ttd3dBridge::EntityKind::Station, station.index.base());
+	uint64_t supplied_mask = 0;
+	if (publish_cargo_details) {
+		Station *mutable_st = const_cast<Station *>(&station);
+		for (const Industry *ind : Industry::Iterate()) {
+			if (!ind->stations_near.contains(mutable_st)) continue;
+			for (const auto &prod : ind->produced) {
+				if (IsValidCargoType(prod.cargo) && prod.cargo < 64) {
+					supplied_mask |= (uint64_t{1} << prod.cargo);
+				}
+			}
+		}
+		for (const Town *t : Town::Iterate()) {
+			if (!t->stations_near.contains(mutable_st)) continue;
+			for (const auto &sup : t->supplied) {
+				if (IsValidCargoType(sup.cargo) && sup.cargo < 64) {
+					supplied_mask |= (uint64_t{1} << sup.cargo);
+				}
+			}
+		}
+	}
 	uint64_t accepted_mask = 0;
 	uint64_t rated_mask = 0;
 	uint64_t waiting_total = 0;
@@ -5607,17 +5627,20 @@ void PublishRegionStation(const Station &station) noexcept
 		const bool accepted = station.always_accepted.Test(static_cast<CargoType>(cargo)) || goods.status.Test(GoodsEntry::State::Acceptance);
 		const uint32_t waiting = goods.TotalCount();
 		const bool has_rating = goods.HasRating();
+		const bool supplied = (supplied_mask & bit) != 0;
 		if (accepted) accepted_mask |= bit;
 		waiting_total += waiting;
 		if (has_rating) { rated_mask |= bit; rating_total += goods.rating; ++rating_count; }
-		if (publish_cargo_details && (accepted || waiting != 0 || has_rating)) {
+		if (publish_cargo_details && (accepted || waiting != 0 || has_rating || supplied)) {
 			if (shared_state->station_cargo_count < Ttd3dBridge::MAX_STATION_CARGO_RECORDS) {
 				auto &cargo_out = shared_state->station_cargo[shared_state->station_cargo_count++];
 				cargo_out.station_id = station.index.base();
 				cargo_out.waiting = waiting;
 				cargo_out.cargo_type = cargo;
 				cargo_out.rating = goods.rating;
-				cargo_out.flags = (accepted ? 0x01 : 0) | (has_rating ? 0x02 : 0);
+				cargo_out.flags = (accepted ? Ttd3dBridge::STATION_CARGO_FLAG_ACCEPTED : 0) |
+					(has_rating ? Ttd3dBridge::STATION_CARGO_FLAG_RATED : 0) |
+					(supplied ? Ttd3dBridge::STATION_CARGO_FLAG_SUPPLIED : 0);
 				cargo_out.reserved = 0;
 			} else {
 				shared_state->station_cargo_truncated = 1;

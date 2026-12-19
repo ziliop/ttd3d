@@ -1437,8 +1437,13 @@ void ATtdPlayerController::OpenNativeTownDetail(uint32 TownId, bool bJumpCamera)
         WorldActor->RequestNativeTownDetail(TownId, true);
         if (bJumpCamera)
         {
-            if (const auto* Entity = WorldActor->GetNativeEntityDirectory().FindByPredicate([TownId](const auto& Row)
-                { return Row.kind == static_cast<uint8>(Ttd3dBridge::EntityKind::Town) && Row.id == TownId; }))
+            const auto MatchTown = [TownId](const auto& Row)
+                { return Row.kind == static_cast<uint8>(Ttd3dBridge::EntityKind::Town) && Row.id == TownId; };
+            if (const auto* LiveEntity = WorldActor->GetNativeOpenTTDSnapshot().Entities.FindByPredicate(MatchTown))
+            {
+                JumpCameraToTile(ttd3d::sim::TileCoord{LiveEntity->tile_x, LiveEntity->tile_y});
+            }
+            else if (const auto* Entity = WorldActor->GetNativeEntityDirectory().FindByPredicate(MatchTown))
             {
                 JumpCameraToTile(ttd3d::sim::TileCoord{Entity->tile_x, Entity->tile_y});
             }
@@ -1477,12 +1482,17 @@ void ATtdPlayerController::OpenNativeIndustryDetail(uint32 IndustryId, bool bJum
         WorldActor->RequestNativeIndustryDetail(IndustryId, true);
         if (bJumpCamera)
         {
+            const auto MatchInd = [IndustryId](const auto& Row)
+                { return Row.kind == static_cast<uint8>(Ttd3dBridge::EntityKind::Industry) && Row.id == IndustryId; };
             if (const auto* Detail = WorldActor->GetNativeIndustryDetail(IndustryId))
             {
                 JumpCameraToTile(ttd3d::sim::TileCoord{Detail->centre_tile_x, Detail->centre_tile_y});
             }
-            else if (const auto* Entity = WorldActor->GetNativeEntityDirectory().FindByPredicate([IndustryId](const auto& Row)
-                { return Row.kind == static_cast<uint8>(Ttd3dBridge::EntityKind::Industry) && Row.id == IndustryId; }))
+            else if (const auto* LiveEntity = WorldActor->GetNativeOpenTTDSnapshot().Entities.FindByPredicate(MatchInd))
+            {
+                JumpCameraToTile(ttd3d::sim::TileCoord{LiveEntity->tile_x, LiveEntity->tile_y});
+            }
+            else if (const auto* Entity = WorldActor->GetNativeEntityDirectory().FindByPredicate(MatchInd))
             {
                 JumpCameraToTile(ttd3d::sim::TileCoord{Entity->tile_x, Entity->tile_y});
             }
@@ -3693,12 +3703,16 @@ void ATtdPlayerController::HandleLeftPressed()
                 });
                 if (NativeTile)
                 {
+                    CloseNativeTownDetail();
+                    OpenNativeTownId = -1;
+                    OpenNativeIndustryId = -1;
+                    OpenNativeWaypointId = -1;
                     OpenStationId = static_cast<int32>(NativeTile->entity_id);
-                    if (const auto* Station = WorldActor->GetNativeEntityDirectory().FindByPredicate([NativeTile](const auto& Entity)
-                        { return Entity.kind == 1 && Entity.id == NativeTile->entity_id; }))
+                    SelectedNativeEntityKind = 1;
+                    SelectedNativeEntityId = NativeTile->entity_id;
+                    if (!WorldActor->IsNativeEntityDirectoryComplete())
                     {
-                        SelectedNativeEntityKind = Station->kind;
-                        SelectedNativeEntityId = Station->id;
+                        WorldActor->RequestNativeEntityDirectory();
                     }
                 }
                 else if (!WorldActor->IsNativeEntityDirectoryComplete())

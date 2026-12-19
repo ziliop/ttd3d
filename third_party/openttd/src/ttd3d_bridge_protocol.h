@@ -735,12 +735,16 @@ struct IndustryDetailRecord {
 	uint8_t history_capture_reserved[2];
 };
 
+inline constexpr uint8_t STATION_CARGO_FLAG_ACCEPTED = 1u << 0;
+inline constexpr uint8_t STATION_CARGO_FLAG_RATED    = 1u << 1;
+inline constexpr uint8_t STATION_CARGO_FLAG_SUPPLIED = 1u << 2; // Nearby industry/town in catchment produces this cargo.
+
 struct StationCargoRecord {
 	uint32_t station_id;
 	uint32_t waiting;
 	uint8_t cargo_type;
 	uint8_t rating;
-	uint8_t flags; // bit 0: accepted, bit 1: has rating
+	uint8_t flags; // STATION_CARGO_FLAG_* (bit 0: accepted, bit 1: has rating, bit 2: supplied by catchment)
 	uint8_t reserved;
 };
 

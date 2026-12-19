@@ -8405,7 +8405,7 @@ RegisterGS(WaypointFixtureInfo());
                     raise RuntimeError("Native station cargo detail table is invalid or unexpectedly truncated")
                 cargo_rows = [row for row in state.station_cargo[:state.station_cargo_count] if row.station_id == built_station_id]
                 cargo_types = [row.cargo_type for row in cargo_rows]
-                if len(cargo_types) != len(set(cargo_types)) or any(row.cargo_type >= 64 or row.flags & ~0x03 for row in cargo_rows):
+                if len(cargo_types) != len(set(cargo_types)) or any(row.cargo_type >= 64 or row.flags & ~0x07 for row in cargo_rows):
                     raise RuntimeError("Native station per-cargo records contain duplicate IDs or invalid flags")
                 for row in cargo_rows:
                     bit = 1 << row.cargo_type

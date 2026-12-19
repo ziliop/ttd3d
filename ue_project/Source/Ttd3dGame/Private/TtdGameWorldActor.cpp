@@ -2977,7 +2977,8 @@ void ATtdGameWorldActor::UpdateNativeOpenTTDViewport(float DeltaTime)
     }
 
     if (const ATtdPlayerController* PC = Cast<ATtdPlayerController>(GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr);
-        PC && PC->bShowNativeEntityDirectory && !IsNativeEntityDirectoryComplete() && !bNativeEntityDirectoryRequestPending)
+        PC && (PC->bShowNativeEntityDirectory || PC->OpenStationId >= 0) &&
+        !IsNativeEntityDirectoryComplete() && !bNativeEntityDirectoryRequestPending)
     {
         if (NativeEntityDirectory.IsEmpty()) NativeEntityDirectoryTotalCount = 0;
         bNativeEntityDirectoryRequestPending = NativeOpenTTDClient->RequestEntityDirectory(0,

@@ -12398,15 +12398,21 @@ FText STtdHudWidget::GetNativeEntityDirectoryDetailsText() const
     const auto* PC = OwnerController.Get();
     const auto* WA = PC ? PC->GetWorldActor() : nullptr;
     if (!PC || !WA || PC->SelectedNativeEntityId == UINT32_MAX) return FText::FromString(TEXT("Select a town, industry or station to see its native metrics and navigate."));
-    const auto* Entity = WA->GetNativeEntityDirectory().FindByPredicate([PC](const auto& Row)
+    const auto& LiveEntities = WA->GetNativeOpenTTDSnapshot().Entities;
+    const auto MatchSelected = [PC](const auto& Row)
     {
         return Row.kind == PC->SelectedNativeEntityKind && Row.id == PC->SelectedNativeEntityId;
-    });
+    };
+    const auto* Entity = LiveEntities.FindByPredicate(MatchSelected);
+    if (!Entity) Entity = WA->GetNativeEntityDirectory().FindByPredicate(MatchSelected);
     if (!Entity) return FText::FromString(TEXT("Selected entity is no longer in the current directory."));
     FString ParentName = TEXT("None");
     if (Entity->parent_id != UINT32_MAX)
     {
-        if (const auto* Town = WA->GetNativeEntityDirectory().FindByPredicate([Entity](const auto& Row) { return Row.kind == 3 && Row.id == Entity->parent_id; }))
+        const auto MatchParentTown = [Entity](const auto& Row) { return Row.kind == 3 && Row.id == Entity->parent_id; };
+        if (const auto* LiveTown = LiveEntities.FindByPredicate(MatchParentTown))
+            ParentName = UTF8_TO_TCHAR(LiveTown->name);
+        else if (const auto* Town = WA->GetNativeEntityDirectory().FindByPredicate(MatchParentTown))
             ParentName = UTF8_TO_TCHAR(Town->name);
         else ParentName = FString::Printf(TEXT("#%u"), Entity->parent_id);
     }
@@ -13361,35 +13367,97 @@ FText STtdHudWidget::GetStationWindowText() const
     if (!PC || !WA || PC->OpenStationId < 0) return FText::GetEmpty();
     if (WA->IsNativeOpenTTDViewActive())
     {
-        const auto* Station = WA->GetNativeEntityDirectory().FindByPredicate([PC](const auto& Entity)
+        const auto& Snapshot = WA->GetNativeOpenTTDSnapshot();
+        const uint32 WantedStationId = static_cast<uint32>(PC->OpenStationId);
+        const auto MatchStation = [WantedStationId](const auto& Entity)
         {
-            return Entity.kind == 1 && Entity.id == static_cast<uint32>(PC->OpenStationId);
-        });
-        if (!Station) return FText::FromString(TEXT("Station details are not in the current native directory. Refresh the directory and select the station again."));
+            return Entity.kind == 1 && Entity.id == WantedStationId;
+        };
+        // Prefer live streamed region snapshot entity (live waiting count, rating, facilities, and catchment cargo),
+        // falling back to the map-wide directory for off-camera stations.
+        const auto* Station = Snapshot.Entities.FindByPredicate(MatchStation);
+        if (!Station)
+        {
+            Station = WA->GetNativeEntityDirectory().FindByPredicate(MatchStation);
+        }
+        if (!Station)
+        {
+            return FText::FromString(TEXT("Loading station details from OpenTTD..."));
+        }
 
         FString ParentName = TEXT("None");
         if (Station->parent_id != UINT32_MAX)
         {
-            if (const auto* Town = WA->GetNativeEntityDirectory().FindByPredicate([Station](const auto& Entity)
-                { return Entity.kind == 3 && Entity.id == Station->parent_id; }))
-                ParentName = UTF8_TO_TCHAR(Town->name);
+            const auto MatchTown = [Station](const auto& Entity)
+            {
+                return Entity.kind == 3 && Entity.id == Station->parent_id;
+            };
+            if (const auto* LiveTown = Snapshot.Entities.FindByPredicate(MatchTown))
+                ParentName = UTF8_TO_TCHAR(LiveTown->name);
+            else if (const auto* DirTown = WA->GetNativeEntityDirectory().FindByPredicate(MatchTown))
+                ParentName = UTF8_TO_TCHAR(DirTown->name);
         }
-        FString Details = FString::Printf(TEXT("%s\nTown: %s | Facilities: 0x%X | Waiting: %u | Average rating: %u%%\nAccepted cargo:"),
-            UTF8_TO_TCHAR(Station->name), *ParentName, Station->metric_a, Station->metric_b, (Station->metric_c * 101u) >> 8);
+
+        TArray<FString> FacilityNames;
+        if (Station->metric_a & (1u << 0)) FacilityNames.Add(TEXT("Train"));
+        if (Station->metric_a & (1u << 1)) FacilityNames.Add(TEXT("Truck"));
+        if (Station->metric_a & (1u << 2)) FacilityNames.Add(TEXT("Bus"));
+        if (Station->metric_a & (1u << 3)) FacilityNames.Add(TEXT("Airport"));
+        if (Station->metric_a & (1u << 4)) FacilityNames.Add(TEXT("Dock"));
+        const FString FacilitiesLabel = FacilityNames.IsEmpty()
+            ? TEXT("None")
+            : FString::Join(FacilityNames, TEXT(", "));
+
+        TArray<FString> AcceptedNames;
+        for (const auto& CargoDef : Snapshot.Cargos)
+        {
+            if (CargoDef.cargo_type < 64 && ((Station->cargo_acceptance_mask & (1ULL << CargoDef.cargo_type)) != 0))
+            {
+                AcceptedNames.Add(UTF8_TO_TCHAR(CargoDef.name));
+            }
+        }
+        const FString AcceptedLabel = AcceptedNames.IsEmpty()
+            ? TEXT("None (loading / pickup station)")
+            : FString::Join(AcceptedNames, TEXT(", "));
+
+        const FString AvgRatingLabel = Station->metric_d > 0
+            ? FString::Printf(TEXT("%u%%"), (Station->metric_c * 101u) >> 8)
+            : TEXT("No service yet");
+
+        FString Details = FString::Printf(
+            TEXT("%s\nTown: %s  |  Facilities: %s\nTotal Waiting: %u  |  Avg Rating: %s\nAccepts: %s\n\nCARGO          | WAITING | RATING / STATUS\n---------------+---------+--------------------------"),
+            UTF8_TO_TCHAR(Station->name), *ParentName, *FacilitiesLabel,
+            Station->metric_b, *AvgRatingLabel, *AcceptedLabel);
+
         uint32 CargoRows = 0;
-        const auto& Snapshot = WA->GetNativeOpenTTDSnapshot();
         for (const Ttd3dBridge::StationCargoRecord& Cargo : Snapshot.StationCargo)
         {
             if (Cargo.station_id != Station->id) continue;
+            // Show cargos that have waiting units, an active service rating, or are supplied by catchment industries/houses.
+            const bool bHasRating = (Cargo.flags & Ttd3dBridge::STATION_CARGO_FLAG_RATED) != 0;
+            const bool bSupplied = (Cargo.flags & Ttd3dBridge::STATION_CARGO_FLAG_SUPPLIED) != 0;
+            if (Cargo.waiting == 0 && !bHasRating && !bSupplied) continue;
+
             const auto* Definition = Snapshot.Cargos.FindByPredicate([&Cargo](const auto& Row)
                 { return Row.cargo_type == Cargo.cargo_type; });
-            const FString CargoName = Definition ? UTF8_TO_TCHAR(Definition->name) : FString::Printf(TEXT("Cargo %u"), Cargo.cargo_type);
-            Details += FString::Printf(TEXT("\n%s: %u waiting | %s"), *CargoName, Cargo.waiting,
-                (Cargo.flags & 0x02) != 0 ? *FString::Printf(TEXT("%u%% rating"), (static_cast<uint32>(Cargo.rating) * 101u) >> 8) : TEXT("no rating"));
+            const FString CargoName = Definition
+                ? FString(UTF8_TO_TCHAR(Definition->name))
+                : FString::Printf(TEXT("Cargo %u"), Cargo.cargo_type);
+            const FString StatusText = bHasRating
+                ? FString::Printf(TEXT("%u%% rating"), (static_cast<uint32>(Cargo.rating) * 101u) >> 8)
+                : (Cargo.waiting > 0 ? TEXT("Waiting for pickup") : TEXT("Catchment supply (send vehicle)"));
+            Details += FString::Printf(TEXT("\n%-14s | %7u | %s"),
+                *CargoName.Left(14), Cargo.waiting, *StatusText);
             ++CargoRows;
         }
-        if (CargoRows == 0) Details += TEXT("\nPer-cargo details appear when this station's region is streamed.");
-        if (Snapshot.bStationCargoTruncated) Details += TEXT("\nCargo detail snapshot is truncated.");
+        if (CargoRows == 0)
+        {
+            Details += TEXT("\n(none)         |       0 | No cargo supplied in catchment");
+        }
+        if (Snapshot.bStationCargoTruncated)
+        {
+            Details += TEXT("\n[Note: cargo detail snapshot truncated]");
+        }
         return FText::FromString(Details);
     }
     const auto& Stations = WA->GetSnapshot().stations;
