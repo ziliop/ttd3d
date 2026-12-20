@@ -101,6 +101,8 @@ async function test(name, fn) {
     assert.ok(m.calls.createRef[0].ref.startsWith('refs/heads/feature/issue-100-'));
     assert.strictEqual(m.calls.createComment.length, 1);
     const body = m.calls.createComment[0].body;
+    assert.ok(body.includes('\n'));
+    assert.ok(!body.includes('\\n'));
     assert.ok(body.includes(MARKER));
     assert.ok(body.includes('@grok'));
     assert.ok(body.includes('@Build'));
