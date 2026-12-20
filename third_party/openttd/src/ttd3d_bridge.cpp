@@ -7,8 +7,15 @@
 #include "stdafx.h"
 
 #include "ttd3d_bridge.h"
+#include "train_cmd.h"
+#include "ttd3d_vehicle_service_request.h"
+#include "ttd3d_wagon_coupling.h"
 #include "ttd3d_bridge_protocol.h"
 #include "pbs.h"
+#include "misc/history_func.hpp"
+
+extern void MakeNewgameSettingsLive();
+extern void TTD3DSetScenarioEditorRandomLand(bool random_land);
 
 #if defined(_WIN32)
 
@@ -18,11 +25,19 @@
 #include "landscape.h"
 #include "misc_cmd.h"
 #include "network/network.h"
+#include "network/network_client.h"
+#include "network/network_coordinator.h"
+#include "network/network_gamelist.h"
+#include "network/network_internal.h"
+#include "network/network_udp.h"
 #include "network/network_func.h"
+#include "network/network_base.h"
 #include "network/core/config.h"
+#include "string_func.h"
 #include "command_func.h"
 #include "gfx_func.h"
 #include "fios.h"
+#include "screenshot.h"
 #include "fileio_func.h"
 #include "fileio_type.h"
 #include "industry_map.h"
@@ -33,6 +48,7 @@
 #include "tree_cmd.h"
 #include "table/tree_land.h"
 #include "rail_cmd.h"
+#include "elrail_func.h"
 #include "engine_func.h"
 #include "engine_base.h"
 #include "engine_type.h"
@@ -43,11 +59,12 @@
 #include "timer/timer_game_tick.h"
 #include "timer/timer_game_economy.h"
 #include "settings_type.h"
+#include "settings_func.h"
 #include "settings_internal.h"
 #include "settings_table.h"
-#include "train_cmd.h"
 #include "train.h"
 #include "rail_map.h"
+#include "slope_func.h"
 #include "rail.h"
 #include "road_cmd.h"
 #include "road_map.h"
@@ -55,15 +72,27 @@
 #include "road.h"
 #include "road_func.h"
 #include "roadveh.h"
+#include "roadveh_cmd.h"
+#include "depot_base.h"
+#include "depot_map.h"
+#include "depot_cmd.h"
 #include "station_map.h"
 #include "station_cmd.h"
+#include "station_gui.h"
+#include "waypoint_base.h"
 #include "waypoint_cmd.h"
+#include "transparency.h"
+#include "vehiclelist.h"
+#include "viewport_kdtree.h"
+#include "palette_func.h"
 #include "water_cmd.h"
 #include "ship_cmd.h"
 #include "terraform_cmd.h"
+#include "tunnelbridge.h"
 #include "tunnelbridge_cmd.h"
 #include "tunnelbridge_map.h"
 #include "bridge.h"
+#include "bridge_map.h"
 #include "object_cmd.h"
 #include "object_map.h"
 #include "object_base.h"
@@ -74,19 +103,33 @@
 #include "network/network_content.h"
 #include "landscape_cmd.h"
 #include "newgrf_station.h"
+#include "newgrf_roadstop.h"
 #include "newgrf_airport.h"
 #include "window_func.h"
 #include "openttd.h"
 #include "genworld.h"
+#include "heightmap.h"
+#include "ai/ai.hpp"
+#include "ai/ai_config.hpp"
+#include "ai/ai_info.hpp"
+#include "game/game.hpp"
+#include "game/game_config.hpp"
+#include "game/game_info.hpp"
+#include "script/script_config.hpp"
 #include "saveload/saveload_func.h"
 #include "tile_map.h"
 #include "town.h"
 #include "town_map.h"
 #include "town_cmd.h"
+#include "signs_base.h"
+#include "signs_cmd.h"
+#include "signs_func.h"
 #include "house.h"
 #include "vehicle_base.h"
 #include "vehicle_cmd.h"
 #include "vehicle_gui.h"
+#include "vehicle_func.h"
+#include "order_func.h"
 #include "company_base.h"
 #include "company_cmd.h"
 #include "subsidy_base.h"
@@ -109,9 +152,11 @@
 #include "economy_func.h"
 
 #include <array>
+#include <bitset>
 #include <chrono>
 #include <limits>
 #include <unordered_set>
+#include <unordered_map>
 #include <vector>
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -120,7 +165,10 @@
 #include <windows.h>
 #include <cctype>
 
+extern std::string _config_file;
+
 namespace TTD3DBridge {
+void OnTrainBuilt(Commands, const CommandCost &, VehicleID, uint, uint16_t, CargoArray, TileIndex, EngineID, bool, CargoType, ClientID);
 namespace {
 
 HANDLE mapping_handle = nullptr;
@@ -128,8 +176,28 @@ HANDLE request_mutex_handle = nullptr;
 HANDLE server_mutex_handle = nullptr;
 Ttd3dBridge::SharedState *shared_state = nullptr;
 uint32_t map_generation = 0;
+uint32_t map_sign_revision = 1;
+CompanyID map_sign_view_company = INVALID_OWNER;
 int32_t active_command_sequence = 0;
+bool pending_train_build = false;
+bool train_build_outcome_unknown = false;
+bool pending_wagon_move = false;
+bool wagon_move_network = false;
+bool wagon_move_outcome_unknown = false;
+int64_t wagon_purchase_cost = 0;
+uint32_t wagon_move_source = UINT32_MAX;
+uint32_t wagon_move_destination = UINT32_MAX;
+uint32_t wagon_move_epoch = 0;
+uint32_t wagon_move_generation = 0;
+uint8_t wagon_move_company = UINT8_MAX;
+uint32_t train_build_epoch = 0;
+uint32_t train_build_generation = 0;
+uint32_t train_build_tile = UINT32_MAX;
+uint16_t train_build_engine = UINT16_MAX;
+uint8_t train_build_company = UINT8_MAX;
 int32_t active_load_sequence = 0;
+
+PendingNetworkVehicleService pending_vehicle_service;
 GRFConfigList staged_newgame_grfs;
 bool staged_newgame_grfs_ready = false;
 uint32_t newgrf_content_state = Ttd3dBridge::NewGRFContentIdle;
@@ -141,6 +209,104 @@ uint32_t newgrf_content_received_rows = 0;
 bool newgrf_content_callback_registered = false;
 std::chrono::steady_clock::time_point newgrf_content_request_time{};
 std::chrono::steady_clock::time_point newgrf_content_last_row_time{};
+uint32_t multiplayer_error_latched = static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::None);
+uint32_t multiplayer_attempt_id = 0;
+bool multiplayer_password_required = false;
+bool multiplayer_connect_pending = false;
+bool multiplayer_reconnect_scheduled = false;
+uint32_t multiplayer_server_search_state = static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSearchState::Idle);
+uint32_t multiplayer_server_source = static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSource::Internet);
+uint32_t multiplayer_server_generation = 0;
+std::chrono::steady_clock::time_point multiplayer_server_next_refresh{};
+std::array<Ttd3dBridge::MultiplayerChatRecord, Ttd3dBridge::MAX_MULTIPLAYER_CHAT_MESSAGES> multiplayer_chat_history{};
+uint32_t multiplayer_chat_count = 0;
+uint32_t multiplayer_chat_next_sequence = 1;
+
+template <size_t N>
+void CopyUtf8Text(char (&destination)[N], std::string_view source) noexcept;
+
+void ClearMultiplayerChatHistory() noexcept
+{
+	multiplayer_chat_history = {};
+	multiplayer_chat_count = 0;
+	multiplayer_chat_next_sequence = 1;
+}
+
+void PushMultiplayerChatRecord(uint32_t packed_colour, uint32_t duration, std::string_view message) noexcept
+{
+	if (shared_state == nullptr) return;
+	auto &record = multiplayer_chat_history[(multiplayer_chat_next_sequence - 1) % Ttd3dBridge::MAX_MULTIPLAYER_CHAT_MESSAGES];
+	record = {};
+	record.sequence = multiplayer_chat_next_sequence++;
+	record.colour = packed_colour;
+	record.duration_seconds = duration;
+	CopyUtf8Text(record.message, message);
+	multiplayer_chat_count = std::min(multiplayer_chat_count + 1, Ttd3dBridge::MAX_MULTIPLAYER_CHAT_MESSAGES);
+}
+
+template <typename T, typename TOutput>
+void CopyCargoHistoryRange(
+		const HistoryData<T> &native_history,
+		ValidHistoryMask valid_history,
+		const HistoryRange &range,
+		uint8_t &history_count,
+		uint32_t &valid_mask,
+		uint32_t (&production)[Ttd3dBridge::MAX_CARGO_HISTORY_MONTHS],
+		uint32_t (&transported)[Ttd3dBridge::MAX_CARGO_HISTORY_MONTHS],
+		TOutput &latest_production,
+		TOutput &latest_transported)
+{
+	history_count = 0;
+	valid_mask = 0;
+	std::fill(std::begin(production), std::end(production), 0u);
+	std::fill(std::begin(transported), std::end(transported), 0u);
+	T latest{};
+	if (GetHistory(native_history, valid_history, range, 0, latest)) {
+		latest_production = latest.production;
+		latest_transported = latest.transported;
+	}
+
+	/* Match FillFromHistory<24>: keep each chronological slot, including invalid gaps. */
+	for (uint output_index = 0; output_index < Ttd3dBridge::MAX_CARGO_HISTORY_MONTHS; ++output_index) {
+		const uint age = range.periods - output_index - 1;
+		T sample{};
+		if (!GetHistory(native_history, valid_history, range, age, sample)) continue;
+		SetBit(valid_mask, output_index);
+		history_count++;
+		production[output_index] = sample.production;
+		transported[output_index] = sample.transported;
+	}
+}
+
+void CopyCargoLegendColour(const CargoSpec &cargo, uint8_t &red, uint8_t &green, uint8_t &blue, uint8_t &alpha)
+{
+	const auto &colour = _cur_palette.palette[cargo.legend_colour.p];
+	red = colour.r;
+	green = colour.g;
+	blue = colour.b;
+	alpha = colour.a;
+}
+
+uint32_t SignColourRgba(Colours colour, Shade shade) noexcept
+{
+	const auto &entry = _cur_palette.palette[GetColourGradient(colour, shade).p];
+	return (static_cast<uint32_t>(entry.r) << 24) | (static_cast<uint32_t>(entry.g) << 16) |
+		(static_cast<uint32_t>(entry.b) << 8) | UINT8_MAX;
+}
+
+void CopyNativeSignPresentation() noexcept
+{
+	auto &out = shared_state->native_sign_presentation;
+	out.display_options = _display_opt.base() & Ttd3dBridge::LABEL_DISPLAY_MASK;
+	out.facility_display_options = _facility_display_opt.base() & Ttd3dBridge::LABEL_STATION_FACILITY_MASK;
+	out.neutral_colour = {SignColourRgba(Colours::Grey, Shade::Light), SignColourRgba(Colours::Grey, Shade::Lighter)};
+	static_assert(MAX_COMPANIES == Ttd3dBridge::MAX_LABEL_COMPANIES);
+	for (uint8_t i = 0; i < MAX_COMPANIES; ++i) {
+		const CompanyID company{i};
+		const Colours colour = Company::IsValidID(company) ? _company_colours[company] : Colours::Grey;
+		out.company_colours[i] = {SignColourRgba(colour, Shade::Light), SignColourRgba(colour, Shade::Lighter)};
+	}
+}
 
 class Ttd3dNewGRFContentCallback final : public ContentCallback {
 public:
@@ -365,6 +531,13 @@ static bool IsSupportedNativeGameOptionName(std::string_view name)
 		std::any_of(game_setting_groups.begin(), game_setting_groups.end(), [name](std::string_view prefix) { return name.starts_with(prefix); });
 }
 
+static bool IsSupportedNativeStringGameOptionName(std::string_view name)
+{
+	/* The first string control is the non-secret local player name. Network
+	 * passwords, keys, invite tokens and addresses are deliberately excluded. */
+	return name == "network.client_name";
+}
+
 void CopyNativeGameOptions()
 {
 	static const std::vector<const SettingDesc *> settings = [] {
@@ -453,6 +626,36 @@ void CopyNativeGameOptions()
 			}
 		}
 	}
+}
+
+void CopyNativeStringGameOptions()
+{
+	shared_state->native_game_option_string_count = 0;
+	shared_state->native_game_option_string_total_count = 0;
+	shared_state->native_game_option_strings_truncated = 0;
+	std::memset(shared_state->native_game_option_strings, 0, sizeof(shared_state->native_game_option_strings));
+
+	const SettingDesc *setting = GetSettingFromName("network.client_name");
+	if (setting == nullptr || !setting->IsStringSetting() || setting->GetType() != ST_CLIENT ||
+		!setting->flags.Test(SettingFlag::NoNetworkSync) || !IsSupportedNativeStringGameOptionName(setting->GetName())) return;
+
+	const StringSettingDesc *string_setting = setting->AsStringSetting();
+	if (string_setting == nullptr || string_setting->max_length == 0 ||
+		string_setting->max_length > Ttd3dBridge::MAX_GAME_OPTION_STRING_VALUE_BYTES) return;
+
+	shared_state->native_game_option_string_total_count = 1;
+
+	auto &record = shared_state->native_game_option_strings[0];
+	CopyUtf8Text(record.name, setting->GetName());
+	CopyUtf8Text(record.title, StripOpenTTDControlCodes(GetString(STR_NETWORK_CLIENT_LIST_PLAYER_NAME_QUERY_CAPTION)));
+	const std::string &value = string_setting->Read(&_settings_client);
+	CopyUtf8Text(record.value, value);
+	CopyUtf8Text(record.default_value, string_setting->def);
+	record.max_length = string_setting->max_length;
+	if (setting->IsEditable()) record.flags |= 1u << 0;
+	record.flags |= 1u << 8; // ClientSettings scope.
+	if (value != string_setting->def) record.flags |= 1u << 10;
+	shared_state->native_game_option_string_count = 1;
 }
 
 static bool IsSupportedNativeCompanySetting(std::string_view name)
@@ -604,6 +807,8 @@ void PublishSavegameList(int32_t sequence, uint32_t requested_file_type) noexcep
 	const AbstractFileType requested_type = static_cast<AbstractFileType>(requested_file_type + to_underlying(AbstractFileType::Savegame));
 	FileList files;
 	files.BuildFileList(requested_type, SaveLoadOperation::Load, true);
+	std::memset(shared_state->savegame_directory, 0, sizeof(shared_state->savegame_directory));
+	CopyUtf8Text(shared_state->savegame_directory, FiosGetCurrentPath());
 	for (const FiosItem &item : files) {
 		const bool is_directory = item.type.detailed == DetailedFileType::FiosParent ||
 			item.type.detailed == DetailedFileType::FiosDirectory || item.type.detailed == DetailedFileType::FiosDrive;
@@ -619,6 +824,125 @@ void PublishSavegameList(int32_t sequence, uint32_t requested_file_type) noexcep
 		record.modified_time = is_directory ? Ttd3dBridge::FIOS_DIRECTORY_MTIME : item.mtime;
 	}
 	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::SavegamesReady);
+	std::atomic_ref<int32_t>(shared_state->response_sequence).store(sequence, std::memory_order_release);
+}
+
+void PublishFileLoadCheck(int32_t sequence) noexcept
+{
+	shared_state->load_check_valid = 0;
+	shared_state->load_check_file_type = shared_state->request_argument;
+	shared_state->load_check_checkable = 0;
+	shared_state->load_check_allowed = 0;
+	shared_state->load_check_map_width = 0;
+	shared_state->load_check_map_height = 0;
+	shared_state->load_check_starting_year = 0;
+	shared_state->load_check_landscape = 0;
+	shared_state->load_check_grf_compatibility = to_underlying(GRFListCompatibility::NotFound);
+	shared_state->load_check_grf_count = 0;
+	std::memset(shared_state->load_check_name, 0, sizeof(shared_state->load_check_name));
+	std::memset(shared_state->load_check_directory, 0, sizeof(shared_state->load_check_directory));
+	std::memset(shared_state->load_check_error, 0, sizeof(shared_state->load_check_error));
+
+	const uint32_t file_type = shared_state->request_argument;
+	const char *name_end = std::find(shared_state->request_filename,
+		shared_state->request_filename + sizeof(shared_state->request_filename), '\0');
+	const char *directory_end = std::find(shared_state->request_file_directory,
+		shared_state->request_file_directory + sizeof(shared_state->request_file_directory), '\0');
+	const size_t name_length = static_cast<size_t>(name_end - shared_state->request_filename);
+	const size_t directory_length = static_cast<size_t>(directory_end - shared_state->request_file_directory);
+	if (file_type > 1 || name_length == 0 || name_length >= sizeof(shared_state->request_filename) ||
+		directory_length == 0 || directory_length >= sizeof(shared_state->request_file_directory)) {
+		CopyUtf8Text(shared_state->load_check_error, "The selected file path is invalid. Refresh the file list and select it again.");
+		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::FileLoadCheckReady);
+		std::atomic_ref<int32_t>(shared_state->response_sequence).store(sequence, std::memory_order_release);
+		return;
+	}
+
+	const std::string_view selected_name(shared_state->request_filename, name_length);
+	const std::string_view selected_directory(shared_state->request_file_directory, directory_length);
+	shared_state->load_check_file_type = file_type;
+	CopyUtf8Text(shared_state->load_check_name, selected_name);
+	CopyUtf8Text(shared_state->load_check_directory, selected_directory);
+	const auto reject = [&](std::string_view message) {
+		CopyUtf8Text(shared_state->load_check_error, message);
+		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::FileLoadCheckReady);
+		std::atomic_ref<int32_t>(shared_state->response_sequence).store(sequence, std::memory_order_release);
+	};
+
+	const AbstractFileType requested_type = static_cast<AbstractFileType>(file_type + to_underlying(AbstractFileType::Savegame));
+	FileList files;
+	files.BuildFileList(requested_type, SaveLoadOperation::Load, false);
+	if (FiosGetCurrentPath() != selected_directory) {
+		reject("The file folder changed. Refresh the list and select the file again.");
+		return;
+	}
+	const FiosItem *item = nullptr;
+	for (const FiosItem &candidate : files) {
+		if (candidate.name == selected_name && candidate.type.abstract == requested_type &&
+			candidate.type.detailed != DetailedFileType::FiosParent &&
+			candidate.type.detailed != DetailedFileType::FiosDirectory &&
+			candidate.type.detailed != DetailedFileType::FiosDrive) {
+			item = &candidate;
+			break;
+		}
+	}
+	if (item == nullptr) {
+		reject("The selected file is no longer in this folder. Refresh the list and select it again.");
+		return;
+	}
+	if (item->type.detailed == DetailedFileType::OldGameFile) {
+		/* OpenTTD's legacy TTO/TTD/TTDPatch loader has no LoadCheck operation.
+		 * Preserve the native file-selection behavior after the exact FIOS path
+		 * has been verified; the legacy reader reports corruption on load. */
+		shared_state->load_check_valid = 0;
+		shared_state->load_check_checkable = 0;
+		shared_state->load_check_allowed = 1;
+		CopyUtf8Text(shared_state->load_check_error,
+			"This legacy file cannot be prechecked. Loading will use OpenTTD's native legacy reader, which reports errors while loading.");
+		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::FileLoadCheckReady);
+		std::atomic_ref<int32_t>(shared_state->response_sequence).store(sequence, std::memory_order_release);
+		return;
+	}
+	if (item->type.detailed != DetailedFileType::GameFile) {
+		reject("OpenTTD cannot precheck this file type. Refresh the file list and select a supported save or scenario.");
+		return;
+	}
+
+	_load_check_data.Clear();
+	try {
+		SaveOrLoad(item->name, SaveLoadOperation::Check, item->type.detailed, Subdirectory::None, false);
+	} catch (...) {
+		CopyUtf8Text(shared_state->load_check_error, "OpenTTD could not inspect this file.");
+		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::FileLoadCheckReady);
+		std::atomic_ref<int32_t>(shared_state->response_sequence).store(sequence, std::memory_order_release);
+		return;
+	}
+
+	shared_state->load_check_checkable = _load_check_data.checkable ? 1u : 0u;
+	shared_state->load_check_valid = !_load_check_data.HasErrors() ? 1u : 0u;
+	shared_state->load_check_map_width = _load_check_data.map_size_x;
+	shared_state->load_check_map_height = _load_check_data.map_size_y;
+	shared_state->load_check_starting_year = _load_check_data.starting_year.base();
+	shared_state->load_check_landscape = to_underlying(_load_check_data.landscape);
+	shared_state->load_check_grf_count = static_cast<uint16_t>(std::min<size_t>(
+		_load_check_data.grfconfig.size(), std::numeric_limits<uint16_t>::max()));
+	shared_state->load_check_grf_compatibility = to_underlying(_load_check_data.grf_compatibility);
+	const bool has_missing_grfs = _load_check_data.HasNewGrfs() &&
+		_load_check_data.grf_compatibility == GRFListCompatibility::NotFound;
+	shared_state->load_check_allowed = shared_state->load_check_valid != 0 &&
+		shared_state->load_check_checkable != 0 &&
+		!has_missing_grfs ? 1u : 0u;
+	if (shared_state->load_check_valid == 0) {
+		const std::string message = _load_check_data.error == INVALID_STRING_ID
+			? "OpenTTD could not inspect this save or scenario."
+			: StripOpenTTDControlCodes(GetString(_load_check_data.error, _load_check_data.error_msg));
+		CopyUtf8Text(shared_state->load_check_error, message);
+	} else if (shared_state->load_check_checkable == 0) {
+		CopyUtf8Text(shared_state->load_check_error, "This older file format cannot be checked by OpenTTD. Loading is blocked until it can be validated.");
+	} else if (has_missing_grfs) {
+		CopyUtf8Text(shared_state->load_check_error, "One or more required NewGRFs are missing. Configure the required NewGRFs in OpenTTD before loading.");
+	}
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::FileLoadCheckReady);
 	std::atomic_ref<int32_t>(shared_state->response_sequence).store(sequence, std::memory_order_release);
 }
 
@@ -844,16 +1168,24 @@ std::string StripOpenTTDControlCodes(std::string_view source)
 	return result;
 }
 
-void SetCommandErrorText(StringID error, StringID extra) noexcept
+void ClearCommandErrorText() noexcept
 {
+	std::memset(shared_state->command_error_text, 0, sizeof(shared_state->command_error_text));
+	std::memset(shared_state->command_extra_error_text, 0, sizeof(shared_state->command_extra_error_text));
+}
+
+void SetCommandErrorText(const CommandCost &result) noexcept
+{
+	ClearCommandErrorText();
+	if (result.Succeeded()) return;
+
 	try {
-		const std::string error_text = error == INVALID_STRING_ID ? std::string{} : GetString(error);
-		const std::string extra_text = extra == INVALID_STRING_ID ? std::string{} : GetString(extra);
-		CopyUtf8Text(shared_state->command_error_text, error_text);
-		CopyUtf8Text(shared_state->command_extra_error_text, extra_text);
+		const auto error = result.GetEncodedErrorMessage();
+		const auto extra = GetEncodedStringIfValid(result.GetExtraErrorMessage());
+		if (!error.empty()) CopyUtf8Text(shared_state->command_error_text, StripOpenTTDControlCodes(error.GetDecodedString()));
+		if (!extra.empty()) CopyUtf8Text(shared_state->command_extra_error_text, StripOpenTTDControlCodes(extra.GetDecodedString()));
 	} catch (...) {
-		std::memset(shared_state->command_error_text, 0, sizeof(shared_state->command_error_text));
-		std::memset(shared_state->command_extra_error_text, 0, sizeof(shared_state->command_extra_error_text));
+		ClearCommandErrorText();
 	}
 }
 
@@ -861,7 +1193,7 @@ template <typename TPost>
 void PostNativeCommand(int32_t sequence, const CommandCost &estimate, TPost &&post) noexcept
 {
 	shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
-	SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+	SetCommandErrorText(estimate);
 	if (estimate.Failed()) {
 		shared_state->command_error = estimate.GetErrorMessage().base();
 		shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
@@ -886,30 +1218,89 @@ void PostNativeCommand(int32_t sequence, const CommandCost &estimate, TPost &&po
 	PublishCommandResponse(sequence);
 }
 
+bool RejectPausedLoanCommand(int32_t sequence, Commands command) noexcept
+{
+	if (!_pause_mode.Any() || IsCommandAllowedWhilePaused(command)) return false;
+	const CommandCost result(STR_ERROR_NOT_ALLOWED_WHILE_PAUSED);
+	shared_state->command_error = result.GetErrorMessage().base();
+	SetCommandErrorText(result);
+	PublishCommandResponse(sequence);
+	return true;
+}
+
+/** Test-only namespace. An invalid or misconfigured instance must never join production. */
+struct BridgeInstance {
+	std::string suffix;
+	std::string quick_save;
+	bool valid = false;
+
+	BridgeInstance()
+	{
+		char token[33]{};
+		SetLastError(ERROR_SUCCESS);
+		const DWORD length = GetEnvironmentVariableA("TTD3D_BRIDGE_INSTANCE", token, sizeof(token));
+		if (length == 0 && GetLastError() == ERROR_ENVVAR_NOT_FOUND) {
+			this->valid = true;
+			return;
+		}
+		if (length != 32 || std::string_view(token).find_first_not_of("0123456789abcdef") != std::string_view::npos) return;
+		/* Only an absolute, token-specific -c file can opt into private IPC.
+		 * A drive-qualified name cannot resolve beneath another save search path. */
+		if (_personal_dir.size() < 4 || _personal_dir[1] != ':' || _personal_dir[2] != PATHSEPCHAR ||
+				_personal_dir.back() != PATHSEPCHAR || _config_file != _personal_dir + "ttd3d-" + token + ".cfg" ||
+				!FileExists(_config_file)) return;
+		this->suffix = std::string(".Test.") + token;
+		this->quick_save = _personal_dir + "save" PATHSEP + std::string(QUICK_SAVE_NAME);
+		this->valid = true;
+	}
+};
+
+const BridgeInstance &GetBridgeInstance()
+{
+	static const BridgeInstance instance;
+	return instance;
+}
+
 bool EnsureMapping() noexcept
 {
 	if (shared_state != nullptr) return true;
+	const auto &instance = GetBridgeInstance();
+	if (!instance.valid) return false;
 	if (server_mutex_handle == nullptr) {
-		HANDLE candidate = CreateMutexA(nullptr, FALSE, Ttd3dBridge::SERVER_MUTEX_NAME);
+		const auto server_name = Ttd3dBridge::SERVER_MUTEX_NAME + instance.suffix;
+		HANDLE candidate = CreateMutexA(nullptr, FALSE, server_name.c_str());
 		if (candidate == nullptr) return false;
 		if (GetLastError() == ERROR_ALREADY_EXISTS) { CloseHandle(candidate); return false; }
 		server_mutex_handle = candidate;
 	}
 	if (request_mutex_handle == nullptr) {
-		request_mutex_handle = CreateMutexA(nullptr, FALSE, Ttd3dBridge::REQUEST_MUTEX_NAME);
+		const auto request_name = Ttd3dBridge::REQUEST_MUTEX_NAME + instance.suffix;
+		request_mutex_handle = CreateMutexA(nullptr, FALSE, request_name.c_str());
 		if (request_mutex_handle == nullptr) return false;
+		if (!instance.suffix.empty() && GetLastError() == ERROR_ALREADY_EXISTS) {
+			CloseHandle(request_mutex_handle);
+			request_mutex_handle = nullptr;
+			return false;
+		}
 	}
 	const DWORD lock_result = WaitForSingleObject(request_mutex_handle, 0);
 	if (lock_result != WAIT_OBJECT_0 && lock_result != WAIT_ABANDONED) return false;
 
+	const auto mapping_name = Ttd3dBridge::SHARED_MEMORY_NAME + instance.suffix;
 	mapping_handle = CreateFileMappingA(
 		INVALID_HANDLE_VALUE,
 		nullptr,
 		PAGE_READWRITE,
 		0,
 		static_cast<DWORD>(sizeof(Ttd3dBridge::SharedState)),
-		Ttd3dBridge::SHARED_MEMORY_NAME);
+		mapping_name.c_str());
 	if (mapping_handle == nullptr) { ReleaseMutex(request_mutex_handle); return false; }
+	if (!instance.suffix.empty() && GetLastError() == ERROR_ALREADY_EXISTS) {
+		CloseHandle(mapping_handle);
+		mapping_handle = nullptr;
+		ReleaseMutex(request_mutex_handle);
+		return false;
+	}
 
 	shared_state = static_cast<Ttd3dBridge::SharedState *>(MapViewOfFile(
 		mapping_handle,
@@ -923,7 +1314,7 @@ bool EnsureMapping() noexcept
 		ReleaseMutex(request_mutex_handle);
 		return false;
 	}
-	uint32_t epoch = shared_state->magic == Ttd3dBridge::MAGIC ? shared_state->server_epoch + 1 : 1;
+	uint32_t epoch = shared_state->server_epoch + 1;
 	if (epoch == 0) epoch = 1;
 	std::memset(shared_state, 0, sizeof(*shared_state));
 	shared_state->version = Ttd3dBridge::VERSION;
@@ -989,14 +1380,14 @@ void ProcessSingleRailCommand(int32_t sequence, bool remove) noexcept
 		const CommandCost estimate = remove
 			? Command<Commands::RemoveRail>::Do(DoCommandFlag::QueryCost, tile, rail_track)
 			: Command<Commands::BuildRail>::Do(DoCommandFlag::QueryCost, tile, rail_type, rail_track, false);
-		if (quote_only && !remove) {
+		if (quote_only) {
 			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
 			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
 			if (estimate.Failed()) {
 				shared_state->command_error = estimate.GetErrorMessage().base();
 				shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
 			}
-			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+			SetCommandErrorText(estimate);
 			PublishCommandResponse(sequence);
 			return;
 		}
@@ -1019,6 +1410,7 @@ void ProcessRailLineCommand(int32_t sequence, bool remove) noexcept
 	const int32_t end_y = static_cast<int32_t>(shared_state->request_height);
 	const uint32_t track_value = shared_state->request_argument & 0xFFu;
 	const uint32_t rail_type_value = (shared_state->request_argument >> 8) & 0xFFu;
+	const bool quote_only = (shared_state->request_argument & Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY) != 0;
 	shared_state->command_result = 0;
 	shared_state->command_cost = 0;
 	shared_state->command_error = INVALID_STRING_ID.base();
@@ -1040,6 +1432,17 @@ void ProcessRailLineCommand(int32_t sequence, bool remove) noexcept
 		CommandCost estimate = remove
 			? ExtractCommandCost(Command<Commands::RemoveRailLong>::Do(DoCommandFlag::QueryCost, end_tile, start_tile, track))
 			: Command<Commands::BuildRailLong>::Do(DoCommandFlag::QueryCost, end_tile, start_tile, RailType{static_cast<uint8_t>(rail_type_value)}, track, false, false);
+		if (quote_only) {
+			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
+			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
+			if (estimate.Failed()) {
+				shared_state->command_error = estimate.GetErrorMessage().base();
+				shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
+			}
+			SetCommandErrorText(estimate);
+			PublishCommandResponse(sequence);
+			return;
+		}
 		PostNativeCommand(sequence, estimate, [&](auto callback) {
 			return remove
 				? Command<Commands::RemoveRailLong>::Post(callback, end_tile, start_tile, track)
@@ -1091,7 +1494,7 @@ void ProcessSignalCommand(int32_t sequence, bool remove) noexcept
 				shared_state->command_error = estimate.GetErrorMessage().base();
 				shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
 			}
-			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+			SetCommandErrorText(estimate);
 			PublishCommandResponse(sequence);
 			return;
 		}
@@ -1156,7 +1559,7 @@ void ProcessSignalTrackCommand(int32_t sequence, bool remove) noexcept
 				shared_state->command_error = estimate.GetErrorMessage().base();
 				shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
 			}
-			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+			SetCommandErrorText(estimate);
 			PublishCommandResponse(sequence);
 			return;
 		}
@@ -1172,18 +1575,58 @@ void ProcessSignalTrackCommand(int32_t sequence, bool remove) noexcept
 	PublishCommandResponse(sequence);
 }
 
-void ProcessRailStationCommand(int32_t sequence, bool remove) noexcept
+struct RailStationBridgeGeometry {
+	TileIndex start = INVALID_TILE;
+	TileIndex end = INVALID_TILE;
+	TileArea area{};
+	Axis axis = Axis::X;
+	uint8_t track_count = 0;
+	uint8_t length = 0;
+	uint8_t rail_type = 0;
+	bool quote_only = false;
+	bool adjacent = false;
+};
+
+bool TryDecodeRailStationBridgeGeometry(RailStationBridgeGeometry &out) noexcept
 {
 	const int32_t start_x = shared_state->request_x;
 	const int32_t start_y = shared_state->request_y;
+	if (shared_state->request_width > INT32_MAX || shared_state->request_height > INT32_MAX) return false;
 	const int32_t end_x = static_cast<int32_t>(shared_state->request_width);
 	const int32_t end_y = static_cast<int32_t>(shared_state->request_height);
-	const uint32_t packed_argument = shared_state->request_argument;
-	const uint32_t request_argument = packed_argument & 0xFFu;
-	const uint32_t rail_type_value = (packed_argument >> 8) & 0xFFu;
-	const bool quote_only = (packed_argument & Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY) != 0;
-	const uint32_t axis_value = request_argument & 1u;
-	const uint32_t track_count = request_argument >> 1;
+	if (Map::SizeX() == 0 || Map::SizeY() == 0 || start_x < 0 || start_y < 0 || end_x < 0 || end_y < 0 ||
+		static_cast<uint32_t>(start_x) >= Map::SizeX() || static_cast<uint32_t>(end_x) >= Map::SizeX() ||
+		static_cast<uint32_t>(start_y) >= Map::SizeY() || static_cast<uint32_t>(end_y) >= Map::SizeY()) return false;
+	const uint32_t packed = shared_state->request_argument;
+	const uint32_t packed_shape = packed & 0xFFu;
+	const uint32_t axis = packed_shape & 1u;
+	const uint32_t tracks = packed_shape >> 1;
+	if (axis > 1 || tracks == 0 || tracks > 64) return false;
+	const int32_t dx = std::abs(end_x - start_x) + 1;
+	const int32_t dy = std::abs(end_y - start_y) + 1;
+	const int32_t length = axis == 0 ? dx : dy;
+	const int32_t width = axis == 0 ? dy : dx;
+	const uint32_t rail_type = (packed >> 8) & 0xFFu;
+	if (width != static_cast<int32_t>(tracks) || length < 1 || length > 64 || rail_type >= RAILTYPE_END) return false;
+	const TileIndex start = TileXY(static_cast<uint32_t>(std::min(start_x, end_x)), static_cast<uint32_t>(std::min(start_y, end_y)));
+	const TileIndex end = TileXY(static_cast<uint32_t>(std::max(start_x, end_x)), static_cast<uint32_t>(std::max(start_y, end_y)));
+	out.start = start;
+	out.end = end;
+	out.area = TileArea(start, end);
+	out.axis = axis == 0 ? Axis::X : Axis::Y;
+	out.track_count = static_cast<uint8_t>(tracks);
+	out.length = static_cast<uint8_t>(length);
+	out.rail_type = static_cast<uint8_t>(rail_type);
+	out.quote_only = (packed & Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY) != 0;
+	out.adjacent = (packed & Ttd3dBridge::REQUEST_FLAG_JOIN_ADJACENT) != 0;
+	return true;
+}
+
+void ProcessRailStationCommand(int32_t sequence, bool remove) noexcept
+{
+	RailStationBridgeGeometry geometry;
+	const bool valid_geometry = TryDecodeRailStationBridgeGeometry(geometry);
+	const uint32_t requested_station_id = shared_state->request_station_id;
 	shared_state->command_result = 0;
 	shared_state->command_cost = 0;
 	shared_state->command_error = INVALID_STRING_ID.base();
@@ -1195,34 +1638,45 @@ void ProcessRailStationCommand(int32_t sequence, bool remove) noexcept
 		return;
 	}
 
-	const bool valid_axis = axis_value < 2;
-	const int32_t length = axis_value == 0 ? std::abs(end_x - start_x) + 1 : std::abs(end_y - start_y) + 1;
-	const int32_t width = axis_value == 0 ? std::abs(end_y - start_y) + 1 : std::abs(end_x - start_x) + 1;
-	const bool valid_rectangle = width == static_cast<int32_t>(track_count);
-	if (Map::SizeX() != 0 && Map::SizeY() != 0 && valid_axis && track_count > 0 && track_count <= 64 && valid_rectangle && length <= 64 && rail_type_value < RAILTYPE_END &&
-		start_x >= 0 && start_y >= 0 && end_x >= 0 && end_y >= 0 &&
-		static_cast<uint32_t>(start_x) < Map::SizeX() && static_cast<uint32_t>(end_x) < Map::SizeX() &&
-		static_cast<uint32_t>(start_y) < Map::SizeY() && static_cast<uint32_t>(end_y) < Map::SizeY()) {
-		const TileIndex start = TileXY(static_cast<uint32_t>(std::min(start_x, end_x)), static_cast<uint32_t>(std::min(start_y, end_y)));
-		const TileIndex end = TileXY(static_cast<uint32_t>(std::max(start_x, end_x)), static_cast<uint32_t>(std::max(start_y, end_y)));
-		const Axis axis = axis_value == 0 ? Axis::X : Axis::Y;
+	const bool picker_origin = !remove &&
+		(((shared_state->request_argument & Ttd3dBridge::REQUEST_FLAG_JOIN_ADJACENT) != 0) || requested_station_id != UINT32_MAX);
+	const uint32_t expected_map_generation = shared_state->request_expected_map_generation;
+	if (picker_origin && (expected_map_generation == 0 || expected_map_generation != map_generation)) {
+		shared_state->command_error = Ttd3dBridge::RAIL_STATION_MAP_CHANGED;
+		PublishCommandResponse(sequence);
+		return;
+	}
+
+	const bool explicit_station_id = requested_station_id < UINT16_MAX &&
+		Station::GetIfValid(StationID{static_cast<uint16_t>(requested_station_id)}) != nullptr;
+	const bool valid_join_target = requested_station_id == UINT32_MAX ||
+		requested_station_id == Ttd3dBridge::RAIL_STATION_JOIN_CREATE_NEW || explicit_station_id;
+	if (!valid_join_target) {
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		PublishCommandResponse(sequence);
+		return;
+	}
+	if (valid_geometry) {
+		const StationID station_to_join = !remove && requested_station_id == Ttd3dBridge::RAIL_STATION_JOIN_CREATE_NEW
+			? NEW_STATION
+			: (!remove && requested_station_id < UINT16_MAX ? StationID{static_cast<uint16_t>(requested_station_id)} : StationID::Invalid());
 		CommandCost estimate = remove
-			? Command<Commands::RemoveFromRailStation>::Do(DoCommandFlag::QueryCost, start, end, false)
-			: Command<Commands::BuildRailStation>::Do(DoCommandFlag::QueryCost, start, RailType{static_cast<uint8_t>(rail_type_value)}, axis,
-				static_cast<uint8_t>(track_count), static_cast<uint8_t>(length), STAT_CLASS_DFLT, 0, StationID::Invalid(), false);
-		if (quote_only && !remove) {
+			? Command<Commands::RemoveFromRailStation>::Do(DoCommandFlag::QueryCost, geometry.start, geometry.end, false)
+			: Command<Commands::BuildRailStation>::Do(DoCommandFlag::QueryCost, geometry.start, RailType{geometry.rail_type}, geometry.axis,
+				geometry.track_count, geometry.length, STAT_CLASS_DFLT, 0, station_to_join, geometry.adjacent);
+		if (geometry.quote_only) {
 			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
 			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
 			if (estimate.Failed()) { shared_state->command_error = estimate.GetErrorMessage().base(); shared_state->command_extra_error = estimate.GetExtraErrorMessage().base(); }
-			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+			SetCommandErrorText(estimate);
 			PublishCommandResponse(sequence);
 			return;
 		}
 		PostNativeCommand(sequence, estimate, [&](auto callback) {
 			return remove
-				? Command<Commands::RemoveFromRailStation>::Post(callback, start, end, false)
-				: Command<Commands::BuildRailStation>::Post(callback, start, RailType{static_cast<uint8_t>(rail_type_value)}, axis, static_cast<uint8_t>(track_count),
-					static_cast<uint8_t>(length), STAT_CLASS_DFLT, 0, StationID::Invalid(), false);
+				? Command<Commands::RemoveFromRailStation>::Post(callback, geometry.start, geometry.end, false)
+				: Command<Commands::BuildRailStation>::Post(callback, geometry.start, RailType{geometry.rail_type}, geometry.axis,
+					geometry.track_count, geometry.length, STAT_CLASS_DFLT, 0, station_to_join, geometry.adjacent);
 		});
 		return;
 	}
@@ -1257,6 +1711,29 @@ void ProcessSingleRoadCommand(int32_t sequence) noexcept
 		const TileIndex end_tile = TileXY(static_cast<uint32_t>(end_x), static_cast<uint32_t>(end_y));
 		const Axis axis = axis_value == 0 ? Axis::X : Axis::Y;
 		const RoadType road_type = static_cast<RoadType>(road_type_value);
+		if (start_tile == end_tile) {
+			const RoadBits pieces = (axis == Axis::X) ? ROAD_X : ROAD_Y;
+			const CommandCost estimate = Command<Commands::BuildRoad>::Do(
+				DoCommandFlag::QueryCost, start_tile, pieces, road_type,
+				DisallowedRoadDirections{}, TownID::Invalid());
+			if (quote_only) {
+				shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
+				shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
+				if (estimate.Failed()) {
+					shared_state->command_error = estimate.GetErrorMessage().base();
+					shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
+				}
+				SetCommandErrorText(estimate);
+				PublishCommandResponse(sequence);
+				return;
+			}
+			PostNativeCommand(sequence, estimate, [&](auto callback) {
+				return Command<Commands::BuildRoad>::Post(
+					callback, start_tile, pieces, road_type,
+					DisallowedRoadDirections{}, TownID::Invalid());
+			});
+			return;
+		}
 		auto estimate_result = Command<Commands::BuildRoadLong>::Do(
 			DoCommandFlag::QueryCost, end_tile, start_tile, road_type, axis,
 			DisallowedRoadDirections{}, false, false, false);
@@ -1268,7 +1745,7 @@ void ProcessSingleRoadCommand(int32_t sequence) noexcept
 				shared_state->command_error = estimate.GetErrorMessage().base();
 				shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
 			}
-			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+			SetCommandErrorText(estimate);
 			PublishCommandResponse(sequence);
 			return;
 		}
@@ -1310,9 +1787,19 @@ void ProcessBuildRailDepotCommand(int32_t sequence) noexcept
 			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
 			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
 			if (estimate.Failed()) { shared_state->command_error = estimate.GetErrorMessage().base(); shared_state->command_extra_error = estimate.GetExtraErrorMessage().base(); }
-			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+			SetCommandErrorText(estimate);
 			PublishCommandResponse(sequence);
 			return;
+		}
+		if (estimate.Succeeded()) {
+			/* Best effort: if a plain rail tile already lies directly in front of the
+			 * depot entrance, add the connecting X or Y track bit so the depot connects. */
+			const TileIndex exit_tile = TileAddByDiagDir(tile, depot_direction);
+			if (IsValidTile(exit_tile) && IsPlainRailTile(exit_tile)) {
+				const Track connect_track = DiagDirToAxis(depot_direction) == Axis::X ? Track::X : Track::Y;
+				Command<Commands::BuildRailLong>::Post(static_cast<CommandCallback *>(nullptr), exit_tile, exit_tile,
+					RailType{static_cast<uint8_t>(rail_type_value)}, connect_track, false, false);
+			}
 		}
 		PostNativeCommand(sequence, estimate, [&](auto callback) {
 			return Command<Commands::BuildRailDepot>::Post(callback, tile, RailType{static_cast<uint8_t>(rail_type_value)}, depot_direction);
@@ -1355,7 +1842,7 @@ void ProcessConvertRailAreaCommand(int32_t sequence, bool force_quote_only = fal
 				shared_state->command_error = estimate.GetErrorMessage().base();
 				shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
 			}
-			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+			SetCommandErrorText(estimate);
 			PublishCommandResponse(sequence);
 		} else {
 			PostNativeCommand(sequence, estimate, [&](auto callback) {
@@ -1400,7 +1887,7 @@ void ProcessConvertRoadAreaCommand(int32_t sequence, bool force_quote_only = fal
 				shared_state->command_error = estimate.GetErrorMessage().base();
 				shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
 			}
-			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+			SetCommandErrorText(estimate);
 			PublishCommandResponse(sequence);
 		} else {
 			PostNativeCommand(sequence, estimate, [&](auto callback) {
@@ -1441,7 +1928,7 @@ void ProcessBuildTunnelCommand(int32_t sequence) noexcept
 			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
 			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
 			if (estimate.Failed()) { shared_state->command_error = estimate.GetErrorMessage().base(); shared_state->command_extra_error = estimate.GetExtraErrorMessage().base(); }
-			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+			SetCommandErrorText(estimate);
 			PublishCommandResponse(sequence);
 			return;
 		}
@@ -1453,53 +1940,146 @@ void ProcessBuildTunnelCommand(int32_t sequence) noexcept
 	PublishCommandResponse(sequence);
 }
 
-void ProcessBuildBridgeCommand(int32_t sequence) noexcept
+struct BridgeRequestGeometry {
+	TileIndex start;
+	TileIndex end;
+	TransportType transport;
+	RailType rail_type;
+	RoadType road_type;
+};
+
+bool DecodeBridgeRequest(BridgeRequestGeometry &geometry) noexcept
 {
 	const int32_t start_x = shared_state->request_x;
 	const int32_t start_y = shared_state->request_y;
-	const int32_t end_x = static_cast<int32_t>(shared_state->request_width);
-	const int32_t end_y = static_cast<int32_t>(shared_state->request_height);
+	const uint32_t end_x = shared_state->request_width;
+	const uint32_t end_y = shared_state->request_height;
 	const uint32_t packed = shared_state->request_argument;
 	const bool road = (packed & 1u) != 0;
-	const BridgeType bridge_type = (packed >> 1) & 0x7Fu;
-	const uint32_t type_value = (packed >> 8) & 0xFFu;
-	const bool quote_only = (packed & Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY) != 0;
+	const uint32_t type = (packed >> 8) & 0xFFu;
+	if (start_x < 0 || start_y < 0 || static_cast<uint32_t>(start_x) >= Map::SizeX() ||
+		static_cast<uint32_t>(start_y) >= Map::SizeY() || end_x >= Map::SizeX() || end_y >= Map::SizeY() ||
+		type >= static_cast<uint32_t>(road ? ROADTYPE_END : RAILTYPE_END)) return false;
+
+	geometry.start = TileXY(static_cast<uint32_t>(start_x), static_cast<uint32_t>(start_y));
+	geometry.end = TileXY(end_x, end_y);
+	geometry.transport = road ? TransportType::Road : TransportType::Rail;
+	geometry.rail_type = road ? INVALID_RAILTYPE : RailType{static_cast<uint8_t>(type)};
+	geometry.road_type = road ? static_cast<RoadType>(type) : INVALID_ROADTYPE;
+	return true;
+}
+
+void PrepareBridgeResponse(Ttd3dBridge::Status status) noexcept
+{
+	shared_state->bridge_candidate_count = 0;
 	shared_state->command_result = 0;
 	shared_state->command_cost = 0;
 	shared_state->command_error = INVALID_STRING_ID.base();
 	shared_state->command_extra_error = INVALID_STRING_ID.base();
-	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+	shared_state->status = static_cast<uint32_t>(status);
+	ClearCommandErrorText();
+}
+
+bool CanHandleBridgeRequest(int32_t sequence) noexcept
+{
 	if (_networking && _network_dedicated) {
 		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+	} else if (shared_state->request_expected_map_generation == 0 ||
+			shared_state->request_expected_map_generation != map_generation) {
+		shared_state->command_error = Ttd3dBridge::BRIDGE_MAP_CHANGED;
+	} else if (_game_mode == GameMode::Editor || (_game_mode == GameMode::Normal && Company::IsValidID(_local_company))) {
+		return true;
+	} else {
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+	}
+	PublishCommandResponse(sequence);
+	return false;
+}
+
+void CopyBridgeQuoteResult(const CommandCost &result) noexcept
+{
+	shared_state->command_result = result.Succeeded() ? 1u : 0u;
+	shared_state->command_cost = static_cast<int64_t>(result.GetCost());
+	shared_state->command_error = result.GetErrorMessage().base();
+	shared_state->command_extra_error = result.GetExtraErrorMessage().base();
+	SetCommandErrorText(result);
+}
+
+void PublishBridgeCandidates(int32_t sequence) noexcept
+{
+	static_assert(MAX_BRIDGES == Ttd3dBridge::MAX_BRIDGE_CANDIDATES);
+	PrepareBridgeResponse(Ttd3dBridge::Status::BridgeCandidatesReady);
+	if (!CanHandleBridgeRequest(sequence)) return;
+
+	BridgeRequestGeometry geometry{};
+	if ((shared_state->request_argument & ~0xFF01u) != 0 || !DecodeBridgeRequest(geometry)) {
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
 		PublishCommandResponse(sequence);
 		return;
 	}
-	if (Map::SizeX() != 0 && Map::SizeY() != 0 && start_x >= 0 && start_y >= 0 && end_x >= 0 && end_y >= 0 &&
-		static_cast<uint32_t>(start_x) < Map::SizeX() && static_cast<uint32_t>(start_y) < Map::SizeY() &&
-		static_cast<uint32_t>(end_x) < Map::SizeX() && static_cast<uint32_t>(end_y) < Map::SizeY() && bridge_type < MAX_BRIDGES && type_value < static_cast<uint32_t>(road ? ROADTYPE_END : RAILTYPE_END) &&
-		(start_x == end_x || start_y == end_y)) {
-		const TileIndex start_tile = TileXY(static_cast<uint32_t>(start_x), static_cast<uint32_t>(start_y));
-		const TileIndex end_tile = TileXY(static_cast<uint32_t>(end_x), static_cast<uint32_t>(end_y));
-		const TransportType transport = road ? TransportType::Road : TransportType::Rail;
-		const RailType rail_type{static_cast<uint8_t>(road ? 0 : type_value)};
-		const RoadType road_type = static_cast<RoadType>(road ? type_value : 0);
-		const CommandCost estimate = Command<Commands::BuildBridge>::Do(DoCommandFlag::QueryCost,
-			end_tile, start_tile, transport, bridge_type, rail_type, road_type);
-		if (quote_only) {
-			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
-			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
-			if (estimate.Failed()) { shared_state->command_error = estimate.GetErrorMessage().base(); shared_state->command_extra_error = estimate.GetExtraErrorMessage().base(); }
-			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
-			PublishCommandResponse(sequence);
-			return;
-		}
-		PostNativeCommand(sequence, estimate, [&](auto callback) {
-			return Command<Commands::BuildBridge>::Post(callback, end_tile, start_tile, transport,
-				bridge_type, rail_type, road_type);
-		});
-		return;
+
+	std::vector<BridgeBuildCandidate> candidates;
+	CommandCost estimate = QueryBridgeBuildCandidates(geometry.start, geometry.end, geometry.transport,
+		geometry.rail_type, geometry.road_type, candidates);
+	CopyBridgeQuoteResult(estimate);
+	for (const auto &candidate : candidates) {
+		auto &out = shared_state->bridge_candidates[shared_state->bridge_candidate_count++];
+		out = {};
+		out.cost = static_cast<int64_t>(candidate.cost);
+		out.speed = candidate.spec->speed;
+		out.bridge_type = static_cast<uint8_t>(candidate.index);
+		out.flags = _game_mode == GameMode::Editor ? 0 : Ttd3dBridge::BRIDGE_CANDIDATE_SHOW_COST;
+		CopyUtf8Text(out.name, StripOpenTTDControlCodes(GetString(candidate.spec->material)));
+		CopyUtf8Text(out.display_text, StripOpenTTDControlCodes(GetBridgeBuildCandidateText(candidate, geometry.transport)));
 	}
 	PublishCommandResponse(sequence);
+}
+
+void ProcessBuildBridgeCommand(int32_t sequence) noexcept
+{
+	const uint32_t packed = shared_state->request_argument;
+	const BridgeType bridge_type = (packed >> 1) & 0x7Fu;
+	PrepareBridgeResponse(Ttd3dBridge::Status::CommandComplete);
+	if (!CanHandleBridgeRequest(sequence)) return;
+
+	BridgeRequestGeometry geometry{};
+	if (bridge_type >= MAX_BRIDGES || (packed & ~(0xFFFFu | Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY)) != 0 ||
+		!DecodeBridgeRequest(geometry)) {
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		PublishCommandResponse(sequence);
+		return;
+	}
+
+	if ((packed & Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY) != 0) {
+		std::vector<BridgeBuildCandidate> candidates;
+		CommandCost estimate = QueryBridgeBuildCandidates(geometry.start, geometry.end, geometry.transport,
+			geometry.rail_type, geometry.road_type, candidates);
+		if (estimate.Succeeded()) {
+			const uint span = GetTunnelBridgeLength(geometry.start, geometry.end);
+			estimate = CheckBridgeAvailability(bridge_type, span);
+			if (estimate.Succeeded()) {
+				const auto selected = std::ranges::find(candidates, bridge_type, &BridgeBuildCandidate::index);
+				assert(selected != candidates.end());
+				estimate = CommandCost(ExpensesType::Construction, selected->cost);
+			}
+		}
+		CopyBridgeQuoteResult(estimate);
+		PublishCommandResponse(sequence);
+		return;
+	}
+
+	CommandCost estimate = Command<Commands::BuildBridge>::Do(
+		CommandFlagsToDCFlags(GetCommandFlags<Commands::BuildBridge>()), geometry.end, geometry.start,
+		geometry.transport, bridge_type, geometry.rail_type, geometry.road_type);
+	if (estimate.Failed()) {
+		CopyBridgeQuoteResult(estimate);
+		PublishCommandResponse(sequence);
+		return;
+	}
+	PostNativeCommand(sequence, estimate, [&](auto callback) {
+		return Command<Commands::BuildBridge>::Post(STR_ERROR_CAN_T_BUILD_BRIDGE_HERE, callback, geometry.end, geometry.start,
+			geometry.transport, bridge_type, geometry.rail_type, geometry.road_type);
+	});
 }
 
 void ProcessFoundTownCommand(int32_t sequence) noexcept
@@ -1677,10 +2257,19 @@ void ProcessBuyTrainCommand(int32_t sequence) noexcept
 			auto estimate_result = Command<Commands::BuildVehicle>::Do(
 				DoCommandFlag::QueryCost, depot, engine_id, true, INVALID_CARGO, ClientID::Invalid);
 			const CommandCost &estimate = ExtractCommandCost(estimate_result);
-			PostNativeCommand(sequence, estimate, [&](auto callback) {
-				return Command<Commands::BuildVehicle>::Post(
-					callback, depot, engine_id, true, INVALID_CARGO, ClientID::Invalid);
+			train_build_epoch = shared_state->server_epoch;
+			train_build_generation = map_generation;
+			train_build_tile = depot.base();
+			train_build_engine = engine_id.base();
+			train_build_company = _current_company.base();
+			pending_train_build = _networking;
+			train_build_outcome_unknown = false;
+			PostNativeCommand(sequence, estimate, [&](auto) {
+				return _networking
+					? Command<Commands::BuildVehicle>::Post(static_cast<CommandCallback *>(nullptr), depot, engine_id, true, INVALID_CARGO, ClientID::Invalid)
+					: Command<Commands::BuildVehicle>::Post(&TTD3DBridge::OnTrainBuilt, depot, engine_id, true, INVALID_CARGO, ClientID::Invalid);
 			});
+			if (active_command_sequence != sequence) pending_train_build = false;
 			return;
 		}
 	}
@@ -1725,6 +2314,7 @@ void ProcessMoveRailVehicleCommand(int32_t sequence) noexcept
 void ProcessSellTrainVehicleCommand(int32_t sequence) noexcept
 {
 	const int32_t vehicle_id = shared_state->request_x;
+	const bool sell_chain = (shared_state->request_argument & Ttd3dBridge::SELL_TRAIN_CHAIN) != 0;
 	shared_state->command_result = 0;
 	shared_state->command_cost = 0;
 	shared_state->command_error = INVALID_STRING_ID.base();
@@ -1739,10 +2329,10 @@ void ProcessSellTrainVehicleCommand(int32_t sequence) noexcept
 		Vehicle *vehicle = Vehicle::GetIfValid(VehicleID{static_cast<uint16_t>(vehicle_id)});
 		if (vehicle != nullptr && vehicle->type == VehicleType::Train) {
 			const CommandCost estimate = Command<Commands::SellVehicle>::Do(
-				DoCommandFlag::QueryCost, vehicle->index, false, false, ClientID::Invalid);
+				DoCommandFlag::QueryCost, vehicle->index, sell_chain, false, ClientID::Invalid);
 			PostNativeCommand(sequence, estimate, [&](auto callback) {
 				return Command<Commands::SellVehicle>::Post(callback, vehicle->tile, vehicle->index,
-					false, false, ClientID::Invalid);
+					sell_chain, false, ClientID::Invalid);
 			});
 			return;
 		}
@@ -1753,7 +2343,10 @@ void ProcessSellTrainVehicleCommand(int32_t sequence) noexcept
 void ProcessCloneVehicleCommand(int32_t sequence) noexcept
 {
 	const int32_t vehicle_value = shared_state->request_x;
-	const bool share_orders = (shared_state->request_argument & 1u) != 0;
+	const bool share_orders = (shared_state->request_argument & Ttd3dBridge::CLONE_VEHICLE_SHARE_ORDERS) != 0;
+	const bool use_explicit_tile = (shared_state->request_argument & Ttd3dBridge::CLONE_VEHICLE_USE_EXPLICIT_TILE) != 0;
+	const uint32_t dest_x = shared_state->request_width;
+	const uint32_t dest_y = shared_state->request_height;
 	shared_state->command_result = 0;
 	shared_state->command_cost = 0;
 	shared_state->command_error = INVALID_STRING_ID.base();
@@ -1767,10 +2360,18 @@ void ProcessCloneVehicleCommand(int32_t sequence) noexcept
 	if (vehicle_value >= 0 && vehicle_value <= UINT16_MAX) {
 		Vehicle *vehicle = Vehicle::GetIfValid(VehicleID{static_cast<uint16_t>(vehicle_value)});
 		if (vehicle != nullptr && vehicle->IsPrimaryVehicle()) {
+			TileIndex dest_tile = vehicle->tile;
+			if (use_explicit_tile) {
+				if (Map::SizeX() == 0 || Map::SizeY() == 0 || dest_x >= Map::SizeX() || dest_y >= Map::SizeY()) {
+					PublishCommandResponse(sequence);
+					return;
+				}
+				dest_tile = TileXY(dest_x, dest_y);
+			}
 			const CommandCost estimate = std::get<0>(Command<Commands::CloneVehicle>::Do(
-				DoCommandFlag::QueryCost, vehicle->tile, vehicle->index, share_orders));
+				DoCommandFlag::QueryCost, dest_tile, vehicle->index, share_orders));
 			PostNativeCommand(sequence, estimate, [&](auto callback) {
-				return Command<Commands::CloneVehicle>::Post(callback, vehicle->tile, vehicle->index, share_orders);
+				return Command<Commands::CloneVehicle>::Post(callback, dest_tile, vehicle->index, share_orders);
 			});
 			return;
 		}
@@ -1807,9 +2408,20 @@ void ProcessBuildRoadDepotCommand(int32_t sequence) noexcept
 			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
 			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
 			if (estimate.Failed()) { shared_state->command_error = estimate.GetErrorMessage().base(); shared_state->command_extra_error = estimate.GetExtraErrorMessage().base(); }
-			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+			SetCommandErrorText(estimate);
 			PublishCommandResponse(sequence);
 			return;
+		}
+		if (estimate.Succeeded()) {
+			/* Best effort: if a road of the same type already lies in front of the depot
+			 * entrance, add the spur bit facing the depot so it connects automatically. */
+			const TileIndex exit_tile = TileAddByDiagDir(tile, depot_direction);
+			const RoadTramType rtt = GetRoadTramType(road_type);
+			if (IsValidTile(exit_tile) && IsNormalRoadTile(exit_tile) && GetRoadBits(exit_tile, rtt) != RoadBits{}) {
+				const RoadBits spur = DiagDirToRoadBits(ReverseDiagDir(depot_direction));
+				Command<Commands::BuildRoad>::Post(static_cast<CommandCallback *>(nullptr), exit_tile, spur, road_type,
+					DisallowedRoadDirections{}, TownID::Invalid());
+			}
 		}
 		PostNativeCommand(sequence, estimate, [&](auto callback) {
 			return Command<Commands::BuildRoadDepot>::Post(callback, tile, road_type, depot_direction);
@@ -1859,7 +2471,7 @@ void ProcessBuildRailWaypointCommand(int32_t sequence, bool force_quote_only = f
 			shared_state->command_error = estimate.GetErrorMessage().base();
 			shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
 		}
-		SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+		SetCommandErrorText(estimate);
 		PublishCommandResponse(sequence);
 		return;
 	}
@@ -1899,8 +2511,20 @@ void ProcessRemoveRailWaypointCommand(int32_t sequence) noexcept
 		return;
 	}
 	const TileIndex end = TileXY(static_cast<uint32_t>(x) + width - 1, static_cast<uint32_t>(y) + height - 1);
+	const bool quote_only = (shared_state->request_argument & (Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY | 0x80u)) != 0;
 	const CommandCost estimate = Command<Commands::RemoveFromRailWaypoint>::Do(
 		DoCommandFlag::QueryCost, tile, end, true);
+	if (quote_only) {
+		shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
+		shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
+		if (estimate.Failed()) {
+			shared_state->command_error = estimate.GetErrorMessage().base();
+			shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
+		}
+		SetCommandErrorText(estimate);
+		PublishCommandResponse(sequence);
+		return;
+	}
 	PostNativeCommand(sequence, estimate, [&](auto callback) {
 		return Command<Commands::RemoveFromRailWaypoint>::Post(callback, tile, end, true);
 	});
@@ -1950,12 +2574,15 @@ void ProcessBuyRoadVehicleCommand(int32_t sequence) noexcept
 			});
 			return;
 		}
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		CopyUtf8Text(shared_state->command_error_text, "Selected road or tram vehicle is not buildable");
 	}
 	PublishCommandResponse(sequence);
 }
 
 void ProcessShipCommand(int32_t sequence, Ttd3dBridge::RequestKind kind) noexcept
 {
+	shared_state->command_sign_id = Ttd3dBridge::DOCK_QUOTE_NONE;
 	const int32_t x = shared_state->request_x;
 	const int32_t y = shared_state->request_y;
 	const uint32_t argument = shared_state->request_argument;
@@ -1967,14 +2594,47 @@ void ProcessShipCommand(int32_t sequence, Ttd3dBridge::RequestKind kind) noexcep
 	const TileIndex tile = TileXY(static_cast<uint32_t>(x), static_cast<uint32_t>(y));
 	if (kind == Ttd3dBridge::RequestKind::BuildDock) {
 		const bool quote_only = (argument & Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY) != 0;
-		const CommandCost estimate = Command<Commands::BuildDock>::Do(DoCommandFlag::QueryCost, tile, StationID::Invalid(), false);
+		TileIndex target_tile = tile;
+		CommandCost estimate = Command<Commands::BuildDock>::Do(DoCommandFlag::QueryCost, target_tile, StationID::Invalid(), false);
+		if (estimate.Failed()) {
+			/* Auto-snap to an adjacent valid sloped shore tile if the player clicked the water or flat bank beside it. */
+			for (DiagDirection d : {DiagDirection::NE, DiagDirection::SE, DiagDirection::SW, DiagDirection::NW}) {
+				const TileIndex cand = TileAddByDiagDir(tile, d);
+				if (!IsValidTile(cand)) continue;
+				const CommandCost cand_est = Command<Commands::BuildDock>::Do(DoCommandFlag::QueryCost, cand, StationID::Invalid(), false);
+				if (cand_est.Succeeded()) {
+					target_tile = cand;
+					estimate = cand_est;
+					break;
+				}
+			}
+		}
 		if (quote_only) {
+			if (estimate.Succeeded()) {
+				const DiagDirection direction = ReverseDiagDir(GetInclinedSlopeDirection(GetTileSlope(target_tile)));
+				shared_state->command_sign_id = Ttd3dBridge::DOCK_QUOTE_VALID | TileX(target_tile) | (TileY(target_tile) << Ttd3dBridge::DOCK_QUOTE_Y_SHIFT) |
+					(static_cast<uint32_t>(direction) << Ttd3dBridge::DOCK_QUOTE_DIRECTION_SHIFT);
+			}
 			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
 			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
-			if (estimate.Failed()) { shared_state->command_error = estimate.GetErrorMessage().base(); shared_state->command_extra_error = estimate.GetExtraErrorMessage().base(); }
-			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage()); PublishCommandResponse(sequence); return;
+			if (estimate.Failed()) {
+				shared_state->command_error = estimate.GetErrorMessage().base();
+				shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
+				CopyUtf8Text(shared_state->command_error_text, "Dock requires a sloped shore tile facing water (use Raise Land on the bank)");
+			} else {
+				SetCommandErrorText(estimate);
+			}
+			PublishCommandResponse(sequence);
+			return;
 		}
-		PostNativeCommand(sequence, estimate, [&](auto callback) { return Command<Commands::BuildDock>::Post(callback, tile, StationID::Invalid(), false); });
+		if (estimate.Failed()) {
+			shared_state->command_error = estimate.GetErrorMessage().base();
+			shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
+			CopyUtf8Text(shared_state->command_error_text, "Dock requires a sloped shore tile facing water (use Raise Land on the bank)");
+			PublishCommandResponse(sequence);
+			return;
+		}
+		PostNativeCommand(sequence, estimate, [&](auto callback) { return Command<Commands::BuildDock>::Post(callback, target_tile, StationID::Invalid(), false); });
 	} else if (kind == Ttd3dBridge::RequestKind::BuildShipDepot && (argument & ~Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY) < 2) {
 		const bool quote_only = (argument & Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY) != 0;
 		const Axis axis = static_cast<Axis>(argument & ~Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY);
@@ -1983,7 +2643,7 @@ void ProcessShipCommand(int32_t sequence, Ttd3dBridge::RequestKind kind) noexcep
 			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
 			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
 			if (estimate.Failed()) { shared_state->command_error = estimate.GetErrorMessage().base(); shared_state->command_extra_error = estimate.GetExtraErrorMessage().base(); }
-			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage()); PublishCommandResponse(sequence); return;
+			SetCommandErrorText(estimate); PublishCommandResponse(sequence); return;
 		}
 		PostNativeCommand(sequence, estimate, [&](auto callback) { return Command<Commands::BuildShipDepot>::Post(callback, tile, axis); });
 	} else if (kind == Ttd3dBridge::RequestKind::BuyShip) {
@@ -1995,7 +2655,11 @@ void ProcessShipCommand(int32_t sequence, Ttd3dBridge::RequestKind kind) noexcep
 			auto result = Command<Commands::BuildVehicle>::Do(DoCommandFlag::QueryCost, tile, engine_id, true, INVALID_CARGO, ClientID::Invalid);
 			const CommandCost &estimate = ExtractCommandCost(result);
 			PostNativeCommand(sequence, estimate, [&](auto callback) { return Command<Commands::BuildVehicle>::Post(callback, tile, engine_id, true, INVALID_CARGO, ClientID::Invalid); });
-		} else PublishCommandResponse(sequence);
+		} else {
+			shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+			CopyUtf8Text(shared_state->command_error_text, "Selected ship is not buildable");
+			PublishCommandResponse(sequence);
+		}
 	}
 }
 
@@ -2020,7 +2684,7 @@ void ProcessAirCommand(int32_t sequence, Ttd3dBridge::RequestKind kind) noexcept
 			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
 			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
 			if (estimate.Failed()) { shared_state->command_error = estimate.GetErrorMessage().base(); shared_state->command_extra_error = estimate.GetExtraErrorMessage().base(); }
-			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+			SetCommandErrorText(estimate);
 			PublishCommandResponse(sequence);
 			return;
 		}
@@ -2031,10 +2695,21 @@ void ProcessAirCommand(int32_t sequence, Ttd3dBridge::RequestKind kind) noexcept
 			for (const Engine *engine : Engine::IterateType(VehicleType::Aircraft)) if (IsEngineBuildable(engine->index, VehicleType::Aircraft, _current_company)) { engine_id = engine->index; break; }
 		} else if (argument <= UINT16_MAX) engine_id = EngineID{static_cast<uint16_t>(argument)};
 		if (engine_id != EngineID::Invalid() && IsEngineBuildable(engine_id, VehicleType::Aircraft, _current_company)) {
-			auto result = Command<Commands::BuildVehicle>::Do(DoCommandFlag::QueryCost, tile, engine_id, true, INVALID_CARGO, ClientID::Invalid);
+			TileIndex hangar_tile = tile;
+			if (!IsHangarTile(hangar_tile) && IsAirportTile(hangar_tile)) {
+				const Station *st = Station::GetByTile(hangar_tile);
+				if (st != nullptr && st->airport.GetNumHangars() > 0) {
+					hangar_tile = st->airport.GetHangarTile(0);
+				}
+			}
+			auto result = Command<Commands::BuildVehicle>::Do(DoCommandFlag::QueryCost, hangar_tile, engine_id, true, INVALID_CARGO, ClientID::Invalid);
 			const CommandCost &estimate = ExtractCommandCost(result);
-			PostNativeCommand(sequence, estimate, [&](auto callback) { return Command<Commands::BuildVehicle>::Post(callback, tile, engine_id, true, INVALID_CARGO, ClientID::Invalid); });
-		} else PublishCommandResponse(sequence);
+			PostNativeCommand(sequence, estimate, [&](auto callback) { return Command<Commands::BuildVehicle>::Post(callback, hangar_tile, engine_id, true, INVALID_CARGO, ClientID::Invalid); });
+		} else {
+			shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+			CopyUtf8Text(shared_state->command_error_text, "Selected aircraft is not buildable");
+			PublishCommandResponse(sequence);
+		}
 	}
 }
 
@@ -2060,18 +2735,75 @@ void ProcessBuildRoadStopCommand(int32_t sequence) noexcept
 	if (x >= 0 && y >= 0 && static_cast<uint32_t>(x) < Map::SizeX() && static_cast<uint32_t>(y) < Map::SizeY() && road_type_value < ROADTYPE_END) {
 		const TileIndex tile = TileXY(static_cast<uint32_t>(x), static_cast<uint32_t>(y));
 		const RoadType road_type = static_cast<RoadType>(road_type_value);
-		const DiagDirection entrance = static_cast<DiagDirection>(direction);
+		DiagDirection entrance = static_cast<DiagDirection>(direction);
+		bool is_drive_through = ((packed & (1u << 3)) != 0) || RoadTypeIsTram(road_type);
+		const RoadTramType rtt = GetRoadTramType(road_type);
+		if (IsNormalRoadTile(tile)) {
+			const RoadBits existing = GetRoadBits(tile, rtt);
+			if (existing != RoadBits{}) {
+				/* Clicking an existing straight road auto-switches to an axis-aligned
+				 * drive-through stop even if the tool was in Bay mode. */
+				if ((existing & ROAD_Y) == RoadBits{}) {
+					is_drive_through = true;
+					entrance = DiagDirection::NE;
+				} else if ((existing & ROAD_X) == RoadBits{}) {
+					is_drive_through = true;
+					entrance = DiagDirection::SE;
+				}
+			}
+		}
+		auto has_adjacent_road = [&](DiagDirection dir) -> bool {
+			const TileIndex adj = TileAddByDiagDir(tile, dir);
+			return IsValidTile(adj) && IsNormalRoadTile(adj) && GetRoadBits(adj, rtt) != RoadBits{};
+		};
+		if (!is_drive_through && !has_adjacent_road(entrance)) {
+			/* Auto-orient bay stop toward an adjacent road of matching type so roadside placement connects cleanly. */
+			for (DiagDirection cand : {DiagDirection::NE, DiagDirection::SE, DiagDirection::SW, DiagDirection::NW}) {
+				if (!has_adjacent_road(cand)) continue;
+				const CommandCost cand_est = Command<Commands::BuildRoadStop>::Do(
+					DoCommandFlag::QueryCost, tile, 1, 1, stop_type, false, cand, road_type,
+					ROADSTOP_CLASS_DFLT, 0, StationID::Invalid(), false);
+				if (cand_est.Succeeded()) {
+					entrance = cand;
+					break;
+				}
+			}
+		}
 		const CommandCost estimate = Command<Commands::BuildRoadStop>::Do(
-			DoCommandFlag::QueryCost, tile, 1, 1, stop_type, false, entrance, road_type,
+			DoCommandFlag::QueryCost, tile, 1, 1, stop_type, is_drive_through, entrance, road_type,
 			ROADSTOP_CLASS_DFLT, 0, StationID::Invalid(), false);
 		if (quote_only) {
 			shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
 			shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
 			if (estimate.Failed()) { shared_state->command_error = estimate.GetErrorMessage().base(); shared_state->command_extra_error = estimate.GetExtraErrorMessage().base(); }
-			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage()); PublishCommandResponse(sequence); return;
+			SetCommandErrorText(estimate); PublishCommandResponse(sequence); return;
+		}
+		if (estimate.Succeeded()) {
+			/* Best effort: if a normal road of the same type already lies beside the stop
+			 * entrance (bay stop) or either axis end (drive-through stop), add the facing
+			 * spur bit so the stop connects automatically. */
+			auto connect_exit = [&](DiagDirection dir) {
+				const TileIndex exit_tile = TileAddByDiagDir(tile, dir);
+				if (IsValidTile(exit_tile) && IsNormalRoadTile(exit_tile) && GetRoadBits(exit_tile, rtt) != RoadBits{}) {
+					const RoadBits spur = DiagDirToRoadBits(ReverseDiagDir(dir));
+					Command<Commands::BuildRoad>::Post(static_cast<CommandCallback *>(nullptr), exit_tile, spur, road_type,
+						DisallowedRoadDirections{}, TownID::Invalid());
+				}
+			};
+			if (is_drive_through) {
+				if (DiagDirToAxis(entrance) == Axis::X) {
+					connect_exit(DiagDirection::NE);
+					connect_exit(DiagDirection::SW);
+				} else {
+					connect_exit(DiagDirection::SE);
+					connect_exit(DiagDirection::NW);
+				}
+			} else {
+				connect_exit(entrance);
+			}
 		}
 		PostNativeCommand(sequence, estimate, [&](auto callback) {
-			return Command<Commands::BuildRoadStop>::Post(callback, tile, 1, 1, stop_type, false, entrance,
+			return Command<Commands::BuildRoadStop>::Post(callback, tile, 1, 1, stop_type, is_drive_through, entrance,
 				road_type, ROADSTOP_CLASS_DFLT, 0, StationID::Invalid(), false);
 		});
 		return;
@@ -2265,6 +2997,61 @@ void ProcessListEntities(int32_t sequence) noexcept
 	PublishCommandResponse(sequence);
 }
 
+void ProcessQueryRailStationJoinCandidates(int32_t sequence) noexcept
+{
+	shared_state->entity_count = 0;
+	shared_state->entity_directory_total_count = 0;
+	shared_state->entity_directory_offset = 0;
+	shared_state->command_result = 0;
+	shared_state->command_cost = 0;
+	shared_state->command_error = INVALID_STRING_ID.base();
+	shared_state->command_extra_error = INVALID_STRING_ID.base();
+	std::memset(shared_state->entities, 0, sizeof(shared_state->entities));
+	const uint32_t expected_map_generation = shared_state->request_expected_map_generation;
+	if (expected_map_generation == 0 || expected_map_generation != map_generation) {
+		shared_state->command_error = Ttd3dBridge::RAIL_STATION_MAP_CHANGED;
+		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::RailStationJoinCandidatesReady);
+		PublishCommandResponse(sequence);
+		return;
+	}
+	RailStationBridgeGeometry geometry;
+	const bool valid_geometry = TryDecodeRailStationBridgeGeometry(geometry);
+	if (_settings_game.station.distant_join_stations && valid_geometry && geometry.adjacent &&
+		_game_mode == GameMode::Normal && Company::IsValidID(_local_company)) {
+		const CommandCost estimate = Command<Commands::BuildRailStation>::Do(DoCommandFlag::QueryCost,
+			geometry.area.tile, RailType{geometry.rail_type}, geometry.axis, geometry.track_count,
+			geometry.length, STAT_CLASS_DFLT, 0, StationID::Invalid(), geometry.adjacent);
+		shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
+		shared_state->command_error = estimate.GetErrorMessage().base();
+		shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
+		if (!estimate.Succeeded()) {
+			SetCommandErrorText(estimate);
+			shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::RailStationJoinCandidatesReady);
+			PublishCommandResponse(sequence);
+			return;
+		}
+		shared_state->command_result = 1;
+		for (StationID id : QueryRailStationJoinCandidates(geometry.area)) {
+			const Station *station = Station::Get(id);
+			if (shared_state->entity_count >= Ttd3dBridge::MAX_REGION_ENTITIES) break;
+			auto &record = shared_state->entities[shared_state->entity_count++];
+			record.id = id.base();
+			record.parent_id = station->town != nullptr ? station->town->index.base() : UINT32_MAX;
+			record.metric_a = station->facilities.base();
+			record.kind = static_cast<uint8_t>(Ttd3dBridge::EntityKind::Station);
+			record.owner = station->owner.base();
+			record.tile_x = TileX(station->xy);
+			record.tile_y = TileY(station->xy);
+			const std::string_view name = station->GetCachedName();
+			const size_t length = std::min(name.size(), sizeof(record.name) - 1);
+			std::memcpy(record.name, name.data(), length);
+			++shared_state->entity_directory_total_count;
+		}
+	}
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::RailStationJoinCandidatesReady);
+	PublishCommandResponse(sequence);
+}
+
 void ProcessQueryTownDetail(int32_t sequence) noexcept
 {
 	auto &out = shared_state->town_detail;
@@ -2300,6 +3087,11 @@ void ProcessQueryTownDetail(int32_t sequence) noexcept
 	out.growth_days = town->flags.Test(TownFlag::IsGrowing)
 		? static_cast<uint32_t>(std::max(0, RoundDivSU(static_cast<int>(town->growth_rate) + 1, Ticks::DAY_TICKS)))
 		: 0u;
+	const auto history_capture_date = TimerGameCalendar::ConvertDateToYMD(TimerGameCalendar::date);
+	out.history_capture_calendar_year = history_capture_date.year.base();
+	out.history_capture_economy_year = TimerGameEconomy::year.base();
+	out.history_capture_calendar_month = static_cast<uint8_t>(history_capture_date.month);
+	out.history_capture_economy_month = static_cast<uint8_t>(TimerGameEconomy::month);
 	out.flags = flags;
 	out.noise_reached = town->noise_reached;
 	out.max_noise = town->MaxTownNoise();
@@ -2335,6 +3127,7 @@ void ProcessQueryTownDetail(int32_t sequence) noexcept
 			const CargoType cargo_type = cs->Index();
 			auto &row = out.supplied[out.supplied_count++];
 			row.cargo_type = cargo_type;
+			CopyCargoLegendColour(*cs, row.legend_r, row.legend_g, row.legend_b, row.legend_a);
 			auto it = town->GetCargoSupplied(cargo_type);
 			if (it != std::end(town->supplied)) {
 				row.production_last_month = it->history[LAST_MONTH].production;
@@ -2342,6 +3135,15 @@ void ProcessQueryTownDetail(int32_t sequence) noexcept
 				row.pct_transported_last_month = static_cast<uint8_t>(ToPercent8(it->history[LAST_MONTH].PctTransported()));
 				row.production_this_month = it->history[THIS_MONTH].production;
 				row.transported_this_month = it->history[THIS_MONTH].transported;
+				CopyCargoHistoryRange(it->history, town->valid_history, HISTORY_MONTH,
+						row.history_count, row.history_month_valid_mask, row.production_history, row.transported_history,
+						row.production_last_month, row.transported_last_month);
+				CopyCargoHistoryRange(it->history, town->valid_history, HISTORY_QUARTER,
+						row.history_quarter_count, row.history_quarter_valid_mask, row.production_quarter_history, row.transported_quarter_history,
+						row.production_last_quarter, row.transported_last_quarter);
+				CopyCargoHistoryRange(it->history, town->valid_history, HISTORY_YEAR,
+						row.history_year_count, row.history_year_valid_mask, row.production_year_history, row.transported_year_history,
+						row.production_last_year, row.transported_last_year);
 			}
 			try {
 				CopyUtf8Text(row.cargo_name, StripOpenTTDControlCodes(GetString(cs->name)));
@@ -2491,6 +3293,11 @@ void ProcessQueryIndustryDetail(int32_t sequence) noexcept
 	if (industry->prod_level == PRODLEVEL_CLOSURE) out.flags |= Ttd3dBridge::INDUSTRY_ENTITY_FLAG_CLOSING;
 	if (stockpiling) out.flags |= Ttd3dBridge::INDUSTRY_ENTITY_FLAG_STOCKPILING;
 	if (TimerGameEconomy::UsingWallclockUnits()) out.flags |= Ttd3dBridge::INDUSTRY_DETAIL_FLAG_WALLCLOCK_UNITS;
+	const auto history_capture_date = TimerGameCalendar::ConvertDateToYMD(TimerGameCalendar::date);
+	out.history_capture_calendar_year = history_capture_date.year.base();
+	out.history_capture_economy_year = TimerGameEconomy::year.base();
+	out.history_capture_calendar_month = static_cast<uint8_t>(history_capture_date.month);
+	out.history_capture_economy_month = static_cast<uint8_t>(TimerGameEconomy::month);
 
 	CopyUtf8Text(out.name, industry->GetCachedName());
 	if (spec != nullptr) {
@@ -2515,7 +3322,17 @@ void ProcessQueryIndustryDetail(int32_t sequence) noexcept
 		row.pct_transported_last_month = static_cast<uint8_t>(ToPercent8(p.history[LAST_MONTH].PctTransported()));
 		row.production_this_month = p.history[THIS_MONTH].production;
 		row.transported_this_month = p.history[THIS_MONTH].transported;
+		CopyCargoHistoryRange(p.history, industry->valid_history, HISTORY_MONTH,
+				row.history_count, row.history_month_valid_mask, row.production_history, row.transported_history,
+				row.production_last_month, row.transported_last_month);
+		CopyCargoHistoryRange(p.history, industry->valid_history, HISTORY_QUARTER,
+				row.history_quarter_count, row.history_quarter_valid_mask, row.production_quarter_history, row.transported_quarter_history,
+				row.production_last_quarter, row.transported_last_quarter);
+		CopyCargoHistoryRange(p.history, industry->valid_history, HISTORY_YEAR,
+				row.history_year_count, row.history_year_valid_mask, row.production_year_history, row.transported_year_history,
+				row.production_last_year, row.transported_last_year);
 		if (const CargoSpec *cs = CargoSpec::Get(p.cargo); cs != nullptr) {
+			CopyCargoLegendColour(*cs, row.legend_r, row.legend_g, row.legend_b, row.legend_a);
 			try {
 				CopyUtf8Text(row.cargo_name, StripOpenTTDControlCodes(GetString(cs->name)));
 			} catch (...) {
@@ -2586,7 +3403,7 @@ void ProcessDoTownActionCommand(int32_t sequence) noexcept
 	if (quote_only) {
 		shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
 		shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
-		SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+		SetCommandErrorText(estimate);
 		if (estimate.Failed()) {
 			shared_state->command_error = estimate.GetErrorMessage().base();
 			shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
@@ -2597,6 +3414,593 @@ void ProcessDoTownActionCommand(int32_t sequence) noexcept
 
 	PostNativeCommand(sequence, estimate, [&](auto callback) {
 		return Command<Commands::TownAction>::Post(callback, town->xy, town->index, action);
+	});
+}
+
+bool IsMapSignMapCurrent() noexcept
+{
+	return (_game_mode == GameMode::Normal || _game_mode == GameMode::Editor) &&
+			map_generation != 0 && shared_state->request_expected_map_generation == map_generation;
+}
+
+bool CanChangeMapSigns() noexcept
+{
+	return !(_networking && _network_dedicated) &&
+			(_game_mode == GameMode::Editor || Company::IsValidID(_local_company));
+}
+
+const std::vector<SignID> &GetNativeMapSignOrder()
+{
+	static uint32_t ordered_revision = 0;
+	static uint32_t ordered_map_generation = 0;
+	static std::vector<SignID> order;
+	if (ordered_revision == map_sign_revision && ordered_map_generation == map_generation) return order;
+
+	order.clear();
+	order.reserve(Sign::GetNumItems());
+	for (const Sign *sign : Sign::Iterate()) order.push_back(sign->index);
+	const std::string default_name = GetString(STR_DEFAULT_SIGN_NAME);
+	std::ranges::sort(order, [&default_name](SignID a, SignID b) {
+		const std::string &a_name = Sign::Get(a)->name;
+		const std::string &b_name = Sign::Get(b)->name;
+		const int comparison = StrNaturalCompare(a_name.empty() ? default_name : a_name, b_name.empty() ? default_name : b_name);
+		return comparison != 0 ? comparison < 0 : a < b;
+	});
+	ordered_revision = map_sign_revision;
+	ordered_map_generation = map_generation;
+	return order;
+}
+
+void PublishMapSigns(int32_t sequence) noexcept
+{
+	const int32_t cursor = shared_state->request_x;
+	const uint32_t limit = static_cast<uint32_t>(shared_state->request_y);
+	const uint32_t expected_revision = shared_state->request_argument;
+	shared_state->sign_count = 0;
+	shared_state->sign_next_cursor = Ttd3dBridge::MAP_SIGN_NONE;
+	shared_state->sign_revision = map_sign_revision;
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::InvalidRequest);
+	if (IsMapSignMapCurrent() && cursor >= 0 && cursor <= SignID::End().base() &&
+			limit > 0 && limit <= Ttd3dBridge::MAX_MAP_SIGN_PAGE_RECORDS &&
+			(expected_revision == map_sign_revision || (cursor == 0 && expected_revision == 0))) {
+		const bool can_edit = CanChangeMapSigns();
+		const std::string default_name = GetString(STR_DEFAULT_SIGN_NAME);
+		const auto &order = GetNativeMapSignOrder();
+		for (uint32_t index = static_cast<uint32_t>(cursor); index < order.size(); ++index) {
+			if (shared_state->sign_count >= limit) {
+				shared_state->sign_next_cursor = index;
+				break;
+			}
+			const Sign *sign = Sign::Get(order[index]);
+			auto &record = shared_state->signs[shared_state->sign_count++];
+			record = {};
+			record.id = sign->index.base();
+			record.x = sign->x;
+			record.y = sign->y;
+			record.z = sign->z;
+			record.owner = sign->owner.base();
+			const bool deity = sign->owner == OWNER_DEITY;
+			const Colours colour = deity ? sign->text_colour :
+					Company::IsValidID(sign->owner) ? _company_colours[sign->owner] : Colours::Grey;
+			record.colour = to_underlying(colour);
+			if (deity) record.flags |= Ttd3dBridge::MAP_SIGN_DEITY;
+			if (!deity && Company::IsValidAiID(sign->owner)) record.flags |= Ttd3dBridge::MAP_SIGN_AI_OWNER;
+			if (can_edit && CompanyCanEditSign(sign)) record.flags |= Ttd3dBridge::MAP_SIGN_EDITABLE;
+			if (sign->name.empty()) record.flags |= Ttd3dBridge::MAP_SIGN_DEFAULT_NAME;
+			CopyUtf8Text(record.name, sign->name.empty() ? default_name : sign->name);
+		}
+		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::MapSignsReady);
+	}
+	PublishCommandResponse(sequence);
+}
+
+void ProcessMapSignCommand(int32_t sequence, Ttd3dBridge::RequestKind kind) noexcept
+{
+	shared_state->command_result = 0;
+	shared_state->command_cost = 0;
+	shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+	shared_state->command_extra_error = INVALID_STRING_ID.base();
+	shared_state->command_sign_id = Ttd3dBridge::MAP_SIGN_NONE;
+	shared_state->sign_revision = map_sign_revision;
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+	ClearCommandErrorText();
+
+	if (_networking && _network_dedicated) {
+		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+		PublishCommandResponse(sequence);
+		return;
+	}
+	if (!IsMapSignMapCurrent() || !CanChangeMapSigns()) {
+		PublishCommandResponse(sequence);
+		return;
+	}
+
+	if (kind == Ttd3dBridge::RequestKind::PlaceMapSign) {
+		const int32_t x = shared_state->request_x;
+		const int32_t y = shared_state->request_y;
+		if (x >= 0 && y >= 0 && static_cast<uint32_t>(x) < Map::SizeX() && static_cast<uint32_t>(y) < Map::SizeY()) {
+			const TileIndex tile = TileXY(static_cast<uint32_t>(x), static_cast<uint32_t>(y));
+			if (IsValidTile(tile)) {
+				const auto estimate = std::get<0>(Command<Commands::PlaceSign>::Do(DoCommandFlag::QueryCost, tile, {}));
+				PostNativeCommand(sequence, estimate, [&](auto callback) {
+					if (_networking) return Command<Commands::PlaceSign>::Post(STR_ERROR_CAN_T_PLACE_SIGN_HERE, callback, tile, {});
+					return Command<Commands::PlaceSign>::Post(STR_ERROR_CAN_T_PLACE_SIGN_HERE, &TTD3DBridge::OnMapSignPlaced, tile, {});
+				});
+				return;
+			}
+		}
+	} else if (shared_state->request_argument == map_sign_revision) {
+		const int32_t id = shared_state->request_x;
+		const int32_t colour = shared_state->request_y;
+		const char *name_end = std::find(shared_state->request_filename,
+				shared_state->request_filename + Ttd3dBridge::MAX_MAP_SIGN_NAME_BYTES, '\0');
+		const std::string name(shared_state->request_filename, static_cast<size_t>(name_end - shared_state->request_filename));
+		const bool colour_valid = colour == to_underlying(Colours::Invalid) ||
+				(_game_mode == GameMode::Editor && colour >= 0 && colour < to_underlying(Colours::End));
+		if (id >= 0 && id < SignID::End().base() && colour_valid &&
+				name.size() < Ttd3dBridge::MAX_MAP_SIGN_NAME_BYTES && StrMakeValid(name) == name) {
+			const SignID sign_id{static_cast<uint16_t>(id)};
+			const auto text_colour = static_cast<Colours>(colour);
+			const CommandCost estimate = Command<Commands::RenameSign>::Do(DoCommandFlag::QueryCost, sign_id, name, text_colour);
+			PostNativeCommand(sequence, estimate, [&](auto callback) {
+				return Command<Commands::RenameSign>::Post(name.empty() ? STR_ERROR_CAN_T_DELETE_SIGN : STR_ERROR_CAN_T_CHANGE_SIGN_NAME,
+						callback, sign_id, name, text_colour);
+			});
+			return;
+		}
+	}
+	PublishCommandResponse(sequence);
+}
+
+StationType GetNativeWaypointType(const Waypoint &waypoint) noexcept
+{
+	if (waypoint.string_id != STR_SV_STNAME_WAYPOINT) return StationType::Buoy;
+	return HasBit(waypoint.waypoint_flags, WPF_ROAD) ? StationType::RoadWaypoint : StationType::RailWaypoint;
+}
+
+VehicleType GetNativeWaypointVehicleType(StationType type) noexcept
+{
+	if (type == StationType::RailWaypoint) return VehicleType::Train;
+	if (type == StationType::RoadWaypoint) return VehicleType::Road;
+	return VehicleType::Ship;
+}
+
+const Waypoint *GetRequestedNativeWaypoint() noexcept
+{
+	const uint32_t id = shared_state->request_station_id;
+	if ((_game_mode != GameMode::Normal && _game_mode != GameMode::Editor) ||
+		shared_state->request_expected_map_generation == 0 ||
+		shared_state->request_expected_map_generation != map_generation || id >= StationID::End().base()) return nullptr;
+	return Waypoint::GetIfValid(StationID{static_cast<uint16_t>(id)});
+}
+
+bool CanRenameNativeWaypoint(const Waypoint &waypoint) noexcept
+{
+	return !(_networking && _network_dedicated) && waypoint.IsInUse() &&
+		(_game_mode != GameMode::Normal || Company::IsValidID(_local_company)) &&
+		(waypoint.owner == _local_company || waypoint.owner == OWNER_NONE);
+}
+
+// Cleared for every independently published snapshot so unit/language changes take effect.
+std::unordered_map<int64_t, std::string> speed_text_cache;
+const std::string &NativeSpeedText(uint speed, VehicleType type)
+{
+    const int64_t packed = PackVelocity(speed, type);
+    auto [it, inserted] = speed_text_cache.try_emplace(packed);
+    if (inserted) it->second = StripOpenTTDControlCodes(GetString(STR_PURCHASE_SORT_DETAILS_SPEED, packed));
+    return it->second;
+}
+
+void CopyVehicleRecord(const Vehicle &vehicle, Ttd3dBridge::VehicleRecord &out) noexcept
+{
+	out.id = vehicle.index.base();
+	out.x = vehicle.x_pos;
+	out.y = vehicle.y_pos;
+	out.z = vehicle.z_pos;
+	out.speed = vehicle.cur_speed;
+	CopyUtf8Text(out.display_speed_text, NativeSpeedText(vehicle.GetDisplaySpeed(), vehicle.type));
+	out.engine_id = vehicle.engine_type.base();
+	out.cargo_capacity = vehicle.cargo_cap;
+	out.cargo_type = static_cast<uint16_t>(vehicle.cargo_type);
+	out.vehicle_type = static_cast<uint8_t>(vehicle.type);
+	out.direction = static_cast<uint8_t>(vehicle.direction);
+	out.owner = vehicle.owner.base();
+	out.cargo_subtype = vehicle.cargo_subtype;
+	out.role_flags = 0;
+	if (vehicle.IsFrontEngine()) out.role_flags |= 0x01;
+	if (vehicle.IsArticulatedPart()) out.role_flags |= 0x02;
+	if (vehicle.type == VehicleType::Road && RoadVehicle::From(&vehicle)->IsBus()) out.role_flags |= 0x04;
+	if (vehicle.type == VehicleType::Train && Train::From(&vehicle)->IsFreeWagon()) out.role_flags |= 0x08;
+	out.reserved = 0;
+	out.group_id = vehicle.group_id.base();
+	if (vehicle.type == VehicleType::Train && vehicle.IsFrontEngine()) {
+		if (const Engine *engine = Engine::Get(vehicle.engine_type); engine != nullptr)
+			out.reserved = static_cast<uint8_t>(engine->VehInfo<RailVehicleInfo>().engclass);
+	}
+	out.consist_head_id = vehicle.type == VehicleType::Train
+		? Train::From(&vehicle)->First()->index.base() : UINT32_MAX;
+	const Vehicle *next_part = vehicle.type == VehicleType::Train ? vehicle.GetNextVehicle() : nullptr;
+	out.next_vehicle_id = next_part != nullptr ? next_part->index.base() : UINT32_MAX;
+}
+
+uint32_t GetWaypointVehicleRevision(StationID waypoint_id, const VehicleList &vehicles)
+{
+	/* Fence an ordered page so an order edit, shared-order change, or
+	 * replacement cannot shift entries between successive requests. */
+	static StationID previous_waypoint = StationID::Invalid();
+	static uint32_t previous_map_generation = 0;
+	static uint32_t revision = 0;
+	static std::vector<VehicleID> previous_ids;
+	const auto vehicle_id = [](const Vehicle *vehicle) { return vehicle->index; };
+	if (map_generation != previous_map_generation || waypoint_id != previous_waypoint ||
+		!std::ranges::equal(previous_ids, vehicles, {}, std::identity{}, vehicle_id)) {
+		previous_map_generation = map_generation;
+		previous_waypoint = waypoint_id;
+		previous_ids.clear();
+		previous_ids.reserve(vehicles.size());
+		for (const Vehicle *vehicle : vehicles) previous_ids.push_back(vehicle_id(vehicle));
+		if (++revision == 0) revision = 1;
+	}
+	return revision;
+}
+
+
+void PrepareVehicleServiceResponse(Ttd3dBridge::Status status) noexcept
+{
+	shared_state->vehicle_service = {};
+	shared_state->vehicle_service.vehicle_id = UINT32_MAX;
+	shared_state->command_result = 0;
+	shared_state->command_cost = 0;
+	shared_state->command_error = INVALID_STRING_ID.base();
+	shared_state->command_extra_error = INVALID_STRING_ID.base();
+	shared_state->status = static_cast<uint32_t>(status);
+	ClearCommandErrorText();
+}
+
+bool HasVehicleServiceContext() noexcept
+{
+	return shared_state->request_expected_map_generation != 0 &&
+		shared_state->request_expected_map_generation == map_generation &&
+		shared_state->request_height != 0 && shared_state->request_height == shared_state->server_epoch;
+}
+
+void PublishVehicleService(int32_t sequence) noexcept
+{
+	PrepareVehicleServiceResponse(Ttd3dBridge::Status::VehicleServiceReady);
+	if (!HasVehicleServiceContext()) {
+		shared_state->command_error = Ttd3dBridge::VEHICLE_SERVICE_CONTEXT_CHANGED;
+		PublishCommandResponse(sequence);
+		return;
+	}
+
+	const Vehicle *vehicle = Vehicle::GetIfValid(VehicleID{shared_state->request_argument});
+	if (_game_mode != GameMode::Normal || vehicle == nullptr || !IsCompanyBuildableVehicleType(vehicle) || !vehicle->IsPrimaryVehicle()) {
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		PublishCommandResponse(sequence);
+		return;
+	}
+	const Company *company = Company::GetIfValid(vehicle->owner);
+	if (company == nullptr) {
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		PublishCommandResponse(sequence);
+		return;
+	}
+
+	using namespace Ttd3dBridge;
+	auto &service = shared_state->vehicle_service;
+	const bool percent = vehicle->ServiceIntervalIsPercent();
+	const bool wallclock = TimerGameEconomy::UsingWallclockUnits();
+	const bool can_select_mode = !_network_dedicated && vehicle->owner == _local_company;
+	service.valid = 1;
+	service.vehicle_id = vehicle->index.base();
+	service.interval = vehicle->GetServiceInterval();
+	service.company_default = CompanyServiceInterval(company, vehicle->type);
+	service.flags = VEHICLE_SERVICE_PRIMARY;
+	if (vehicle->ServiceIntervalIsCustom()) service.flags |= VEHICLE_SERVICE_CUSTOM;
+	if (percent) service.flags |= VEHICLE_SERVICE_PERCENT;
+	if (wallclock) service.flags |= VEHICLE_SERVICE_WALLCLOCK;
+	if (company->settings.vehicle.servint_ispercent) service.flags |= VEHICLE_SERVICE_COMPANY_DEFAULT_PERCENT;
+	if (can_select_mode) {
+		service.flags |= VEHICLE_SERVICE_CAN_SELECT_MODE;
+		if (service.company_default != 0) service.flags |= VEHICLE_SERVICE_CAN_ADJUST_INTERVAL;
+	}
+	service.min_interval = GetServiceIntervalClamped(0, percent);
+	service.max_interval = GetServiceIntervalClamped(UINT16_MAX, percent);
+	service.step = wallclock && !percent ? 5 : 10;
+	service.ctrl_step = wallclock && !percent ? 1 : 5;
+	try {
+		CopyUtf8Text(service.mode_labels[0], StripOpenTTDControlCodes(GetString(STR_VEHICLE_DETAILS_DEFAULT)));
+		CopyUtf8Text(service.mode_labels[1], StripOpenTTDControlCodes(GetString(
+			wallclock ? STR_VEHICLE_DETAILS_MINUTES : STR_VEHICLE_DETAILS_DAYS)));
+		CopyUtf8Text(service.mode_labels[2], StripOpenTTDControlCodes(GetString(STR_VEHICLE_DETAILS_PERCENT)));
+		const StringID interval_label = percent ? STR_VEHICLE_DETAILS_SERVICING_INTERVAL_PERCENT :
+			wallclock ? STR_VEHICLE_DETAILS_SERVICING_INTERVAL_MINUTES : STR_VEHICLE_DETAILS_SERVICING_INTERVAL_DAYS;
+		const std::string label = wallclock
+			? GetString(interval_label, service.interval, STR_VEHICLE_DETAILS_LAST_SERVICE_MINUTES_AGO,
+				(TimerGameEconomy::date - vehicle->date_of_last_service).base() / EconomyTime::DAYS_IN_ECONOMY_MONTH)
+			: GetString(interval_label, service.interval, STR_VEHICLE_DETAILS_LAST_SERVICE_DATE, vehicle->date_of_last_service);
+		CopyUtf8Text(service.display_label, StripOpenTTDControlCodes(label));
+	} catch (...) {
+		/* Numeric state and editability stay available even if label formatting fails. */
+	}
+	shared_state->command_result = 1;
+	PublishCommandResponse(sequence);
+}
+
+void RejectPendingNetworkVehicleService() noexcept
+{
+	const int32_t sequence = pending_vehicle_service.sequence;
+	pending_vehicle_service = {};
+	active_command_sequence = 0;
+	PrepareVehicleServiceResponse(Ttd3dBridge::Status::CommandComplete);
+	shared_state->command_error = Ttd3dBridge::VEHICLE_SERVICE_CONTEXT_CHANGED;
+	PublishCommandResponse(sequence);
+}
+
+void ProcessChangeServiceInterval(int32_t sequence) noexcept
+{
+	using namespace Ttd3dBridge;
+	PrepareVehicleServiceResponse(Status::CommandComplete);
+	if (!HasVehicleServiceContext()) {
+		shared_state->command_error = VEHICLE_SERVICE_CONTEXT_CHANGED;
+		PublishCommandResponse(sequence);
+		return;
+	}
+	if (_networking && _network_dedicated) {
+		shared_state->command_error = NETWORK_COMMAND_NOT_SUPPORTED;
+		PublishCommandResponse(sequence);
+		return;
+	}
+
+	const VehicleID vehicle{shared_state->request_argument};
+	const int32_t raw_interval = shared_state->request_x;
+	const uint32_t mode = static_cast<uint32_t>(shared_state->request_y);
+	const bool custom = (mode & 1) != 0;
+	const bool percent = (mode & 2) != 0;
+	if (_game_mode != GameMode::Normal || !Company::IsValidID(_local_company) || !IsLocalCompany() ||
+			raw_interval < 0 || raw_interval > UINT16_MAX || (mode & ~3u) != 0) {
+		shared_state->command_error = INVALID_REQUEST;
+		PublishCommandResponse(sequence);
+		return;
+	}
+	if (_pause_mode.Any() && !IsCommandAllowedWhilePaused(Commands::ChangeServiceInterval)) {
+		const CommandCost result(STR_ERROR_NOT_ALLOWED_WHILE_PAUSED);
+		shared_state->command_error = result.GetErrorMessage().base();
+		SetCommandErrorText(result);
+		PublishCommandResponse(sequence);
+		return;
+	}
+
+	uint16_t interval = static_cast<uint16_t>(raw_interval);
+	/* Match VehicleDetailsWindow::OnDropdownSelect. Ordinary value edits must
+	 * still pass through unchanged for the stock command to validate. */
+	if (const Vehicle *v = Vehicle::GetIfValid(vehicle); v != nullptr && IsCompanyBuildableVehicleType(v) &&
+			v->IsPrimaryVehicle() && IsVehicleServiceModeSwitch(interval, custom, percent, v->GetServiceInterval(),
+				v->ServiceIntervalIsCustom(), v->ServiceIntervalIsPercent())) {
+		interval = GetServiceIntervalClamped(interval, percent);
+	}
+	const CommandCost estimate = Command<Commands::ChangeServiceInterval>::Do(DoCommandFlag::QueryCost,
+		vehicle, interval, custom, percent);
+	if (_networking && estimate.Succeeded()) {
+		pending_vehicle_service = {sequence, shared_state->server_epoch, map_generation, vehicle.base(),
+			_current_company.base(), interval, custom, percent};
+	}
+	PostNativeCommand(sequence, estimate, [&](auto callback) {
+		/* Stock service GUI posts STR_ERROR_CAN_T_CHANGE_SERVICING. A different,
+		 * parameter-free stock summary tags our network submission without a
+		 * custom wire callback. The detailed error still comes from CommandCost. */
+		const StringID summary = _networking ? STR_SERVICE_INTERVAL_DROPDOWN_TOOLTIP : STR_ERROR_CAN_T_CHANGE_SERVICING;
+		return Command<Commands::ChangeServiceInterval>::Post(summary, callback, vehicle, interval, custom, percent);
+	});
+	if (active_command_sequence != sequence) pending_vehicle_service = {};
+}
+
+void PublishWaypointDetail(int32_t sequence) noexcept
+{
+	speed_text_cache.clear();
+	auto &detail = shared_state->waypoint_detail;
+	detail = {};
+	detail.id = UINT32_MAX;
+	shared_state->waypoint_vehicle_count = 0;
+	shared_state->waypoint_vehicle_total_count = 0;
+	shared_state->waypoint_vehicle_offset = 0;
+	shared_state->waypoint_vehicle_revision = 0;
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::WaypointDetailReady);
+
+	const Waypoint *waypoint = GetRequestedNativeWaypoint();
+	const int32_t offset = shared_state->request_x;
+	const uint32_t expected_revision = static_cast<uint32_t>(shared_state->request_y);
+	const uint32_t limit = shared_state->request_argument;
+	if (waypoint == nullptr || !IsValidTile(waypoint->xy) || offset < 0 ||
+		limit > Ttd3dBridge::MAX_WAYPOINT_VEHICLE_PAGE || (offset != 0 && (limit == 0 || expected_revision == 0)) ||
+		(limit == 0 && expected_revision != 0)) {
+		PublishCommandResponse(sequence);
+		return;
+	}
+
+	const StationType type = GetNativeWaypointType(*waypoint);
+	const VehicleType vehicle_type = GetNativeWaypointVehicleType(type);
+	const bool in_use = waypoint->IsInUse();
+	VehicleList vehicles;
+	if (limit != 0) {
+		if (in_use) {
+			GenerateVehicleSortList(&vehicles, {VehicleListType::Station, vehicle_type, waypoint->owner, waypoint->index.base()});
+		}
+		const uint32_t revision = GetWaypointVehicleRevision(waypoint->index, vehicles);
+		/* offset == size is the valid empty end page. */
+		if ((expected_revision != 0 && revision != expected_revision) || static_cast<size_t>(offset) > vehicles.size()) {
+			PublishCommandResponse(sequence);
+			return;
+		}
+		shared_state->waypoint_vehicle_revision = revision;
+		shared_state->waypoint_vehicle_offset = static_cast<uint32_t>(offset);
+		shared_state->waypoint_vehicle_total_count = static_cast<uint32_t>(vehicles.size());
+		for (size_t i = static_cast<size_t>(offset); i < vehicles.size() && shared_state->waypoint_vehicle_count < limit; ++i) {
+			CopyVehicleRecord(*vehicles[i], shared_state->waypoint_vehicles[shared_state->waypoint_vehicle_count++]);
+		}
+	}
+
+	const TileIndex center = in_use ? waypoint->GetTileArea(type).GetCentreTile() : waypoint->xy;
+	detail.id = waypoint->index.base();
+	detail.parent_id = waypoint->town != nullptr ? waypoint->town->index.base() : UINT32_MAX;
+	detail.anchor_x = TileX(waypoint->xy);
+	detail.anchor_y = TileY(waypoint->xy);
+	detail.center_x = TileX(center);
+	detail.center_y = TileY(center);
+	detail.station_type = to_underlying(type);
+	detail.vehicle_type = to_underlying(vehicle_type);
+	detail.owner = waypoint->owner.base();
+	detail.facilities = waypoint->facilities.base();
+	detail.flags = Ttd3dBridge::WAYPOINT_DETAIL_VALID;
+	if (in_use) detail.flags |= Ttd3dBridge::WAYPOINT_DETAIL_IN_USE;
+	if (CanRenameNativeWaypoint(*waypoint)) detail.flags |= Ttd3dBridge::WAYPOINT_DETAIL_CAN_RENAME;
+	CopyUtf8Text(detail.name, waypoint->GetCachedName());
+	PublishCommandResponse(sequence);
+}
+
+void ProcessRenameNativeWaypoint(int32_t sequence) noexcept
+{
+	shared_state->command_result = 0;
+	shared_state->command_cost = 0;
+	shared_state->command_error = INVALID_STRING_ID.base();
+	shared_state->command_extra_error = INVALID_STRING_ID.base();
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+	ClearCommandErrorText();
+
+	if (_networking && _network_dedicated) {
+		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+		PublishCommandResponse(sequence);
+		return;
+	}
+
+	const Waypoint *waypoint = GetRequestedNativeWaypoint();
+	const size_t length = strnlen(shared_state->request_filename, sizeof(shared_state->request_filename));
+	if (waypoint == nullptr || !CanRenameNativeWaypoint(*waypoint) || length == sizeof(shared_state->request_filename)) {
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		PublishCommandResponse(sequence);
+		return;
+	}
+	const std::string name(shared_state->request_filename, length);
+	if (StrMakeValid(name) != name) {
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		PublishCommandResponse(sequence);
+		return;
+	}
+	const StationID waypoint_id = waypoint->index;
+	const CommandCost estimate = Command<Commands::RenameWaypoint>::Do(DoCommandFlag::QueryCost, waypoint_id, name);
+	PostNativeCommand(sequence, estimate, [&](auto callback) {
+		return Command<Commands::RenameWaypoint>::Post(STR_ERROR_CAN_T_CHANGE_WAYPOINT_NAME, callback, waypoint_id, name);
+	});
+}
+
+void ProcessSetNativeSignPresentation(int32_t sequence) noexcept
+{
+	const uint32_t display = static_cast<uint32_t>(shared_state->request_x);
+	const uint32_t facilities = static_cast<uint32_t>(shared_state->request_y);
+	shared_state->command_result = 0;
+	shared_state->command_cost = 0;
+	shared_state->command_error = INVALID_STRING_ID.base();
+	shared_state->command_extra_error = INVALID_STRING_ID.base();
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+	ClearCommandErrorText();
+
+	if (_networking && _network_dedicated) {
+		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+	} else if ((display & ~static_cast<uint32_t>(Ttd3dBridge::LABEL_DISPLAY_MASK)) != 0 ||
+		(facilities & ~static_cast<uint32_t>(Ttd3dBridge::LABEL_STATION_FACILITY_MASK)) != 0) {
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+	} else {
+		const uint8_t preserved = _display_opt.base() & ~Ttd3dBridge::LABEL_DISPLAY_MASK;
+		_display_opt = DisplayOptions{static_cast<uint8_t>(preserved | display)};
+		_facility_display_opt = StationFacilities{static_cast<uint8_t>(facilities)};
+		CopyNativeSignPresentation();
+		MarkWholeScreenDirty();
+		shared_state->command_result = 1;
+	}
+	PublishCommandResponse(sequence);
+}
+
+void ProcessRenameTownCommand(int32_t sequence) noexcept
+{
+	const int32_t town_value = shared_state->request_x;
+	const char *name_end = static_cast<const char *>(std::memchr(
+		shared_state->request_filename, '\0', sizeof(shared_state->request_filename)));
+	shared_state->command_result = 0;
+	shared_state->command_cost = 0;
+	shared_state->command_error = INVALID_STRING_ID.base();
+	shared_state->command_extra_error = INVALID_STRING_ID.base();
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+	if (_networking) {
+		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+		PublishCommandResponse(sequence);
+		return;
+	}
+	if (_game_mode != GameMode::Editor || name_end == nullptr ||
+		town_value < 0 || town_value > UINT16_MAX) {
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		PublishCommandResponse(sequence);
+		return;
+	}
+	const size_t name_length = static_cast<size_t>(name_end - shared_state->request_filename);
+	if (name_length >= Ttd3dBridge::MAX_VEHICLE_NAME_BYTES) {
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		PublishCommandResponse(sequence);
+		return;
+	}
+	const TownID town_id{static_cast<uint16_t>(town_value)};
+	if (Town::GetIfValid(town_id) == nullptr) {
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		PublishCommandResponse(sequence);
+		return;
+	}
+	const std::string name(shared_state->request_filename, name_length);
+	const CommandCost estimate = Command<Commands::RenameTown>::Do(DoCommandFlag::QueryCost, town_id, name);
+	PostNativeCommand(sequence, estimate, [&](auto callback) {
+		return Command<Commands::RenameTown>::Post(callback, town_id, name);
+	});
+}
+
+void ProcessTownEditorCommand(int32_t sequence, Ttd3dBridge::RequestKind kind) noexcept
+{
+	const int32_t town_value = shared_state->request_x;
+	shared_state->command_result = 0;
+	shared_state->command_cost = 0;
+	shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+	shared_state->command_extra_error = INVALID_STRING_ID.base();
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+	if (_networking) {
+		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+		PublishCommandResponse(sequence);
+		return;
+	}
+	if (_game_mode != GameMode::Editor || town_value < 0 || town_value > UINT16_MAX) {
+		PublishCommandResponse(sequence);
+		return;
+	}
+	const TownID town_id{static_cast<uint16_t>(town_value)};
+	if (Town::GetIfValid(town_id) == nullptr) {
+		PublishCommandResponse(sequence);
+		return;
+	}
+	if (kind == Ttd3dBridge::RequestKind::DeleteTown) {
+		const CommandCost estimate = Command<Commands::DeleteTown>::Do(DoCommandFlag::QueryCost, town_id);
+		PostNativeCommand(sequence, estimate, [&](auto callback) {
+			return Command<Commands::DeleteTown>::Post(callback, town_id);
+		});
+		return;
+	}
+	const uint32_t mode = shared_state->request_argument;
+	const uint32_t grow_amount = shared_state->request_y < 0 ? UINT32_MAX : static_cast<uint32_t>(shared_state->request_y);
+	if (mode > 2 || grow_amount > 1000) {
+		PublishCommandResponse(sequence);
+		return;
+	}
+	TownExpandModes modes;
+	if (mode != 2) modes.Set(TownExpandMode::Buildings);
+	if (mode != 1) modes.Set(TownExpandMode::Roads);
+	const CommandCost estimate = Command<Commands::ExpandTown>::Do(DoCommandFlag::QueryCost, town_id, grow_amount, modes);
+	PostNativeCommand(sequence, estimate, [&](auto callback) {
+		return Command<Commands::ExpandTown>::Post(callback, town_id, grow_amount, modes);
 	});
 }
 
@@ -3005,7 +4409,7 @@ void ProcessReplaceVehicleCommand(int32_t sequence) noexcept
 				shared_state->command_error = estimate.GetErrorMessage().base();
 				shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
 			}
-			SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+			SetCommandErrorText(estimate);
 			PublishCommandResponse(sequence);
 			return;
 		}
@@ -3045,7 +4449,7 @@ void ProcessReplaceDepotVehiclesCommand(int32_t sequence) noexcept
 					shared_state->command_error = estimate.GetErrorMessage().base();
 					shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
 				}
-				SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+				SetCommandErrorText(estimate);
 				PublishCommandResponse(sequence);
 				return;
 			}
@@ -3076,15 +4480,17 @@ void ProcessInsertStationOrderCommand(int32_t sequence) noexcept
 	}
 	if (vehicle_value >= 0 && vehicle_value <= UINT16_MAX && station_value >= 0 && station_value <= UINT16_MAX &&
 		order_index <= UINT8_MAX) {
-		const Vehicle *vehicle = Vehicle::Get(VehicleID{static_cast<uint16_t>(vehicle_value)});
+		const Vehicle *vehicle = Vehicle::GetIfValid(VehicleID{static_cast<uint16_t>(vehicle_value)});
 		const StationID station_id{static_cast<uint16_t>(station_value)};
-		if (vehicle != nullptr && Station::Get(station_id) != nullptr) {
+		if (vehicle != nullptr && vehicle->IsPrimaryVehicle() && Station::GetIfValid(station_id) != nullptr) {
 			Order order;
 			order.MakeGoToStation(station_id);
 			/* Road vehicles do not support train platform near/middle stop locations. */
 			order.SetStopLocation(OrderStopLocation::FarEnd);
 			const VehicleID vehicle_id = vehicle->index;
-			const VehicleOrderID insert_at = static_cast<VehicleOrderID>(order_index);
+			const VehicleOrderID insert_at = order_index == UINT8_MAX
+				? vehicle->GetNumOrders()
+				: static_cast<VehicleOrderID>(order_index);
 			const CommandCost estimate = Command<Commands::InsertOrder>::Do(
 				DoCommandFlag::QueryCost, vehicle_id, insert_at, order);
 			PostNativeCommand(sequence, estimate, [&](auto callback) {
@@ -3092,6 +4498,8 @@ void ProcessInsertStationOrderCommand(int32_t sequence) noexcept
 			});
 			return;
 		}
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		CopyUtf8Text(shared_state->command_error_text, "Vehicle or station is no longer valid");
 	}
 	PublishCommandResponse(sequence);
 }
@@ -3367,9 +4775,11 @@ void ProcessReverseTrainCommand(int32_t sequence) noexcept
 void ProcessSendTrainToDepotCommand(int32_t sequence) noexcept
 {
 	const int32_t vehicle_value = shared_state->request_x;
-	const DepotCommandFlags depot_flags = shared_state->request_argument != 0
+	const uint32_t packed = shared_state->request_argument;
+	const DepotCommandFlags base_flags = (packed & Ttd3dBridge::SEND_TO_DEPOT_SERVICE) != 0
 		? DepotCommandFlag::Service
 		: DepotCommandFlags{};
+	const bool mass_send = (packed & Ttd3dBridge::SEND_TO_DEPOT_MASS) != 0;
 	shared_state->command_result = 0;
 	shared_state->command_cost = 0;
 	shared_state->command_error = INVALID_STRING_ID.base();
@@ -3380,14 +4790,45 @@ void ProcessSendTrainToDepotCommand(int32_t sequence) noexcept
 		PublishCommandResponse(sequence);
 		return;
 	}
+	if (mass_send) {
+		const uint32_t raw_vtype = (packed >> Ttd3dBridge::SEND_TO_DEPOT_VTYPE_SHIFT) & 0xFFu;
+		const uint32_t raw_list_type = (packed >> Ttd3dBridge::SEND_TO_DEPOT_LIST_TYPE_SHIFT) & 0xFFu;
+		if (Map::SizeX() == 0 || Map::SizeY() == 0 || raw_vtype >= 4u ||
+			raw_list_type >= to_underlying(VehicleListType::End)) {
+			PublishCommandResponse(sequence);
+			return;
+		}
+		const VehicleListType list_type = static_cast<VehicleListType>(raw_list_type);
+		uint32_t list_index = 0;
+		if (list_type != VehicleListType::Company) {
+			if (vehicle_value < 0 || vehicle_value > UINT16_MAX) {
+				PublishCommandResponse(sequence);
+				return;
+			}
+			list_index = static_cast<uint32_t>(vehicle_value);
+		}
+		const VehicleListIdentifier vli(list_type, static_cast<VehicleType>(raw_vtype), _current_company, list_index);
+		if (vli.Valid()) {
+			const DepotCommandFlags depot_flags = base_flags | DepotCommandFlag::MassSend;
+			const CommandCost estimate = Command<Commands::SendVehicleToDepot>::Do(
+				DoCommandFlag::QueryCost, VehicleID::Invalid(), depot_flags, vli);
+			PostNativeCommand(sequence, estimate, [&](auto callback) {
+				return Command<Commands::SendVehicleToDepot>::Post(
+					callback, VehicleID::Invalid(), depot_flags, vli);
+			});
+			return;
+		}
+		PublishCommandResponse(sequence);
+		return;
+	}
 	if (vehicle_value >= 0 && vehicle_value <= UINT16_MAX) {
 		Vehicle *vehicle = Vehicle::GetIfValid(VehicleID{static_cast<uint16_t>(vehicle_value)});
 		if (vehicle != nullptr && vehicle->IsPrimaryVehicle()) {
 			const CommandCost estimate = Command<Commands::SendVehicleToDepot>::Do(
-				DoCommandFlag::QueryCost, vehicle->index, depot_flags, VehicleListIdentifier{});
+				DoCommandFlag::QueryCost, vehicle->index, base_flags, VehicleListIdentifier{});
 			PostNativeCommand(sequence, estimate, [&](auto callback) {
 				return Command<Commands::SendVehicleToDepot>::Post(
-					callback, vehicle->index, depot_flags, VehicleListIdentifier{});
+					callback, vehicle->index, base_flags, VehicleListIdentifier{});
 			});
 			return;
 		}
@@ -3477,6 +4918,7 @@ void ProcessClearVehicleOrdersCommand(int32_t sequence) noexcept
 	shared_state->command_cost = 0;
 	shared_state->command_error = INVALID_STRING_ID.base();
 	shared_state->command_extra_error = INVALID_STRING_ID.base();
+	ClearCommandErrorText();
 	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
 	if (_networking && _network_dedicated) {
 		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
@@ -3493,6 +4935,7 @@ void ProcessClearVehicleOrdersCommand(int32_t sequence) noexcept
 				if (result.Failed()) {
 					shared_state->command_error = result.GetErrorMessage().base();
 					shared_state->command_extra_error = result.GetExtraErrorMessage().base();
+					SetCommandErrorText(result);
 					PublishCommandResponse(sequence);
 					return;
 				}
@@ -3831,7 +5274,10 @@ void ProcessRemoveSingleRoadCommand(int32_t sequence) noexcept
 	const int32_t y = shared_state->request_y;
 	const int32_t end_x = static_cast<int32_t>(shared_state->request_width);
 	const int32_t end_y = static_cast<int32_t>(shared_state->request_height);
-	const uint32_t axis_value = shared_state->request_argument;
+	const uint32_t packed_argument = shared_state->request_argument;
+	const uint32_t axis_value = packed_argument & 0xFFu;
+	const uint32_t road_type_value = (packed_argument >> 8) & 0xFFu;
+	const bool quote_only = (packed_argument & Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY) != 0;
 	shared_state->command_result = 0;
 	shared_state->command_cost = 0;
 	shared_state->command_error = INVALID_STRING_ID.base();
@@ -3845,10 +5291,11 @@ void ProcessRemoveSingleRoadCommand(int32_t sequence) noexcept
 
 	if (Map::SizeX() != 0 && Map::SizeY() != 0 && x >= 0 && y >= 0 && end_x >= 0 && end_y >= 0 &&
 		static_cast<uint32_t>(x) < Map::SizeX() && static_cast<uint32_t>(y) < Map::SizeY() &&
-		static_cast<uint32_t>(end_x) < Map::SizeX() && static_cast<uint32_t>(end_y) < Map::SizeY() && axis_value < 2) {
+		static_cast<uint32_t>(end_x) < Map::SizeX() && static_cast<uint32_t>(end_y) < Map::SizeY() &&
+		axis_value < 2 && road_type_value < ROADTYPE_END) {
 		TileIndex start_tile = TileXY(static_cast<uint32_t>(x), static_cast<uint32_t>(y));
 		TileIndex end_tile = TileXY(static_cast<uint32_t>(end_x), static_cast<uint32_t>(end_y));
-		const RoadType road_type{0};
+		const RoadType road_type{static_cast<uint8_t>(road_type_value)};
 		const Axis axis = axis_value == 0 ? Axis::X : Axis::Y;
 		if ((axis == Axis::X && static_cast<uint32_t>(y) != static_cast<uint32_t>(end_y)) ||
 			(axis == Axis::Y && static_cast<uint32_t>(x) != static_cast<uint32_t>(end_x))) {
@@ -3857,6 +5304,17 @@ void ProcessRemoveSingleRoadCommand(int32_t sequence) noexcept
 			auto estimate_result = Command<Commands::RemoveRoadLong>::Do(
 				DoCommandFlag::QueryCost, end_tile, start_tile, road_type, axis, true, false);
 			const CommandCost &estimate = ExtractCommandCost(estimate_result);
+			if (quote_only) {
+				shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
+				shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
+				if (estimate.Failed()) {
+					shared_state->command_error = estimate.GetErrorMessage().base();
+					shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
+				}
+				SetCommandErrorText(estimate);
+				PublishCommandResponse(sequence);
+				return;
+			}
 			PostNativeCommand(sequence, estimate, [&](auto callback) {
 				return Command<Commands::RemoveRoadLong>::Post(
 					callback, end_tile, start_tile, road_type, axis, true, false);
@@ -3868,8 +5326,464 @@ void ProcessRemoveSingleRoadCommand(int32_t sequence) noexcept
 	PublishCommandResponse(sequence);
 }
 
+void ClearMultiplayerFailure() noexcept
+{
+	multiplayer_error_latched = static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::None);
+	multiplayer_password_required = false;
+	multiplayer_connect_pending = false;
+	multiplayer_reconnect_scheduled = false;
+}
+
+void PopulateMultiplayerStatus() noexcept
+{
+	if (shared_state == nullptr) return;
+	auto &status = shared_state->multiplayer;
+	status.error = multiplayer_error_latched;
+	status.waiting_clients = _network_join_waiting;
+	status.bytes_received = _network_join_bytes;
+	status.bytes_total = _network_join_bytes_total;
+	status.attempt_id = multiplayer_attempt_id;
+
+	if (multiplayer_reconnect_scheduled) {
+		status.error = static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::None);
+		status.state = static_cast<uint32_t>(Ttd3dBridge::MultiplayerJoinState::Connecting);
+		return;
+	}
+	if (multiplayer_error_latched != static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::None)) {
+		status.state = static_cast<uint32_t>(Ttd3dBridge::MultiplayerJoinState::Failed);
+		return;
+	}
+	if (multiplayer_password_required && _networking) {
+		status.state = static_cast<uint32_t>(Ttd3dBridge::MultiplayerJoinState::PasswordRequired);
+		return;
+	}
+	if (!_networking && multiplayer_connect_pending) {
+		status.state = static_cast<uint32_t>(Ttd3dBridge::MultiplayerJoinState::Connecting);
+		return;
+	}
+	if (!_networking) {
+		status.state = static_cast<uint32_t>(Ttd3dBridge::MultiplayerJoinState::Disconnected);
+		status.waiting_clients = 0;
+		status.bytes_received = 0;
+		status.bytes_total = 0;
+		return;
+	}
+	if (_network_server || ClientNetworkGameSocketHandler::IsConnected()) {
+		multiplayer_connect_pending = false;
+		status.state = static_cast<uint32_t>(Ttd3dBridge::MultiplayerJoinState::Connected);
+		return;
+	}
+
+	switch (_network_join_status) {
+		case NetworkJoinStatus::Connecting:
+			status.state = static_cast<uint32_t>(Ttd3dBridge::MultiplayerJoinState::Connecting);
+			break;
+		case NetworkJoinStatus::Authorizing:
+			status.state = static_cast<uint32_t>(Ttd3dBridge::MultiplayerJoinState::Authorizing);
+			break;
+		case NetworkJoinStatus::Waiting:
+			status.state = static_cast<uint32_t>(Ttd3dBridge::MultiplayerJoinState::WaitingForClients);
+			break;
+		case NetworkJoinStatus::Downloading:
+			status.state = static_cast<uint32_t>(Ttd3dBridge::MultiplayerJoinState::DownloadingMap);
+			break;
+		case NetworkJoinStatus::Processing:
+			status.state = static_cast<uint32_t>(Ttd3dBridge::MultiplayerJoinState::ProcessingMap);
+			break;
+		case NetworkJoinStatus::Registering:
+			status.state = static_cast<uint32_t>(Ttd3dBridge::MultiplayerJoinState::RegisteringCompany);
+			break;
+		case NetworkJoinStatus::End:
+			status.state = static_cast<uint32_t>(Ttd3dBridge::MultiplayerJoinState::Connected);
+			break;
+	}
+}
+
+void PopulateMultiplayerLobbySnapshot() noexcept
+{
+	if (shared_state == nullptr) return;
+	static_assert(to_underlying(ServerGameType::Local) == 0);
+	static_assert(to_underlying(ServerGameType::Public) == 1);
+	static_assert(to_underlying(ServerGameType::InviteOnly) == 2);
+	shared_state->multiplayer_is_server = _networking && _network_server && !_network_dedicated ? 1u : 0u;
+	if (shared_state->multiplayer_is_server) shared_state->multiplayer_host_state = 2;
+	if (shared_state->multiplayer_host_visibility == to_underlying(ServerGameType::InviteOnly) && _network_server) {
+		if (!_network_server_invite_code.empty()) {
+			CopyUtf8Text(shared_state->multiplayer_host_invite_code, _network_server_invite_code);
+			shared_state->multiplayer_host_code_state = 2;
+		} else if (shared_state->multiplayer_host_code_state != 3) {
+			shared_state->multiplayer_host_code_state = 1;
+		}
+	}
+	shared_state->multiplayer_local_client_id = 0;
+	shared_state->multiplayer_company_count = 0;
+	shared_state->multiplayer_client_count = 0;
+	shared_state->multiplayer_can_create_company = 0;
+	std::memset(shared_state->multiplayer_companies, 0, sizeof(shared_state->multiplayer_companies));
+	std::memset(shared_state->multiplayer_clients, 0, sizeof(shared_state->multiplayer_clients));
+	if (_networking) {
+		const NetworkClientInfo *own_client = _network_server
+			? NetworkClientInfo::GetByClientID(_network_own_client_id)
+			: (ClientNetworkGameSocketHandler::IsConnected() ? NetworkClientInfo::GetByClientID(_network_own_client_id) : nullptr);
+		if (own_client != nullptr) shared_state->multiplayer_local_client_id = to_underlying(own_client->client_id);
+		for (const Company *company : Company::Iterate()) {
+			if (shared_state->multiplayer_company_count >= Ttd3dBridge::MAX_MULTIPLAYER_COMPANIES) break;
+			auto &record = shared_state->multiplayer_companies[shared_state->multiplayer_company_count++];
+			record.company_id = company->index.base();
+			if (company->is_ai) record.flags |= Ttd3dBridge::MULTIPLAYER_COMPANY_FLAG_AI;
+			if (own_client != nullptr && company->index != own_client->client_playas && !company->is_ai &&
+				own_client->CanJoinCompany(company->index)) {
+				record.flags |= Ttd3dBridge::MULTIPLAYER_COMPANY_FLAG_CAN_JOIN;
+			}
+			for (const NetworkClientInfo *client : NetworkClientInfo::Iterate()) {
+				if (client->client_playas == company->index && record.client_count < UINT16_MAX) ++record.client_count;
+			}
+			CopyUtf8Text(record.name, StripOpenTTDControlCodes(GetString(STR_COMPANY_NAME, company->index)));
+			CopyUtf8Text(record.president_name, StripOpenTTDControlCodes(GetString(STR_PRESIDENT_NAME, company->index)));
+		}
+		for (const NetworkClientInfo *client : NetworkClientInfo::Iterate()) {
+			if (shared_state->multiplayer_client_count >= Ttd3dBridge::MAX_MULTIPLAYER_CLIENTS) break;
+			auto &record = shared_state->multiplayer_clients[shared_state->multiplayer_client_count++];
+			record.client_id = to_underlying(client->client_id);
+			record.company_id = client->client_playas.base();
+			if (client->client_id == _network_own_client_id) record.flags |= Ttd3dBridge::MULTIPLAYER_CLIENT_FLAG_LOCAL;
+			if (client->client_playas == COMPANY_SPECTATOR) record.flags |= Ttd3dBridge::MULTIPLAYER_CLIENT_FLAG_SPECTATOR;
+			const Company *client_company = Company::GetIfValid(client->client_playas);
+			if (client_company != nullptr && client_company->is_ai) record.flags |= Ttd3dBridge::MULTIPLAYER_CLIENT_FLAG_AI;
+			if (own_client != nullptr && client_company != nullptr && client_company->index != own_client->client_playas &&
+				!client_company->is_ai && own_client->CanJoinCompany(client->client_playas)) {
+				record.flags |= Ttd3dBridge::MULTIPLAYER_CLIENT_FLAG_CAN_JOIN;
+			}
+			CopyUtf8Text(record.client_name, client->client_name);
+		}
+		if (own_client != nullptr && own_client->client_playas == COMPANY_SPECTATOR && !NetworkMaxCompaniesReached()) {
+			shared_state->multiplayer_can_create_company = 1;
+		}
+	}
+	shared_state->multiplayer_chat_count = multiplayer_chat_count;
+	if (!_networking) {
+		ClearMultiplayerChatHistory();
+		shared_state->multiplayer_chat_count = 0;
+	}
+	shared_state->multiplayer_chat_next_sequence = multiplayer_chat_next_sequence;
+	std::memset(shared_state->multiplayer_chat, 0, sizeof(shared_state->multiplayer_chat));
+	const uint32_t first_sequence = multiplayer_chat_next_sequence - multiplayer_chat_count;
+	for (uint32_t i = 0; i < multiplayer_chat_count; ++i) {
+		const uint32_t sequence = first_sequence + i;
+		shared_state->multiplayer_chat[i] = multiplayer_chat_history[(sequence - 1) % Ttd3dBridge::MAX_MULTIPLAYER_CHAT_MESSAGES];
+	}
+}
+
+void CopyMultiplayerServerPage(uint32_t offset, uint32_t limit) noexcept
+{
+	if (shared_state == nullptr) return;
+	limit = std::clamp(limit, 1u, Ttd3dBridge::MAX_MULTIPLAYER_SERVER_RECORDS);
+	std::vector<const NetworkGame *> current_search_games;
+	current_search_games.reserve(_network_game_list.size());
+	for (const auto &game : _network_game_list) {
+		if (game->ttd3d_search_generation == multiplayer_server_generation) current_search_games.push_back(game.get());
+	}
+	const uint32_t total = static_cast<uint32_t>(std::min<size_t>(
+		current_search_games.size(), std::numeric_limits<uint32_t>::max()));
+	shared_state->multiplayer_server_state = multiplayer_server_search_state;
+	shared_state->multiplayer_server_source = multiplayer_server_source;
+	shared_state->multiplayer_server_generation = multiplayer_server_generation;
+	shared_state->multiplayer_server_total_count = total;
+	shared_state->multiplayer_server_offset = offset;
+	shared_state->multiplayer_server_count = 0;
+	shared_state->multiplayer_servers_truncated = 0;
+	std::memset(shared_state->multiplayer_servers, 0, sizeof(shared_state->multiplayer_servers));
+
+	if (offset >= total) return;
+	const uint32_t end = offset + std::min<uint32_t>(limit, total - offset);
+	for (uint32_t index = offset; index < end; ++index) {
+		const NetworkGame &game = *current_search_games[index];
+		auto &record = shared_state->multiplayer_servers[shared_state->multiplayer_server_count++];
+		record.status = to_underlying(game.status);
+		if (game.refreshing) record.flags |= Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_REFRESHING;
+		if (game.info.version_compatible) record.flags |= Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_VERSION_COMPATIBLE;
+		if (game.info.compatible) record.flags |= Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_CONTENT_COMPATIBLE;
+		if (game.info.use_password) record.flags |= Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_PASSWORD;
+		if (game.info.dedicated) record.flags |= Ttd3dBridge::MULTIPLAYER_SERVER_FLAG_DEDICATED;
+		record.map_width = game.info.map_width;
+		record.map_height = game.info.map_height;
+		record.clients_on = game.info.clients_on;
+		record.clients_max = game.info.clients_max;
+		record.companies_on = game.info.companies_on;
+		record.companies_max = game.info.companies_max;
+		record.spectators_on = game.info.spectators_on;
+		record.landscape = to_underlying(game.info.landscape);
+		record.calendar_date = game.info.calendar_date.base();
+		record.ticks_playing = game.info.ticks_playing;
+		CopyUtf8Text(record.address, game.connection_string);
+		CopyUtf8Text(record.server_name, StripOpenTTDControlCodes(game.info.server_name));
+		CopyUtf8Text(record.revision, game.info.server_revision);
+		record.address[sizeof(record.address) - 1] = '\0';
+		record.server_name[sizeof(record.server_name) - 1] = '\0';
+		record.revision[sizeof(record.revision) - 1] = '\0';
+	}
+	shared_state->multiplayer_servers_truncated = end < total ? 1u : 0u;
+}
+
+void MaybeRefreshMultiplayerServerListing() noexcept
+{
+	if (multiplayer_server_source != static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSource::Internet) ||
+		(multiplayer_server_search_state != static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSearchState::Ready) &&
+			multiplayer_server_search_state != static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSearchState::Failed)) ||
+		multiplayer_server_next_refresh == std::chrono::steady_clock::time_point{} ||
+		std::chrono::steady_clock::now() < multiplayer_server_next_refresh) return;
+
+	multiplayer_server_search_state = static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSearchState::Searching);
+	if (++multiplayer_server_generation == 0) ++multiplayer_server_generation;
+	if (shared_state != nullptr) { shared_state->multiplayer_server_state = multiplayer_server_search_state; shared_state->multiplayer_server_generation = multiplayer_server_generation; }
+	CopyMultiplayerServerPage(0, Ttd3dBridge::MAX_MULTIPLAYER_SERVER_RECORDS);
+	_network_coordinator_client.GetListing(multiplayer_server_generation);
+}
+
+void PublishTileCatenary(TileIndex index, Ttd3dBridge::TileRecord &out)
+{
+	const Tile tile(index);
+	const TileType type = GetTileType(index);
+	if (type != TileType::Railway && type != TileType::Road &&
+			type != TileType::Station && type != TileType::TunnelBridge) return;
+
+	out.rail_catenary_track_bits = GetNativeRailCatenaryTracks(index).base();
+	if (out.rail_catenary_track_bits != 0 && HasStationTileRail(index) && !CanStationTileHavePylons(tile)) {
+		out.catenary_flags |= Ttd3dBridge::CATENARY_NO_RAIL_MASTS;
+	}
+
+	RoadBits road{};
+	RoadBits tram{};
+	if (IsNormalRoadTile(tile)) {
+		road = GetRoadBits(tile, RoadTramType::Road);
+		tram = GetRoadBits(tile, RoadTramType::Tram);
+	} else if (IsLevelCrossingTile(tile)) {
+		road = tram = GetCrossingRoadBits(tile);
+	} else if (IsAnyRoadStopTile(tile)) {
+		const RoadStopSpec *spec = GetRoadStopSpec(index);
+		if (spec != nullptr && spec->flags.Test(RoadStopSpecFlag::NoCatenary)) return;
+		road = tram = IsDriveThroughStopTile(tile)
+			? AxisToRoadBits(GetDriveThroughStopAxis(tile))
+			: RoadBits{DiagDirToRoadBits(GetBayRoadStopDir(tile))};
+	} else if (type == TileType::TunnelBridge && GetTunnelBridgeTransportType(tile) == TransportType::Road) {
+		const DiagDirection direction = GetTunnelBridgeDirection(tile);
+		/* Only the visible approach belongs to a tunnel head. Bridge heads
+		 * retain the axis so the renderer can join the elevated span. */
+		road = tram = IsTunnel(tile) ? RoadBits{DiagDirToRoadBits(ReverseDiagDir(direction))}
+			: AxisToRoadBits(DiagDirToAxis(direction));
+	}
+
+	const auto catenary_edges = [index](RoadType road_type, RoadBits bits) -> uint8_t {
+		return road_type != INVALID_ROADTYPE && HasRoadCatenary(road_type)
+			? GetNativeRoadCatenaryEdges(index, bits).base() : 0;
+	};
+	if (road.Any()) out.road_catenary_bits = catenary_edges(GetRoadTypeRoad(tile), road);
+	if (tram.Any()) out.tram_catenary_bits = catenary_edges(GetRoadTypeTram(tile), tram);
+
+	/* Preserve directions independently of the helper's UI preferences.
+	 * The 3D client applies its own rail and road visibility rules. */
+	const bool has_wires = (out.rail_catenary_track_bits | out.road_catenary_bits | out.tram_catenary_bits) != 0;
+	if (has_wires && type != TileType::TunnelBridge && IsBridgeAbove(index) &&
+			GetBridgeHeight(GetNorthernBridgeEnd(index)) <= GetTileMaxZ(index) + 1) {
+		out.catenary_flags |= Ttd3dBridge::CATENARY_UNDER_LOW_BRIDGE;
+	}
+}
+
+bool IsWaypointLabelStationType(StationType type) noexcept
+{
+	return type == StationType::RailWaypoint || type == StationType::RoadWaypoint || type == StationType::Buoy;
+}
+
+void PublishRegionStation(const Station &station) noexcept
+{
+	const bool publish_cargo_details = !HasNativeEntity(Ttd3dBridge::EntityKind::Station, station.index.base());
+	uint64_t supplied_mask = 0;
+	if (publish_cargo_details) {
+		Station *mutable_st = const_cast<Station *>(&station);
+		for (const Industry *ind : Industry::Iterate()) {
+			if (ind != station.industry && !ind->stations_near.contains(mutable_st)) continue;
+			for (const auto &prod : ind->produced) {
+				if (IsValidCargoType(prod.cargo) && prod.cargo < 64) {
+					supplied_mask |= (uint64_t{1} << prod.cargo);
+				}
+			}
+		}
+		for (const Town *t : Town::Iterate()) {
+			if (!t->stations_near.contains(mutable_st)) continue;
+			for (const auto &sup : t->supplied) {
+				if (IsValidCargoType(sup.cargo) && sup.cargo < 64) {
+					supplied_mask |= (uint64_t{1} << sup.cargo);
+				}
+			}
+		}
+	}
+	uint64_t accepted_mask = 0;
+	uint64_t rated_mask = 0;
+	uint64_t waiting_total = 0;
+	uint64_t rating_total = 0;
+	uint32_t rating_count = 0;
+	for (uint8_t cargo = 0; cargo < static_cast<uint8_t>(NUM_CARGO); ++cargo) {
+		const GoodsEntry &goods = station.goods[cargo];
+		const uint64_t bit = uint64_t{1} << cargo;
+		const bool accepted = station.always_accepted.Test(static_cast<CargoType>(cargo)) || goods.status.Test(GoodsEntry::State::Acceptance);
+		const uint32_t waiting = goods.TotalCount();
+		const bool has_rating = goods.HasRating();
+		const bool supplied = (supplied_mask & bit) != 0;
+		if (accepted) accepted_mask |= bit;
+		waiting_total += waiting;
+		if (has_rating) { rated_mask |= bit; rating_total += goods.rating; ++rating_count; }
+		if (publish_cargo_details && (accepted || waiting != 0 || has_rating || supplied)) {
+			if (shared_state->station_cargo_count < Ttd3dBridge::MAX_STATION_CARGO_RECORDS) {
+				auto &cargo_out = shared_state->station_cargo[shared_state->station_cargo_count++];
+				cargo_out.station_id = station.index.base();
+				cargo_out.waiting = waiting;
+				cargo_out.cargo_type = cargo;
+				cargo_out.rating = goods.rating;
+				cargo_out.flags = (accepted ? Ttd3dBridge::STATION_CARGO_FLAG_ACCEPTED : 0) |
+					(has_rating ? Ttd3dBridge::STATION_CARGO_FLAG_RATED : 0) |
+					(supplied ? Ttd3dBridge::STATION_CARGO_FLAG_SUPPLIED : 0);
+				cargo_out.reserved = 0;
+			} else {
+				shared_state->station_cargo_truncated = 1;
+			}
+		}
+	}
+	AddNativeEntity(Ttd3dBridge::EntityKind::Station, station.index.base(),
+		station.town != nullptr ? station.town->index.base() : 0xFFFFFFFFu,
+		station.facilities.base(), static_cast<uint32_t>(std::min<uint64_t>(waiting_total, UINT32_MAX)),
+		station.owner.base(), station.GetCachedName(),
+		rating_count == 0 ? 0 : static_cast<uint32_t>(rating_total / rating_count), rating_count,
+		accepted_mask, rated_mask, TileX(station.xy), TileY(station.xy));
+}
+
+void AppendRegionWaypoint(Ttd3dBridge::SharedState &state, const Waypoint &waypoint, StationType type) noexcept
+{
+	auto &out = state.entities[state.entity_count++];
+	std::memset(&out, 0, sizeof(out));
+	out.kind = static_cast<uint8_t>(Ttd3dBridge::EntityKind::Waypoint);
+	out.id = waypoint.index.base();
+	out.parent_id = waypoint.town != nullptr ? waypoint.town->index.base() : UINT32_MAX;
+	out.metric_a = waypoint.facilities.base();
+	out.metric_b = to_underlying(type);
+	out.owner = waypoint.owner.base();
+	out.tile_x = TileX(waypoint.xy);
+	out.tile_y = TileY(waypoint.xy);
+	CopyUtf8Text(out.name, waypoint.GetCachedName());
+}
+
+void PublishRegionWaypoints(Ttd3dBridge::SharedState &state, uint32_t tile_count) noexcept
+{
+	/* Keep the existing station, industry and town rows ahead of waypoint
+	 * labels when the bounded region buffer fills. A waypoint can occupy
+	 * several tiles, but its native StationID identifies one label. */
+	std::bitset<static_cast<size_t>(UINT16_MAX) + 1> published;
+	for (uint32_t i = 0; i < tile_count && state.entity_count < Ttd3dBridge::MAX_REGION_ENTITIES; ++i) {
+		const auto &tile = state.tiles[i];
+		if (tile.tile_type != to_underlying(TileType::Station)) continue;
+		const auto type = static_cast<StationType>(tile.station_type);
+		if (!IsWaypointLabelStationType(type)) continue;
+
+		const auto id = static_cast<uint16_t>(tile.entity_id);
+		if (published.test(id)) continue;
+		const Waypoint *waypoint = Waypoint::GetIfValid(StationID{id});
+		if (waypoint == nullptr) continue;
+
+		published.set(id);
+		AppendRegionWaypoint(state, *waypoint, type);
+	}
+}
+
+void AppendRegionDepot(Ttd3dBridge::SharedState &state, const Depot &depot) noexcept
+{
+	const VehicleType vtype = GetDepotVehicleType(depot.xy);
+	auto &out = state.entities[state.entity_count++];
+	std::memset(&out, 0, sizeof(out));
+	out.kind = static_cast<uint8_t>(Ttd3dBridge::EntityKind::Depot);
+	out.id = depot.index.base();
+	out.parent_id = depot.town != nullptr ? depot.town->index.base() : UINT32_MAX;
+	out.metric_a = to_underlying(vtype);
+	out.owner = GetTileOwner(depot.xy).base();
+	out.tile_x = TileX(depot.xy);
+	out.tile_y = TileY(depot.xy);
+	out.reserved = depot.name.empty() ? 0u : Ttd3dBridge::DEPOT_ENTITY_FLAG_CUSTOM_NAME;
+	CopyUtf8Text(out.name, GetString(STR_DEPOT_NAME, vtype, depot.index));
+}
+
+void PublishRegionDepots(Ttd3dBridge::SharedState &state, uint32_t tile_count) noexcept
+{
+	/* Publish visible rail/road/ship depots only in RegionSnapshot, after
+	 * stations, industries, towns and waypoints, so NativeEntityDirectory stays
+	 * unchanged and bounded region buffers keep existing kinds first. */
+	std::bitset<static_cast<size_t>(UINT16_MAX) + 1> published;
+	for (uint32_t i = 0; i < tile_count && state.entity_count < Ttd3dBridge::MAX_REGION_ENTITIES; ++i) {
+		const auto &tile = state.tiles[i];
+		const bool is_depot_tile =
+			(tile.feature_flags & (0x08u | 0x10u)) != 0 ||
+			(tile.tile_type == to_underlying(TileType::Water) &&
+				(tile.reserved & 0x07u) == to_underlying(WaterTileType::Depot));
+		if (!is_depot_tile) continue;
+
+		const auto id = static_cast<uint16_t>(tile.entity_id);
+		if (published.test(id)) continue;
+		const Depot *depot = Depot::GetIfValid(DepotID{id});
+		if (depot == nullptr || !IsDepotTile(depot->xy)) continue;
+
+		published.set(id);
+		AppendRegionDepot(state, *depot);
+	}
+}
+
+void PublishRegionAnchorLabels(int32_t x, int32_t y, uint32_t width, uint32_t height) noexcept
+{
+	if (shared_state->entity_count >= Ttd3dBridge::MAX_REGION_ENTITIES || _game_mode == GameMode::Menu) return;
+
+	std::bitset<static_cast<size_t>(UINT16_MAX) + 1> published;
+	for (uint32_t i = 0; i < shared_state->entity_count; ++i) {
+		const auto &row = shared_state->entities[i];
+		if (row.kind == to_underlying(Ttd3dBridge::EntityKind::Station) ||
+			row.kind == to_underlying(Ttd3dBridge::EntityKind::Waypoint)) published.set(row.id);
+	}
+
+	const int32_t max_x = x + static_cast<int32_t>(width) - 1;
+	const int32_t max_y = y + static_cast<int32_t>(height) - 1;
+	const int32_t x_min_world = x * TILE_SIZE;
+	const int32_t y_min_world = y * TILE_SIZE;
+	const int32_t x_max_world = max_x * TILE_SIZE;
+	const int32_t y_max_world = max_y * TILE_SIZE;
+	/* The viewport index stores projected label origins. Bound the entire
+	 * tile rectangle across terrain heights and include the classic 48-pixel
+	 * maximum sign lift. The final anchor test removes projection overreach. */
+	const Point left = RemapCoords(x_max_world, y_min_world, 0);
+	const Point right = RemapCoords(x_min_world, y_max_world, 0);
+	const Point top = RemapCoords(x_min_world, y_min_world, (MAX_TILE_HEIGHT + 2) * TILE_HEIGHT);
+	const Point bottom = RemapCoords(x_max_world, y_max_world, 0);
+	_viewport_sign_kdtree.FindContained(left.x, top.y - 48 * ZOOM_BASE, right.x + 1, bottom.y + 1,
+		[&](const ViewportSignKdtreeItem &item) {
+			if (shared_state->entity_count >= Ttd3dBridge::MAX_REGION_ENTITIES ||
+				(item.type != ViewportSignKdtreeItem::VKI_STATION && item.type != ViewportSignKdtreeItem::VKI_WAYPOINT)) return;
+
+			const StationID id = std::get<StationID>(item.id);
+			if (published.test(id.base())) return;
+			const BaseStation *station = BaseStation::GetIfValid(id);
+			if (station == nullptr || !IsValidTile(station->xy)) return;
+			const int32_t anchor_x = TileX(station->xy);
+			const int32_t anchor_y = TileY(station->xy);
+			if (anchor_x < x || anchor_x > max_x || anchor_y < y || anchor_y > max_y) return;
+
+			published.set(id.base());
+			if (Station::IsExpected(station)) {
+				PublishRegionStation(*Station::From(station));
+			} else {
+				const auto &waypoint = *Waypoint::From(station);
+				AppendRegionWaypoint(*shared_state, waypoint, GetNativeWaypointType(waypoint));
+			}
+		});
+}
+
 void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 {
+	speed_text_cache.clear();
+	CopyNativeSignPresentation();
 	shared_state->industry_type_count = 0;
 	shared_state->industry_types_truncated = 0;
 	shared_state->group_count = 0;
@@ -3877,10 +5791,12 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 	shared_state->autoreplace_rule_count = 0;
 	shared_state->autoreplace_rules_truncated = 0;
 	shared_state->native_game_mode = static_cast<uint32_t>(_game_mode) | (_networking ? Ttd3dBridge::NATIVE_NETWORKING_FLAG : 0u);
+	PopulateMultiplayerStatus();
 	shared_state->native_vehicle_breakdowns = to_underlying(_settings_game.difficulty.vehicle_breakdowns);
 	shared_state->native_economy_inflation = _settings_game.economy.inflation ? 1 : 0;
 	shared_state->native_difficulty_disasters = _settings_game.difficulty.disasters ? 1 : 0;
 	CopyNativeGameOptions();
+	CopyNativeStringGameOptions();
 	CopyNativeObjectSpecs();
 	CopyNativeSubsidies();
 	shared_state->native_paused = _pause_mode.Test(PauseMode::Normal) ? 1u : 0u;
@@ -3937,8 +5853,14 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 		PublishUnavailable(Ttd3dBridge::Status::InvalidRequest, sequence);
 		return;
 	}
+	const Town *catchment_town = nullptr;
+	if ((shared_state->request_argument & Ttd3dBridge::REQUEST_FLAG_TOWN_CATCHMENT) != 0 && _game_mode != GameMode::Menu) {
+		catchment_town = Town::GetIfValid(TownID{static_cast<uint16_t>(shared_state->request_argument & 0xFFFFu)});
+	}
 
 	uint32_t tile_count = 0;
+	bool has_waypoint_tiles = false;
+	bool has_depot_tiles = false;
 	shared_state->entity_count = 0;
 	shared_state->station_cargo_count = 0;
 	shared_state->station_cargo_truncated = 0;
@@ -3951,6 +5873,10 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 	shared_state->cargo_count = 0;
 	shared_state->airport_count = 0;
 	shared_state->airports_truncated = 0;
+	shared_state->rail_type_count = 0;
+	shared_state->rail_types_truncated = 0;
+	shared_state->road_type_count = 0;
+	shared_state->road_types_truncated = 0;
 	std::memset(shared_state->entities, 0, sizeof(shared_state->entities));
 	if (!fleet_only) {
 	for (uint32_t dy = 0; dy < height; ++dy) {
@@ -3959,6 +5885,7 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 			Tile tile(tile_index);
 			Ttd3dBridge::TileRecord &out = shared_state->tiles[tile_count++];
 			std::memset(&out, 0, sizeof(out));
+			PublishTileCatenary(tile_index, out);
 			out.x = static_cast<uint16_t>(x + static_cast<int32_t>(dx));
 			out.y = static_cast<uint16_t>(y + static_cast<int32_t>(dy));
 			const TileType tile_type = GetTileType(tile_index);
@@ -4020,9 +5947,10 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 					if (zone == TropicZone::Desert) out.feature_flags |= Ttd3dBridge::SurfaceDesert;
 					else if (zone == TropicZone::Rainforest) out.feature_flags |= Ttd3dBridge::SurfaceRainforest;
 				} else if (_settings_game.game_creation.landscape == LandscapeType::Arctic) {
-					const uint8_t max_corner_height = std::max({out.corner_north_height, out.corner_east_height,
-						out.corner_south_height, out.corner_west_height});
-					if (max_corner_height >= GetSnowLine()) out.feature_flags |= Ttd3dBridge::SurfaceSnow;
+					if (Ttd3dBridge::IsTileAboveSnowLine(out.corner_north_height, out.corner_east_height,
+							out.corner_south_height, out.corner_west_height, GetSnowLine())) {
+						out.feature_flags |= Ttd3dBridge::SurfaceSnow;
+					}
 				}
 			}
 
@@ -4068,10 +5996,19 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 			if (IsRailDepotTile(tile)) {
 				out.feature_flags |= 0x08;
 				out.reserved = static_cast<uint8_t>(GetRailDepotDirection(tile));
+				out.entity_id = GetDepotIndex(tile).base();
+				has_depot_tiles = true;
 			}
 			if (IsRoadDepotTile(tile)) {
 				out.feature_flags |= 0x10;
 				out.reserved = static_cast<uint8_t>(GetRoadDepotDirection(tile));
+				out.entity_id = GetDepotIndex(tile).base();
+				has_depot_tiles = true;
+			}
+			if (IsShipDepotTile(tile)) {
+				out.reserved |= static_cast<uint8_t>(to_underlying(GetShipDepotAxis(tile)) << 5);
+				out.entity_id = GetDepotIndex(tile).base();
+				has_depot_tiles = true;
 			}
 			if (tile_type == TileType::TunnelBridge) {
 				/* Tile-specific metadata: low 2 bits direction, next 2 transport,
@@ -4084,10 +6021,30 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 			}
 
 			if (tile_type == TileType::Station) {
-				out.station_type = static_cast<uint8_t>(GetStationType(tile));
-				if (IsRailWaypointTile(tile)) {
+				const StationType station_type = GetStationType(tile);
+				out.station_type = static_cast<uint8_t>(station_type);
+				has_waypoint_tiles |= IsWaypointLabelStationType(station_type);
+				if (HasStationRail(tile)) {
 					out.rail_track_bits = static_cast<uint8_t>(1u << to_underlying(GetRailStationAxis(tile)));
 					out.rail_type = static_cast<uint8_t>(GetRailType(tile));
+				}
+				if (IsAnyRoadStopTile(tile)) {
+					const bool drive_through = IsDriveThroughStopTile(tile);
+					const Axis axis = drive_through ? GetDriveThroughStopAxis(tile) : Axis::X;
+					const DiagDirection direction = drive_through
+						? (axis == Axis::X ? DiagDirection::SW : DiagDirection::SE)
+						: GetBayRoadStopDir(tile);
+					out.reserved = static_cast<uint8_t>(to_underlying(direction) |
+						(drive_through ? Ttd3dBridge::ROAD_STOP_DRIVE_THROUGH : 0));
+					const RoadBits edges = drive_through ? AxisToRoadBits(axis) : RoadBits{DiagDirToRoadBits(direction)};
+					const RoadType road = GetRoadTypeRoad(tile);
+					const RoadType tram = GetRoadTypeTram(tile);
+					out.road_type = static_cast<uint8_t>(road);
+					if (road != INVALID_ROADTYPE || tram != INVALID_ROADTYPE) out.road_bits = edges.base();
+					if (tram != INVALID_ROADTYPE) {
+						out.feature_flags |= 0x02;
+						out.signal_reserved = edges.base();
+					}
 				}
 				if (GetStationType(tile) == StationType::Dock && IsDock(tile) &&
 					GetStationGfx(tile) < GFX_DOCK_BASE_WATER_PART)
@@ -4095,49 +6052,14 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 				out.entity_id = GetStationIndex(tile).base();
 				/* Stations and waypoints share the BaseStation pool. Get() only casts
 				 * that pool entry; it is unsafe for waypoint IDs because Waypoint and
-				 * Station have different layouts. Keep the tile's station_type and
-				 * entity_id for waypoints, and publish cargo/entity data only for a
-				 * validated Station instance. */
+				 * Station have different layouts. The separate waypoint pass
+				 * uses the native IDs; cargo belongs only to validated stations. */
 				if (const Station *station = Station::GetIfValid(GetStationIndex(tile_index)); station != nullptr) {
 					if (GetStationType(tile) == StationType::Airport) {
 						out.raw_type = station->airport.type;
 						out.reserved = static_cast<uint8_t>(station->airport.rotation);
 					}
-					const bool publish_cargo_details = !HasNativeEntity(Ttd3dBridge::EntityKind::Station, station->index.base());
-					uint64_t accepted_mask = 0;
-					uint64_t rated_mask = 0;
-					uint64_t waiting_total = 0;
-					uint64_t rating_total = 0;
-					uint32_t rating_count = 0;
-					for (uint8_t cargo = 0; cargo < static_cast<uint8_t>(NUM_CARGO); ++cargo) {
-						const GoodsEntry &goods = station->goods[cargo];
-						const uint64_t bit = uint64_t{1} << cargo;
-						const bool accepted = station->always_accepted.Test(static_cast<CargoType>(cargo)) || goods.status.Test(GoodsEntry::State::Acceptance);
-						const uint32_t waiting = goods.TotalCount();
-						const bool has_rating = goods.HasRating();
-						if (accepted) accepted_mask |= bit;
-						waiting_total += waiting;
-						if (has_rating) { rated_mask |= bit; rating_total += goods.rating; ++rating_count; }
-						if (publish_cargo_details && (accepted || waiting != 0 || has_rating)) {
-							if (shared_state->station_cargo_count < Ttd3dBridge::MAX_STATION_CARGO_RECORDS) {
-								auto &cargo_out = shared_state->station_cargo[shared_state->station_cargo_count++];
-								cargo_out.station_id = station->index.base();
-								cargo_out.waiting = waiting;
-								cargo_out.cargo_type = cargo;
-								cargo_out.rating = goods.rating;
-								cargo_out.flags = (accepted ? 0x01 : 0) | (has_rating ? 0x02 : 0);
-								cargo_out.reserved = 0;
-							} else {
-								shared_state->station_cargo_truncated = 1;
-							}
-						}
-					}
-					AddNativeEntity(Ttd3dBridge::EntityKind::Station, station->index.base(),
-						station->town != nullptr ? station->town->index.base() : 0xFFFFFFFFu,
-						station->facilities.base(), static_cast<uint32_t>(std::min<uint64_t>(waiting_total, UINT32_MAX)),
-						station->owner.base(), station->GetCachedName(),
-						rating_count == 0 ? 0 : static_cast<uint32_t>(rating_total / rating_count), rating_count,
-						accepted_mask, rated_mask, TileX(station->xy), TileY(station->xy));
+					PublishRegionStation(*station);
 				}
 			} else if (tile_type == TileType::Industry) {
 				out.entity_id = GetIndustryIndex(tile).base();
@@ -4192,6 +6114,22 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 					out.reserved = object->view;
 				}
 			}
+			if (catchment_town != nullptr) {
+				if (tile_type == TileType::House && GetTownIndex(tile) == catchment_town->index) {
+					const bool served = std::ranges::any_of(catchment_town->stations_near, [tile_index](const Station *station) {
+						return station->owner == _local_company && station->TileIsInCatchment(tile_index);
+					});
+					out.town_catchment = static_cast<uint8_t>(served
+						? Ttd3dBridge::TownCatchmentHighlight::ServedHouse
+						: Ttd3dBridge::TownCatchmentHighlight::UnservedHouse);
+				} else if (tile_type == TileType::Station) {
+					const StationID station_id = GetStationIndex(tile_index);
+					const bool nearby_owned_station = std::ranges::any_of(catchment_town->stations_near, [station_id](const Station *station) {
+						return station->index == station_id && station->owner == _local_company;
+					});
+					if (nearby_owned_station) out.town_catchment = static_cast<uint8_t>(Ttd3dBridge::TownCatchmentHighlight::OwnedStation);
+				}
+			}
 			/* The upper signal_reserved byte is available on every tile and keeps
 			 * the TileRecord ABI fixed. Publish OpenTTD PBS track occupancy so the
 			 * 3D client can render the actual reserved path, including platforms,
@@ -4201,11 +6139,16 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 	}
 	}
 
+	if (has_waypoint_tiles) PublishRegionWaypoints(*shared_state, tile_count);
+	if (!fleet_only) PublishRegionAnchorLabels(x, y, width, height);
+	if (has_depot_tiles) PublishRegionDepots(*shared_state, tile_count);
+
 	uint32_t vehicle_count = 0;
 	bool vehicles_truncated = false;
 	const int32_t max_x = x + static_cast<int32_t>(width);
 	const int32_t max_y = y + static_cast<int32_t>(height);
 	for (Vehicle *vehicle : Vehicle::Iterate()) {
+		if (vehicle->type == VehicleType::Aircraft && !vehicle->IsPrimaryVehicle()) continue;
 		const int32_t tile_x = vehicle->x_pos / static_cast<int32_t>(TILE_SIZE);
 		const int32_t tile_y = vehicle->y_pos / static_cast<int32_t>(TILE_SIZE);
 		if (!fleet_only && (tile_x < x || tile_x >= max_x || tile_y < y || tile_y >= max_y)) continue;
@@ -4214,34 +6157,7 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 			break;
 		}
 
-		Ttd3dBridge::VehicleRecord &out = shared_state->vehicles[vehicle_count++];
-		out.id = vehicle->index.base();
-		out.x = vehicle->x_pos;
-		out.y = vehicle->y_pos;
-		out.z = vehicle->z_pos;
-		out.speed = vehicle->cur_speed;
-		out.engine_id = vehicle->engine_type.base();
-		out.cargo_capacity = vehicle->cargo_cap;
-		out.cargo_type = static_cast<uint16_t>(vehicle->cargo_type);
-		out.vehicle_type = static_cast<uint8_t>(vehicle->type);
-		out.direction = static_cast<uint8_t>(vehicle->direction);
-		out.owner = vehicle->owner.base();
-		out.cargo_subtype = vehicle->cargo_subtype;
-		out.role_flags = 0;
-		if (vehicle->IsFrontEngine()) out.role_flags |= 0x01;
-		if (vehicle->IsArticulatedPart()) out.role_flags |= 0x02;
-		if (vehicle->type == VehicleType::Road && RoadVehicle::From(vehicle)->IsBus()) out.role_flags |= 0x04;
-		if (vehicle->type == VehicleType::Train && Train::From(vehicle)->IsFreeWagon()) out.role_flags |= 0x08;
-		out.reserved = 0;
-		out.group_id = vehicle->group_id.base();
-		if (vehicle->type == VehicleType::Train && vehicle->IsFrontEngine()) {
-			if (const Engine *engine = Engine::Get(vehicle->engine_type); engine != nullptr)
-				out.reserved = static_cast<uint8_t>(engine->VehInfo<RailVehicleInfo>().engclass);
-		}
-		out.consist_head_id = vehicle->type == VehicleType::Train
-			? Train::From(vehicle)->First()->index.base() : UINT32_MAX;
-		Vehicle *next_part = vehicle->type == VehicleType::Train ? vehicle->GetNextVehicle() : nullptr;
-		out.next_vehicle_id = next_part != nullptr ? next_part->index.base() : UINT32_MAX;
+		CopyVehicleRecord(*vehicle, shared_state->vehicles[vehicle_count++]);
 		if (vehicle->IsPrimaryVehicle()) {
 			if (shared_state->vehicle_detail_count < Ttd3dBridge::MAX_VEHICLE_DETAILS) {
 				auto &detail = shared_state->vehicle_details[shared_state->vehicle_detail_count++];
@@ -4272,6 +6188,7 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 					static_cast<int64_t>(vehicle->age.base());
 				detail.time_to_live_days = static_cast<uint32_t>(std::clamp<int64_t>(remaining_lifetime, 0, UINT32_MAX));
 				detail.max_speed = vehicle->vcache.cached_max_speed;
+				CopyUtf8Text(detail.display_max_speed_text, NativeSpeedText(vehicle->GetDisplayMaxSpeed(), vehicle->type));
 				if (vehicle->IsGroundVehicle()) {
 					const auto *cache = vehicle->GetGroundVehicleCache();
 					detail.total_length = static_cast<uint16_t>(std::min<uint32_t>(cache->cached_total_length, UINT16_MAX));
@@ -4422,6 +6339,7 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 			out.layout_count = static_cast<uint8_t>(std::min<size_t>(spec->layouts.size(), UINT8_MAX));
 			out.flags = (spec->enabled ? 0x01 : 0x00) |
 				((spec->enabled && (spec->climate_availability.Test(_settings_game.game_creation.landscape))) ? 0x02 : 0x00);
+			out.reserved = spec->map_colour.p;
 			const std::string name = GetString(spec->name);
 			const size_t length = std::min(name.size(), static_cast<size_t>(Ttd3dBridge::MAX_INDUSTRY_TYPE_NAME_BYTES - 1));
 			std::memcpy(out.name, name.data(), length);
@@ -4492,6 +6410,7 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 			out.purchase_cost = engine->GetCost();
 			out.running_cost = engine->GetRunningCost();
 			out.max_speed = engine->GetDisplayMaxSpeed();
+			CopyUtf8Text(out.display_max_speed_text, NativeSpeedText(engine->GetDisplayMaxSpeed(), engine->type));
 			out.power = (engine->type == VehicleType::Ship || engine->type == VehicleType::Aircraft) ? 0 : engine->GetPower();
 			out.capacity = engine->GetDisplayDefaultCapacity();
 			out.cargo_type = static_cast<uint8_t>(engine->GetDefaultCargoType());
@@ -4510,22 +6429,695 @@ void PublishRegion(int32_t sequence, bool fleet_only = false) noexcept
 
 } // namespace
 
-void OnCommandComplete(Commands, const CommandCost &result, TileIndex)
+void OnCommandComplete(Commands command, const CommandCost &result, TileIndex tile)
 {
 	if (shared_state == nullptr || active_command_sequence == 0) return;
 	const int32_t sequence = active_command_sequence;
 	active_command_sequence = 0;
+	const auto kind = static_cast<Ttd3dBridge::RequestKind>(shared_state->request_kind);
+	if (kind == Ttd3dBridge::RequestKind::PlaceMapSign || kind == Ttd3dBridge::RequestKind::RenameMapSign) {
+		shared_state->sign_revision = map_sign_revision;
+	}
+	if (kind == Ttd3dBridge::RequestKind::BuildBridge && command == Commands::BuildBridge && result.Succeeded() &&
+			std::atomic_ref<int32_t>(shared_state->request_sequence).load(std::memory_order_acquire) == sequence &&
+			shared_state->request_expected_map_generation == map_generation && (!_networking || IsLocalCompany())) {
+		BridgeRequestGeometry geometry{};
+		if (DecodeBridgeRequest(geometry) && geometry.end == tile) {
+			/* Run after the bridge command settles. Separate road posts leave its result and cost intact. */
+			OnBridgeBuilt(geometry.end, geometry.start, geometry.transport, geometry.road_type);
+		}
+	}
 	shared_state->command_result = result.Succeeded() ? 1u : 0u;
-	shared_state->command_cost = static_cast<int64_t>(result.GetCost());
+	const bool wagon_move_failed = pending_wagon_move && result.Failed();
+	pending_train_build = false;
+	shared_state->command_cost = pending_wagon_move ? wagon_purchase_cost : static_cast<int64_t>(result.GetCost());
+	pending_wagon_move = false;
 	shared_state->command_error = result.Failed() ? result.GetErrorMessage().base() : INVALID_STRING_ID.base();
 	shared_state->command_extra_error = result.Failed() ? result.GetExtraErrorMessage().base() : INVALID_STRING_ID.base();
-	SetCommandErrorText(result.GetErrorMessage(), result.GetExtraErrorMessage());
+	SetCommandErrorText(result);
+	if (wagon_move_failed) CopyUtf8Text(shared_state->command_error_text, wagon_move_outcome_unknown
+		? "Wagon purchased; coupling could not be confirmed. Check the depot before buying again."
+		: "Wagon purchased but coupling failed; the wagon remains in the depot.");
+	wagon_move_outcome_unknown = false;
+	if (train_build_outcome_unknown) CopyUtf8Text(shared_state->command_error_text,
+		"Train purchase could not be confirmed. Check the depot before buying again.");
+	train_build_outcome_unknown = false;
 	PublishCommandResponse(sequence);
 }
 
-void NetworkCommandComplete(Commands cmd, const CommandCost &result, TileIndex tile)
+void OnTrainBuilt(Commands cmd, const CommandCost &result, VehicleID new_id, uint, uint16_t, CargoArray,
+		TileIndex tile, EngineID engine, bool, CargoType, ClientID)
 {
-	TTD3DBridge::OnCommandComplete(cmd, result, tile);
+	if (shared_state == nullptr || active_command_sequence == 0 ||
+			shared_state->request_kind != static_cast<uint32_t>(Ttd3dBridge::RequestKind::BuyTrain)) return;
+	pending_train_build = false;
+	if (result.Failed() || RailVehInfo(engine)->railveh_type != RailVehicleType::Wagon) {
+		OnCommandComplete(cmd, result, tile);
+		return;
+	}
+	WagonCouplingSelection selection{new_id.base()};
+	for (const Vehicle *v : VehiclesOnTile(tile)) {
+		if (v->type != VehicleType::Train) continue;
+		const Train *t = Train::From(v);
+		if (t->IsFrontEngine() && t->IsStoppedInDepot()) {
+			selection.AddFront(t->index.base());
+		}
+	}
+	if (!selection.ShouldMove()) { OnCommandComplete(cmd, result, tile); return; }
+	const Train *found = Train::Get(VehicleID{selection.front});
+	const int32_t sequence = active_command_sequence;
+	wagon_purchase_cost = static_cast<int64_t>(result.GetCost());
+	pending_wagon_move = true;
+	const Train *last = found->Last();
+	wagon_move_source = selection.wagon;
+	wagon_move_destination = last->index.base();
+	wagon_move_epoch = shared_state->server_epoch;
+	wagon_move_generation = map_generation;
+	wagon_move_company = _current_company.base();
+	wagon_move_network = _networking;
+	wagon_move_outcome_unknown = false;
+	const bool posted = _networking
+		? Command<Commands::MoveRailVehicle>::Post(static_cast<CommandCallback *>(nullptr), last->tile, VehicleID{selection.wagon}, last->index, false)
+		: Command<Commands::MoveRailVehicle>::Post(&TTD3DBridge::OnCommandComplete, last->tile, VehicleID{selection.wagon}, last->index, false);
+	if (!posted && active_command_sequence == sequence) OnCommandComplete(Commands::MoveRailVehicle, CMD_ERROR, tile);
+}
+
+void CaptureMultiplayerChat(uint32_t packed_colour, uint32_t duration, std::string_view message) noexcept
+{
+	PushMultiplayerChatRecord(packed_colour, duration, message);
+}
+
+void NotifyMultiplayerFailure(uint32_t attempt_id, uint32_t error) noexcept
+{
+	if (!Ttd3dBridge::IsCurrentMultiplayerAttempt(attempt_id, multiplayer_attempt_id)) return;
+	if (!multiplayer_connect_pending && !_networking) return;
+	if (error == static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::None) ||
+		error > static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::MalformedPacket)) {
+		error = static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ServerRejected);
+	}
+	multiplayer_error_latched = error;
+	multiplayer_password_required = false;
+	multiplayer_connect_pending = false;
+	multiplayer_reconnect_scheduled = false;
+	PopulateMultiplayerStatus();
+}
+
+void NotifyMultiplayerReconnectScheduled() noexcept
+{
+	/* Do not manufacture bridge state for a client joined through another UI. */
+	if (shared_state == nullptr || multiplayer_attempt_id == 0 || !_networking) return;
+	multiplayer_error_latched = static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::None);
+	multiplayer_password_required = false;
+	multiplayer_connect_pending = false;
+	multiplayer_reconnect_scheduled = true;
+	PopulateMultiplayerStatus();
+}
+
+void NotifyMultiplayerReconnectStarted() noexcept
+{
+	if (!multiplayer_reconnect_scheduled) return;
+	multiplayer_reconnect_scheduled = false;
+	multiplayer_error_latched = static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::None);
+	multiplayer_password_required = false;
+	multiplayer_connect_pending = true;
+	PopulateMultiplayerStatus();
+}
+
+void NotifyMultiplayerReconnectFailed() noexcept
+{
+	NotifyMultiplayerFailure(multiplayer_attempt_id, static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ConnectionFailed));
+}
+
+void NotifyMultiplayerPasswordRequired(uint32_t attempt_id) noexcept
+{
+	if (!Ttd3dBridge::IsCurrentMultiplayerAttempt(attempt_id, multiplayer_attempt_id)) return;
+	if (!multiplayer_connect_pending && !_networking) return;
+	multiplayer_password_required = true;
+	PopulateMultiplayerStatus();
+}
+
+uint32_t GetMultiplayerAttemptId() noexcept
+{
+	return multiplayer_attempt_id;
+}
+
+void NotifyMultiplayerPasswordSubmitted() noexcept
+{
+	multiplayer_password_required = false;
+	PopulateMultiplayerStatus();
+}
+
+void NotifyMultiplayerServerSearchComplete(uint32_t source, uint32_t generation, bool success) noexcept
+{
+	if (multiplayer_server_search_state != static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSearchState::Searching) ||
+		!Ttd3dBridge::IsCurrentMultiplayerServerSearchCompletion(multiplayer_server_source, multiplayer_server_generation, source, generation)) return;
+	multiplayer_server_search_state = static_cast<uint32_t>(success
+		? Ttd3dBridge::MultiplayerServerSearchState::Ready
+		: Ttd3dBridge::MultiplayerServerSearchState::Failed);
+	multiplayer_server_next_refresh = source == static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSource::Internet)
+		? std::chrono::steady_clock::now() + std::chrono::seconds(30)
+		: std::chrono::steady_clock::time_point{};
+	if (shared_state != nullptr) { shared_state->multiplayer_server_state = multiplayer_server_search_state; shared_state->multiplayer_server_generation = multiplayer_server_generation; }
+}
+
+void NotifyMapSignsChanged() noexcept
+{
+	if (++map_sign_revision == 0) map_sign_revision = 1;
+}
+
+void OnMapSignPlaced(Commands cmd, const CommandCost &result, SignID id)
+{
+	if (shared_state == nullptr || active_command_sequence == 0 ||
+			shared_state->request_kind != static_cast<uint32_t>(Ttd3dBridge::RequestKind::PlaceMapSign)) return;
+	if (result.Succeeded()) shared_state->command_sign_id = id.base();
+	OnCommandComplete(cmd, result, INVALID_TILE);
+}
+
+void NetworkCommandComplete(Commands cmd, const CommandCost &result, TileIndex tile, uint32_t created_sign_id, uint32_t created_vehicle_id, uint16_t engine_id)
+{
+	if (shared_state == nullptr || active_command_sequence == 0 || pending_vehicle_service.sequence != 0) return;
+	const auto kind = static_cast<Ttd3dBridge::RequestKind>(shared_state->request_kind);
+	if (kind == Ttd3dBridge::RequestKind::BuyTrain) {
+		if (!pending_wagon_move && cmd == Commands::BuildVehicle && tile.base() == train_build_tile &&
+				engine_id == train_build_engine && _current_company.base() == train_build_company &&
+				train_build_epoch == shared_state->server_epoch && train_build_generation == map_generation &&
+				std::atomic_ref<int32_t>(shared_state->request_sequence).load(std::memory_order_acquire) == active_command_sequence) {
+			OnTrainBuilt(cmd, result, VehicleID{created_vehicle_id}, 0, 0, {}, tile, EngineID{engine_id}, true, INVALID_CARGO, ClientID::Invalid);
+		}
+		return;
+	}
+	if (kind == Ttd3dBridge::RequestKind::PlaceMapSign) {
+		if (cmd == Commands::PlaceSign) OnMapSignPlaced(cmd, result, SignID{static_cast<uint16_t>(created_sign_id)});
+		return;
+	}
+	if (kind == Ttd3dBridge::RequestKind::RenameMapSign && cmd != Commands::RenameSign) return;
+	if (kind == Ttd3dBridge::RequestKind::RenameWaypoint && cmd != Commands::RenameWaypoint) return;
+	if (kind == Ttd3dBridge::RequestKind::BuildBridge && cmd != Commands::BuildBridge) return;
+	OnCommandComplete(cmd, result, tile);
+}
+
+void NetworkWagonMoveComplete(const CommandCost &result, uint32_t source, uint32_t destination, bool move_chain)
+{
+	if (!pending_wagon_move || shared_state == nullptr || active_command_sequence == 0) return;
+	if (shared_state->request_kind != static_cast<uint32_t>(Ttd3dBridge::RequestKind::BuyTrain) ||
+			std::atomic_ref<int32_t>(shared_state->request_sequence).load(std::memory_order_acquire) != active_command_sequence ||
+			wagon_move_epoch != shared_state->server_epoch || wagon_move_generation != map_generation ||
+			wagon_move_company != _current_company.base() || wagon_move_source != source ||
+			wagon_move_destination != destination || move_chain) return;
+	OnCommandComplete(Commands::MoveRailVehicle, result, INVALID_TILE);
+}
+
+void NetworkVehicleServiceComplete(const CommandCost &result, StringID err_message, uint32_t vehicle_id,
+		uint16_t interval, bool custom, bool percent)
+{
+	const auto pending = pending_vehicle_service;
+	if (shared_state == nullptr || pending.sequence != active_command_sequence ||
+			!pending.MatchesCommand(STR_SERVICE_INTERVAL_DROPDOWN_TOOLTIP.base(), err_message.base(), vehicle_id,
+				_current_company.base(), interval, custom, percent)) return;
+	const int32_t sequence = std::atomic_ref<int32_t>(shared_state->request_sequence).load(std::memory_order_acquire);
+	if (!pending.MatchesContext(sequence, shared_state->server_epoch, map_generation) ||
+			shared_state->request_kind != static_cast<uint32_t>(Ttd3dBridge::RequestKind::ChangeServiceInterval)) {
+		RejectPendingNetworkVehicleService();
+		return;
+	}
+	pending_vehicle_service = {};
+	OnCommandComplete(Commands::ChangeServiceInterval, result, INVALID_TILE);
+}
+
+void PublishQuoteOnlyResponse(int32_t sequence, const CommandCost &estimate) noexcept
+{
+	shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
+	shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
+	if (estimate.Failed()) {
+		shared_state->command_error = estimate.GetErrorMessage().base();
+		shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
+	}
+	SetCommandErrorText(estimate);
+	PublishCommandResponse(sequence);
+}
+
+void ProcessRemoveRoadStopCommand(int32_t sequence) noexcept
+{
+	const int32_t x = shared_state->request_x;
+	const int32_t y = shared_state->request_y;
+	const uint32_t width = shared_state->request_width == 0 ? 1u : shared_state->request_width;
+	const uint32_t height = shared_state->request_height == 0 ? 1u : shared_state->request_height;
+	const uint32_t packed = shared_state->request_argument;
+	const RoadStopType stop_type = (packed & 1u) != 0 ? RoadStopType::Truck : RoadStopType::Bus;
+	const bool remove_road = (packed & Ttd3dBridge::REQUEST_FLAG_REMOVE_ROAD) != 0;
+	const bool quote_only = (packed & Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY) != 0;
+	shared_state->command_result = 0;
+	shared_state->command_cost = 0;
+	shared_state->command_error = INVALID_STRING_ID.base();
+	shared_state->command_extra_error = INVALID_STRING_ID.base();
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+	if (_networking && _network_dedicated) {
+		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+		PublishCommandResponse(sequence);
+		return;
+	}
+	if (Map::SizeX() == 0 || Map::SizeY() == 0 || x < 0 || y < 0 ||
+		width > UINT8_MAX || height > UINT8_MAX ||
+		static_cast<uint64_t>(x) + width > Map::SizeX() ||
+		static_cast<uint64_t>(y) + height > Map::SizeY()) {
+		PublishCommandResponse(sequence);
+		return;
+	}
+	const TileIndex tile = TileXY(static_cast<uint32_t>(x), static_cast<uint32_t>(y));
+	const CommandCost estimate = Command<Commands::RemoveRoadStop>::Do(
+		DoCommandFlag::QueryCost, tile, static_cast<uint8_t>(width), static_cast<uint8_t>(height), stop_type, remove_road);
+	if (quote_only) {
+		PublishQuoteOnlyResponse(sequence, estimate);
+		return;
+	}
+	PostNativeCommand(sequence, estimate, [&](auto callback) {
+		return Command<Commands::RemoveRoadStop>::Post(
+			callback, tile, static_cast<uint8_t>(width), static_cast<uint8_t>(height), stop_type, remove_road);
+	});
+}
+
+void ProcessBuildBuoyCommand(int32_t sequence) noexcept
+{
+	const int32_t x = shared_state->request_x;
+	const int32_t y = shared_state->request_y;
+	const bool quote_only = (shared_state->request_argument & Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY) != 0;
+	shared_state->command_result = 0;
+	shared_state->command_cost = 0;
+	shared_state->command_error = INVALID_STRING_ID.base();
+	shared_state->command_extra_error = INVALID_STRING_ID.base();
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+	if (_networking && _network_dedicated) {
+		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+		PublishCommandResponse(sequence);
+		return;
+	}
+	if (Map::SizeX() == 0 || Map::SizeY() == 0 || x < 0 || y < 0 ||
+		static_cast<uint32_t>(x) >= Map::SizeX() || static_cast<uint32_t>(y) >= Map::SizeY()) {
+		PublishCommandResponse(sequence);
+		return;
+	}
+	const TileIndex tile = TileXY(static_cast<uint32_t>(x), static_cast<uint32_t>(y));
+	const CommandCost estimate = Command<Commands::BuildBuoy>::Do(DoCommandFlag::QueryCost, tile);
+	if (quote_only) {
+		PublishQuoteOnlyResponse(sequence, estimate);
+		return;
+	}
+	PostNativeCommand(sequence, estimate, [&](auto callback) {
+		return Command<Commands::BuildBuoy>::Post(callback, tile);
+	});
+}
+
+void ProcessBuildRoadWaypointCommand(int32_t sequence) noexcept
+{
+	const int32_t x = shared_state->request_x;
+	const int32_t y = shared_state->request_y;
+	const uint32_t width = shared_state->request_width == 0 ? 1u : shared_state->request_width;
+	const uint32_t height = shared_state->request_height == 0 ? 1u : shared_state->request_height;
+	const uint32_t packed = shared_state->request_argument;
+	const uint32_t axis_value = packed & 0xFFu;
+	const bool adjacent = (packed & Ttd3dBridge::REQUEST_FLAG_JOIN_ADJACENT) != 0;
+	const bool quote_only = (packed & Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY) != 0;
+	const uint32_t requested_station_id = shared_state->request_station_id;
+	shared_state->command_result = 0;
+	shared_state->command_cost = 0;
+	shared_state->command_error = INVALID_STRING_ID.base();
+	shared_state->command_extra_error = INVALID_STRING_ID.base();
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+	if (_networking && _network_dedicated) {
+		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+		PublishCommandResponse(sequence);
+		return;
+	}
+	if (Map::SizeX() == 0 || Map::SizeY() == 0 || x < 0 || y < 0 || axis_value >= 2 ||
+		width > UINT8_MAX || height > UINT8_MAX ||
+		static_cast<uint64_t>(x) + width > Map::SizeX() ||
+		static_cast<uint64_t>(y) + height > Map::SizeY()) {
+		PublishCommandResponse(sequence);
+		return;
+	}
+	const TileIndex tile = TileXY(static_cast<uint32_t>(x), static_cast<uint32_t>(y));
+	const Axis axis = axis_value == 0 ? Axis::X : Axis::Y;
+	const StationID join_id = requested_station_id == Ttd3dBridge::RAIL_STATION_JOIN_CREATE_NEW
+		? NEW_STATION
+		: (requested_station_id < UINT16_MAX ? StationID{static_cast<uint16_t>(requested_station_id)} : StationID::Invalid());
+	const CommandCost estimate = Command<Commands::BuildRoadWaypoint>::Do(
+		DoCommandFlag::QueryCost, tile, axis, static_cast<uint8_t>(width), static_cast<uint8_t>(height),
+		ROADSTOP_CLASS_WAYP, 0, join_id, adjacent);
+	if (quote_only) {
+		PublishQuoteOnlyResponse(sequence, estimate);
+		return;
+	}
+	PostNativeCommand(sequence, estimate, [&](auto callback) {
+		return Command<Commands::BuildRoadWaypoint>::Post(
+			callback, tile, axis, static_cast<uint8_t>(width), static_cast<uint8_t>(height),
+			ROADSTOP_CLASS_WAYP, 0, join_id, adjacent);
+	});
+}
+
+void ProcessRemoveRoadWaypointCommand(int32_t sequence) noexcept
+{
+	const int32_t start_x = shared_state->request_x;
+	const int32_t start_y = shared_state->request_y;
+	const int32_t end_x = static_cast<int32_t>(shared_state->request_width);
+	const int32_t end_y = static_cast<int32_t>(shared_state->request_height);
+	const bool quote_only = (shared_state->request_argument & Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY) != 0;
+	shared_state->command_result = 0;
+	shared_state->command_cost = 0;
+	shared_state->command_error = INVALID_STRING_ID.base();
+	shared_state->command_extra_error = INVALID_STRING_ID.base();
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+	if (_networking && _network_dedicated) {
+		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+		PublishCommandResponse(sequence);
+		return;
+	}
+	if (Map::SizeX() == 0 || Map::SizeY() == 0 || start_x < 0 || start_y < 0 || end_x < 0 || end_y < 0 ||
+		static_cast<uint32_t>(start_x) >= Map::SizeX() || static_cast<uint32_t>(start_y) >= Map::SizeY() ||
+		static_cast<uint32_t>(end_x) >= Map::SizeX() || static_cast<uint32_t>(end_y) >= Map::SizeY()) {
+		PublishCommandResponse(sequence);
+		return;
+	}
+	const TileIndex start = TileXY(static_cast<uint32_t>(start_x), static_cast<uint32_t>(start_y));
+	const TileIndex end = TileXY(static_cast<uint32_t>(end_x), static_cast<uint32_t>(end_y));
+	const CommandCost estimate = Command<Commands::RemoveFromRoadWaypoint>::Do(DoCommandFlag::QueryCost, start, end);
+	if (quote_only) {
+		PublishQuoteOnlyResponse(sequence, estimate);
+		return;
+	}
+	PostNativeCommand(sequence, estimate, [&](auto callback) {
+		return Command<Commands::RemoveFromRoadWaypoint>::Post(callback, start, end);
+	});
+}
+
+void ProcessRenameStationCommand(int32_t sequence) noexcept
+{
+	const int32_t station_value = shared_state->request_x;
+	const char *name_end = static_cast<const char *>(std::memchr(
+		shared_state->request_filename, '\0', sizeof(shared_state->request_filename)));
+	shared_state->command_result = 0;
+	shared_state->command_cost = 0;
+	shared_state->command_error = INVALID_STRING_ID.base();
+	shared_state->command_extra_error = INVALID_STRING_ID.base();
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+	if (_networking && _network_dedicated) {
+		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+		PublishCommandResponse(sequence);
+		return;
+	}
+	if (station_value < 0 || station_value > UINT16_MAX || name_end == nullptr) {
+		PublishCommandResponse(sequence);
+		return;
+	}
+	const size_t name_length = static_cast<size_t>(name_end - shared_state->request_filename);
+	if (name_length >= Ttd3dBridge::MAX_ENTITY_NAME_BYTES) {
+		PublishCommandResponse(sequence);
+		return;
+	}
+	const StationID station_id{static_cast<uint16_t>(station_value)};
+	if (Station::GetIfValid(station_id) == nullptr) {
+		PublishCommandResponse(sequence);
+		return;
+	}
+	const std::string name(shared_state->request_filename, name_length);
+	const CommandCost estimate = Command<Commands::RenameStation>::Do(DoCommandFlag::QueryCost, station_id, name);
+	PostNativeCommand(sequence, estimate, [&](auto callback) {
+		return Command<Commands::RenameStation>::Post(callback, station_id, name);
+	});
+}
+
+void ProcessRenameDepotCommand(int32_t sequence) noexcept
+{
+	const int32_t depot_value = shared_state->request_x;
+	const char *name_end = static_cast<const char *>(std::memchr(
+		shared_state->request_filename, '\0', sizeof(shared_state->request_filename)));
+	shared_state->command_result = 0;
+	shared_state->command_cost = 0;
+	shared_state->command_error = INVALID_STRING_ID.base();
+	shared_state->command_extra_error = INVALID_STRING_ID.base();
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+	if (_networking && _network_dedicated) {
+		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+		PublishCommandResponse(sequence);
+		return;
+	}
+	if (depot_value < 0 || depot_value > UINT16_MAX || name_end == nullptr) {
+		PublishCommandResponse(sequence);
+		return;
+	}
+	const size_t name_length = static_cast<size_t>(name_end - shared_state->request_filename);
+	if (name_length >= Ttd3dBridge::MAX_ENTITY_NAME_BYTES) {
+		PublishCommandResponse(sequence);
+		return;
+	}
+	const DepotID depot_id{static_cast<uint16_t>(depot_value)};
+	if (Depot::GetIfValid(depot_id) == nullptr) {
+		PublishCommandResponse(sequence);
+		return;
+	}
+	const std::string name(shared_state->request_filename, name_length);
+	const CommandCost estimate = Command<Commands::RenameDepot>::Do(DoCommandFlag::QueryCost, depot_id, name);
+	PostNativeCommand(sequence, estimate, [&](auto callback) {
+		return Command<Commands::RenameDepot>::Post(callback, depot_id, name);
+	});
+}
+
+void ProcessCloneOrderCommand(int32_t sequence) noexcept
+{
+	const int32_t dst_value = shared_state->request_x;
+	const uint32_t packed = shared_state->request_argument;
+	const uint16_t src_value = static_cast<uint16_t>(packed & 0xFFFFu);
+	const uint32_t raw_mode = (packed >> 16) & 0xFFu;
+	shared_state->command_result = 0;
+	shared_state->command_cost = 0;
+	shared_state->command_error = INVALID_STRING_ID.base();
+	shared_state->command_extra_error = INVALID_STRING_ID.base();
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+	if (_networking && _network_dedicated) {
+		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+		PublishCommandResponse(sequence);
+		return;
+	}
+	if (dst_value < 0 || dst_value > UINT16_MAX || raw_mode > static_cast<uint32_t>(CO_UNSHARE)) {
+		PublishCommandResponse(sequence);
+		return;
+	}
+	Vehicle *dst = Vehicle::GetIfValid(VehicleID{static_cast<uint16_t>(dst_value)});
+	if (dst == nullptr || !dst->IsPrimaryVehicle()) {
+		PublishCommandResponse(sequence);
+		return;
+	}
+	const CloneOptions action = static_cast<CloneOptions>(raw_mode);
+	const VehicleID src_id = action == CO_UNSHARE ? VehicleID::Invalid() : VehicleID{src_value};
+	const CommandCost estimate = Command<Commands::CloneOrder>::Do(DoCommandFlag::QueryCost, action, dst->index, src_id);
+	PostNativeCommand(sequence, estimate, [&](auto callback) {
+		return Command<Commands::CloneOrder>::Post(callback, dst->tile, action, dst->index, src_id);
+	});
+}
+
+void ProcessForceTrainProceedCommand(int32_t sequence) noexcept
+{
+	const int32_t vehicle_value = shared_state->request_x;
+	shared_state->command_result = 0;
+	shared_state->command_cost = 0;
+	shared_state->command_error = INVALID_STRING_ID.base();
+	shared_state->command_extra_error = INVALID_STRING_ID.base();
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+	if (_networking && _network_dedicated) {
+		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+		PublishCommandResponse(sequence);
+		return;
+	}
+	if (vehicle_value >= 0 && vehicle_value <= UINT16_MAX) {
+		Vehicle *vehicle = Vehicle::GetIfValid(VehicleID{static_cast<uint16_t>(vehicle_value)});
+		if (vehicle != nullptr && vehicle->IsPrimaryVehicle() && vehicle->type == VehicleType::Train) {
+			const CommandCost estimate = Command<Commands::ForceTrainProceed>::Do(DoCommandFlag::QueryCost, vehicle->index);
+			PostNativeCommand(sequence, estimate, [&](auto callback) {
+				return Command<Commands::ForceTrainProceed>::Post(callback, vehicle->tile, vehicle->index);
+			});
+			return;
+		}
+	}
+	PublishCommandResponse(sequence);
+}
+
+void ProcessTurnRoadVehicleCommand(int32_t sequence) noexcept
+{
+	const int32_t vehicle_value = shared_state->request_x;
+	shared_state->command_result = 0;
+	shared_state->command_cost = 0;
+	shared_state->command_error = INVALID_STRING_ID.base();
+	shared_state->command_extra_error = INVALID_STRING_ID.base();
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+	if (_networking && _network_dedicated) {
+		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+		PublishCommandResponse(sequence);
+		return;
+	}
+	if (vehicle_value >= 0 && vehicle_value <= UINT16_MAX) {
+		Vehicle *vehicle = Vehicle::GetIfValid(VehicleID{static_cast<uint16_t>(vehicle_value)});
+		if (vehicle != nullptr && vehicle->IsPrimaryVehicle() && vehicle->type == VehicleType::Road) {
+			const CommandCost estimate = Command<Commands::TurnRoadVehicle>::Do(DoCommandFlag::QueryCost, vehicle->index);
+			PostNativeCommand(sequence, estimate, [&](auto callback) {
+				return Command<Commands::TurnRoadVehicle>::Post(callback, vehicle->tile, vehicle->index);
+			});
+			return;
+		}
+	}
+	PublishCommandResponse(sequence);
+}
+
+void ProcessOpenCloseAirportCommand(int32_t sequence) noexcept
+{
+	const int32_t station_value = shared_state->request_x;
+	shared_state->command_result = 0;
+	shared_state->command_cost = 0;
+	shared_state->command_error = INVALID_STRING_ID.base();
+	shared_state->command_extra_error = INVALID_STRING_ID.base();
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+	if (_networking && _network_dedicated) {
+		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+		PublishCommandResponse(sequence);
+		return;
+	}
+	if (station_value >= 0 && station_value <= UINT16_MAX) {
+		const StationID station_id{static_cast<uint16_t>(station_value)};
+		if (Station::GetIfValid(station_id) != nullptr) {
+			const CommandCost estimate = Command<Commands::OpenCloseAirport>::Do(DoCommandFlag::QueryCost, station_id);
+			PostNativeCommand(sequence, estimate, [&](auto callback) {
+				return Command<Commands::OpenCloseAirport>::Post(callback, station_id);
+			});
+			return;
+		}
+	}
+	PublishCommandResponse(sequence);
+}
+
+void ProcessMassStartStopCommand(int32_t sequence) noexcept
+{
+	const int32_t x = shared_state->request_x;
+	const int32_t y = shared_state->request_y;
+	const uint32_t packed = shared_state->request_argument;
+	const bool do_start = (packed & 1u) != 0;
+	const bool vehicle_list_window = (packed & 2u) != 0;
+	const uint32_t raw_vtype = (packed >> 8) & 0xFFu;
+	shared_state->command_result = 0;
+	shared_state->command_cost = 0;
+	shared_state->command_error = INVALID_STRING_ID.base();
+	shared_state->command_extra_error = INVALID_STRING_ID.base();
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+	if (_networking && _network_dedicated) {
+		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+		PublishCommandResponse(sequence);
+		return;
+	}
+	if (Map::SizeX() == 0 || Map::SizeY() == 0 || raw_vtype >= 4u) {
+		PublishCommandResponse(sequence);
+		return;
+	}
+	TileIndex tile = TileIndex{0};
+	if (!vehicle_list_window) {
+		if (x < 0 || y < 0 || static_cast<uint32_t>(x) >= Map::SizeX() || static_cast<uint32_t>(y) >= Map::SizeY()) {
+			PublishCommandResponse(sequence);
+			return;
+		}
+		tile = TileXY(static_cast<uint32_t>(x), static_cast<uint32_t>(y));
+	}
+	const VehicleType vtype = static_cast<VehicleType>(raw_vtype);
+	const VehicleListIdentifier vli(
+		vehicle_list_window ? VehicleListType::Company : VehicleListType::Depot, vtype, _current_company);
+	const CommandCost estimate = Command<Commands::MassStartStop>::Do(
+		DoCommandFlag::QueryCost, tile, do_start, vehicle_list_window, vli);
+	PostNativeCommand(sequence, estimate, [&](auto callback) {
+		return Command<Commands::MassStartStop>::Post(callback, tile, do_start, vehicle_list_window, vli);
+	});
+}
+
+void ProcessDepotMassSellCommand(int32_t sequence) noexcept
+{
+	const int32_t x = shared_state->request_x;
+	const int32_t y = shared_state->request_y;
+	const uint32_t raw_vtype = shared_state->request_argument & 0xFFu;
+	shared_state->command_result = 0;
+	shared_state->command_cost = 0;
+	shared_state->command_error = INVALID_STRING_ID.base();
+	shared_state->command_extra_error = INVALID_STRING_ID.base();
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+	if (_networking && _network_dedicated) {
+		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+		PublishCommandResponse(sequence);
+		return;
+	}
+	if (Map::SizeX() == 0 || Map::SizeY() == 0 || raw_vtype >= 4u || x < 0 || y < 0 ||
+		static_cast<uint32_t>(x) >= Map::SizeX() || static_cast<uint32_t>(y) >= Map::SizeY()) {
+		PublishCommandResponse(sequence);
+		return;
+	}
+	const TileIndex tile = TileXY(static_cast<uint32_t>(x), static_cast<uint32_t>(y));
+	const VehicleType vtype = static_cast<VehicleType>(raw_vtype);
+	const CommandCost estimate = Command<Commands::DepotMassSell>::Do(DoCommandFlag::QueryCost, tile, vtype);
+	PostNativeCommand(sequence, estimate, [&](auto callback) {
+		return Command<Commands::DepotMassSell>::Post(callback, tile, vtype);
+	});
+}
+
+void ProcessBuildObjectAreaCommand(int32_t sequence) noexcept
+{
+	const int32_t start_x = shared_state->request_x;
+	const int32_t start_y = shared_state->request_y;
+	const int32_t end_x = static_cast<int32_t>(shared_state->request_width);
+	const int32_t end_y = static_cast<int32_t>(shared_state->request_height);
+	const uint32_t packed = shared_state->request_argument;
+	const ObjectType type = static_cast<ObjectType>(packed & 0xFFFFu);
+	const uint8_t view = static_cast<uint8_t>((packed >> 20) & 0x0Fu);
+	const bool diagonal = (packed & Ttd3dBridge::REQUEST_FLAG_DIAGONAL) != 0;
+	const bool quote_only = (packed & Ttd3dBridge::REQUEST_FLAG_QUOTE_ONLY) != 0;
+	shared_state->command_result = 0;
+	shared_state->command_cost = 0;
+	shared_state->command_error = INVALID_STRING_ID.base();
+	shared_state->command_extra_error = INVALID_STRING_ID.base();
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+	if (_networking && _network_dedicated) {
+		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+		PublishCommandResponse(sequence);
+		return;
+	}
+	if ((_game_mode != GameMode::Normal && _game_mode != GameMode::Editor) ||
+		Map::SizeX() == 0 || Map::SizeY() == 0 || start_x < 0 || start_y < 0 || end_x < 0 || end_y < 0 ||
+		static_cast<uint32_t>(start_x) >= Map::SizeX() || static_cast<uint32_t>(start_y) >= Map::SizeY() ||
+		static_cast<uint32_t>(end_x) >= Map::SizeX() || static_cast<uint32_t>(end_y) >= Map::SizeY() ||
+		type >= ObjectSpec::Count()) {
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		PublishCommandResponse(sequence);
+		return;
+	}
+	const ObjectSpec *spec = ObjectSpec::Get(type);
+	if (spec == nullptr || !spec->IsEnabled() || !spec->IsEverAvailable() || view >= spec->views) {
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		PublishCommandResponse(sequence);
+		return;
+	}
+	const TileIndex start_tile = TileXY(static_cast<uint32_t>(start_x), static_cast<uint32_t>(start_y));
+	const TileIndex end_tile = TileXY(static_cast<uint32_t>(end_x), static_cast<uint32_t>(end_y));
+	if (start_tile == end_tile) {
+		const CommandCost estimate = Command<Commands::BuildObject>::Do(DoCommandFlag::QueryCost, start_tile, type, view);
+		if (quote_only) {
+			PublishQuoteOnlyResponse(sequence, estimate);
+			return;
+		}
+		PostNativeCommand(sequence, estimate, [&](auto callback) {
+			return Command<Commands::BuildObject>::Post(callback, start_tile, type, view);
+		});
+		return;
+	}
+	const CommandCost estimate = Command<Commands::BuildObjectArea>::Do(
+		DoCommandFlag::QueryCost, end_tile, start_tile, type, view, diagonal);
+	if (quote_only) {
+		PublishQuoteOnlyResponse(sequence, estimate);
+		return;
+	}
+	PostNativeCommand(sequence, estimate, [&](auto callback) {
+		return Command<Commands::BuildObjectArea>::Post(callback, end_tile, start_tile, type, view, diagonal);
+	});
 }
 
 void OnLoadComplete(bool loaded, std::string_view error, std::string_view extra)
@@ -4577,13 +7169,17 @@ void PublishMapOverview(int32_t sequence) noexcept
 			/* Aggregate every tile in this display cell. Sparse infrastructure and
 			 * town/industry tiles must not disappear because a fixed sample missed them. */
 			record.feature_flags = 0;
+			uint8_t industry_type_seen = 0xFFu;
 			uint32_t authority_zone_tile_count = 0;
 			uint32_t cell_tile_count = 0;
 			for (uint32_t tile_y = cell_y_start; tile_y < cell_y_end; ++tile_y) {
 				for (uint32_t tile_x = cell_x_start; tile_x < cell_x_end; ++tile_x) {
 					const TileIndex covered_tile = TileXY(tile_x, tile_y);
 					const uint8_t tile_type = static_cast<uint8_t>(GetTileType(covered_tile));
-					if (tile_type < 16) record.feature_flags |= static_cast<uint16_t>(1u << tile_type);
+					if (tile_type < 11) record.feature_flags |= static_cast<uint16_t>(1u << tile_type);
+					if (tile_type == static_cast<uint8_t>(TileType::Industry) && industry_type_seen == 0xFFu) {
+						industry_type_seen = static_cast<uint8_t>(GetIndustryType(covered_tile));
+					}
 					++cell_tile_count;
 					if (authority_town != nullptr &&
 						ClosestTownFromTile(covered_tile, authority_distance) == authority_town) {
@@ -4597,7 +7193,10 @@ void PublishMapOverview(int32_t sequence) noexcept
 			}
 			record.tile_type = static_cast<uint8_t>(GetTileType(tile));
 			/* Keep the representative tile explicit if display and map dimensions differ. */
-			if (record.tile_type < 16) record.feature_flags |= static_cast<uint16_t>(1u << record.tile_type);
+			if (record.tile_type < 11) record.feature_flags |= static_cast<uint16_t>(1u << record.tile_type);
+			if (record.tile_type == static_cast<uint8_t>(TileType::Industry)) {
+				industry_type_seen = static_cast<uint8_t>(GetIndustryType(tile));
+			}
 			const uint32_t east_x = std::min(tile_x + 1, Map::MaxX());
 			const uint32_t south_y = std::min(tile_y + 1, Map::MaxY());
 			record.elevation_quarters = static_cast<uint16_t>(
@@ -4609,6 +7208,9 @@ void PublishMapOverview(int32_t sequence) noexcept
 			record.corner_west_height = static_cast<uint8_t>(TileHeight(TileXY(east_x, tile_y)));
 			record.slope = record.tile_type == static_cast<uint8_t>(TileType::Void)
 				? 0 : static_cast<uint8_t>(GetTileSlope(tile));
+			if (industry_type_seen != 0xFFu) {
+				Ttd3dBridge::PackOverviewIndustryType(record.feature_flags, record.slope, industry_type_seen);
+			}
 			record.owner = record.tile_type != static_cast<uint8_t>(TileType::Void) &&
 				record.tile_type != static_cast<uint8_t>(TileType::House) &&
 				record.tile_type != static_cast<uint8_t>(TileType::Industry)
@@ -4619,9 +7221,117 @@ void PublishMapOverview(int32_t sequence) noexcept
 	PublishCommandResponse(sequence);
 }
 
+void PublishScriptCatalog(int32_t sequence, bool game_script)
+{
+	const ScriptInfoList *infos = game_script ? Game::GetUniqueInfoList() : AI::GetUniqueInfoList();
+	ScriptConfig *selected = game_script
+		? static_cast<ScriptConfig *>(GameConfig::GetConfig(GameConfig::ScriptSettingSource::ForceNewGame))
+		: static_cast<ScriptConfig *>(AIConfig::GetConfig(static_cast<CompanyID>(std::min<uint32_t>(shared_state->request_x, MAX_COMPANIES - 1)), AIConfig::ScriptSettingSource::ForceNewGame));
+	const uint32_t offset = shared_state->request_width;
+	const uint32_t limit = std::min<uint32_t>(shared_state->request_height == 0 ? Ttd3dBridge::MAX_SCRIPT_RECORDS : shared_state->request_height, Ttd3dBridge::MAX_SCRIPT_RECORDS);
+	shared_state->script_count = 0;
+	shared_state->script_offset = offset;
+	shared_state->script_total_count = infos == nullptr ? 0 : static_cast<uint32_t>(infos->size());
+	shared_state->script_kind = game_script ? 1 : 0;
+	shared_state->script_slot = game_script ? 0 : static_cast<uint8_t>(std::min<uint32_t>(shared_state->request_x, MAX_COMPANIES - 1));
+	shared_state->script_selected_version = selected->GetInfo() == nullptr ? 0 : static_cast<uint32_t>(selected->GetInfo()->GetVersion());
+	uint32_t index = 0;
+	if (infos != nullptr) for (const auto &[key, info] : *infos) {
+		(void)key;
+		if (index++ < offset) continue;
+		if (shared_state->script_count >= limit) break;
+		auto &record = shared_state->scripts[shared_state->script_count++];
+		std::memset(&record, 0, sizeof(record));
+		record.version = info->GetVersion();
+		record.selected = selected->GetInfo() == info ? 1 : 0;
+		CopyUtf8Text(record.name, info->GetName());
+		CopyUtf8Text(record.author, info->GetAuthor());
+		CopyUtf8Text(record.description, info->GetDescription());
+	}
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::ScriptCatalogReady);
+	PublishCommandResponse(sequence);
+}
+
+void PublishScriptSettings(int32_t sequence, bool game_script)
+{
+	ScriptConfig *config = game_script
+		? static_cast<ScriptConfig *>(GameConfig::GetConfig(GameConfig::ScriptSettingSource::ForceNewGame))
+		: static_cast<ScriptConfig *>(AIConfig::GetConfig(static_cast<CompanyID>(std::min<uint32_t>(shared_state->request_x, MAX_COMPANIES - 1)), AIConfig::ScriptSettingSource::ForceNewGame));
+	const ScriptConfigItemList *items = config->GetConfigList();
+	const uint32_t offset = shared_state->request_width;
+	const uint32_t limit = std::min<uint32_t>(shared_state->request_height == 0 ? Ttd3dBridge::MAX_SCRIPT_SETTINGS : shared_state->request_height, Ttd3dBridge::MAX_SCRIPT_SETTINGS);
+	shared_state->script_settings_count = 0;
+	shared_state->script_settings_offset = offset;
+	shared_state->script_settings_total_count = static_cast<uint32_t>(items->size());
+	shared_state->script_kind = game_script ? 1 : 0;
+	shared_state->script_slot = game_script ? 0 : static_cast<uint8_t>(std::min<uint32_t>(shared_state->request_x, MAX_COMPANIES - 1));
+	for (uint32_t index = offset; index < items->size() && shared_state->script_settings_count < limit; ++index) {
+		const ScriptConfigItem &item = (*items)[index];
+		auto &record = shared_state->script_settings[shared_state->script_settings_count++];
+		std::memset(&record, 0, sizeof(record));
+		record.value = config->GetSetting(item.name);
+		record.default_value = item.default_value;
+		record.minimum = item.min_value;
+		record.maximum = item.max_value;
+		record.step = std::max(1, item.step_size);
+		if (item.flags.Test(ScriptConfigFlag::Boolean)) record.flags |= 1;
+		if (item.flags.Test(ScriptConfigFlag::InGame)) record.flags |= 2;
+		if (item.flags.Test(ScriptConfigFlag::Developer)) record.flags |= 4;
+		CopyUtf8Text(record.name, item.name);
+		CopyUtf8Text(record.description, item.description);
+	}
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::ScriptSettingsReady);
+	PublishCommandResponse(sequence);
+}
+
+void ProcessLoanCommand(int32_t request_sequence, Ttd3dBridge::RequestKind kind) noexcept
+{
+	shared_state->command_result = 0;
+	shared_state->command_cost = 0;
+	shared_state->command_error = INVALID_STRING_ID.base();
+	shared_state->command_extra_error = INVALID_STRING_ID.base();
+	shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+	if (_networking && _network_dedicated) {
+		shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+		PublishCommandResponse(request_sequence);
+	} else if (_game_mode != GameMode::Normal || !Company::IsValidID(_local_company) || !Company::IsValidID(_current_company)) {
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		PublishCommandResponse(request_sequence);
+	} else if (RejectPausedLoanCommand(request_sequence, kind == Ttd3dBridge::RequestKind::IncreaseLoan
+			? Commands::IncreaseLoan : Commands::DecreaseLoan)) {
+		/* The native pause rejection has already been published. */
+	} else {
+		const LoanCommand method = shared_state->request_argument == 0 ? LoanCommand::Interval : LoanCommand::Max;
+		const CommandCost estimate = kind == Ttd3dBridge::RequestKind::IncreaseLoan
+			? Command<Commands::IncreaseLoan>::Do(DoCommandFlag::QueryCost, method, 0)
+			: Command<Commands::DecreaseLoan>::Do(DoCommandFlag::QueryCost, method, 0);
+		PostNativeCommand(request_sequence, estimate, [&](auto callback) {
+			return kind == Ttd3dBridge::RequestKind::IncreaseLoan
+				? Command<Commands::IncreaseLoan>::Post(callback, method, 0)
+				: Command<Commands::DecreaseLoan>::Post(callback, method, 0);
+		});
+	}
+}
+
 void ProcessRequest() noexcept
 {
 	if (!EnsureMapping()) return;
+	MaybeRefreshMultiplayerServerListing();
+	if (pending_train_build && (!_networking || train_build_epoch != shared_state->server_epoch ||
+			train_build_generation != map_generation || train_build_company != _local_company.base())) {
+		train_build_outcome_unknown = true;
+		OnCommandComplete(Commands::BuildVehicle, CMD_ERROR, INVALID_TILE);
+	}
+	if (pending_wagon_move && wagon_move_network && (!_networking || wagon_move_epoch != shared_state->server_epoch ||
+			wagon_move_generation != map_generation || wagon_move_company != _local_company.base())) {
+		wagon_move_outcome_unknown = true;
+		OnCommandComplete(Commands::MoveRailVehicle, CMD_ERROR, INVALID_TILE);
+	}
+	if (pending_vehicle_service.sequence != 0 && (!_networking ||
+			pending_vehicle_service.epoch != shared_state->server_epoch ||
+			pending_vehicle_service.generation != map_generation)) {
+		RejectPendingNetworkVehicleService();
+	}
 	const int32_t request_sequence = std::atomic_ref<int32_t>(shared_state->request_sequence).load(std::memory_order_acquire);
 	const int32_t response_sequence = std::atomic_ref<int32_t>(shared_state->response_sequence).load(std::memory_order_acquire);
 	if (active_command_sequence != 0 || active_load_sequence != 0) {
@@ -4629,8 +7339,163 @@ void ProcessRequest() noexcept
 	}
 	shared_state->map_generation = map_generation;
 	if (request_sequence == 0 || request_sequence == response_sequence) return;
+	// A role change can alter editability with no change to the sign pool.
+	if (map_sign_view_company != _local_company) {
+		map_sign_view_company = _local_company;
+		NotifyMapSignsChanged();
+	}
+	shared_state->sign_revision = map_sign_revision;
 	const auto kind = static_cast<Ttd3dBridge::RequestKind>(shared_state->request_kind);
-	if (kind == Ttd3dBridge::RequestKind::QueryRuntimeState) {
+	if (kind == Ttd3dBridge::RequestKind::QueryBridgeCandidates) {
+		PublishBridgeCandidates(request_sequence);
+		return;
+	}
+	if (kind == Ttd3dBridge::RequestKind::QueryVehicleService) {
+		PublishVehicleService(request_sequence);
+		return;
+	}
+	if (kind == Ttd3dBridge::RequestKind::ChangeServiceInterval) {
+		ProcessChangeServiceInterval(request_sequence);
+		return;
+	}
+	if (kind == Ttd3dBridge::RequestKind::RemoveRoadStop) {
+		ProcessRemoveRoadStopCommand(request_sequence);
+		return;
+	}
+	if (kind == Ttd3dBridge::RequestKind::BuildBuoy) {
+		ProcessBuildBuoyCommand(request_sequence);
+		return;
+	}
+	if (kind == Ttd3dBridge::RequestKind::BuildRoadWaypoint) {
+		ProcessBuildRoadWaypointCommand(request_sequence);
+		return;
+	}
+	if (kind == Ttd3dBridge::RequestKind::RemoveRoadWaypoint) {
+		ProcessRemoveRoadWaypointCommand(request_sequence);
+		return;
+	}
+	if (kind == Ttd3dBridge::RequestKind::RenameStation) {
+		ProcessRenameStationCommand(request_sequence);
+		return;
+	}
+	if (kind == Ttd3dBridge::RequestKind::RenameDepot) {
+		ProcessRenameDepotCommand(request_sequence);
+		return;
+	}
+	if (kind == Ttd3dBridge::RequestKind::CloneOrder) {
+		ProcessCloneOrderCommand(request_sequence);
+		return;
+	}
+	if (kind == Ttd3dBridge::RequestKind::ForceTrainProceed) {
+		ProcessForceTrainProceedCommand(request_sequence);
+		return;
+	}
+	if (kind == Ttd3dBridge::RequestKind::TurnRoadVehicle) {
+		ProcessTurnRoadVehicleCommand(request_sequence);
+		return;
+	}
+	if (kind == Ttd3dBridge::RequestKind::OpenCloseAirport) {
+		ProcessOpenCloseAirportCommand(request_sequence);
+		return;
+	}
+	if (kind == Ttd3dBridge::RequestKind::MassStartStop) {
+		ProcessMassStartStopCommand(request_sequence);
+		return;
+	}
+	if (kind == Ttd3dBridge::RequestKind::DepotMassSell) {
+		ProcessDepotMassSellCommand(request_sequence);
+		return;
+	}
+	if (kind == Ttd3dBridge::RequestKind::BuildObjectArea) {
+		ProcessBuildObjectAreaCommand(request_sequence);
+		return;
+	}
+	if (kind == Ttd3dBridge::RequestKind::QueryWaypointDetail) {
+		PublishWaypointDetail(request_sequence);
+		return;
+	}
+	if (kind == Ttd3dBridge::RequestKind::RenameWaypoint) {
+		ProcessRenameNativeWaypoint(request_sequence);
+		return;
+	}
+	if (kind == Ttd3dBridge::RequestKind::SetNativeSignPresentation) {
+		ProcessSetNativeSignPresentation(request_sequence);
+		return;
+	}
+	if (kind == Ttd3dBridge::RequestKind::ListMapSigns) {
+		PublishMapSigns(request_sequence);
+		return;
+	}
+	if (kind == Ttd3dBridge::RequestKind::PlaceMapSign || kind == Ttd3dBridge::RequestKind::RenameMapSign) {
+		ProcessMapSignCommand(request_sequence, kind);
+		return;
+	}
+	if (kind == Ttd3dBridge::RequestKind::ListScriptCatalog) {
+		const bool game_script = shared_state->request_argument == 1;
+		if (shared_state->request_argument > 1 || (!game_script && (shared_state->request_x < 1 || shared_state->request_x >= MAX_COMPANIES))) {
+			shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::InvalidRequest);
+			PublishCommandResponse(request_sequence);
+		} else {
+			PublishScriptCatalog(request_sequence, game_script);
+		}
+	} else if (kind == Ttd3dBridge::RequestKind::ListScriptSettings) {
+		const bool game_script = shared_state->request_argument == 1;
+		if (shared_state->request_argument > 1 || (!game_script && (shared_state->request_x < 1 || shared_state->request_x >= MAX_COMPANIES))) {
+			shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::InvalidRequest);
+			PublishCommandResponse(request_sequence);
+		} else {
+			PublishScriptSettings(request_sequence, game_script);
+		}
+	} else if (kind == Ttd3dBridge::RequestKind::SelectScript || kind == Ttd3dBridge::RequestKind::SetScriptSetting) {
+		shared_state->command_result = 0;
+		shared_state->command_cost = 0;
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		shared_state->command_extra_error = INVALID_STRING_ID.base();
+		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+		const bool game_script = shared_state->request_argument == 1;
+		const char *name_end = std::find(shared_state->request_filename, shared_state->request_filename + sizeof(shared_state->request_filename), '\0');
+		const size_t name_length = static_cast<size_t>(name_end - shared_state->request_filename);
+		if (shared_state->request_argument > 1 || name_length == sizeof(shared_state->request_filename) ||
+			(!game_script && (shared_state->request_x < 1 || shared_state->request_x >= MAX_COMPANIES)) ||
+			_game_mode != GameMode::Menu || _networking) {
+			if (_networking) shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+		} else if (kind == Ttd3dBridge::RequestKind::SelectScript) {
+			const std::string_view name(shared_state->request_filename, name_length);
+			if (name.empty()) {
+				if (game_script) GameConfig::GetConfig(GameConfig::ScriptSettingSource::ForceNewGame)->Change(std::nullopt);
+				else AIConfig::GetConfig(static_cast<CompanyID>(shared_state->request_x), AIConfig::ScriptSettingSource::ForceNewGame)->Change(std::nullopt);
+				shared_state->command_result = 1;
+			} else if (game_script) {
+				GameInfo *info = Game::FindInfo(std::string(name), shared_state->request_y, false);
+				if (info != nullptr) {
+					GameConfig::GetConfig(GameConfig::ScriptSettingSource::ForceNewGame)->Change(name, shared_state->request_y, false);
+					shared_state->command_result = 1;
+				}
+			} else {
+				AIInfo *info = AI::FindInfo(std::string(name), shared_state->request_y, false);
+				if (info != nullptr) {
+					AIConfig::GetConfig(static_cast<CompanyID>(shared_state->request_x), AIConfig::ScriptSettingSource::ForceNewGame)->Change(name, shared_state->request_y, false);
+					shared_state->command_result = 1;
+				}
+			}
+		} else {
+			const std::string_view setting_name(shared_state->request_filename, name_length);
+			ScriptConfig *config = game_script
+				? static_cast<ScriptConfig *>(GameConfig::GetConfig(GameConfig::ScriptSettingSource::ForceNewGame))
+				: static_cast<ScriptConfig *>(AIConfig::GetConfig(static_cast<CompanyID>(shared_state->request_x), AIConfig::ScriptSettingSource::ForceNewGame));
+			const ScriptConfigItemList *items = config->GetConfigList();
+			const auto item = std::find_if(items->begin(), items->end(), [&](const ScriptConfigItem &candidate) { return candidate.name == setting_name; });
+			const int32_t value = shared_state->request_y;
+			if (config->HasScript() && item != items->end() && !item->flags.Test(ScriptConfigFlag::Developer) &&
+				value >= item->min_value && value <= item->max_value &&
+				(static_cast<int64_t>(value) - static_cast<int64_t>(item->min_value)) % std::max(1, item->step_size) == 0) {
+				config->SetSetting(setting_name, value);
+				shared_state->command_result = 1;
+			}
+		}
+		if (shared_state->command_result != 0) shared_state->command_error = INVALID_STRING_ID.base();
+		PublishCommandResponse(request_sequence);
+	} else if (kind == Ttd3dBridge::RequestKind::QueryRuntimeState) {
 		shared_state->tile_count = 0;
 		shared_state->vehicle_count = 0;
 		shared_state->vehicles_truncated = 0;
@@ -4661,10 +7526,14 @@ void ProcessRequest() noexcept
 			}
 		}
 		shared_state->native_game_mode = static_cast<uint32_t>(_game_mode) | (_networking ? Ttd3dBridge::NATIVE_NETWORKING_FLAG : 0u);
+		PopulateMultiplayerStatus();
+		PopulateMultiplayerLobbySnapshot();
+		CopyNativeSignPresentation();
 		shared_state->native_vehicle_breakdowns = to_underlying(_settings_game.difficulty.vehicle_breakdowns);
 		shared_state->native_economy_inflation = _settings_game.economy.inflation ? 1 : 0;
 		shared_state->native_difficulty_disasters = _settings_game.difficulty.disasters ? 1 : 0;
 		CopyNativeGameOptions();
+		CopyNativeStringGameOptions();
 		CopyNativeObjectSpecs();
 		CopyNativeSubsidies();
 		shared_state->map_width = _game_mode == GameMode::Menu ? 0 : Map::SizeX();
@@ -4690,7 +7559,49 @@ void ProcessRequest() noexcept
 		shared_state->command_error = INVALID_STRING_ID.base();
 		shared_state->command_extra_error = INVALID_STRING_ID.base();
 		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
-		if (shared_state->request_argument == 4 &&
+		if (shared_state->request_argument == 5) {
+			const size_t name_length = strnlen(shared_state->request_game_option_name, sizeof(shared_state->request_game_option_name));
+			const size_t value_length = strnlen(shared_state->request_network_client_name, sizeof(shared_state->request_network_client_name));
+			const std::string_view name(shared_state->request_game_option_name, name_length);
+			std::string value(shared_state->request_network_client_name, value_length);
+			const bool reset_to_default = shared_state->request_x == 1;
+			const SettingDesc *setting = name_length > 0 && name_length < sizeof(shared_state->request_game_option_name) &&
+				((reset_to_default && value_length == 0) || (!reset_to_default && value_length > 0 &&
+					value_length < sizeof(shared_state->request_network_client_name))) && shared_state->request_x >= 0 && shared_state->request_x <= 1 &&
+				IsSupportedNativeStringGameOptionName(name) ? GetSettingFromName(name) : nullptr;
+			if (setting != nullptr && setting->IsStringSetting() && setting->GetType() == ST_CLIENT &&
+				setting->flags.Test(SettingFlag::NoNetworkSync) && setting->IsEditable()) {
+				const StringSettingDesc *string_setting = setting->AsStringSetting();
+				if (string_setting == nullptr || string_setting->max_length == 0 ||
+					string_setting->max_length > sizeof(shared_state->request_network_client_name)) {
+					shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+				} else if (reset_to_default && !_networking) {
+					string_setting->ResetToDefault(&_settings_client);
+					SaveToConfig();
+					if (string_setting->Read(&_settings_client) == string_setting->def) {
+						shared_state->command_result = 1;
+						shared_state->command_error = INVALID_STRING_ID.base();
+						CopyNativeStringGameOptions();
+					} else {
+						shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+					}
+				} else if (!reset_to_default && value_length < string_setting->max_length && NetworkValidateClientName(value)) {
+					const std::string validated_value = value;
+					string_setting->ChangeValue(&_settings_client, std::move(value));
+					if (string_setting->Read(&_settings_client) == validated_value) {
+						shared_state->command_result = 1;
+						shared_state->command_error = INVALID_STRING_ID.base();
+						CopyNativeStringGameOptions();
+					} else {
+						shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+					}
+				} else {
+					shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+				}
+			} else {
+				shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+			}
+		} else if (shared_state->request_argument == 4 &&
 			IsSupportedNativeClientSettingName(std::string_view(shared_state->request_game_option_name,
 				strnlen(shared_state->request_game_option_name, sizeof(shared_state->request_game_option_name))))) {
 			const size_t name_length = strnlen(shared_state->request_game_option_name, sizeof(shared_state->request_game_option_name));
@@ -4707,6 +7618,7 @@ void ProcessRequest() noexcept
 					if (integer->Read(&_settings_client) == shared_state->request_x) {
 						shared_state->command_result = 1;
 						CopyNativeGameOptions();
+						CopyNativeStringGameOptions();
 					} else {
 					shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
 					}
@@ -4758,6 +7670,7 @@ void ProcessRequest() noexcept
 					SetSettingValue(integer, shared_state->request_x)) {
 					shared_state->command_result = 1;
 					CopyNativeGameOptions();
+					CopyNativeStringGameOptions();
 				} else {
 					shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
 				}
@@ -4908,12 +7821,18 @@ void ProcessRequest() noexcept
 		ProcessReplaceDepotVehiclesCommand(request_sequence);
 	} else if (kind == Ttd3dBridge::RequestKind::ListEntities) {
 		ProcessListEntities(request_sequence);
+	} else if (kind == Ttd3dBridge::RequestKind::QueryRailStationJoinCandidates) {
+		ProcessQueryRailStationJoinCandidates(request_sequence);
 	} else if (kind == Ttd3dBridge::RequestKind::QueryTownDetail) {
 		ProcessQueryTownDetail(request_sequence);
 	} else if (kind == Ttd3dBridge::RequestKind::QueryIndustryDetail) {
 		ProcessQueryIndustryDetail(request_sequence);
 	} else if (kind == Ttd3dBridge::RequestKind::DoTownAction) {
 		ProcessDoTownActionCommand(request_sequence);
+	} else if (kind == Ttd3dBridge::RequestKind::RenameTown) {
+		ProcessRenameTownCommand(request_sequence);
+	} else if (kind == Ttd3dBridge::RequestKind::ExpandTown || kind == Ttd3dBridge::RequestKind::DeleteTown) {
+		ProcessTownEditorCommand(request_sequence, kind);
 	} else if (kind == Ttd3dBridge::RequestKind::ListObjectSpecs) {
 		CopyNativeObjectSpecs(static_cast<uint32_t>(std::max(shared_state->request_x, 0)),
 			std::clamp(shared_state->request_argument, 1u, Ttd3dBridge::MAX_OBJECT_SPECS));
@@ -4935,7 +7854,76 @@ void ProcessRequest() noexcept
 		ProcessDownloadNewGRFContent(request_sequence);
 	} else if (kind == Ttd3dBridge::RequestKind::CancelNewGRFContentDownload) {
 		ProcessCancelNewGRFContentDownload(request_sequence);
+	} else if (kind == Ttd3dBridge::RequestKind::SearchMultiplayerServers) {
+		shared_state->command_result = 0;
+		shared_state->command_cost = 0;
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		shared_state->command_extra_error = INVALID_STRING_ID.base();
+		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+		const uint32_t source = shared_state->request_argument;
+		if (source <= static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSource::LAN) &&
+			multiplayer_server_search_state != static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSearchState::Searching)) {
+			if (++multiplayer_server_generation == 0) ++multiplayer_server_generation;
+			multiplayer_server_source = source;
+			multiplayer_server_next_refresh = {};
+			multiplayer_server_search_state = static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSearchState::Searching);
+			shared_state->multiplayer_server_generation = multiplayer_server_generation;
+			if (source == static_cast<uint32_t>(Ttd3dBridge::MultiplayerServerSource::Internet)) {
+				_network_coordinator_client.GetListing(multiplayer_server_generation);
+			} else {
+				NetworkUDPSearchGame(multiplayer_server_generation);
+			}
+			CopyMultiplayerServerPage(0, Ttd3dBridge::MAX_MULTIPLAYER_SERVER_RECORDS);
+			shared_state->command_result = 1;
+			shared_state->command_error = INVALID_STRING_ID.base();
+		}
+		PublishCommandResponse(request_sequence);
+	} else if (kind == Ttd3dBridge::RequestKind::QueryMultiplayerServers) {
+		const int32_t requested_offset = shared_state->request_x;
+		const uint32_t requested_limit = shared_state->request_width;
+		shared_state->command_result = 0;
+		shared_state->command_cost = 0;
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		shared_state->command_extra_error = INVALID_STRING_ID.base();
+		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+		if (shared_state->request_y >= 0 && static_cast<uint32_t>(shared_state->request_y) == multiplayer_server_generation &&
+			requested_offset >= 0 && static_cast<uint64_t>(requested_offset) <= _network_game_list.size() &&
+			requested_limit > 0 &&
+			requested_limit <= Ttd3dBridge::MAX_MULTIPLAYER_SERVER_RECORDS) {
+			CopyMultiplayerServerPage(static_cast<uint32_t>(requested_offset), requested_limit);
+			shared_state->command_result = 1;
+			shared_state->command_error = INVALID_STRING_ID.base();
+		}
+		PublishCommandResponse(request_sequence);
+	} else if (kind == Ttd3dBridge::RequestKind::RefreshMultiplayerServer) {
+		const int32_t requested_offset = shared_state->request_x;
+		const uint32_t requested_limit = shared_state->request_width;
+		const char *address_end = std::find(shared_state->request_filename,
+			shared_state->request_filename + sizeof(shared_state->request_filename), '\0');
+		const size_t address_length = static_cast<size_t>(address_end - shared_state->request_filename);
+		shared_state->command_result = 0;
+		shared_state->command_cost = 0;
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		shared_state->command_extra_error = INVALID_STRING_ID.base();
+		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+		if (!_networking && !_network_dedicated && _network_available && requested_offset >= 0 &&
+			static_cast<uint64_t>(requested_offset) <= _network_game_list.size() && requested_limit > 0 &&
+			requested_limit <= Ttd3dBridge::MAX_MULTIPLAYER_SERVER_RECORDS && address_length > 0 &&
+			address_length < Ttd3dBridge::MAX_MULTIPLAYER_SERVER_QUERY_ADDRESS_BYTES) {
+			NetworkQueryServer(std::string_view(shared_state->request_filename, address_length));
+			/* Publish refreshing=true immediately; the normal OpenTTD query callback will update it on completion. */
+			CopyMultiplayerServerPage(static_cast<uint32_t>(requested_offset), requested_limit);
+			shared_state->command_result = 1;
+			shared_state->command_error = INVALID_STRING_ID.base();
+		}
+		PublishCommandResponse(request_sequence);
 	} else if (kind == Ttd3dBridge::RequestKind::ConnectMultiplayer) {
+		ClearMultiplayerChatHistory();
+		if (++multiplayer_attempt_id == 0) ++multiplayer_attempt_id;
+		TTD3DBridge::CancelMultiplayerPasswordRequest();
+		ClearMultiplayerFailure();
+		multiplayer_connect_pending = !_networking;
+		PopulateMultiplayerStatus();
 		shared_state->command_result = 0;
 		shared_state->command_cost = 0;
 		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
@@ -4947,6 +7935,8 @@ void ProcessRequest() noexcept
 		const char *password_end = std::find(shared_state->request_game_option_name,
 			shared_state->request_game_option_name + sizeof(shared_state->request_game_option_name), '\0');
 		const size_t password_length = static_cast<size_t>(password_end - shared_state->request_game_option_name);
+		std::string password(shared_state->request_game_option_name, password_length);
+		std::memset(shared_state->request_game_option_name, 0, sizeof(shared_state->request_game_option_name));
 		const char *client_name_end = std::find(shared_state->request_network_client_name,
 			shared_state->request_network_client_name + sizeof(shared_state->request_network_client_name), '\0');
 		const size_t client_name_length = static_cast<size_t>(client_name_end - shared_state->request_network_client_name);
@@ -4956,32 +7946,149 @@ void ProcessRequest() noexcept
 			std::string client_name(shared_state->request_network_client_name, client_name_length);
 			const SettingDesc *client_name_setting = GetSettingFromName("network.client_name");
 			if (!NetworkValidateClientName(client_name) || client_name_setting == nullptr || !client_name_setting->IsStringSetting()) {
+				NotifyMultiplayerFailure(multiplayer_attempt_id, static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ServerRejected));
 				PublishCommandResponse(request_sequence);
 				return;
 			}
 			const std::string validated_client_name = client_name;
 			client_name_setting->AsStringSetting()->ChangeValue(&_settings_client, std::move(client_name));
 			if (client_name_setting->AsStringSetting()->Read(&_settings_client) != validated_client_name) {
+				NotifyMultiplayerFailure(multiplayer_attempt_id, static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ServerRejected));
 				PublishCommandResponse(request_sequence);
 				return;
 			}
 			const CompanyID join_as = (shared_state->request_argument & 1u) != 0 ? COMPANY_SPECTATOR : COMPANY_NEW_COMPANY;
-			const std::string password(shared_state->request_game_option_name, password_length);
-			if (NetworkClientConnectGame(std::string_view(shared_state->request_filename, address_length), join_as, password)) {
+			if (NetworkClientConnectGame(std::string_view(shared_state->request_filename, address_length), join_as, password, multiplayer_attempt_id)) {
+				multiplayer_connect_pending = true;
 				shared_state->command_result = 1;
 				shared_state->command_error = INVALID_STRING_ID.base();
 			}
 		} else if (_networking) {
 			shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
 		}
+		if (shared_state->command_result == 0 && !_networking &&
+			multiplayer_error_latched == static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::None)) {
+			NotifyMultiplayerFailure(multiplayer_attempt_id, static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::ConnectionFailed));
+		}
+		PublishCommandResponse(request_sequence);
+	} else if (kind == Ttd3dBridge::RequestKind::SubmitMultiplayerPassword) {
+		shared_state->command_result = 0;
+		shared_state->command_cost = 0;
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		shared_state->command_extra_error = INVALID_STRING_ID.base();
+		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+		const char *password_end = std::find(shared_state->request_game_option_name,
+			shared_state->request_game_option_name + sizeof(shared_state->request_game_option_name), '\0');
+		const size_t password_length = static_cast<size_t>(password_end - shared_state->request_game_option_name);
+		if (password_length > 0 && password_length < sizeof(shared_state->request_game_option_name)) {
+			const std::string password(shared_state->request_game_option_name, password_length);
+			std::memset(shared_state->request_game_option_name, 0, sizeof(shared_state->request_game_option_name));
+			if (TTD3DBridge::SubmitMultiplayerPassword(password)) {
+				shared_state->command_result = 1;
+				shared_state->command_error = INVALID_STRING_ID.base();
+			}
+		} else {
+			std::memset(shared_state->request_game_option_name, 0, sizeof(shared_state->request_game_option_name));
+		}
+		PublishCommandResponse(request_sequence);
+	} else if (kind == Ttd3dBridge::RequestKind::MoveMultiplayerCompany ||
+		kind == Ttd3dBridge::RequestKind::CreateMultiplayerCompany ||
+		kind == Ttd3dBridge::RequestKind::SendMultiplayerChat) {
+		shared_state->command_result = 0;
+		shared_state->command_cost = 0;
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		shared_state->command_extra_error = INVALID_STRING_ID.base();
+		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+		const NetworkClientInfo *own_client = _networking ? NetworkClientInfo::GetByClientID(_network_own_client_id) : nullptr;
+		if (!_networking) {
+			shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+		} else if (own_client == nullptr || (!_network_server && !ClientNetworkGameSocketHandler::IsConnected())) {
+			shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+		} else if (kind == Ttd3dBridge::RequestKind::MoveMultiplayerCompany) {
+			const uint32_t requested_company = shared_state->request_argument;
+			auto move_local_client = [&](CompanyID company_id) {
+				if (_network_server) {
+					/* The host has no client socket to send a move request through. Match the native
+					 * company-list UI and move the local server client directly instead. */
+					if (_network_dedicated || own_client->client_playas == company_id) return false;
+					NetworkServerDoMove(ClientID::Server, company_id);
+					return own_client->client_playas == company_id;
+				}
+				NetworkClientRequestMove(company_id);
+				return true; // The connected client request is asynchronous; the native snapshot confirms it later.
+			};
+			if (_network_server && _network_dedicated) {
+				shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+			} else if (requested_company == 0xFFu) {
+				if (move_local_client(COMPANY_SPECTATOR)) {
+					shared_state->command_result = 1;
+					shared_state->command_error = INVALID_STRING_ID.base();
+				}
+			} else if (requested_company < MAX_COMPANIES) {
+				const CompanyID company_id = static_cast<CompanyID>(requested_company);
+				const Company *company = Company::GetIfValid(company_id);
+				if (company != nullptr && company_id != own_client->client_playas && !company->is_ai &&
+					own_client->CanJoinCompany(company_id) && move_local_client(company_id)) {
+					shared_state->command_result = 1;
+					shared_state->command_error = INVALID_STRING_ID.base();
+				}
+			}
+		} else if (kind == Ttd3dBridge::RequestKind::CreateMultiplayerCompany) {
+			if (own_client->client_playas == COMPANY_SPECTATOR && !NetworkMaxCompaniesReached()) {
+				Command<Commands::CompanyControl>::Post(CompanyCtrlAction::New, CompanyID::Invalid(), CompanyRemoveReason::None, _network_own_client_id);
+				shared_state->command_result = 1;
+				shared_state->command_error = INVALID_STRING_ID.base();
+			}
+		} else {
+			const uint32_t destination_type = shared_state->request_argument;
+			const uint32_t destination = shared_state->request_width;
+			const char *message_end = std::find(shared_state->request_multiplayer_chat,
+				shared_state->request_multiplayer_chat + sizeof(shared_state->request_multiplayer_chat), '\0');
+			const size_t message_length = static_cast<size_t>(message_end - shared_state->request_multiplayer_chat);
+			const bool type_valid = destination_type <= Ttd3dBridge::MULTIPLAYER_CHAT_DESTINATION_CLIENT;
+			const bool destination_valid = destination_type == Ttd3dBridge::MULTIPLAYER_CHAT_DESTINATION_BROADCAST
+				? destination == 0
+				: destination_type == Ttd3dBridge::MULTIPLAYER_CHAT_DESTINATION_TEAM
+					? destination < MAX_COMPANIES && Company::IsValidID(static_cast<CompanyID>(destination))
+				: destination <= static_cast<uint32_t>(std::numeric_limits<int>::max()) &&
+					NetworkClientInfo::GetByClientID(static_cast<ClientID>(destination)) != nullptr;
+			if (message_length > 0 && message_length < sizeof(shared_state->request_multiplayer_chat) && type_valid && destination_valid) {
+				const auto type = static_cast<NetworkChatDestinationType>(destination_type);
+				const NetworkAction action = type == NetworkChatDestinationType::Broadcast ? NetworkAction::ChatBroadcast
+					: type == NetworkChatDestinationType::Team ? NetworkAction::ChatTeam : NetworkAction::ChatClient;
+				const std::string_view message(shared_state->request_multiplayer_chat, message_length);
+				if (_network_server) {
+					NetworkServerSendChat(action, type, static_cast<int>(destination), message, _network_own_client_id);
+				} else {
+					NetworkClientSendChat(action, type, static_cast<int>(destination), message);
+				}
+				shared_state->command_result = 1;
+				shared_state->command_error = INVALID_STRING_ID.base();
+			}
+			std::memset(shared_state->request_multiplayer_chat, 0, sizeof(shared_state->request_multiplayer_chat));
+		}
 		PublishCommandResponse(request_sequence);
 	} else if (kind == Ttd3dBridge::RequestKind::DisconnectMultiplayer) {
+		const bool was_connected_or_pending = _networking || multiplayer_connect_pending || multiplayer_reconnect_scheduled;
+		ClearMultiplayerChatHistory();
+		TTD3DBridge::CancelMultiplayerPasswordRequest();
+		ClearMultiplayerFailure();
 		shared_state->command_cost = 0;
 		shared_state->command_error = INVALID_STRING_ID.base();
 		shared_state->command_extra_error = INVALID_STRING_ID.base();
 		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
-		shared_state->command_result = _networking ? 1u : 0u;
-		if (_networking) NetworkDisconnect();
+		shared_state->command_result = was_connected_or_pending ? 1u : 0u;
+		if (was_connected_or_pending) {
+			/* Cancel OpenTTD's pending server-reboot retry when Unreal requests disconnect. */
+			_network_reconnect = 0;
+			NetworkDisconnect();
+		}
+		shared_state->multiplayer.state = static_cast<uint32_t>(Ttd3dBridge::MultiplayerJoinState::Disconnected);
+		shared_state->multiplayer.error = static_cast<uint32_t>(Ttd3dBridge::MultiplayerError::None);
+		shared_state->multiplayer.waiting_clients = 0;
+		shared_state->multiplayer.bytes_received = 0;
+		shared_state->multiplayer.bytes_total = 0;
+		shared_state->multiplayer.attempt_id = multiplayer_attempt_id;
 		PublishCommandResponse(request_sequence);
 	} else if (kind == Ttd3dBridge::RequestKind::BuildAirport || kind == Ttd3dBridge::RequestKind::BuyAircraft) {
 		ProcessAirCommand(request_sequence, kind);
@@ -5029,7 +8136,9 @@ void ProcessRequest() noexcept
 		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
 		if (_networking) {
 			shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
-		} else if (SaveOrLoad(QUICK_SAVE_NAME, SaveLoadOperation::Save, DetailedFileType::GameFile, Subdirectory::Save, false) == SaveLoadResult::Ok) {
+		} else if (SaveOrLoad(GetBridgeInstance().suffix.empty() ? QUICK_SAVE_NAME : std::string_view(GetBridgeInstance().quick_save),
+				SaveLoadOperation::Save, DetailedFileType::GameFile,
+				GetBridgeInstance().suffix.empty() ? Subdirectory::Save : Subdirectory::None, false) == SaveLoadResult::Ok) {
 			shared_state->command_result = 1;
 			shared_state->command_error = INVALID_STRING_ID.base();
 		}
@@ -5042,6 +8151,16 @@ void ProcessRequest() noexcept
 		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
 		if (_networking) {
 			shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+		} else if (const auto &instance = GetBridgeInstance(); !instance.suffix.empty()) {
+			/* Never use the last browsed directory for an isolated quick load. */
+			if (FileExists(instance.quick_save)) {
+				_file_to_saveload.SetMode(FIOS_TYPE_FILE, SaveLoadOperation::Load);
+				_file_to_saveload.name = instance.quick_save;
+				_switch_mode = SwitchMode::LoadGame;
+				shared_state->command_result = 1;
+				shared_state->command_error = INVALID_STRING_ID.base();
+				active_load_sequence = request_sequence;
+			}
 		} else {
 			FileList savegames;
 			savegames.BuildFileList(AbstractFileType::Savegame, SaveLoadOperation::Load, false);
@@ -5062,13 +8181,73 @@ void ProcessRequest() noexcept
 		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
 		if (_networking) {
 			shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+		} else if (shared_state->request_x < MIN_MAP_SIZE_BITS || shared_state->request_x > MAX_MAP_SIZE_BITS ||
+			shared_state->request_y < MIN_MAP_SIZE_BITS || shared_state->request_y > MAX_MAP_SIZE_BITS ||
+			shared_state->new_game_settings.landscape > to_underlying(LandscapeType::Toyland) ||
+			shared_state->new_game_settings.land_generator > LG_TERRAGENESIS ||
+			shared_state->new_game_settings.tgen_smoothness > TGEN_SMOOTHNESS_VERY_ROUGH ||
+			shared_state->new_game_settings.variety > 5 ||
+			shared_state->new_game_settings.starting_year < 0 || shared_state->new_game_settings.starting_year > CalendarTime::MAX_YEAR.base() ||
+			/* request_width is unsigned in the shared ABI; reject a signed-negative wire encoding before narrowing. */
+			(shared_state->request_width & 0x80000000u) != 0 ||
+			shared_state->request_width > (_settings_newgame.construction.map_height_limit == 0
+				? MAX_MAP_HEIGHT_LIMIT : _settings_newgame.construction.map_height_limit) || shared_state->request_argument > 1) {
+			shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
 		} else {
-			/* Let OpenTTD perform its normal mode transition and editor-world setup. */
+			_settings_newgame.game_creation.map_x = static_cast<uint8_t>(shared_state->request_x);
+			_settings_newgame.game_creation.map_y = static_cast<uint8_t>(shared_state->request_y);
+			_settings_newgame.game_creation.landscape = static_cast<LandscapeType>(shared_state->new_game_settings.landscape);
+			_settings_newgame.game_creation.land_generator = shared_state->new_game_settings.land_generator;
+			_settings_newgame.game_creation.tgen_smoothness = shared_state->new_game_settings.tgen_smoothness;
+			_settings_newgame.game_creation.variety = shared_state->new_game_settings.variety;
+			_settings_newgame.game_creation.starting_year = TimerGameCalendar::Year(shared_state->new_game_settings.starting_year);
+			_settings_newgame.game_creation.se_flat_world_height = static_cast<uint8_t>(shared_state->request_width);
+			/* Scenario editor creation uses OpenTTD's own settings handoff before allocation. */
+			MakeNewgameSettingsLive();
+			TTD3DSetScenarioEditorRandomLand(shared_state->request_argument == 1);
 			_switch_mode = SwitchMode::Editor;
 			shared_state->command_result = 1;
 		}
 		PublishCommandResponse(request_sequence);
-	} else if (kind == Ttd3dBridge::RequestKind::StartNewGame) {
+	} else if (kind == Ttd3dBridge::RequestKind::StartNewGame ||
+		kind == Ttd3dBridge::RequestKind::StartHostedNewGame) {
+		const bool start_as_server = kind == Ttd3dBridge::RequestKind::StartHostedNewGame;
+		std::string host_name;
+		std::string host_password;
+		bool host_config_valid = true;
+		if (start_as_server) {
+			const char *name_end = std::find(shared_state->request_host_config.server_name,
+				shared_state->request_host_config.server_name + sizeof(shared_state->request_host_config.server_name), '\0');
+			const size_t name_length = static_cast<size_t>(name_end - shared_state->request_host_config.server_name);
+			const char *password_end = std::find(shared_state->request_host_password,
+				shared_state->request_host_password + sizeof(shared_state->request_host_password), '\0');
+			const size_t password_length = static_cast<size_t>(password_end - shared_state->request_host_password);
+			if (name_length < sizeof(shared_state->request_host_config.server_name)) {
+				host_name.assign(shared_state->request_host_config.server_name, name_length);
+				StrTrimInPlace(host_name);
+				if (host_name.empty() || !NetworkValidateServerName(host_name)) host_config_valid = false;
+			} else {
+				host_config_valid = false;
+			}
+			if (password_length < sizeof(shared_state->request_host_password)) {
+				host_password.assign(shared_state->request_host_password, password_length);
+				if (host_password == "*") host_password.clear(); // Match OpenTTD's password setting convention.
+				for (unsigned char ch : host_password) {
+					if (!((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9'))) {
+						host_config_valid = false;
+						break;
+					}
+				}
+			} else {
+				host_config_valid = false;
+			}
+			std::memset(shared_state->request_host_password, 0, sizeof(shared_state->request_host_password));
+			host_config_valid = host_config_valid && !host_name.empty() && host_name.size() < NETWORK_NAME_LENGTH &&
+				password_length < NETWORK_PASSWORD_LENGTH &&
+				shared_state->request_host_config.visibility <= to_underlying(ServerGameType::InviteOnly) &&
+				shared_state->request_host_config.max_clients >= 2 && shared_state->request_host_config.max_clients <= MAX_CLIENTS &&
+				shared_state->request_host_config.max_companies >= 1 && shared_state->request_host_config.max_companies <= MAX_COMPANIES;
+		}
 		shared_state->command_result = 0;
 		shared_state->command_cost = 0;
 		shared_state->command_error = INVALID_STRING_ID.base();
@@ -5076,6 +8255,8 @@ void ProcessRequest() noexcept
 		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
 		if (_networking) {
 			shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
+		} else if (start_as_server && (!host_config_valid || _network_dedicated)) {
+			shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
 		} else if (shared_state->request_x < MIN_MAP_SIZE_BITS || shared_state->request_x > MAX_MAP_SIZE_BITS ||
 			shared_state->request_y < MIN_MAP_SIZE_BITS || shared_state->request_y > MAX_MAP_SIZE_BITS ||
 			shared_state->new_game_settings.landscape >= NUM_LANDSCAPE ||
@@ -5154,9 +8335,47 @@ void ProcessRequest() noexcept
 			_settings_game.game_creation.water_borders = _settings_newgame.game_creation.water_borders;
 			_settings_game.game_creation.water_border_presets = _settings_newgame.game_creation.water_border_presets;
 			_settings_game.construction.freeform_edges = _settings_newgame.construction.freeform_edges;
+			if (start_as_server) {
+				SetSettingValue(GetSettingFromName("network.server_name")->AsStringSetting(), std::move(host_name));
+				SetSettingValue(GetSettingFromName("network.server_game_type")->AsIntSetting(), static_cast<int32_t>(shared_state->request_host_config.visibility));
+				_settings_client.network.max_clients = static_cast<uint8_t>(shared_state->request_host_config.max_clients);
+				_settings_client.network.max_companies = static_cast<uint8_t>(shared_state->request_host_config.max_companies);
+				_settings_client.network.server_password = std::move(host_password);
+				_is_network_server = true;
+				shared_state->multiplayer_host_state = 1;
+				shared_state->multiplayer_host_code_state = shared_state->request_host_config.visibility == to_underlying(ServerGameType::InviteOnly) ? 1 : 0;
+				shared_state->multiplayer_host_visibility = static_cast<uint8_t>(shared_state->request_host_config.visibility);
+				std::memset(shared_state->multiplayer_host_invite_code, 0, sizeof(shared_state->multiplayer_host_invite_code));
+				std::memset(shared_state->multiplayer_host_error, 0, sizeof(shared_state->multiplayer_host_error));
+				_network_server_invite_code.clear();
+			}
 			_switch_mode = SwitchMode::NewGame;
 			shared_state->command_result = 1;
 		}
+		PublishCommandResponse(request_sequence);
+	} else if (kind == Ttd3dBridge::RequestKind::StopHostedGame) {
+		shared_state->command_result = 0;
+		shared_state->command_cost = 0;
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		shared_state->command_extra_error = INVALID_STRING_ID.base();
+		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+		if (_network_server && !_network_dedicated && _is_network_server) {
+			/* SwitchToMode performs OpenTTD's native NetworkDisconnect and clears _is_network_server. */
+			_switch_mode = SwitchMode::Menu;
+			shared_state->command_result = 1;
+			shared_state->command_error = INVALID_STRING_ID.base();
+		}
+		PublishCommandResponse(request_sequence);
+	} else if (kind == Ttd3dBridge::RequestKind::ConfirmedQuit) {
+		shared_state->command_result = 0;
+		shared_state->command_cost = 0;
+		shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+		shared_state->command_extra_error = INVALID_STRING_ID.base();
+		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
+		/* The TTD3D confirmation is the user's quit confirmation. Apply OpenTTD's native exit-save policy. */
+		HandleConfirmedExitGameRequest();
+		shared_state->command_result = 1;
+		shared_state->command_error = INVALID_STRING_ID.base();
 		PublishCommandResponse(request_sequence);
 	} else if (kind == Ttd3dBridge::RequestKind::ReturnToMenu) {
 		shared_state->command_result = 0;
@@ -5201,6 +8420,8 @@ void ProcessRequest() noexcept
 		}
 	} else if (kind == Ttd3dBridge::RequestKind::PreviewScenario) {
 		PublishScenarioPreview(request_sequence);
+	} else if (kind == Ttd3dBridge::RequestKind::CheckNamedLoad) {
+		PublishFileLoadCheck(request_sequence);
 	} else if (kind == Ttd3dBridge::RequestKind::SaveNamed) {
 		shared_state->command_result = 0;
 		shared_state->command_cost = 0;
@@ -5213,8 +8434,34 @@ void ProcessRequest() noexcept
 		if (_networking) {
 			shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
 		} else if (IsSafeSaveName(name) && (shared_state->request_argument == 0 || shared_state->request_argument == 1 ||
-			shared_state->request_argument == 0x100u || shared_state->request_argument == 0x101u)) {
-			const bool scenario_save = (shared_state->request_argument & 0x100u) != 0;
+			shared_state->request_argument == 0x100u || shared_state->request_argument == 0x101u ||
+			shared_state->request_argument == 0x200u || shared_state->request_argument == 0x201u)) {
+			const bool heightmap_save = shared_state->request_argument == 0x200u || shared_state->request_argument == 0x201u;
+			const bool scenario_save = shared_state->request_argument == 0x100u || shared_state->request_argument == 0x101u;
+			const bool confirm_overwrite = shared_state->request_argument == 1u || shared_state->request_argument == 0x101u || shared_state->request_argument == 0x201u;
+			if (heightmap_save) {
+				const char *directory_end = std::find(shared_state->request_file_directory,
+					shared_state->request_file_directory + sizeof(shared_state->request_file_directory), '\0');
+				const size_t directory_length = static_cast<size_t>(directory_end - shared_state->request_file_directory);
+				const bool directory_matches = directory_length > 0 && directory_length < sizeof(shared_state->request_file_directory) &&
+					FiosGetCurrentPath() == std::string_view(shared_state->request_file_directory, directory_length);
+				if (_game_mode != GameMode::Editor || !directory_matches) {
+					shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
+				} else {
+					const std::string save_path = FiosMakeHeightmapName(name);
+					if (!confirm_overwrite && FileExists(save_path)) {
+						shared_state->command_error = Ttd3dBridge::SAVE_OVERWRITE_CONFIRM_REQUIRED;
+					} else {
+						StartupEngines();
+						if (MakeHeightmapScreenshot(save_path)) {
+							shared_state->command_result = 1;
+							shared_state->command_error = INVALID_STRING_ID.base();
+						}
+					}
+				}
+				PublishCommandResponse(request_sequence);
+				return;
+			}
 			if (scenario_save && _game_mode != GameMode::Editor) {
 				shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
 				PublishCommandResponse(request_sequence);
@@ -5233,7 +8480,6 @@ void ProcessRequest() noexcept
 			const AbstractFileType save_type = scenario_save ? AbstractFileType::Scenario : AbstractFileType::Savegame;
 			FileList existing_savegames;
 			existing_savegames.BuildFileList(save_type, SaveLoadOperation::Load, false);
-			const bool confirm_overwrite = scenario_save ? shared_state->request_argument == 0x101u : shared_state->request_argument == 1u;
 			if (!confirm_overwrite && existing_savegames.FindItem(filename) != nullptr) {
 				shared_state->command_error = Ttd3dBridge::SAVE_OVERWRITE_CONFIRM_REQUIRED;
 			} else {
@@ -5266,14 +8512,63 @@ void ProcessRequest() noexcept
 			const AbstractFileType requested_type = static_cast<AbstractFileType>(file_type_argument + to_underlying(AbstractFileType::Savegame));
 			FileList files;
 			files.BuildFileList(requested_type, SaveLoadOperation::Load, false);
-			const FiosItem *found = files.FindItem(name);
-			if (found == nullptr) {
+			const char *directory_end = std::find(shared_state->request_file_directory,
+				shared_state->request_file_directory + sizeof(shared_state->request_file_directory), '\0');
+			const size_t directory_length = static_cast<size_t>(directory_end - shared_state->request_file_directory);
+			const bool directory_matches = directory_length > 0 && directory_length < sizeof(shared_state->request_file_directory) &&
+				FiosGetCurrentPath() == std::string_view(shared_state->request_file_directory, directory_length);
+			const FiosItem *found = nullptr;
+			if (directory_matches) {
 				for (const FiosItem &item : files) {
-					const size_t separator = item.name.find_last_of("/\\");
-					if (std::string_view(item.name).substr(separator == std::string::npos ? 0 : separator + 1) == name) { found = &item; break; }
+					if (item.name == name && item.type.abstract == requested_type &&
+						item.type.detailed != DetailedFileType::FiosParent &&
+						item.type.detailed != DetailedFileType::FiosDirectory &&
+						item.type.detailed != DetailedFileType::FiosDrive) {
+						found = &item;
+						break;
+					}
 				}
 			}
+			if (found != nullptr && file_type_argument <= 1 &&
+				found->type.detailed == DetailedFileType::GameFile) {
+				_load_check_data.Clear();
+				SaveOrLoad(found->name, SaveLoadOperation::Check, found->type.detailed, Subdirectory::None, false);
+				const bool has_missing_grfs = _load_check_data.HasNewGrfs() &&
+					_load_check_data.grf_compatibility == GRFListCompatibility::NotFound;
+				const bool allowed = _load_check_data.checkable && !_load_check_data.HasErrors() && !has_missing_grfs;
+				if (!allowed) {
+					shared_state->command_error = Ttd3dBridge::SAVE_LOAD_FAILED;
+					shared_state->command_extra_error = _load_check_data.error.base();
+					if (has_missing_grfs) shared_state->command_extra_error = STR_NEWGRF_SETTINGS_NOT_FOUND.base();
+					PublishCommandResponse(request_sequence);
+					return;
+				}
+			} else if (found != nullptr && file_type_argument <= 1 &&
+				found->type.detailed != DetailedFileType::OldGameFile) {
+				found = nullptr;
+			}
 			if (const FiosItem *item = found; item != nullptr && item->type.abstract == requested_type) {
+				if (requested_type == AbstractFileType::Heightmap) {
+					const uint peak_limit = _settings_newgame.construction.map_height_limit == 0 ? MAX_MAP_HEIGHT_LIMIT : _settings_newgame.construction.map_height_limit;
+					if (shared_state->request_x < MIN_MAP_SIZE_BITS || shared_state->request_x > MAX_MAP_SIZE_BITS ||
+						shared_state->request_y < MIN_MAP_SIZE_BITS || shared_state->request_y > MAX_MAP_SIZE_BITS ||
+						shared_state->request_width < MIN_HEIGHTMAP_HEIGHT || shared_state->request_width > static_cast<int32_t>(peak_limit) ||
+						shared_state->request_height < HM_COUNTER_CLOCKWISE || shared_state->request_height > HM_CLOCKWISE) {
+						PublishCommandResponse(request_sequence);
+						return;
+					}
+					_settings_newgame.game_creation.map_x = shared_state->request_x;
+					_settings_newgame.game_creation.map_y = shared_state->request_y;
+					_settings_newgame.game_creation.heightmap_height = shared_state->request_width;
+					_settings_newgame.game_creation.heightmap_rotation = shared_state->request_height;
+					/* Match GenerateLandscapeWindow: make selected setup values live before StartHeightmap. */
+					MakeNewgameSettingsLive();
+					/* Match StartNewGame's pre-allocation map-size handoff in SwitchToMode. */
+					_settings_game.game_creation.map_x = _settings_newgame.game_creation.map_x;
+					_settings_game.game_creation.map_y = _settings_newgame.game_creation.map_y;
+					_settings_game.game_creation.heightmap_height = _settings_newgame.game_creation.heightmap_height;
+					_settings_game.game_creation.heightmap_rotation = _settings_newgame.game_creation.heightmap_rotation;
+				}
 				_file_to_saveload.Set(*item);
 				_switch_mode = requested_type == AbstractFileType::Heightmap ? SwitchMode::StartHeightmap
 					: (edit_scenario ? SwitchMode::LoadScenario : SwitchMode::LoadGame);
@@ -5333,7 +8628,7 @@ void ProcessRequest() noexcept
 				DoCommandFlag::QueryCost, end_tile, start_tile, OBJECT_OWNED_LAND, 0, diagonal);
 			if ((shared_state->request_argument & 2u) != 0) {
 				shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
-				SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+				SetCommandErrorText(estimate);
 				if (estimate.Failed()) {
 					shared_state->command_error = estimate.GetErrorMessage().base();
 					shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
@@ -5374,7 +8669,7 @@ void ProcessRequest() noexcept
 				DoCommandFlag::QueryCost, end_tile, start_tile, tree_type, diagonal);
 			if (quote_only) {
 				shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
-				SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+				SetCommandErrorText(estimate);
 				if (estimate.Failed()) {
 					shared_state->command_error = estimate.GetErrorMessage().base();
 					shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
@@ -5417,7 +8712,7 @@ void ProcessRequest() noexcept
 				DoCommandFlag::QueryCost, end_tile, start_tile, water_class, diagonal);
 			if (quote_only) {
 				shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
-				SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+				SetCommandErrorText(estimate);
 				if (estimate.Failed()) {
 					shared_state->command_error = estimate.GetErrorMessage().base();
 					shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
@@ -5450,7 +8745,7 @@ void ProcessRequest() noexcept
 			const CommandCost estimate = Command<Commands::BuildLock>::Do(DoCommandFlag::QueryCost, tile);
 			if (quote_only) {
 				shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
-				SetCommandErrorText(estimate.GetErrorMessage(), estimate.GetExtraErrorMessage());
+				SetCommandErrorText(estimate);
 				if (estimate.Failed()) {
 					shared_state->command_error = estimate.GetErrorMessage().base();
 					shared_state->command_extra_error = estimate.GetExtraErrorMessage().base();
@@ -5489,7 +8784,7 @@ void ProcessRequest() noexcept
 		} else {
 			PublishCommandResponse(request_sequence);
 		}
-	} else if (kind == Ttd3dBridge::RequestKind::LevelLand) {
+	} else if (kind == Ttd3dBridge::RequestKind::LevelLand || kind == Ttd3dBridge::RequestKind::EstimateLevelLand) {
 		const int32_t start_x = shared_state->request_x;
 		const int32_t start_y = shared_state->request_y;
 		const int32_t end_x = static_cast<int32_t>(shared_state->request_width);
@@ -5499,7 +8794,7 @@ void ProcessRequest() noexcept
 		shared_state->command_error = INVALID_STRING_ID.base();
 		shared_state->command_extra_error = INVALID_STRING_ID.base();
 		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
-		if (_networking) {
+		if (_networking && kind != Ttd3dBridge::RequestKind::EstimateLevelLand) {
 			shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
 			PublishCommandResponse(request_sequence);
 		} else if (start_x >= 0 && start_y >= 0 && end_x >= 0 && end_y >= 0 &&
@@ -5508,8 +8803,23 @@ void ProcessRequest() noexcept
 			const TileIndex start_tile = TileXY(static_cast<uint32_t>(start_x), static_cast<uint32_t>(start_y));
 			const TileIndex end_tile = TileXY(static_cast<uint32_t>(end_x), static_cast<uint32_t>(end_y));
 			const bool diagonal = shared_state->request_argument != 0;
-			const CommandCost estimate = std::get<0>(Command<Commands::LevelLand>::Do(
-				DoCommandFlag::QueryCost, end_tile, start_tile, diagonal, LevelMode::Level));
+			const CommandCost estimate = [&]() {
+				if (kind != Ttd3dBridge::RequestKind::EstimateLevelLand) return std::get<0>(Command<Commands::LevelLand>::Do(
+					DoCommandFlag::QueryCost, end_tile, start_tile, diagonal, LevelMode::Level));
+				Backup<CompanyID> company(_current_company, _local_company);
+				const CommandCost cost = std::get<0>(Command<Commands::LevelLand>::Do(
+					DoCommandFlag::QueryCost, end_tile, start_tile, diagonal, LevelMode::Level));
+				company.Restore();
+				return cost;
+			}();
+			if (kind == Ttd3dBridge::RequestKind::EstimateLevelLand) {
+				shared_state->command_result = estimate.Succeeded() ? 1u : 0u;
+				shared_state->command_cost = static_cast<int64_t>(estimate.GetCost());
+				if (estimate.Failed()) { shared_state->command_error = estimate.GetErrorMessage().base(); shared_state->command_extra_error = estimate.GetExtraErrorMessage().base(); }
+				SetCommandErrorText(estimate);
+				PublishCommandResponse(request_sequence);
+				return;
+			}
 			PostNativeCommand(request_sequence, estimate, [&](auto callback) {
 				return Command<Commands::LevelLand>::Post(callback, end_tile, start_tile, diagonal, LevelMode::Level);
 			});
@@ -5541,28 +8851,7 @@ void ProcessRequest() noexcept
 			PublishCommandResponse(request_sequence);
 		}
 	} else if (kind == Ttd3dBridge::RequestKind::IncreaseLoan || kind == Ttd3dBridge::RequestKind::DecreaseLoan) {
-		shared_state->command_result = 0;
-		shared_state->command_cost = 0;
-		shared_state->command_error = INVALID_STRING_ID.base();
-		shared_state->command_extra_error = INVALID_STRING_ID.base();
-		shared_state->status = static_cast<uint32_t>(Ttd3dBridge::Status::CommandComplete);
-		if (_networking && _network_dedicated) {
-			shared_state->command_error = Ttd3dBridge::NETWORK_COMMAND_NOT_SUPPORTED;
-			PublishCommandResponse(request_sequence);
-		} else if (_game_mode != GameMode::Normal || !Company::IsValidID(_local_company) || !Company::IsValidID(_current_company)) {
-			shared_state->command_error = Ttd3dBridge::INVALID_REQUEST;
-			PublishCommandResponse(request_sequence);
-		} else {
-			const LoanCommand method = shared_state->request_argument == 0 ? LoanCommand::Interval : LoanCommand::Max;
-			const CommandCost estimate = kind == Ttd3dBridge::RequestKind::IncreaseLoan
-				? Command<Commands::IncreaseLoan>::Do(DoCommandFlag::QueryCost, method, 0)
-				: Command<Commands::DecreaseLoan>::Do(DoCommandFlag::QueryCost, method, 0);
-			PostNativeCommand(request_sequence, estimate, [&](auto callback) {
-				return kind == Ttd3dBridge::RequestKind::IncreaseLoan
-					? Command<Commands::IncreaseLoan>::Post(callback, method, 0)
-					: Command<Commands::DecreaseLoan>::Post(callback, method, 0);
-			});
-		}
+		ProcessLoanCommand(request_sequence, kind);
 	} else {
 		PublishUnavailable(Ttd3dBridge::Status::InvalidRequest, request_sequence);
 	}
@@ -5573,14 +8862,72 @@ void NotifyMapReplaced() noexcept
 	if (++map_generation == 0) map_generation = 1;
 }
 
+void NotifyHostedServerStopped() noexcept
+{
+	_settings_client.network.server_password.clear();
+	if (shared_state != nullptr) {
+		shared_state->multiplayer_is_server = 0;
+		shared_state->multiplayer_host_state = 0;
+		shared_state->multiplayer_host_code_state = 0;
+		std::memset(shared_state->multiplayer_host_invite_code, 0, sizeof(shared_state->multiplayer_host_invite_code));
+		std::memset(shared_state->multiplayer_host_error, 0, sizeof(shared_state->multiplayer_host_error));
+	}
+}
+
+void NotifyHostedServerStartFailed() noexcept
+{
+	if (shared_state == nullptr || shared_state->multiplayer_host_state != 1) return;
+	_settings_client.network.server_password.clear();
+	shared_state->multiplayer_is_server = 0;
+	shared_state->multiplayer_host_state = 3;
+	shared_state->multiplayer_host_code_state = 0;
+	CopyUtf8Text(shared_state->multiplayer_host_error, "OpenTTD could not start the server listener. Check that the game and admin ports are available.");
+}
+
+void NotifyHostedInviteCodeUnavailable() noexcept
+{
+	if (shared_state != nullptr && (shared_state->multiplayer_host_state == 1 || shared_state->multiplayer_host_state == 2) &&
+		shared_state->multiplayer_host_visibility == to_underlying(ServerGameType::InviteOnly)) {
+		shared_state->multiplayer_host_code_state = 3;
+		std::memset(shared_state->multiplayer_host_invite_code, 0, sizeof(shared_state->multiplayer_host_invite_code));
+		_network_server_invite_code.clear();
+	}
+}
+
+void NotifyProcessShutdown() noexcept
+{
+	if (shared_state == nullptr) return;
+	std::atomic_thread_fence(std::memory_order_release);
+	shared_state->magic = 0;
+}
+
 } // namespace TTD3DBridge
 
 #else
 
 namespace TTD3DBridge {
 void ProcessRequest() noexcept {}
+void NotifyProcessShutdown() noexcept {}
 void NotifyMapReplaced() noexcept {}
+void NotifyHostedServerStopped() noexcept {}
+void NotifyHostedServerStartFailed() noexcept {}
+void NotifyHostedInviteCodeUnavailable() noexcept {}
+void CaptureMultiplayerChat(uint32_t, uint32_t, std::string_view) noexcept {}
+void NotifyMultiplayerFailure(uint32_t, uint32_t) noexcept {}
+void NotifyMultiplayerReconnectScheduled() noexcept {}
+void NotifyMultiplayerReconnectStarted() noexcept {}
+void NotifyMultiplayerReconnectFailed() noexcept {}
+void NotifyMultiplayerPasswordRequired(uint32_t) noexcept {}
+uint32_t GetMultiplayerAttemptId() noexcept { return 0; }
+void NotifyMultiplayerPasswordSubmitted() noexcept {}
+void NotifyMultiplayerServerSearchComplete(uint32_t, uint32_t, bool) noexcept {}
 void OnCommandComplete(Commands, const CommandCost &, TileIndex) {}
+void OnTrainBuilt(Commands, const CommandCost &, VehicleID, uint, uint16_t, CargoArray, TileIndex, EngineID, bool, CargoType, ClientID) {}
+void OnMapSignPlaced(Commands, const CommandCost &, SignID) {}
+void NotifyMapSignsChanged() noexcept {}
+void NetworkCommandComplete(Commands, const CommandCost &, TileIndex, uint32_t, uint32_t, uint16_t) {}
+void NetworkVehicleServiceComplete(const CommandCost &, StringID, uint32_t, uint16_t, bool, bool) {}
+void NetworkWagonMoveComplete(const CommandCost &, uint32_t, uint32_t, bool) {}
 void OnLoadComplete(bool, std::string_view, std::string_view) {}
 } // namespace TTD3DBridge
 

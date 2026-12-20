@@ -77,14 +77,8 @@ public:
 		this->encoded_message = std::move(message);
 	}
 
-	/**
-	 * Get the last encoded error message.
-	 * @returns Reference to the encoded message.
-	 */
-	EncodedString &GetEncodedMessage()
-	{
-		return this->encoded_message;
-	}
+	/** Return the primary error with its native arguments, without consuming it. */
+	EncodedString GetEncodedErrorMessage() const;
 
 	/**
 	 * Get the originator owner for this error.

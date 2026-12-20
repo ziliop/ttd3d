@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 
 namespace ttd3d::presentation {
 
@@ -35,6 +36,8 @@ enum class NativeTownVisualKind : uint8_t {
     Statue = 3,
     Fountain = 4,
     Park = 5,
+    OfficeTower = 6,
+    TallFlats = 7,
 };
 
 struct TownBuildingBounds {
@@ -44,6 +47,18 @@ struct TownBuildingBounds {
     [[nodiscard]] constexpr Vec3f Size() const noexcept {
         return max_point - min_point;
     }
+};
+
+struct TownSlopeFoundation {
+    float center_z = 0.0f;
+    float size_x = 0.0f;
+    float size_y = 0.0f;
+    float size_z = 0.0f;
+    Vec3f color{};
+};
+
+struct TownFoundationTileCorners {
+    std::array<float, 4> z{}; // north, east, south, west corner elevations
 };
 
 class TownBuildingModels {
@@ -59,11 +74,35 @@ public:
 
     /// Classifies an authoritative OpenTTD native house tile into its top-level
     /// 3D visual dispatch category (stadium, church, town statue, town fountain,
-    /// town park, or general building archetype).
+    /// town park, tall office tower, tall residential flats, or general building
+    /// archetype).
     [[nodiscard]] static NativeTownVisualKind SelectNativeTownVisualKind(
         uint32_t native_house_id,
         bool is_stadium,
         bool is_church) noexcept;
+
+    /// Computes OpenTTD's 2-bit per-tile visual variant hash
+    /// (TileHash2Bit(tile_x * 16, tile_y * 16) in src/tile_map.h).
+    [[nodiscard]] static uint8_t ComputeNativeTileVariant2Bit(
+        uint32_t tile_x,
+        uint32_t tile_y) noexcept;
+
+    /// Returns true if an authoritative OpenTTD vanilla HouseID (0..109) has a
+    /// non-zero building sprite in _town_draw_tile_data at the given
+    /// construction stage (0..3) and 2-bit tile hash variant (0..3).
+    /// Custom/NewGRF IDs (>= 110) deterministically return true.
+    [[nodiscard]] static bool HasVisibleBuildingGeometryAtStage(
+        uint32_t native_house_id,
+        uint8_t construction_stage,
+        uint8_t tile_variant_2bit) noexcept;
+
+    /// Returns true if an authoritative OpenTTD vanilla HouseID (0..109) has a
+    /// non-zero building sprite in at least one tile variant at the given
+    /// construction stage (0..3). Returns false only when all 4 tile variants
+    /// have building.sprite == 0. Custom/NewGRF IDs (>= 110) return true.
+    [[nodiscard]] static bool HasVisibleBuildingGeometryAtStage(
+        uint32_t native_house_id,
+        uint8_t construction_stage) noexcept;
 
     /// Computes OpenTTD's leveled foundation elevation (GetTileMaxZ) from the
     /// four corner heights of a house tile.
@@ -72,6 +111,15 @@ public:
         float z_east,
         float z_south,
         float z_west) noexcept;
+
+    /// Computes one connected presentation skirt beneath a native house's full
+    /// footprint. Requires one corner record per footprint tile; incomplete
+    /// native snapshots yield no skirt instead of truncated support geometry.
+    [[nodiscard]] static TownSlopeFoundation ComputeSlopeFoundation(
+        uint8_t footprint_bits,
+        float house_level_z,
+        std::span<const TownFoundationTileCorners> tile_corners,
+        float tile_size_cm = kReferenceTileSizeCm) noexcept;
 
     /// Computes instance scale compatible with OpenTTD's native footprint bits
     /// (bit 0 = 2x X, bit 1 = 2x Y) and construction stage (0..3), preserving
@@ -82,6 +130,10 @@ public:
         float tile_size_cm = kReferenceTileSizeCm) noexcept;
 
     [[nodiscard]] static MeshData BuildMesh(TownBuildingArchetype archetype);
+    /// Builds a thin overlay over exposed upward-facing surfaces of a vanilla
+    /// town-building mesh, using vertex color so native snow regions can render
+    /// roof and ledge accumulation without changing the authoritative tile.
+    [[nodiscard]] static MeshData BuildSnowCover(const MeshData& building_mesh);
     [[nodiscard]] static MeshData BuildDetachedHomeMesh();
     [[nodiscard]] static MeshData BuildTerraceMesh();
     [[nodiscard]] static MeshData BuildManorMesh();

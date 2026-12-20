@@ -17,6 +17,7 @@ class ClientNetworkGameSocketHandler : public NetworkGameSocketHandler {
 private:
 	std::unique_ptr<class NetworkAuthenticationClientHandler> authentication_handler = nullptr; ///< The handler for the authentication.
 	std::string connection_string; ///< Address we are connected to.
+	uint32_t ttd3d_attempt_id = 0; ///< Bridge connection attempt that owns this client.
 	std::shared_ptr<struct PacketReader> savegame = nullptr; ///< Packet reader for reading the savegame.
 	uint8_t token = 0; ///< The token we need to send back to the server to prove we're the right client.
 
@@ -74,7 +75,7 @@ protected:
 	static NetworkRecvStatus SendIdentify();
 	void CheckConnection();
 public:
-	ClientNetworkGameSocketHandler(SOCKET s, std::string_view connection_string);
+	ClientNetworkGameSocketHandler(SOCKET s, std::string_view connection_string, uint32_t ttd3d_attempt_id);
 	~ClientNetworkGameSocketHandler() override;
 
 	NetworkRecvStatus CloseConnection(NetworkRecvStatus status) override;
@@ -111,6 +112,7 @@ struct NetworkJoinInfo {
 	std::string connection_string; ///< The address of the server to join.
 	CompanyID company;             ///< The company to join.
 	std::string server_password;   ///< The password of the server to join.
+	uint32_t ttd3d_attempt_id = 0; ///< Bridge connection attempt that owns this join.
 };
 
 extern NetworkJoinInfo _network_join;

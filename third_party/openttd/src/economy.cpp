@@ -35,6 +35,7 @@
 #include "autoreplace_func.h"
 #include "company_gui.h"
 #include "signs_base.h"
+#include "ttd3d_bridge.h"
 #include "subsidy_base.h"
 #include "subsidy_func.h"
 #include "station_base.h"
@@ -523,7 +524,10 @@ void ChangeOwnershipOfCompanyItems(Owner old_owner, Owner new_owner)
 	}
 
 	for (Sign *si : Sign::Iterate()) {
-		if (si->owner == old_owner) si->owner = new_owner == INVALID_OWNER ? OWNER_NONE : new_owner;
+		if (si->owner == old_owner) {
+			si->owner = new_owner == INVALID_OWNER ? OWNER_NONE : new_owner;
+			TTD3DBridge::NotifyMapSignsChanged();
+		}
 	}
 
 	/* Remove Game Script created Goals, CargoMonitors and Story pages. */

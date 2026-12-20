@@ -714,7 +714,106 @@ NativeTownVisualKind TownBuildingModels::SelectNativeTownVisualKind(
     if (native_house_id == 11u || native_house_id == 12u) {
         return NativeTownVisualKind::Park;
     }
-    return NativeTownVisualKind::Building;
+    switch (native_house_id) {
+        // Tall / large / modern office towers (OpenTTD town_land.h IDs 0..109).
+        // Shorter office blocks (1, 13, 19) remain on GlazedLowRiseCommercial.
+        case 0u:
+        case 4u: case 5u:
+        case 17u:
+        case 28u:
+        case 36u:
+        case 50u: case 51u: case 52u: case 53u: case 54u: case 55u:
+        case 72u: case 73u: case 74u: case 75u: case 76u: case 77u:
+        case 87u: case 88u: case 90u:
+        case 98u: case 101u: case 106u:
+            return NativeTownVisualKind::OfficeTower;
+
+        // High-rise residential flats (pop 80..120). Lower-density flats (2, 82)
+        // remain on WalkUpApartment.
+        case 27u:
+        case 44u: case 45u:
+        case 85u: case 86u: case 89u:
+            return NativeTownVisualKind::TallFlats;
+
+        default:
+            return NativeTownVisualKind::Building;
+    }
+}
+
+uint8_t TownBuildingModels::ComputeNativeTileVariant2Bit(
+    uint32_t tile_x,
+    uint32_t tile_y) noexcept {
+    // Matches OpenTTD's TileHash2Bit(tile_x * TILE_SIZE, tile_y * TILE_SIZE)
+    // in src/tile_map.h where TILE_SIZE == 16.
+    const uint32_t hash = (tile_x ^ (tile_x >> 2u) ^ tile_y) - (tile_y >> 2u);
+    return static_cast<uint8_t>(hash & 0x03u);
+}
+
+bool TownBuildingModels::HasVisibleBuildingGeometryAtStage(
+    uint32_t native_house_id,
+    uint8_t construction_stage,
+    uint8_t tile_variant_2bit) noexcept {
+    if (native_house_id >= 110u) {
+        return true;
+    }
+    const uint8_t stage = construction_stage & 0x03u;
+    const uint8_t variant = tile_variant_2bit & 0x03u;
+
+    // Authoritative OpenTTD 16.0-RC2 _town_draw_tile_data[house_id << 4 | variant << 2 | stage]
+    // (third_party/openttd/src/table/town_land.h): stages where building.sprite == 0x0.
+    // Variant-dependent absent-sprite cases:
+    if (native_house_id == 26u) {
+        // HOUSES_1 (0x1A): variant 0 has building.sprite == 0x0 at stages 0 and 1;
+        // variants 1..3 have visible building sprites at all stages.
+        return !(variant == 0u && stage <= 1u);
+    }
+    if (native_house_id == 27u) {
+        // FLATS_1 (0x1B): variants 0 and 1 have building.sprite == 0x0 at stage 0;
+        // variants 2 and 3 have visible building sprites at all stages.
+        return !(variant <= 1u && stage == 0u);
+    }
+
+    // Variant-independent absent-sprite cases (building.sprite == 0x0 across all 4 variants):
+    if (native_house_id == 43u) {
+        // SHOPPING_MALL_1 SE continuation tile (0x2B): ground-only at all stages 0..3.
+        return false;
+    }
+    if (stage == 0u) {
+        switch (native_house_id) {
+            case 9u: case 10u: case 11u: case 12u:
+            case 20u: case 21u: case 22u: case 23u:
+            case 25u: case 29u: case 31u:
+            case 32u: case 33u: case 34u: case 35u:
+            case 36u: case 37u: case 38u: case 39u:
+            case 41u: case 42u:
+            case 58u: case 59u: case 60u: case 61u:
+            case 64u: case 65u: case 66u: case 67u: case 68u: case 69u:
+            case 81u: case 83u:
+            case 107u: case 109u:
+                return false;
+            default:
+                return true;
+        }
+    }
+    if (stage == 1u) {
+        switch (native_house_id) {
+            case 9u: case 10u:
+            case 41u: case 42u:
+                return false;
+            default:
+                return true;
+        }
+    }
+    return true;
+}
+
+bool TownBuildingModels::HasVisibleBuildingGeometryAtStage(
+    uint32_t native_house_id,
+    uint8_t construction_stage) noexcept {
+    return HasVisibleBuildingGeometryAtStage(native_house_id, construction_stage, 0u) ||
+           HasVisibleBuildingGeometryAtStage(native_house_id, construction_stage, 1u) ||
+           HasVisibleBuildingGeometryAtStage(native_house_id, construction_stage, 2u) ||
+           HasVisibleBuildingGeometryAtStage(native_house_id, construction_stage, 3u);
 }
 
 float TownBuildingModels::ComputeLeveledFoundationZ(
@@ -723,6 +822,44 @@ float TownBuildingModels::ComputeLeveledFoundationZ(
     float z_south,
     float z_west) noexcept {
     return std::max({z_north, z_east, z_south, z_west});
+}
+
+TownSlopeFoundation TownBuildingModels::ComputeSlopeFoundation(
+    uint8_t footprint_bits,
+    float house_level_z,
+    std::span<const TownFoundationTileCorners> tile_corners,
+    float tile_size_cm) noexcept {
+    const size_t tiles_x = (footprint_bits & 0x01u) != 0u ? 2u : 1u;
+    const size_t tiles_y = (footprint_bits & 0x02u) != 0u ? 2u : 1u;
+    if (tile_corners.size() != tiles_x * tiles_y || !std::isfinite(house_level_z)) return {};
+
+    float min_z = std::numeric_limits<float>::max();
+    float max_z = std::numeric_limits<float>::lowest();
+    for (const TownFoundationTileCorners& tile : tile_corners) {
+        for (const float z : tile.z) {
+            if (!std::isfinite(z)) return {};
+            min_z = std::min(min_z, z);
+            max_z = std::max(max_z, z);
+        }
+    }
+    // The authored house mesh is leveled from the root tile. If any
+    // continuation terrain rises above that native level, a spanning skirt
+    // would intersect it; suppress the skirt rather than moving the house.
+    if (max_z > house_level_z) return {};
+    if (house_level_z - min_z <= 1.0f) return {};
+
+    constexpr float kHouseFootprintRatio = 0.78f;
+    const float tile_size = std::isfinite(tile_size_cm) && tile_size_cm > 1e-3f
+        ? tile_size_cm
+        : kReferenceTileSizeCm;
+    const float size_z = (house_level_z - min_z) + 20.0f;
+    return {
+        house_level_z - size_z * 0.5f,
+        tile_size * static_cast<float>(tiles_x) * kHouseFootprintRatio,
+        tile_size * static_cast<float>(tiles_y) * kHouseFootprintRatio,
+        size_z,
+        {0.46f, 0.44f, 0.40f},
+    };
 }
 
 Vec3f TownBuildingModels::ComputeInstanceScale(
@@ -757,6 +894,65 @@ MeshData TownBuildingModels::BuildMesh(TownBuildingArchetype archetype) {
             return BuildGlazedLowRiseCommercialMesh();
     }
     return BuildDetachedHomeMesh();
+}
+
+MeshData TownBuildingModels::BuildSnowCover(const MeshData& building_mesh) {
+    MeshData snow;
+    if (building_mesh.indices.size() < 3u || building_mesh.positions.empty() ||
+        building_mesh.normals.size() != building_mesh.positions.size()) {
+        return snow;
+    }
+
+    float min_z = std::numeric_limits<float>::max();
+    float max_z = std::numeric_limits<float>::lowest();
+    for (const Vec3f& position : building_mesh.positions) {
+        min_z = std::min(min_z, position.z);
+        max_z = std::max(max_z, position.z);
+    }
+    const float vertical_span = max_z - min_z;
+    if (vertical_span <= 1e-3f) return snow;
+
+    // OpenTTD's native snow flag identifies the tile's snow region. Model the
+    // accumulation only on upper exposed surfaces; the small world-space lift
+    // avoids z-fighting while preserving each archetype's roof silhouette.
+    constexpr float kMinimumUpNormalZ = 0.34f;
+    constexpr float kMinimumRelativeHeight = 0.40f;
+    constexpr float kSnowSurfaceLift = 2.5f;
+    const float minimum_surface_z = min_z + vertical_span * kMinimumRelativeHeight;
+    const Vec3f snow_white{0.91f, 0.95f, 0.99f};
+
+    for (size_t index = 0; index + 2u < building_mesh.indices.size(); index += 3u) {
+        const uint32_t i0 = building_mesh.indices[index];
+        const uint32_t i1 = building_mesh.indices[index + 1u];
+        const uint32_t i2 = building_mesh.indices[index + 2u];
+        if (i0 >= building_mesh.positions.size() || i1 >= building_mesh.positions.size() ||
+            i2 >= building_mesh.positions.size()) {
+            continue;
+        }
+
+        const Vec3f& p0 = building_mesh.positions[i0];
+        const Vec3f& p1 = building_mesh.positions[i1];
+        const Vec3f& p2 = building_mesh.positions[i2];
+        const Vec3f normal = (building_mesh.normals[i0] + building_mesh.normals[i1] +
+                              building_mesh.normals[i2]).Normalized();
+        const float center_z = (p0.z + p1.z + p2.z) / 3.0f;
+        if (normal.z < kMinimumUpNormalZ || center_z < minimum_surface_z) continue;
+
+        Vec2f uv0{};
+        Vec2f uv1{};
+        Vec2f uv2{};
+        if (building_mesh.uvs.size() == building_mesh.positions.size()) {
+            uv0 = building_mesh.uvs[i0];
+            uv1 = building_mesh.uvs[i1];
+            uv2 = building_mesh.uvs[i2];
+        }
+        const Vec3f lift{0.0f, 0.0f, kSnowSurfaceLift};
+        const float shade = 0.94f + 0.06f * std::clamp(normal.z, 0.0f, 1.0f);
+        AppendTriUE5(snow, p0 + lift, p1 + lift, p2 + lift, normal, uv0, uv1, uv2,
+                     ShadeColor(snow_white, shade));
+    }
+
+    return snow;
 }
 
 MeshData TownBuildingModels::BuildDetachedHomeMesh() {

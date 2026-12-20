@@ -87,7 +87,9 @@ static constexpr auto _callback_tuple = std::make_tuple(
 	&CcMoveStationName,
 	&CcMoveWaypointName,
 	/* Bridge-only callback. Networked bridge commands send callback index 0. */
-	&TTD3DBridge::OnCommandComplete
+	&TTD3DBridge::OnCommandComplete,
+	&TTD3DBridge::OnMapSignPlaced,
+	&TTD3DBridge::OnTrainBuilt
 );
 
 #ifdef SILENCE_GCC_FUNCTION_POINTER_CAST

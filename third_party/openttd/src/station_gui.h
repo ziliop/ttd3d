@@ -34,4 +34,7 @@ void ShowSelectStationIfNeeded(TileArea ta, StationPickerCmdProc proc);
 void ShowSelectRailWaypointIfNeeded(TileArea ta, StationPickerCmdProc proc);
 void ShowSelectRoadWaypointIfNeeded(TileArea ta, StationPickerCmdProc proc);
 
+/** Return the classic rail-station join choices for a proposed build area. */
+std::vector<StationID> QueryRailStationJoinCandidates(TileArea ta);
+
 #endif /* STATION_GUI_H */

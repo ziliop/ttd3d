@@ -131,6 +131,9 @@ inline bool HasRoadCatenaryDrawn(RoadType roadtype)
 	return HasRoadCatenary(roadtype) && !IsInvisibilitySet(TransparencyOption::Catenary);
 }
 
+/* Keep the native catenary choices at multi-direction road and tram junctions. */
+RoadBits GetNativeRoadCatenaryEdges(TileIndex tile, RoadBits edges);
+
 bool HasRoadTypeAvail(CompanyID company, RoadType roadtype);
 bool ValParamRoadType(RoadType roadtype);
 RoadTypes GetCompanyRoadTypes(CompanyID company, bool introduces = true);

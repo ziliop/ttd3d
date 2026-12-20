@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 
 namespace ttd3d::presentation {
@@ -138,6 +139,170 @@ static_assert(NativeDirectionToUnrealYawStep(7u) == 6u);  // NW: delta ( 0, -1) 
     float ship_local_waterline_z_cm = kShipMeshWaterlineZCm) noexcept {
     return NativeVehicleSurfaceZCm(native_z_pixels, height_step_cm) +
            NativeVehicleVerticalOffsetCm(vehicle_type, instance_scale, ship_local_waterline_z_cm);
+}
+
+/**
+ * Converts an authoritative OpenTTD sub-tile coordinate (16 units per tile, 0..15
+ * inside a tile with tile center at 7.5) to Unreal world cm. Adding +0.5 centers
+ * OpenTTD's road lanes (6 and 9) symmetrically at +/-150 cm around the 800 cm
+ * tile centerline inside the +/-250 cm road carriageway.
+ */
+[[nodiscard]] constexpr float NativeVehicleWorldXYCm(
+    int32_t native_subtile_coord,
+    float tile_size_cm) noexcept {
+    return (static_cast<float>(native_subtile_coord) + 0.5f) * (tile_size_cm / 16.0f);
+}
+
+struct SmoothVehiclePose {
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    float yaw_deg = 0.0f;
+    float pitch_deg = 0.0f;
+    float roll_deg = 0.0f;
+};
+
+/**
+ * Detects rapid OpenTTD vehicle ID reuse when a different vehicle_type or engine_type
+ * occupies the same slot between snapshots.
+ */
+[[nodiscard]] constexpr bool ShouldResetVehiclePresentation(
+    uint8_t prev_vehicle_type, uint16_t prev_engine_type,
+    uint8_t cur_vehicle_type, uint16_t cur_engine_type) noexcept {
+    return prev_vehicle_type != cur_vehicle_type || prev_engine_type != cur_engine_type;
+}
+
+/**
+ * Computes smooth aircraft pitch (from climb/descent dz) and bank/roll (from yaw delta),
+ * clamped to +-18 deg pitch and +-22 deg roll, with zero NaN and zero ground-taxi pitch/bank.
+ * Blends from prev_pitch_deg/prev_roll_deg across snapshot boundaries for continuity.
+ */
+inline void ComputeAircraftAttitudeDeg(
+    float dx, float dy, float dz, float yaw_delta_deg, float alpha,
+    float& out_pitch_deg, float& out_roll_deg,
+    bool is_airborne = true, float prev_pitch_deg = 0.0f, float prev_roll_deg = 0.0f) noexcept {
+    const float t = alpha < 0.0f ? 0.0f : (alpha > 1.0f ? 1.0f : alpha);
+    const float horiz = std::sqrt(dx * dx + dy * dy);
+    if (!is_airborne) {
+        out_pitch_deg = 0.0f;
+        out_roll_deg = 0.0f;
+        return;
+    }
+    float target_pitch = 0.0f;
+    float target_roll = 0.0f;
+    if (horiz >= 10.0f) {
+        constexpr float kRadToDeg = 180.0f / 3.14159265358979323846f;
+        const float raw_pitch = std::atan2(dz, horiz) * kRadToDeg;
+        target_pitch = raw_pitch < -18.0f ? -18.0f : (raw_pitch > 18.0f ? 18.0f : raw_pitch);
+
+        // Smooth bell-shaped bank envelope sin(pi * alpha) so roll eases in/out of turns.
+        constexpr float kBankPi = 3.14159265358979323846f;
+        const float env = std::sin(kBankPi * t);
+        const float raw_roll = yaw_delta_deg * 0.45f * env;
+        target_roll = raw_roll < -22.0f ? -22.0f : (raw_roll > 22.0f ? 22.0f : raw_roll);
+    }
+    out_pitch_deg = prev_pitch_deg + (target_pitch - prev_pitch_deg) * t;
+    out_roll_deg = prev_roll_deg * (1.0f - t) + target_roll;
+    if (out_pitch_deg < -18.0f) out_pitch_deg = -18.0f;
+    if (out_pitch_deg > 18.0f) out_pitch_deg = 18.0f;
+    if (out_roll_deg < -22.0f) out_roll_deg = -22.0f;
+    if (out_roll_deg > 22.0f) out_roll_deg = 22.0f;
+}
+
+[[nodiscard]] inline float ShortestAngleDeltaDeg(float from_deg, float to_deg) noexcept {
+    float delta = to_deg - from_deg;
+    while (delta > 180.0f) delta -= 360.0f;
+    while (delta < -180.0f) delta += 360.0f;
+    return delta;
+}
+
+/**
+ * Evaluates a smooth position and heading between two authoritative native vehicle
+ * snapshots. For curved road/rail transitions where the heading changes across a
+ * bend, uses a Cubic Hermite curve aligned to the start/target headings so vehicles
+ * follow the road curve instead of cutting diagonally across the inside corner.
+ */
+[[nodiscard]] inline SmoothVehiclePose EvaluateSmoothNativeVehiclePose(
+    float start_x, float start_y, float start_z, float start_yaw_deg,
+    float target_x, float target_y, float target_z, float target_yaw_deg,
+    float alpha,
+    bool use_curved_path,
+    float max_curve_distance_cm = 6400.0f,
+    bool is_aircraft = false,
+    bool is_airborne = true,
+    float prev_pitch_deg = 0.0f,
+    float prev_roll_deg = 0.0f) noexcept {
+    const float t = alpha < 0.0f ? 0.0f : (alpha > 1.0f ? 1.0f : alpha);
+    const float dx = target_x - start_x;
+    const float dy = target_y - start_y;
+    const float dz = target_z - start_z;
+    const float dist = std::sqrt(dx * dx + dy * dy);
+    const float yaw_delta = ShortestAngleDeltaDeg(start_yaw_deg, target_yaw_deg);
+    const float abs_yaw_delta = yaw_delta < 0.0f ? -yaw_delta : yaw_delta;
+
+    SmoothVehiclePose pose{};
+    pose.z = start_z + dz * t;
+    if (is_aircraft) {
+        ComputeAircraftAttitudeDeg(dx, dy, dz, yaw_delta, t, pose.pitch_deg, pose.roll_deg,
+            is_airborne, prev_pitch_deg, prev_roll_deg);
+    }
+
+    if (!use_curved_path || dist < 10.0f || dist > max_curve_distance_cm || abs_yaw_delta < 5.0f || abs_yaw_delta > 125.0f) {
+        pose.x = start_x + dx * t;
+        pose.y = start_y + dy * t;
+        pose.yaw_deg = start_yaw_deg + yaw_delta * t;
+        return pose;
+    }
+
+    constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+    constexpr float kRadToDeg = 180.0f / 3.14159265358979323846f;
+    const float s_rad = start_yaw_deg * kDegToRad;
+    const float e_rad = target_yaw_deg * kDegToRad;
+    const float sx = std::cos(s_rad);
+    const float sy = std::sin(s_rad);
+    const float ex = std::cos(e_rad);
+    const float ey = std::sin(e_rad);
+
+    // Guard against U-turns or reversed snapshots where tangents oppose the chord.
+    if (dx * (sx + ex) + dy * (sy + ey) <= 0.0f) {
+        pose.x = start_x + dx * t;
+        pose.y = start_y + dy * t;
+        pose.yaw_deg = start_yaw_deg + yaw_delta * t;
+        return pose;
+    }
+
+    // Exact circular-arc cubic Hermite tangent magnitude: dist / cos^2(theta / 4).
+    // For a 90-degree turn this yields (4 - 2*sqrt(2))*dist ~= 1.17157*dist,
+    // matching a quarter-circle arc to <0.03% radial error with zero corner-cutting.
+    const float cos_quarter = std::cos((abs_yaw_delta * 0.25f) * kDegToRad);
+    const float tangent_len = dist / (cos_quarter * cos_quarter);
+    const float m0x = sx * tangent_len;
+    const float m0y = sy * tangent_len;
+    const float m1x = ex * tangent_len;
+    const float m1y = ey * tangent_len;
+
+    const float t2 = t * t;
+    const float t3 = t2 * t;
+    const float h00 = 2.0f * t3 - 3.0f * t2 + 1.0f;
+    const float h10 = t3 - 2.0f * t2 + t;
+    const float h01 = -2.0f * t3 + 3.0f * t2;
+    const float h11 = t3 - t2;
+
+    pose.x = h00 * start_x + h10 * m0x + h01 * target_x + h11 * m1x;
+    pose.y = h00 * start_y + h10 * m0y + h01 * target_y + h11 * m1y;
+
+    const float dh00 = 6.0f * t2 - 6.0f * t;
+    const float dh10 = 3.0f * t2 - 4.0f * t + 1.0f;
+    const float dh01 = -6.0f * t2 + 6.0f * t;
+    const float dh11 = 3.0f * t2 - 2.0f * t;
+    const float vx = dh00 * start_x + dh10 * m0x + dh01 * target_x + dh11 * m1x;
+    const float vy = dh00 * start_y + dh10 * m0y + dh01 * target_y + dh11 * m1y;
+    if ((vx * vx + vy * vy) > 1.0f) {
+        pose.yaw_deg = std::atan2(vy, vx) * kRadToDeg;
+    } else {
+        pose.yaw_deg = start_yaw_deg + yaw_delta * t;
+    }
+    return pose;
 }
 
 }  // namespace ttd3d::presentation

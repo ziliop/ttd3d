@@ -24,6 +24,7 @@
 #include "network_client.h"
 #include "network_base.h"
 #include "network_func.h"
+#include "../ttd3d_bridge.h"
 
 #include "../widgets/network_chat_widget.h"
 
@@ -85,6 +86,9 @@ static inline bool HaveChatMessages(bool show_all)
  */
 void CDECL NetworkAddChatMessage(ExtendedTextColour colour, uint duration, const std::string &message)
 {
+	TTD3DBridge::CaptureMultiplayerChat(
+		static_cast<uint32_t>(to_underlying(colour.colour)) | (static_cast<uint32_t>(colour.flags.base()) << 8),
+		duration, message);
 	if (_chatmsg_list.size() == MAX_CHAT_MESSAGES) {
 		_chatmsg_list.pop_back();
 	}

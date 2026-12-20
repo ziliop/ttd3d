@@ -12,6 +12,7 @@
 #include "company_func.h"
 #include "signs_base.h"
 #include "signs_func.h"
+#include "ttd3d_bridge.h"
 #include "strings_func.h"
 #include "core/pool_func.hpp"
 #include "viewport_kdtree.h"
@@ -29,6 +30,7 @@ Sign::~Sign()
 {
 	if (CleaningPool()) return;
 
+	TTD3DBridge::NotifyMapSignsChanged();
 	DeleteRenameSignWindow(this->index);
 }
 
@@ -44,6 +46,7 @@ void Sign::UpdateVirtCoord()
 	this->sign.UpdatePosition(pt.x, pt.y - 6 * ZOOM_BASE, GetString(STR_WHITE_SIGN, this->index));
 
 	_viewport_sign_kdtree.Insert(ViewportSignKdtreeItem::MakeSign(this->index));
+	TTD3DBridge::NotifyMapSignsChanged();
 }
 
 /** Update the coordinates of all signs */

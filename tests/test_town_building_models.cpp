@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <set>
 #include <utility>
 #include <vector>
@@ -243,6 +244,47 @@ TEST_CASE("TownBuildingModels archetypes have clearly distinct silhouettes and a
     CHECK(terrace_pitched);
 }
 
+TEST_CASE("native snow cover follows only exposed upper faces of vanilla town roofs",
+          "[presentation_3d][town_buildings][climate]") {
+    for (const TownBuildingArchetype archetype : kAllTownBuildingArchetypes) {
+        const MeshData building = TownBuildingModels::BuildMesh(archetype);
+        const MeshData snow = TownBuildingModels::BuildSnowCover(building);
+        const MeshData repeat = TownBuildingModels::BuildSnowCover(building);
+
+        REQUIRE(building.IsValid());
+        REQUIRE(snow.IsValid());
+        CHECK(snow.indices.size() < building.indices.size());
+        VerifyMeshesBitIdentical(snow, repeat);
+
+        float building_min_z = std::numeric_limits<float>::max();
+        float building_max_z = std::numeric_limits<float>::lowest();
+        for (const Vec3f& point : building.positions) {
+            building_min_z = std::min(building_min_z, point.z);
+            building_max_z = std::max(building_max_z, point.z);
+        }
+        const float roof_region_min_z = building_min_z + (building_max_z - building_min_z) * 0.40f;
+        bool has_flat_or_sloped_roof = false;
+        for (size_t i = 0; i < snow.positions.size(); ++i) {
+            CHECK(IsFiniteVec3(snow.positions[i]));
+            CHECK(IsFiniteVec3(snow.normals[i]));
+            CHECK(IsFiniteVec2(snow.uvs[i]));
+            CHECK(snow.normals[i].z >= 0.34f);
+            CHECK(snow.colors[i].x >= 0.85f);
+            CHECK(snow.colors[i].y >= 0.88f);
+            CHECK(snow.colors[i].z >= 0.91f);
+            has_flat_or_sloped_roof = has_flat_or_sloped_roof || snow.normals[i].z >= 0.34f;
+        }
+        for (size_t triangle = 0; triangle + 2u < snow.indices.size(); triangle += 3u) {
+            const Vec3f& p0 = snow.positions[snow.indices[triangle]];
+            const Vec3f& p1 = snow.positions[snow.indices[triangle + 1u]];
+            const Vec3f& p2 = snow.positions[snow.indices[triangle + 2u]];
+            CHECK((p0.z + p1.z + p2.z) / 3.0f >= roof_region_min_z + 2.49f);
+        }
+        CHECK(has_flat_or_sloped_roof);
+        CHECK(TownBuildingModels::ComputeBounds(snow).max_point.z == Approx(building_max_z + 2.5f).margin(1e-3f));
+    }
+}
+
 TEST_CASE("TownBuildingModels native HouseID dispatch and footprint/stage scaling preserve OpenTTD placement",
           "[presentation_3d][town_buildings]") {
     // Semantic vanilla OpenTTD 16.0-RC2 house IDs map to matching architectural classes.
@@ -359,11 +401,364 @@ TEST_CASE("TownBuildingModels keeps all 19 Subarctic snow-line pairs consistent 
     CHECK(TownBuildingModels::SelectNativeTownVisualKind(10u, false, false) == NativeTownVisualKind::Fountain);
     CHECK(TownBuildingModels::SelectNativeTownVisualKind(11u, false, false) == NativeTownVisualKind::Park);
     CHECK(TownBuildingModels::SelectNativeTownVisualKind(12u, false, false) == NativeTownVisualKind::Park);
-    CHECK(TownBuildingModels::SelectNativeTownVisualKind(0u, false, false) == NativeTownVisualKind::Building);
+    CHECK(TownBuildingModels::SelectNativeTownVisualKind(0u, false, false) == NativeTownVisualKind::OfficeTower);
+    CHECK(TownBuildingModels::SelectNativeTownVisualKind(1u, false, false) == NativeTownVisualKind::Building);
+    CHECK(TownBuildingModels::SelectNativeTownVisualKind(2u, false, false) == NativeTownVisualKind::Building);
+    CHECK(TownBuildingModels::SelectNativeTownVisualKind(27u, false, false) == NativeTownVisualKind::TallFlats);
     CHECK(TownBuildingModels::SelectNativeTownVisualKind(39u, false, false) == NativeTownVisualKind::Building);
+
+    // Every Subarctic below-snow / above-snow pair also agrees on top-level visual kind.
+    for (const auto& [below_snow, above_snow] : kSubarcticSnowPairs) {
+        const bool is_church = (below_snow == 60u);
+        CHECK(TownBuildingModels::SelectNativeTownVisualKind(below_snow, false, is_church) ==
+              TownBuildingModels::SelectNativeTownVisualKind(above_snow, false, is_church));
+    }
 
     // Leveled foundation elevation matches OpenTTD GetTileMaxZ on flat and sloped tiles.
     CHECK(TownBuildingModels::ComputeLeveledFoundationZ(400.0f, 400.0f, 400.0f, 400.0f) == Approx(400.0f));
     CHECK(TownBuildingModels::ComputeLeveledFoundationZ(200.0f, 400.0f, 200.0f, 200.0f) == Approx(400.0f));
     CHECK(TownBuildingModels::ComputeLeveledFoundationZ(200.0f, 200.0f, 600.0f, 400.0f) == Approx(600.0f));
+}
+
+TEST_CASE("Town slope foundations stay inside the house footprint and use subdued stone tint",
+          "[presentation_3d][town_buildings][foundations]") {
+    const std::array<TownFoundationTileCorners, 1> flat_tiles = {{
+        {{{320.0f, 320.0f, 320.0f, 320.0f}}},
+    }};
+    const TownSlopeFoundation flat = TownBuildingModels::ComputeSlopeFoundation(0u, 320.0f, flat_tiles);
+    CHECK(flat.size_z == 0.0f);
+
+    const std::array<TownFoundationTileCorners, 1> slope_tile = {{
+        {{{200.0f, 400.0f, 200.0f, 200.0f}}},
+    }};
+    const TownSlopeFoundation slope = TownBuildingModels::ComputeSlopeFoundation(0u, 400.0f, slope_tile);
+    CHECK(slope.size_x == Approx(1248.0f));
+    CHECK(slope.size_y == Approx(1248.0f));
+    CHECK(slope.size_x < TownBuildingModels::kReferenceTileSizeCm);
+    CHECK(slope.size_y < TownBuildingModels::kReferenceTileSizeCm);
+    CHECK(slope.center_z == Approx(290.0f));
+    CHECK(slope.size_z == Approx(220.0f));
+    CHECK(slope.center_z + slope.size_z * 0.5f == Approx(400.0f));
+    CHECK(slope.color.x < 0.50f);
+    CHECK(slope.color.y < 0.50f);
+    CHECK(slope.color.z < 0.50f);
+
+    const std::array<TownFoundationTileCorners, 2> two_by_one_tiles = {{
+        {{{100.0f, 200.0f, 100.0f, 100.0f}}},
+        {{{150.0f, 190.0f, 150.0f, 150.0f}}},
+    }};
+    const TownSlopeFoundation two_by_one = TownBuildingModels::ComputeSlopeFoundation(
+        0x01u, 200.0f, two_by_one_tiles);
+    const TownSlopeFoundation two_by_one_repeat = TownBuildingModels::ComputeSlopeFoundation(
+        0x01u, 200.0f, two_by_one_tiles);
+    CHECK(two_by_one.size_x == Approx(2496.0f));
+    CHECK(two_by_one.size_y == Approx(1248.0f));
+    CHECK(two_by_one.center_z == Approx(140.0f));
+    CHECK(two_by_one.size_z == Approx(120.0f));
+    CHECK(two_by_one.center_z + two_by_one.size_z * 0.5f == Approx(200.0f));
+    CHECK(two_by_one.center_z == two_by_one_repeat.center_z);
+    CHECK(two_by_one.size_x == two_by_one_repeat.size_x);
+    CHECK(two_by_one.size_z == two_by_one_repeat.size_z);
+
+    const std::array<TownFoundationTileCorners, 2> two_by_one_with_high_continuation = {{
+        {{{100.0f, 200.0f, 100.0f, 100.0f}}},
+        {{{150.0f, 250.0f, 150.0f, 150.0f}}},
+    }};
+    CHECK(TownBuildingModels::ComputeSlopeFoundation(0x01u, 200.0f,
+        two_by_one_with_high_continuation).size_z == 0.0f);
+
+    const std::array<TownFoundationTileCorners, 4> two_by_two_tiles = {{
+        {{{300.0f, 350.0f, 300.0f, 300.0f}}},
+        {{{250.0f, 325.0f, 250.0f, 300.0f}}},
+        {{{200.0f, 300.0f, 180.0f, 250.0f}}},
+        {{{150.0f, 300.0f, 150.0f, 180.0f}}},
+    }};
+    const TownSlopeFoundation two_by_two = TownBuildingModels::ComputeSlopeFoundation(
+        0x03u, 350.0f, two_by_two_tiles);
+    CHECK(two_by_two.size_x == Approx(2496.0f));
+    CHECK(two_by_two.size_y == Approx(2496.0f));
+    CHECK(two_by_two.center_z == Approx(240.0f));
+    CHECK(two_by_two.size_z == Approx(220.0f));
+    CHECK(two_by_two.center_z + two_by_two.size_z * 0.5f == Approx(350.0f));
+
+    const std::array<TownFoundationTileCorners, 4> two_by_two_high_continuation = {{
+        {{{300.0f, 350.0f, 300.0f, 300.0f}}},
+        {{{250.0f, 351.0f, 250.0f, 300.0f}}},
+        {{{200.0f, 300.0f, 180.0f, 250.0f}}},
+        {{{150.0f, 300.0f, 150.0f, 180.0f}}},
+    }};
+    CHECK(TownBuildingModels::ComputeSlopeFoundation(0x03u, 350.0f,
+        two_by_two_high_continuation).size_z == 0.0f);
+
+    // Missing native footprint tiles suppress the skirt instead of emitting a partial box.
+    CHECK(TownBuildingModels::ComputeSlopeFoundation(0x03u, 350.0f,
+        std::span<const TownFoundationTileCorners>(two_by_two_tiles.data(), 3u)).size_z == 0.0f);
+
+    const TownSlopeFoundation scaled = TownBuildingModels::ComputeSlopeFoundation(
+        0u, 400.0f, slope_tile, 800.0f);
+    CHECK(scaled.size_x == Approx(624.0f));
+    CHECK(scaled.size_y == Approx(624.0f));
+}
+
+TEST_CASE("Every original vanilla OpenTTD HouseID 0..109 dispatches to its expected visual category",
+          "[presentation_3d][town_buildings]") {
+    using K = NativeTownVisualKind;
+    using A = TownBuildingArchetype;
+    struct ExpectedVanillaHouseDispatch {
+        uint32_t house_id;
+        bool is_stadium;
+        bool is_church;
+        NativeTownVisualKind kind;
+        TownBuildingArchetype archetype;
+    };
+
+    // Exhaustive table for _original_house_specs[0..109] (third_party/openttd/src/table/town_land.h).
+    constexpr std::array<ExpectedVanillaHouseDispatch, 110> kExpected = {{
+        {  0u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 (Temperate)
+        {  1u, false, false, K::Building,    A::GlazedLowRiseCommercial}, // OFFICE_BLOCK_1 (Temperate)
+        {  2u, false, false, K::Building,    A::WalkUpApartment},         // SMALL_BLOCK_OF_FLATS_1 (Temperate)
+        {  3u, false, true,  K::Church,      A::Manor},                   // CHURCH_1 (Temperate)
+        {  4u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // LARGE_OFFICE_BLOCK_1 (Below snow)
+        {  5u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // LARGE_OFFICE_BLOCK_1 (Above snow)
+        {  6u, false, false, K::Building,    A::Terrace},                 // TOWN_HOUSES_1
+        {  7u, false, false, K::Building,    A::Manor},                   // HOTEL_1 1x2 north
+        {  8u, false, false, K::Building,    A::Manor},                   // HOTEL_1 1x2 south
+        {  9u, false, false, K::Statue,      A::Manor},                   // STATUE_1
+        { 10u, false, false, K::Fountain,    A::Manor},                   // FOUNTAIN_1
+        { 11u, false, false, K::Park,        A::Manor},                   // PARK_1 (pond)
+        { 12u, false, false, K::Park,        A::Manor},                   // PARK_1 (alley)
+        { 13u, false, false, K::Building,    A::GlazedLowRiseCommercial}, // OFFICE_BLOCK_2
+        { 14u, false, false, K::Building,    A::Shop},                    // SHOPS_AND_OFFICES_1
+        { 15u, false, false, K::Building,    A::Shop},                    // SHOPS_AND_OFFICES_1
+        { 16u, false, false, K::Building,    A::Shop},                    // SHOPS_AND_OFFICES_1
+        { 17u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // MODERN_OFFICE_BUILDING_1
+        { 18u, false, false, K::Building,    A::Shop},                    // WAREHOUSE_1
+        { 19u, false, false, K::Building,    A::GlazedLowRiseCommercial}, // OFFICE_BLOCK_3
+        { 20u, true,  false, K::Stadium,     A::GlazedLowRiseCommercial}, // STADIUM_1 2x2 north
+        { 21u, false, false, K::Building,    A::GlazedLowRiseCommercial}, // STADIUM_1 cont
+        { 22u, false, false, K::Building,    A::GlazedLowRiseCommercial}, // STADIUM_1 cont
+        { 23u, false, false, K::Building,    A::GlazedLowRiseCommercial}, // STADIUM_1 cont
+        { 24u, false, false, K::Building,    A::Terrace},                 // OLD_HOUSES_1
+        { 25u, false, false, K::Building,    A::DetachedHome},            // COTTAGES_1
+        { 26u, false, false, K::Building,    A::DetachedHome},            // HOUSES_1
+        { 27u, false, false, K::TallFlats,   A::WalkUpApartment},         // FLATS_1 (Temperate, pop 100)
+        { 28u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_2
+        { 29u, false, false, K::Building,    A::Shop},                    // SHOPS_AND_OFFICES_2
+        { 30u, false, false, K::Building,    A::Shop},                    // SHOPS_AND_OFFICES_3
+        { 31u, false, false, K::Building,    A::Manor},                   // THEATER_1
+        { 32u, true,  false, K::Stadium,     A::GlazedLowRiseCommercial}, // STADIUM_2 2x2 north
+        { 33u, false, false, K::Building,    A::GlazedLowRiseCommercial}, // STADIUM_2 cont
+        { 34u, false, false, K::Building,    A::GlazedLowRiseCommercial}, // STADIUM_2 cont
+        { 35u, false, false, K::Building,    A::GlazedLowRiseCommercial}, // STADIUM_2 cont
+        { 36u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // OFFICES_1 (2000+, sz 100)
+        { 37u, false, false, K::Building,    A::DetachedHome},            // HOUSES_2 (Subarctic below snow)
+        { 38u, false, false, K::Building,    A::DetachedHome},            // HOUSES_2 (Subarctic above snow)
+        { 39u, false, false, K::Building,    A::Shop},                    // CINEMA_1
+        { 40u, false, false, K::Building,    A::Shop},                    // SHOPPING_MALL_1 2x2 north
+        { 41u, false, false, K::Building,    A::Shop},                    // SHOPPING_MALL_1 cont
+        { 42u, false, false, K::Building,    A::Shop},                    // SHOPPING_MALL_1 cont
+        { 43u, false, false, K::Building,    A::Shop},                    // SHOPPING_MALL_1 cont
+        { 44u, false, false, K::TallFlats,   A::WalkUpApartment},         // FLATS_1 (Subarctic below snow, pop 80)
+        { 45u, false, false, K::TallFlats,   A::WalkUpApartment},         // FLATS_1 (Subarctic above snow, pop 80)
+        { 46u, false, false, K::Building,    A::DetachedHome},            // HOUSES_2 (Subarctic below snow)
+        { 47u, false, false, K::Building,    A::DetachedHome},            // HOUSES_2 (Subarctic above snow)
+        { 48u, false, false, K::Building,    A::Terrace},                 // HOUSES_2 (Subarctic below snow)
+        { 49u, false, false, K::Building,    A::Terrace},                 // HOUSES_2 (Subarctic above snow)
+        { 50u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 (Subarctic below/Subtropic)
+        { 51u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 (Subarctic above)
+        { 52u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 (Subarctic below)
+        { 53u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 (Subarctic above)
+        { 54u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 (Subarctic below/Subtropic)
+        { 55u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 (Subarctic above)
+        { 56u, false, false, K::Building,    A::DetachedHome},            // HOUSES_2 (Subarctic below)
+        { 57u, false, false, K::Building,    A::DetachedHome},            // HOUSES_2 (Subarctic above)
+        { 58u, false, false, K::Building,    A::Shop},                    // SHOPS_AND_OFFICES_1 (Subarctic below)
+        { 59u, false, false, K::Building,    A::Shop},                    // SHOPS_AND_OFFICES_1 (Subarctic above)
+        { 60u, false, true,  K::Church,      A::Manor},                   // CHURCH_1 (Subarctic below)
+        { 61u, false, true,  K::Church,      A::Manor},                   // CHURCH_1 (Subarctic above)
+        { 62u, false, false, K::Building,    A::Terrace},                 // HOUSES_2 (Subarctic below)
+        { 63u, false, false, K::Building,    A::Terrace},                 // HOUSES_2 (Subarctic above)
+        { 64u, false, false, K::Building,    A::Shop},                    // SHOPS_AND_OFFICES_1 (Subarctic below)
+        { 65u, false, false, K::Building,    A::Shop},                    // SHOPS_AND_OFFICES_1 (Subarctic above)
+        { 66u, false, false, K::Building,    A::Manor},                   // HOTEL_1 1x2 north (Subarctic below)
+        { 67u, false, false, K::Building,    A::Manor},                   // HOTEL_1 1x2 south (Subarctic below)
+        { 68u, false, false, K::Building,    A::Manor},                   // HOTEL_1 1x2 north (Subarctic above)
+        { 69u, false, false, K::Building,    A::Manor},                   // HOTEL_1 1x2 south (Subarctic above)
+        { 70u, false, false, K::Building,    A::Shop},                    // SHOPS_AND_OFFICES_1 (Subarctic below/Subtropic)
+        { 71u, false, false, K::Building,    A::Shop},                    // SHOPS_AND_OFFICES_1 (Subarctic above)
+        { 72u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 (Subarctic below)
+        { 73u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 (Subarctic above)
+        { 74u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 2x1 north (Subarctic below)
+        { 75u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 2x1 south (Subarctic below)
+        { 76u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 2x1 north (Subarctic above)
+        { 77u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 2x1 south (Subarctic above)
+        { 78u, false, false, K::Building,    A::Terrace},                 // HOUSES_2 (Subtropic)
+        { 79u, false, false, K::Building,    A::DetachedHome},            // HOUSES_2 (Subtropic)
+        { 80u, false, false, K::Building,    A::DetachedHome},            // HOUSES_2 (Subtropic)
+        { 81u, false, false, K::Building,    A::DetachedHome},            // HOUSES_2 (Subtropic)
+        { 82u, false, false, K::Building,    A::WalkUpApartment},         // FLATS_1 (Subtropic, pop 45)
+        { 83u, false, true,  K::Church,      A::Manor},                   // CHURCH_1 (Subtropic)
+        { 84u, false, false, K::Building,    A::DetachedHome},            // HOUSES_2 (Subtropic)
+        { 85u, false, false, K::TallFlats,   A::WalkUpApartment},         // FLATS_1 (Subtropic, pop 90)
+        { 86u, false, false, K::TallFlats,   A::WalkUpApartment},         // FLATS_1 (Subtropic, pop 120)
+        { 87u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 2x1 north (Subtropic)
+        { 88u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 2x1 south (Subtropic)
+        { 89u, false, false, K::TallFlats,   A::WalkUpApartment},         // FLATS_1 (Subtropic, pop 80)
+        { 90u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 (Subtropic)
+        { 91u, false, true,  K::Church,      A::Manor},                   // CHURCH_1 (Toyland)
+        { 92u, false, false, K::Building,    A::Terrace},                 // HOUSES_2 (Toyland)
+        { 93u, false, false, K::Building,    A::DetachedHome},            // HOUSES_2 (Toyland)
+        { 94u, false, false, K::Building,    A::DetachedHome},            // HOUSES_2 (Toyland)
+        { 95u, false, false, K::Building,    A::Terrace},                 // HOUSES_2 (Toyland)
+        { 96u, false, false, K::Building,    A::DetachedHome},            // HOUSES_2 (Toyland)
+        { 97u, false, false, K::Building,    A::DetachedHome},            // HOUSES_2 (Toyland)
+        { 98u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 (Toyland)
+        { 99u, false, false, K::Building,    A::DetachedHome},            // HOUSES_2 1x2 north (Toyland)
+        {100u, false, false, K::Building,    A::DetachedHome},            // HOUSES_2 1x2 south (Toyland)
+        {101u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 (Toyland)
+        {102u, false, false, K::Building,    A::DetachedHome},            // IGLOO_1 (Toyland)
+        {103u, false, false, K::Building,    A::DetachedHome},            // TEPEES_1 (Toyland)
+        {104u, false, false, K::Building,    A::Shop},                    // SHOPS_AND_OFFICES_1 (Toyland)
+        {105u, false, false, K::Building,    A::Shop},                    // SHOPS_AND_OFFICES_1 (Toyland)
+        {106u, false, false, K::OfficeTower, A::GlazedLowRiseCommercial}, // TALL_OFFICE_BLOCK_1 (Toyland)
+        {107u, false, false, K::Statue,      A::Manor},                   // STATUE_1 (Toyland)
+        {108u, false, false, K::Building,    A::DetachedHome},            // TEAPOT_HOUSE_1 (Toyland)
+        {109u, false, false, K::Building,    A::DetachedHome},            // PIGGY_BANK_1 (Toyland)
+    }};
+
+    std::set<uint8_t> kinds_seen;
+    std::set<uint8_t> building_archetypes_seen;
+    for (uint32_t id = 0; id < 110u; ++id) {
+        const auto& exp = kExpected[id];
+        REQUIRE(exp.house_id == id);
+        const NativeTownVisualKind kind =
+            TownBuildingModels::SelectNativeTownVisualKind(id, exp.is_stadium, exp.is_church);
+        const TownBuildingArchetype arch =
+            TownBuildingModels::SelectArchetypeForNativeHouseId(id);
+        INFO("HouseID=" << id);
+        CHECK(kind == exp.kind);
+        CHECK(arch == exp.archetype);
+        kinds_seen.insert(static_cast<uint8_t>(kind));
+        if (kind == K::Building) {
+            building_archetypes_seen.insert(static_cast<uint8_t>(arch));
+        }
+    }
+
+    // All 8 top-level visual kinds and all 6 general building archetypes are reachable.
+    CHECK(kinds_seen.size() == 8u);
+    CHECK(building_archetypes_seen.size() == kTownBuildingArchetypeCount);
+
+    // Custom / NewGRF IDs (>= 110) still respect stadium/church flags and otherwise fall back to Building.
+    CHECK(TownBuildingModels::SelectNativeTownVisualKind(110u, true, false) == K::Stadium);
+    CHECK(TownBuildingModels::SelectNativeTownVisualKind(110u, false, true) == K::Church);
+    CHECK(TownBuildingModels::SelectNativeTownVisualKind(110u, false, false) == K::Building);
+}
+
+TEST_CASE("TownBuildingModels matches OpenTTD _town_draw_tile_data building visibility across all 110 HouseIDs, 4 stages, and 4 tile variants",
+          "[presentation_3d][town_buildings]") {
+    // Bit (variant * 4 + stage) is 1 iff _town_draw_tile_data[id << 4 | variant << 2 | stage].building.sprite != 0
+    // in third_party/openttd/src/table/town_land.h (OpenTTD 16.0-RC2).
+    constexpr std::array<uint16_t, 110> kExpectedVisibleMask = {
+        0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xCCCCu, //   0..  9
+        0xCCCCu, 0xEEEEu, 0xEEEEu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, //  10.. 19
+        0xEEEEu, 0xEEEEu, 0xEEEEu, 0xEEEEu, 0xFFFFu, 0xEEEEu, 0xFFFCu, 0xFFEEu, 0xFFFFu, 0xEEEEu, //  20.. 29
+        0xFFFFu, 0xEEEEu, 0xEEEEu, 0xEEEEu, 0xEEEEu, 0xEEEEu, 0xEEEEu, 0xEEEEu, 0xEEEEu, 0xEEEEu, //  30.. 39
+        0xFFFFu, 0xCCCCu, 0xCCCCu, 0x0000u, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, //  40.. 49
+        0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xEEEEu, 0xEEEEu, //  50.. 59
+        0xEEEEu, 0xEEEEu, 0xFFFFu, 0xFFFFu, 0xEEEEu, 0xEEEEu, 0xEEEEu, 0xEEEEu, 0xEEEEu, 0xEEEEu, //  60.. 69
+        0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, //  70.. 79
+        0xFFFFu, 0xEEEEu, 0xFFFFu, 0xEEEEu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, //  80.. 89
+        0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, //  90.. 99
+        0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu, 0xEEEEu, 0xFFFFu, 0xEEEEu, // 100..109
+    };
+
+    size_t stage0_always_absent = 0u;
+    size_t stage1_always_absent = 0u;
+    size_t stage2_always_absent = 0u;
+    size_t stage3_always_absent = 0u;
+
+    for (uint32_t id = 0u; id < 110u; ++id) {
+        const uint16_t mask = kExpectedVisibleMask[id];
+        for (uint8_t stage = 0u; stage < 4u; ++stage) {
+            bool any_variant_visible = false;
+            for (uint8_t variant = 0u; variant < 4u; ++variant) {
+                const bool expected = ((mask >> (variant * 4u + stage)) & 0x01u) != 0u;
+                any_variant_visible = any_variant_visible || expected;
+                INFO("HouseID=" << id << " stage=" << static_cast<int>(stage) << " variant=" << static_cast<int>(variant));
+                CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(id, stage, variant) == expected);
+            }
+            INFO("HouseID=" << id << " stage=" << static_cast<int>(stage) << " (any-variant)");
+            CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(id, stage) == any_variant_visible);
+            if (!any_variant_visible) {
+                if (stage == 0u) ++stage0_always_absent;
+                else if (stage == 1u) ++stage1_always_absent;
+                else if (stage == 2u) ++stage2_always_absent;
+                else ++stage3_always_absent;
+            }
+        }
+    }
+
+    // Verified counts of unconditionally absent building sprites across all 4 variants.
+    CHECK(stage0_always_absent == 36u);
+    CHECK(stage1_always_absent == 5u);
+    CHECK(stage2_always_absent == 1u);
+    CHECK(stage3_always_absent == 1u);
+
+    // Explicit absent-sprite regression checks for special town objects and notable buildings.
+    // Statue (9) and Fountain (10): absent at stages 0 and 1, visible at stages 2 and 3.
+    CHECK_FALSE(TownBuildingModels::HasVisibleBuildingGeometryAtStage(9u, 0u));
+    CHECK_FALSE(TownBuildingModels::HasVisibleBuildingGeometryAtStage(9u, 1u));
+    CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(9u, 2u));
+    CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(9u, 3u));
+    CHECK_FALSE(TownBuildingModels::HasVisibleBuildingGeometryAtStage(10u, 0u));
+    CHECK_FALSE(TownBuildingModels::HasVisibleBuildingGeometryAtStage(10u, 1u));
+    CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(10u, 2u));
+    CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(10u, 3u));
+
+    // Parks (11, 12), Stadiums (20, 32), Toyland Statue (107), and Subarctic/Subtropic Churches (60, 61, 83): absent at stage 0 only.
+    for (const uint32_t id : {11u, 12u, 20u, 32u, 60u, 61u, 83u, 107u}) {
+        CHECK_FALSE(TownBuildingModels::HasVisibleBuildingGeometryAtStage(id, 0u));
+        CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(id, 1u));
+        CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(id, 3u));
+    }
+    // Temperate Church (3) and Toyland Church (91) have visible sprites even at stage 0.
+    CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(3u, 0u));
+    CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(91u, 0u));
+
+    // Variant-dependent absent-sprite cases: ID 26 (HOUSES_1) and ID 27 (FLATS_1).
+    CHECK_FALSE(TownBuildingModels::HasVisibleBuildingGeometryAtStage(26u, 0u, 0u));
+    CHECK_FALSE(TownBuildingModels::HasVisibleBuildingGeometryAtStage(26u, 1u, 0u));
+    CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(26u, 2u, 0u));
+    CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(26u, 0u, 1u));
+    CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(26u, 1u, 2u));
+    CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(26u, 0u));
+
+    CHECK_FALSE(TownBuildingModels::HasVisibleBuildingGeometryAtStage(27u, 0u, 0u));
+    CHECK_FALSE(TownBuildingModels::HasVisibleBuildingGeometryAtStage(27u, 0u, 1u));
+    CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(27u, 0u, 2u));
+    CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(27u, 0u, 3u));
+    CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(27u, 1u, 0u));
+    CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(27u, 0u));
+
+    // Shopping Mall north tile (40) is visible at all stages; continuation tiles 41/42 absent at 0..1; SE tile 43 absent at 0..3.
+    CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(40u, 0u));
+    CHECK_FALSE(TownBuildingModels::HasVisibleBuildingGeometryAtStage(41u, 1u));
+    CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(41u, 2u));
+    CHECK_FALSE(TownBuildingModels::HasVisibleBuildingGeometryAtStage(43u, 3u));
+
+    // OpenTTD TileHash2Bit parity spot checks.
+    CHECK(TownBuildingModels::ComputeNativeTileVariant2Bit(0u, 0u) == 0u);
+    CHECK(TownBuildingModels::ComputeNativeTileVariant2Bit(1u, 0u) == 1u);
+    CHECK(TownBuildingModels::ComputeNativeTileVariant2Bit(4u, 0u) == 1u);
+    CHECK(TownBuildingModels::ComputeNativeTileVariant2Bit(0u, 4u) == 3u);
+
+    // Custom / NewGRF IDs (>= 110) deterministically remain visible at every stage and variant.
+    for (const uint32_t custom_id : {110u, 111u, 255u, 4095u}) {
+        for (uint8_t stage = 0u; stage < 4u; ++stage) {
+            CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(custom_id, stage));
+            for (uint8_t variant = 0u; variant < 4u; ++variant) {
+                CHECK(TownBuildingModels::HasVisibleBuildingGeometryAtStage(custom_id, stage, variant));
+            }
+        }
+    }
 }

@@ -5,7 +5,10 @@
 #include "ttd3d_bridge_protocol.h"
 
 class ATtdPlayerController;
+struct FTtdOpenTTDRegionSnapshot;
 class SVerticalBox;
+class SEditableTextBox;
+template <typename ItemType> class SListView;
 
 class STtdHudWidget : public SCompoundWidget
 {
@@ -15,21 +18,61 @@ public:
     SLATE_END_ARGS()
 
     void Construct(const FArguments& InArgs);
+    virtual void Tick(const FGeometry& AllottedGeometry, double InCurrentTime, float InDeltaTime) override;
+    virtual bool SupportsKeyboardFocus() const override { return true; }
+    virtual FReply OnFocusReceived(const FGeometry& MyGeometry, const FFocusEvent& InFocusEvent) override;
+    virtual FReply OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& InKeyEvent) override;
 
 private:
     TSharedRef<SWidget> BuildNativeGroupWindow();
+    TSharedRef<SWidget> BuildNativeTransparencyToolbar();
+    TSharedRef<SWidget> BuildNativeTransparencyAndSignPanels();
+    TSharedRef<SWidget> BuildNativeMapSignList();
+    TSharedRef<SWidget> BuildNativeMapSignEditor();
+    void UpdateNativeMapSignWidgets();
+    void RefreshNativeMapSignList();
+    FReply ApplyNativeMapSignEdit(bool bDelete);
     TSharedRef<SWidget> BuildNativeAutoReplaceControls();
     TSharedRef<SWidget> BuildNativeMultiplayerWidget();
+    TSharedRef<SWidget> BuildGameMenu();
+    TSharedRef<SWidget> BuildNativeTitleLauncher();
+    TSharedRef<SWidget> BuildQuitConfirmationWidget();
+    void ShowQuitConfirmation();
+    FReply CancelQuitConfirmation();
+    FReply ConfirmQuit();
+    TSharedRef<SWidget> BuildNativeStringGameOptionsCatalog();
+    const TArray<int32>& GetNativeMultiplayerServerRows(const FTtdOpenTTDRegionSnapshot& Snapshot, const FString& Filter) const;
+    void CycleNativeMultiplayerServerSort();
+    FText GetNativeMultiplayerServerSortLabel() const;
     TSharedRef<SWidget> BuildNativeMapOverviewPanel();
     TSharedRef<SWidget> BuildNativeCompanyIdentityEditor();
     TSharedRef<SWidget> BuildNativeMapLegend();
     TSharedRef<SWidget> BuildStationWindow(bool bNative);
+    struct FNativeCargoHistorySeries
+    {
+        const char* CargoName = nullptr;
+        uint8 CargoType = 0;
+        const uint32* Production = nullptr;
+        const uint32* Transported = nullptr;
+        uint8 HistoryCount = 0;
+        FLinearColor Color = FLinearColor::White;
+        uint32 ValidMask = 0;
+    };
+    FNativeCargoHistorySeries GetNativeCargoHistorySeries(bool bTown, uint8 CargoIndex) const;
+    uint32 GetNativeCargoHistoryCommonScaleMaximum(bool bTown) const;
+    FText GetNativeCargoHistoryRangeLabel(bool bTown, uint8 Range) const;
+    FText GetNativeCargoHistoryPointLabel(bool bTown, uint8 CargoIndex, uint8 DataIndex) const;
+    bool IsNativeCargoHistoryCargoVisible(const FNativeCargoHistorySeries& Series) const;
+    void ToggleNativeCargoHistoryCargo(uint8 CargoType);
+    void ToggleNativeCargoHistorySeries(uint8 SeriesIndex);
+    TSharedRef<SWidget> BuildNativeCargoHistoryCharts(bool bTown);
     TSharedRef<SWidget> BuildNativeTownDetailWindow();
     TSharedRef<SWidget> BuildNativeIndustryDetailWindow();
     uint16 GetNativeAutoReplaceGroupId() const;
     uint8 GetNativeAutoReplaceVehicleType() const;
     void RefreshNativeFleetFilterCache() const;
     const TArray<Ttd3dBridge::VehicleRecord>& GetNativeFleetFilteredRows(uint8 VehicleType) const;
+    bool HasNativeFleetSelection(uint8 VehicleType) const;
     TSharedRef<SWidget> BuildNativeFleetSortControl(uint8 VehicleType);
     void CycleNativeFleetSort(uint8 VehicleType);
     FText GetNativeFleetSortLabel(uint8 VehicleType) const;
@@ -39,6 +82,7 @@ private:
     EVisibility GetNativeSaveLoadVisibility() const;
     EVisibility GetNativeFinancesVisibility() const;
     EVisibility GetNativeTrainListVisibility() const;
+    EVisibility GetNativeShipListVisibility() const;
     EVisibility GetNativeRoadVehListVisibility() const;
     EVisibility GetNativeMapOverviewVisibility() const;
     EVisibility GetNativeEntityDirectoryVisibility() const;
@@ -53,6 +97,32 @@ private:
     int32 NativeRoadEnginePage = 0;
     int32 NativeShipEnginePage = 0;
     int32 NativeAircraftEnginePage = 0;
+    int32 NativeTrainEngineSubFilter = 0; // 0 All, 1 Engines, 2 Wagons.
+    int32 NativeDepotVehiclePage = 0;
+    bool bShowNativeShipListWindow = false;
+    int32 NativeEconomyTab = 0; // 0 Finances, 1 League, 2 Subsidies.
+    bool bShowNativeHelpWindow = false;
+    uint64 HiddenNativeMapIndustryMask = 0;
+    uint8 NativeDepotDockFocusState = 0; // 0 Auto, 1 Depot, 2 Fleet (ttd3d::presentation::NativeDepotDockFocus).
+    bool bLastObservedSelectedDepot = false;
+    int32 LastObservedDepotTileX = INT32_MIN;
+    int32 LastObservedDepotTileY = INT32_MIN;
+    int32 LastObservedOpenTrainId = -1;
+    int32 LastObservedOpenRoadVehId = -1;
+    int32 LastObservedOpenShipId = -1;
+    FVector2D CachedViewportSize = FVector2D(1280.0, 720.0);
+    FString LastObservedNativeErrorText;
+    double NativeErrorBannerDismissAt = 0.0;
+    uint8 NativeCargoHistoryRange = 0; // 0 monthly, 1 quarterly, 2 yearly.
+    uint64 NativeCargoHistoryVisibleCargoMask = MAX_uint64;
+    uint8 NativeCargoHistoryVisibleSeriesMask = 0x03; // Production, transported.
+    mutable uint32 NativeCargoHistoryCommonScaleMaximum = 1;
+    mutable double NativeCargoHistoryScaleCacheUpdatedAt = -1.0;
+    mutable int32 NativeCargoHistoryScaleCachedEntityId = INDEX_NONE;
+    mutable uint8 NativeCargoHistoryScaleCachedRange = 0xFF;
+    mutable uint64 NativeCargoHistoryScaleCachedVisibleMask = 0;
+    mutable uint8 NativeCargoHistoryScaleCachedVisibleSeriesMask = 0xFF;
+    mutable bool bNativeCargoHistoryScaleCachedTown = false;
     int32 NativeRefitCargoOption = 0;
     int32 NativeGameOptionsPage = 0;
     uint8 NativeGameOptionsCategoryFilter = 4; // 1 Basic, 2 Advanced, 4 All, 8 changed vs default, 16 changed vs new game.
@@ -84,9 +154,15 @@ private:
     mutable bool bNativeNewGameFreeformEdges = true;
     mutable bool bNativeNewGameWorldOptionsInitialized = false;
     mutable bool bNativeNewGameSettingsInitialized = false;
+    mutable bool bNativeScenarioRandomTerrain = false;
+    mutable uint8 NativeScenarioLandGenerator = 1;
+    mutable uint8 NativeScenarioSmoothness = 1;
+    mutable uint8 NativeScenarioVariety = 0;
+    mutable uint8 NativeScenarioFlatHeight = 1;
     FText GetNativeStatusText() const;
     FText GetNativeFinancesText() const;
     EVisibility GetGameMenuVisibility() const;
+    EVisibility GetNativeTitleVisibility() const;
     EVisibility GetOptionsVisibility() const;
     EVisibility GetTownListVisibility() const;
     EVisibility GetIndustryListVisibility() const;
@@ -131,22 +207,38 @@ private:
     TSharedRef<SWidget> BuildNativeSubsidyWindow();
     TSharedRef<SWidget> BuildNativeNewsAlert();
     void InitializeNativeNewGameWorldOptions();
+    TSharedRef<SWidget> BuildNativeTrainFleetPanel(TSharedRef<SVerticalBox> NativeTrainFleetRows);
+    TSharedRef<SWidget> BuildNativeShipFleetPanel(TSharedRef<SVerticalBox> NativeShipFleetRows);
+    TSharedRef<SWidget> BuildNativeRoadFleetPanel(TSharedRef<SVerticalBox> NativeRoadFleetRows);
     TSharedRef<SWidget> BuildNativeAircraftOverlay();
     TSharedRef<SWidget> BuildNativeAirportPicker();
     TSharedRef<SWidget> BuildNativeRailTypePicker();
     TSharedRef<SWidget> BuildNativeRoadTypePicker();
     TSharedRef<SWidget> BuildNativeAircraftOrdersWidget();
     TSharedRef<SWidget> BuildNativeBulkTimetableControls(uint8 VehicleType);
+    TSharedRef<SWidget> BuildNativeVehicleServiceControls(TFunction<int32()> SelectedVehicleId);
     TSharedRef<SWidget> BuildNativeCloneControls(TFunction<int32()> SelectedVehicleId);
     TSharedRef<SWidget> BuildNativeReplaceControls(TFunction<int32()> SelectedVehicleId);
     TSharedRef<SWidget> BuildNativeNewGameSettingsWidget();
     TSharedRef<SWidget> BuildNativeNewGRFManagerPanel();
     TSharedRef<SWidget> BuildNativeGameMenuButton();
     TSharedRef<SWidget> BuildHighScoreButton();
+    TSharedRef<SWidget> BuildNativeQuickAccessBar();
+    TSharedRef<SWidget> BuildNativeErrorBanner();
+    TSharedRef<SWidget> BuildNativeHelpOverlay();
+    TSharedRef<SWidget> BuildNativeDepotInspectionPanel();
     TSharedRef<SWidget> BuildNativeConstructionPalette();
+    void OpenNativeConstructionCategory(int32 CategoryIndex, bool bPreferTram = false);
+    void OpenNativeFleetPanel(uint8 VehicleType);
+    void ShowNativeFleetPanel(uint8 VehicleType, bool bToggleIfOpen);
+    bool HasOpenRightDockFleetPanel() const;
+    TSharedRef<SWidget> BuildNativeOrderModifierControls(uint8 VehicleType);
+    bool IsSelectedNativeDepotTram() const;
+    int32 GetActiveNativeDepotVehicleType() const;
     TSharedRef<SVerticalBox> BuildNativeFileRows();
     TSharedRef<SWidget> BuildNativeFileDialog();
     TSharedRef<SWidget> BuildNativeScenarioPreviewPanel();
+    TSharedRef<SWidget> BuildNativeScenarioSetupWidget();
     TSharedRef<SWidget> BuildNativeScenarioHeightmapButtons();
     TSharedRef<SWidget> BuildNativeVehicleBreakdownsOption();
     TSharedRef<SWidget> BuildNativeEconomyInflationOption();
@@ -176,11 +268,65 @@ private:
     FSlateColor GetToggleColor(bool bActive) const;
 
     TWeakObjectPtr<ATtdPlayerController> OwnerController;
+    enum class ENativeTitlePage : uint8 { Home, NewGame, Scenario, Multiplayer, HighScores };
+    mutable ENativeTitlePage NativeTitlePage = ENativeTitlePage::Home;
+    ENativeTitlePage NativeTitleLastFocusedPage = ENativeTitlePage::Home;
+    TSharedPtr<class SButton> NativeTitleFirstButton;
+    TSharedPtr<SVerticalBox> NativeTitleHomeBox;
+    TSharedPtr<SVerticalBox> NativeTitleNewGameBox;
+    TSharedPtr<SVerticalBox> NativeTitleScenarioBox;
+    TSharedPtr<SVerticalBox> NativeTitleMultiplayerBox;
+    TSharedPtr<SVerticalBox> NativeTitleHighScoresBox;
+    bool bNativeTitleWasVisible = false;
+    bool bNativeTitleHasFocusedPage = false;
+    bool bShowQuitConfirmation = false;
+    bool bQuitConfirmationHasFocus = false;
+    bool bQuitConfirmationWaitingForNative = false;
+    FString QuitConfirmationFailure;
+    TSharedPtr<SWidget> QuitConfirmationReturnFocusTarget;
+    TSharedPtr<class SButton> QuitConfirmationCancelButton;
+    TSharedPtr<class SButton> QuitConfirmationQuitButton;
+    bool StartNativeTitleNewGame();
+    TSharedPtr<SWidget> FindFirstNativeTitleFocusable(const TSharedRef<SWidget>& Root) const;
+    TSharedPtr<SWidget> GetNativeTitleInitialFocusTarget() const;
+    struct FNativeMultiplayerWidgetControls
+    {
+        class SEditableTextBox* AddressBox = nullptr;
+        class SEditableTextBox* ClientNameBox = nullptr;
+        class SEditableTextBox* PasswordBox = nullptr;
+        class SEditableTextBox* ChallengePasswordBox = nullptr;
+        class SEditableTextBox* HostNameBox = nullptr;
+        class SEditableTextBox* HostPasswordBox = nullptr;
+        class SEditableTextBox* FilterBox = nullptr;
+        class SEditableTextBox* ChatBox = nullptr;
+        class SEditableTextBox* ChatRecipientBox = nullptr;
+        FString SelectedServerAddress;
+        uint8 ChatDestination = 0;
+    };
     TSharedPtr<class SEditableTextBox> NativeSaveNameBox;
-    TSharedPtr<class SEditableTextBox> NativeMultiplayerAddressBox;
-    TSharedPtr<class SEditableTextBox> NativeMultiplayerClientNameBox;
-    TSharedPtr<class SEditableTextBox> NativeMultiplayerPasswordBox;
-    bool bNativeJoinAsSpectator = false;
+    int32 NativeMultiplayerServerSortMode = 5;
+    mutable uint32 NativeMultiplayerServerRowsCrc = UINT32_MAX;
+    mutable uint32 NativeMultiplayerServerRowsOffset = UINT32_MAX;
+    mutable int32 NativeMultiplayerServerRowsSortMode = INDEX_NONE;
+    mutable FString NativeMultiplayerServerRowsFilter;
+    mutable TArray<int32> NativeMultiplayerServerRowIndices;
+    bool bNativeJoinAsSpectator = true;
+    bool bNativeMultiplayerJoinQueued = false;
+    bool bNativeMultiplayerPasswordSubmitQueued = false;
+    bool bShowNativeHostSetup = false;
+    bool bConfirmStopNativeHost = false;
+    uint8 NativeMultiplayerHostVisibility = 0; // Local, Public, InviteOnly.
+    uint32 NativeMultiplayerHostMaxClients = 15;
+    uint32 NativeMultiplayerHostMaxCompanies = 8;
+    FString NativeMultiplayerHostValidationError;
+    uint32 NativeMultiplayerPendingAttemptId = 0;
+    TArray<TSharedPtr<uint32>> NativeMapSignListItems;
+    TSharedPtr<SListView<TSharedPtr<uint32>>> NativeMapSignListView;
+    TSharedPtr<SEditableTextBox> NativeMapSignNameBox;
+    FString NativeMapSignFilter;
+    uint32 FilteredNativeMapSignRevision = UINT32_MAX;
+    uint32 FocusedNativeMapSignId = Ttd3dBridge::MAP_SIGN_NONE;
+    bool bNativeMapSignMatchCase = false;
     TSharedPtr<class SEditableTextBox> NativeEntityDirectorySearchBox;
     mutable TArray<Ttd3dBridge::NativeEntityRecord> NativeEntityDirectoryCache;
     mutable FString NativeEntityDirectoryCacheSearch;
@@ -191,20 +337,28 @@ private:
     mutable uint16 NativeFleetFilterCacheGroupId = UINT16_MAX;
     mutable bool bNativeFleetFilterCacheActive = false;
     mutable bool bNativeFleetFilterCacheIncludeSubgroups = false;
+    mutable bool bNativeFleetFilterCacheShowCoupledWagons = false;
     mutable int32 NativeFleetFilterCacheSortModes[4] = {MAX_int32, MAX_int32, MAX_int32, MAX_int32};
     mutable TArray<Ttd3dBridge::VehicleRecord> NativeFilteredTrainRows;
     mutable TArray<Ttd3dBridge::VehicleRecord> NativeFilteredRoadRows;
     mutable TArray<Ttd3dBridge::VehicleRecord> NativeFilteredShipRows;
     mutable TArray<Ttd3dBridge::VehicleRecord> NativeFilteredAircraftRows;
+    bool bShowNativeCoupledWagonsInFleet = false;
+    bool bShowNativeAdvancedOrderControls = false;
     TSharedPtr<class SEditableTextBox> NativeTrainNameBox;
     TSharedPtr<class SEditableTextBox> NativeGroupNameBox;
     TSharedPtr<class SEditableTextBox> NativeCompanyNameBox;
     TSharedPtr<class SEditableTextBox> NativePresidentNameBox;
     TSharedPtr<class SEditableTextBox> NativeRoadVehicleNameBox;
+    TSharedPtr<class SEditableTextBox> NativeShipNameBox;
     TSharedPtr<class SEditableTextBox> NativeAircraftNameBox;
+    TSharedPtr<class SEditableTextBox> NativeStationNameBox;
+    TSharedPtr<class SEditableTextBox> NativeDepotNameBox;
+    int32 NativeOrderSourceVehicleId = -1;
     TSharedPtr<class SEditableTextBox> NativeAircraftTimetableBox;
     TSharedPtr<class SEditableTextBox> NativeBulkTimetableBoxes[4];
     bool bNativeAutofillPreserveWait[4] = { true, true, true, true };
     bool bNativeOnTimeApplyToGroup[4] = { false, false, false, false };
     TSharedPtr<class SEditableTextBox> NativeTimetableStartDateBoxes[4];
+    int32 NativeFleetDetailTab = 0; // 0 = Orders, 1 = Cargo & Service, 2 = Clone & Replace
 };

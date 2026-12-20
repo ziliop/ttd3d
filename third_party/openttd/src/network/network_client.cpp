@@ -10,6 +10,8 @@
 #include "../stdafx.h"
 #include "network_gui.h"
 #include "../saveload/saveload_func.h"
+#include "../ttd3d_bridge.h"
+#include "../ttd3d_bridge_protocol.h"
 #include "../saveload/saveload_filter.h"
 #include "../command_func.h"
 #include "../console_func.h"
@@ -38,6 +40,9 @@
 #include "../safeguards.h"
 
 /* This file handles all the client-commands */
+
+static std::shared_ptr<NetworkAuthenticationPasswordRequest> ttd3d_pending_multiplayer_password_request;
+static uint32_t ttd3d_pending_multiplayer_password_attempt_id = 0;
 
 /** Read some packets, and when do use that data as initial load filter. */
 struct PacketReader : LoadFilter {
@@ -100,7 +105,7 @@ void ClientNetworkEmergencySave()
  * @param s The socket to connect with.
  * @param connection_string The connection string that the connection was made with.
  */
-ClientNetworkGameSocketHandler::ClientNetworkGameSocketHandler(SOCKET s, std::string_view connection_string) : NetworkGameSocketHandler(s), connection_string(connection_string)
+ClientNetworkGameSocketHandler::ClientNetworkGameSocketHandler(SOCKET s, std::string_view connection_string, uint32_t ttd3d_attempt_id) : NetworkGameSocketHandler(s), connection_string(connection_string), ttd3d_attempt_id(ttd3d_attempt_id)
 {
 	assert(ClientNetworkGameSocketHandler::my_client == nullptr);
 	ClientNetworkGameSocketHandler::my_client = this;
@@ -146,6 +151,31 @@ NetworkRecvStatus ClientNetworkGameSocketHandler::CloseConnection(NetworkRecvSta
 void ClientNetworkGameSocketHandler::ClientError(NetworkRecvStatus res)
 {
 	if (this->IsPendingDeletion()) return;
+	if (ttd3d_pending_multiplayer_password_attempt_id == this->ttd3d_attempt_id) {
+		ttd3d_pending_multiplayer_password_request.reset();
+		ttd3d_pending_multiplayer_password_attempt_id = 0;
+	}
+	if (res != NetworkRecvStatus::CloseQuery) {
+		using Ttd3dBridge::MultiplayerError;
+		MultiplayerError bridge_error = MultiplayerError::ServerRejected;
+		switch (res) {
+			case NetworkRecvStatus::Desync: bridge_error = MultiplayerError::Desync; break;
+			case NetworkRecvStatus::Savegame: bridge_error = MultiplayerError::Savegame; break;
+			case NetworkRecvStatus::NewGRFMismatch: bridge_error = MultiplayerError::NewGRFMismatch; break;
+			case NetworkRecvStatus::MalformedPacket: bridge_error = MultiplayerError::MalformedPacket; break;
+			case NetworkRecvStatus::ServerFull: bridge_error = MultiplayerError::ServerFull; break;
+			case NetworkRecvStatus::ServerBanned: bridge_error = MultiplayerError::ServerBanned; break;
+			case NetworkRecvStatus::ConnectionLost:
+			case NetworkRecvStatus::ClientQuit: bridge_error = MultiplayerError::ConnectionLost; break;
+			case NetworkRecvStatus::ServerError: bridge_error = MultiplayerError::ServerRejected; break;
+			case NetworkRecvStatus::Okay:
+			case NetworkRecvStatus::CloseQuery: return;
+		}
+		/* ServerNewGame schedules an automatic reconnect. Keep that session in a
+		 * reconnecting state instead of exposing the intermediate socket teardown as
+		 * a terminal failure. Any failure after the countdown reaches zero is final. */
+		if (_network_reconnect == 0) TTD3DBridge::NotifyMultiplayerFailure(this->ttd3d_attempt_id, static_cast<uint32_t>(bridge_error));
+	}
 
 	/* We just want to close the connection.. */
 	if (res == NetworkRecvStatus::CloseQuery) {
@@ -709,16 +739,50 @@ NetworkRecvStatus ClientNetworkGameSocketHandler::ReceiveServerCheckNewGRFs(Pack
 
 /** Handles requests by immediately returning the server password, or show the user to password window. */
 class ClientGamePasswordRequestHandler : public NetworkAuthenticationPasswordRequestHandler {
+	uint32_t attempt_id;
+
+	public:
+	explicit ClientGamePasswordRequestHandler(uint32_t attempt_id) : attempt_id(attempt_id) {}
+
 	void SendResponse() override { MyClient::SendAuthResponse(); }
 	void AskUserForPassword(std::shared_ptr<NetworkAuthenticationPasswordRequest> request) override
 	{
+		if (this->attempt_id != 0 && !Ttd3dBridge::IsCurrentMultiplayerAttempt(this->attempt_id, TTD3DBridge::GetMultiplayerAttemptId())) {
+			request->Reply(std::string{});
+			return;
+		}
 		if (!_network_join.server_password.empty()) {
 			request->Reply(_network_join.server_password);
 		} else {
-			ShowNetworkNeedPassword(std::move(request));
+			/* The bridge client has no OpenTTD GUI in which to answer this challenge.
+			 * Retain the native authentication callback until Unreal submits a password. */
+			ttd3d_pending_multiplayer_password_request = std::move(request);
+			ttd3d_pending_multiplayer_password_attempt_id = this->attempt_id;
+			TTD3DBridge::NotifyMultiplayerPasswordRequired(this->attempt_id);
 		}
 	}
 };
+
+namespace TTD3DBridge {
+
+bool SubmitMultiplayerPassword(std::string_view password)
+{
+	if (password.empty() || ttd3d_pending_multiplayer_password_request == nullptr ||
+		!Ttd3dBridge::IsCurrentMultiplayerAttempt(ttd3d_pending_multiplayer_password_attempt_id, GetMultiplayerAttemptId())) return false;
+	auto request = std::move(ttd3d_pending_multiplayer_password_request);
+	ttd3d_pending_multiplayer_password_attempt_id = 0;
+	request->Reply(std::string(password));
+	NotifyMultiplayerPasswordSubmitted();
+	return true;
+}
+
+void CancelMultiplayerPasswordRequest() noexcept
+{
+	ttd3d_pending_multiplayer_password_request.reset();
+	ttd3d_pending_multiplayer_password_attempt_id = 0;
+}
+
+} // namespace TTD3DBridge
 
 NetworkRecvStatus ClientNetworkGameSocketHandler::ReceiveServerAuthenticationRequest(Packet &p)
 {
@@ -729,7 +793,7 @@ NetworkRecvStatus ClientNetworkGameSocketHandler::ReceiveServerAuthenticationReq
 	Debug(Facility::Net, Severity::Trace3, "Client::ReceiveServerAuthenticationRequest()");
 
 	if (this->authentication_handler == nullptr) {
-		this->authentication_handler = NetworkAuthenticationClientHandler::Create(std::make_shared<ClientGamePasswordRequestHandler>(),
+		this->authentication_handler = NetworkAuthenticationClientHandler::Create(std::make_shared<ClientGamePasswordRequestHandler>(this->ttd3d_attempt_id),
 				_settings_client.network.client_secret_key, _settings_client.network.client_public_key);
 	}
 	switch (this->authentication_handler->ReceiveRequest(p)) {
@@ -1132,6 +1196,7 @@ NetworkRecvStatus ClientNetworkGameSocketHandler::ReceiveServerNewGame(Packet &)
 		 * Client ID modulo 16 + 1 (value 0 means no reconnect).
 		 * This way reconnects should be spread out a bit. */
 		_network_reconnect = to_underlying(_network_own_client_id) % 16 + 1;
+		TTD3DBridge::NotifyMultiplayerReconnectScheduled();
 		ShowErrorMessage(GetEncodedString(STR_NETWORK_MESSAGE_SERVER_REBOOT), {}, WarningLevel::Critical);
 	}
 

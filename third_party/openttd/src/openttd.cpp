@@ -450,6 +450,7 @@ void PostMainLoop()
 
 	/* Reset windowing system, stop drivers, free used memory, ... */
 	ShutdownGame();
+	TTD3DBridge::NotifyProcessShutdown();
 }
 
 #if defined(UNIX)
@@ -815,6 +816,22 @@ void HandleExitGameRequest()
 }
 
 /**
+ * Handle an exit whose confirmation was already accepted by TTD3D.
+ * Keep OpenTTD's exit autosave and survey behavior without opening a hidden
+ * OpenTTD confirmation window in the sidecar process.
+ */
+void HandleConfirmedExitGameRequest()
+{
+	if (_game_mode == GameMode::Menu || _game_mode == GameMode::Bootstrap) {
+		_exit_game = true;
+		return;
+	}
+	if (_settings_client.gui.autosave_on_exit) DoExitSave();
+	_survey.Transmit(NetworkSurveyHandler::Reason::Exit, true);
+	_exit_game = true;
+}
+
+/**
  * Triggers everything required to set up a saved scenario for a new game.
  */
 static void OnStartScenario()
@@ -902,6 +919,13 @@ static void MakeNewEditorWorldDone()
 	SetLocalCompany(OWNER_NONE);
 }
 
+static bool _ttd3d_scenario_editor_random_land = false;
+
+void TTD3DSetScenarioEditorRandomLand(bool random_land)
+{
+	_ttd3d_scenario_editor_random_land = random_land;
+}
+
 static void MakeNewEditorWorld()
 {
 	_game_mode = GameMode::Editor;
@@ -911,7 +935,10 @@ static void MakeNewEditorWorld()
 	ResetGRFConfig(true);
 
 	GenerateWorldSetCallback(&MakeNewEditorWorldDone);
-	GenerateWorld(GWM_EMPTY, 1 << _settings_game.game_creation.map_x, 1 << _settings_game.game_creation.map_y);
+	const bool random_land = _ttd3d_scenario_editor_random_land;
+	_ttd3d_scenario_editor_random_land = false;
+	GenerateWorld(random_land ? GWM_RANDOM : GWM_EMPTY,
+		1 << _settings_game.game_creation.map_x, 1 << _settings_game.game_creation.map_y);
 }
 
 /**
@@ -1026,10 +1053,14 @@ void SwitchToMode(SwitchMode new_mode)
 					MakeNewgameSettingsLive();
 					ResetGRFConfig(false);
 				}
-				NetworkServerStart();
+				if (!NetworkServerStart()) {
+					_is_network_server = false;
+					TTD3DBridge::NotifyHostedServerStartFailed();
+				}
 			} else {
 				/* This client no longer wants to be a network-server */
 				_is_network_server = false;
+				TTD3DBridge::NotifyHostedServerStopped();
 			}
 		}
 	}
@@ -1182,8 +1213,11 @@ void SwitchToMode(SwitchMode new_mode)
 			break;
 
 		case SwitchMode::SaveHeightmap: // Save heightmap.
-			MakeHeightmapScreenshot(_file_to_saveload.name);
-			CloseWindowById(WindowClass::SaveLoad, 0);
+			if (!MakeHeightmapScreenshot(_file_to_saveload.name)) {
+				ShowErrorMessage(GetEncodedString(STR_ERROR_SCREENSHOT_FAILED), {}, WarningLevel::Error);
+			} else {
+				CloseWindowById(WindowClass::SaveLoad, 0);
+			}
 			break;
 
 		case SwitchMode::GenerateRandomLand: // Generate random land within scenario editor
@@ -1381,7 +1415,10 @@ void GameLoop()
 		if (_network_reconnect > 0 && --_network_reconnect == 0) {
 			/* This means that we want to reconnect to the last host
 			 * We do this here, because it means that the network is really closed */
-			NetworkClientConnectGame(_settings_client.network.last_joined, COMPANY_SPECTATOR);
+			TTD3DBridge::NotifyMultiplayerReconnectStarted();
+			if (!NetworkClientConnectGame(_settings_client.network.last_joined, COMPANY_SPECTATOR, "", TTD3DBridge::GetMultiplayerAttemptId())) {
+				TTD3DBridge::NotifyMultiplayerReconnectFailed();
+			}
 		}
 		/* Singleplayer */
 		StateGameLoop();
